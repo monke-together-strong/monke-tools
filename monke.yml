@@ -1,7 +1,7 @@
 apps: {}
 bootstrapCommand: vp install --frozen-lockfile
 skills:
-  - commit: c3464c11c60b1352d5e8f5f0428a3a6943837568
+  - commit: c81f1bf680803f9e3f0cade6adb62593f43fb61f
     source: https://github.com/backnotprop/pstack
     skills:
       - principle-encode-lessons-in-structure
@@ -14,7 +14,7 @@ skills:
       - slug: unslop
         modelInvocation: allow
         description: Cut AI tells from any writing.
-  - commit: f18ebab6b4e708198a043b15c259b91a73e515e7
+  - commit: 86f796440ebd06d7fc35df594f7fb53fee7245e8
     source: https://github.com/haydenbleasel/ultracite/tree/main/skills/ultracite
     skills:
       - slug: ultracite
@@ -23,7 +23,7 @@ skills:
     source: https://github.com/humanlayer/skills/tree/main/plugins/show-me/skills/show-me
     skills:
       - show-me
-  - commit: abeeaf95660ba9e8b7c753eb38f441ca707a8823
+  - commit: 6f7f7831a625f040a8e06a0e7954826b87ce775a
     source: https://github.com/mattpocock/skills
     skills:
       - slug: code-review
@@ -56,21 +56,21 @@ skills:
       - wizard
       - slug: writing-for-agents
         modelInvocation: allow
-  - commit: abeeaf95660ba9e8b7c753eb38f441ca707a8823
+  - commit: 6f7f7831a625f040a8e06a0e7954826b87ce775a
     source: https://github.com/mattpocock/skills/tree/main/skills/engineering/pr
     skills:
       - slug: pr
         kind: reference
-  - commit: b49177d32788f2dc585c42831d845dacf1ebed2c
+  - commit: 2fc5e1459efbbf06d92c7306517c286bf12490cf
     source: https://github.com/pbakaus/impeccable
     skills:
       - impeccable
-  - commit: bfa64ff4d1cb7317d2403ecb176df6826d4caffc
+  - commit: 0e5b2e621a9ee4cf6a604bbe6c5c0d5b70561eb4
     source: https://github.com/shadcn-ui/ui
     skills:
       - shadcn
   - acceptOpenClawRisks: true
-    commit: d6438c24de4220689ef2d9a40335328b2d6112e5
+    commit: 966eda5d1c937f05a46ecaa5838d13f6e358e324
     source: openclaw/agent-skills
     skills:
       - autoreview

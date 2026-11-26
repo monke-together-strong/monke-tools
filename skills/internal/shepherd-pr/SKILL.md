@@ -59,17 +59,23 @@ triggers to wake reviewers. A required reviewer that cannot start is a blocker.
 
 ## Address feedback
 
-Verify findings against the real code path. Fix confirmed medium-or-higher
-findings and small local improvements to consistency, naming, readability,
-typing, and duplication. Skip speculative scenarios, unnecessary abstractions,
-broad rewrites, and unrelated issues with a concrete reason. Low severity alone
-is not a reason to dismiss a useful fix.
+Follow [Review fixes](../../references/internal/REVIEW_FIXES.md), replacing its
+[Local review loop](../../references/internal/REVIEW_FIXES.md#local-review-loop)
+with this skill's observation and finish loop, including after advisory-only
+fixes. Use the linked Spec, issue, and user request as the requirements,
+falling back to the PR description only when none exist and excluding any added
+scope notes.
 
-Before pushing a fix that changes documentation, comments, or user-facing
-messages, run the
-[documentation review](../../references/internal/DOC_REVIEW.md). Commit and
-push fixes, then return to observation. The push normally triggers re-review.
-Inspect reviewer state before requesting anything manually.
+Reply on each review thread with the concrete reason for any dismissed or
+deferred finding, and update the PR body with any scope note. For a human
+reviewer's requested changes or required review, reply with evidence or
+escalate to the user rather than dismissing unilaterally.
+
+Run the [documentation review](../../references/internal/DOC_REVIEW.md) before
+committing and pushing a fix that changes documentation, comments, or
+user-facing messages. Push fixes and return to observation. The push normally
+triggers re-review, so inspect reviewer state before requesting anything
+manually.
 
 ## Finish
 
@@ -83,9 +89,10 @@ return to observation. For the current head, require all of the following:
   non-starters are recorded as unavailable, and existing feedback is triaged.
 - Every reviewer thread you replied to has an answer, or five minutes have
   passed without one.
-- No required changes or meaningful findings remain, and the PR is mergeable.
+- No required changes or unresolved blockers remain, and the PR is mergeable.
 
-With explicit merge authorization, including standing instructions such as
-"merge when ready", run `$merge-pr`.
-Otherwise report merge-ready. Shepherding requests, acknowledgments, and green
-checks alone do not authorize merging.
+Report any scope notes and the triage ledger, including non-thread dismissals
+or deferrals such as local CLI reviews or top-level summary comments. With
+explicit merge authorization, including standing instructions such as "merge
+when ready", run `$merge-pr`. Otherwise report merge-ready. Shepherding
+requests, acknowledgments, and green checks alone do not authorize merging.
