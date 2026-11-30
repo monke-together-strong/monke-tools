@@ -9,7 +9,6 @@ import {
   loadSessionState,
   saveSessionState
 } from "../src/session-state-store.ts";
-import { SHELL_DIRECTORY_DIRECTIVE_ENV } from "../src/shell.ts";
 import {
   completeSessionState,
   createConfiguredRepo as createRepo,
@@ -422,7 +421,7 @@ apps: {}
       binDirectory: fixture.binDirectory,
       cwd: fixture.depWorktree,
       extraEnv: {
-        [SHELL_DIRECTORY_DIRECTIVE_ENV]: directivePath
+        MONKE_SHELL_DIR_DIRECTIVE: directivePath
       },
       monkeHome: fixture.home
     });
@@ -1149,7 +1148,7 @@ external:
         args: ["chop"],
         cwd: fixture.worktree,
         extraEnv: {
-          [SHELL_DIRECTORY_DIRECTIVE_ENV]: directivePath
+          MONKE_SHELL_DIR_DIRECTIVE: directivePath
         },
         monkeHome: fixture.home
       });
@@ -2024,7 +2023,7 @@ apps: {}
       args: ["chop"],
       cwd: fixture.worktreePath,
       extraEnv: {
-        [SHELL_DIRECTORY_DIRECTIVE_ENV]: directivePath
+        MONKE_SHELL_DIR_DIRECTIVE: directivePath
       },
       monkeHome: fixture.home
     });
