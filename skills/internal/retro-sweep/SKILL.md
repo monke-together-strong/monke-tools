@@ -23,8 +23,13 @@ The end is now. The start is the later of seven days ago and the end of the newe
 ## 2. Inventory units
 
 A **unit** is a T3 thread with `createdBy: user`, including forks, together with
-its subagent threads and sidechats. Run `t3_thread_list` with `allProjects: true`
-and `includeSubagents: false`. Page until `updatedAt` falls before the start.
+its subagent threads and sidechats. When the sweep spans linked machines or falls
+back from `t3_thread_read` to SQLite, read
+[multi-host and SQLite fallback inventory](MULTI_HOST.md) first; when Hermes
+stores are available on a target host and included in the sweep, also read
+[Hermes conversation inventory](HERMES.md). Run `t3_thread_list` with
+`allProjects: true` and `includeSubagents: false`. Page until `updatedAt` falls
+before the start.
 Take units updated inside the window and the newest report's Deferred units.
 Exclude the current thread. Defer units still preparing, queued, starting,
 running, or waiting. Get project names and roots from `t3_project_list`.
@@ -71,15 +76,15 @@ Combine once, after every worker returns, because promotion needs every repo's f
 1. **Dedupe all dispositions.** Split independently repaired mechanisms within bundled claims, then merge identical causes and fix targets across workers, including Already fixed and exclusions, preserving their evidence. Reconcile conflicting states against the current effective installation before counting or reporting them.
 2. **Promote to Global.** Promote a finding whose fix target is global (a skill, `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, T3, `mt`, or harness config), or whose cause shows up in two or more repos. One global fix replaces the repo copies.
 3. **Recurrence.** Drop findings an `accepted.md` entry covers. Compare the rest with the newest three reports. Mark each `new`, `recurring` (raised before, still unfixed), or `regression` (fixed since, back again).
-4. **Verify Global findings yourself.** Reopen each cited item with `t3_thread_read` and apply [the current-state check](../../references/internal/RETRO_CURRENT_STATE.md), including subsequent repairs and user clarifications. Apply that check to every suppression. Reopen incomplete or conflicting proof, and put unresolved claims in coverage gaps.
+4. **Audit every promoted headline yourself.** For every finding promoted to a headline (at most 5 Global plus qualifying repo headlines) and every suppression, reopen each cited item with `t3_thread_read` and apply [the current-state check](../../references/internal/RETRO_CURRENT_STATE.md). Apply [encode lessons in structure](../../imported/principle-encode-lessons-in-structure/SKILL.md) to each proposed fix: inspect the actual target, drop prose rules where an existing global rule or ADR already covers the case, and keep one-off slips framed accurately. Reopen incomplete or conflicting proof, and put unresolved claims in coverage gaps.
 
 Save the worker returns and a disposition ledger to `reports/<end as YYYY-MM-DDTHH-MM-SSZ>-retro-sweep-evidence.md`: one row per distinct cause with an ID, cause and fix target, incident outcome, subsequent repairs or decisions, state, current-state proof, and report ID or exclusion reason. Count `fixed` rows for Coverage. Keep superseded, accepted, and unverified causes separate. An open fix PR or a repair absent from the effective installation stays active with that qualification. Propose the remaining adoption work instead of reimplementing the repair.
 
-**Done when** every candidate maps to one ledger row, every retained finding and fixed suppression has current-state proof, and every Global finding is independently verified.
+**Done when** every candidate maps to one ledger row, every retained finding and fixed suppression has current-state proof, and every promoted headline is independently audited against its real fix target and open PRs.
 
 ## 5. Write the report
 
-Write `reports/<end as YYYY-MM-DDTHH-MM-SSZ>-retro-sweep.md`. The template below is the whole report, written for a human deciding in five minutes. Order findings by severity. Keep at most 5 Global and 3 per repo in full. Summarize the rest under each section's **Minor** heading with the remaining gap, subsequent-repair qualification, and a link to its ledger proof. Keep each field to one sentence and each quote under 15 words, with at most three quotes per finding.
+Write `reports/<end as YYYY-MM-DDTHH-MM-SSZ>-retro-sweep.md`. The template below is the whole report, written for a human deciding in five minutes. Order findings by severity. Keep at most 5 Global and 3 per repo in full, emitting repo headlines only for qualifying `high` or `medium` structural fixes (omit repos with none rather than padding with low-value items). Summarize the rest under each section's **Minor** heading with the remaining gap, subsequent-repair qualification, and a link to its ledger proof. Keep each field to one sentence and each quote under 15 words, with at most three quotes per finding. Use 0-based dense `t3_thread_read` positions (`@<position>`) and full end positions for ranges (`@12–15`).
 
 ```markdown
 # Retro sweep: <end date>
@@ -94,10 +99,10 @@ Evidence: <companion file link containing worker returns and the disposition led
 
 ### G1. <remaining cause, as one sentence> (<severity>, <new|recurring|regression>)
 
-Evidence: <thread link> @<position>: "<short quote establishing the incident and intended behavior>"; at most three.
+Evidence: <thread link> @<0-based position>: "<short quote establishing the incident and intended behavior>"; at most three.
 Since then: <incident outcome, later repairs or decisions, and their evidence>.
 Remaining: <missing|unwired|partial>: <uncovered case, effective source and version, check time, and verification limit>.
-Fix: <target>: <smallest change that covers the remaining case>.
+Fix: <target>: <smallest structural change that covers the remaining case; separate immediate live remediation when active state needs repair>.
 
 ## <repo>
 
@@ -112,8 +117,8 @@ Fix: <target>: <smallest change that covers the remaining case>.
 - <thread link> (<status>)
 ```
 
-**Done when** the report fits in about 150 lines, every finding retains the subsequent-repair evidence and current remaining gap, and its counts match the companion ledger. If a summary drops those facts or proposes an existing repair again, revise it before handback.
+**Done when** the report fits in about 150 lines, every finding retains the subsequent-repair evidence and current remaining gap, its counts match the companion ledger, and `bun <skill-dir>/scripts/verify-report-citations.ts <report>` (passing `--ssh <envId>=<host>` for linked hosts) exits `0`. If any citation fails or a summary drops subsequent repairs or proposes an existing repair again, revise it before handback.
 
 ## 6. Hand back
 
-Give the user the report path and the Global findings with their fixes, then the top finding per repo. The user picks findings to act on and runs [learn](../learn/SKILL.md) on each one.
+Give the user the report path and the Global findings with their fixes, then each repo's headline findings (omitting repos with none), calling out any immediate live remediation separately from prevention. The user picks findings to act on and runs [learn](../learn/SKILL.md) on each one.
