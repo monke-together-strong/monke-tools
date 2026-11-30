@@ -30,6 +30,15 @@ const PR_CREATE_LONG_VALUE_OPTION =
 const PR_CREATE_SHORT_VALUE_OPTION = /^(?<flag>-[defw]*[aBbFHlmpRrTt])(?<inline>.*)$/u;
 const LEADING_EQUALS = /^=/u;
 
+const CLEARED_GIT_ENV = {
+  GIT_ALTERNATE_OBJECT_DIRECTORIES: undefined,
+  GIT_COMMON_DIR: undefined,
+  GIT_DIR: undefined,
+  GIT_INDEX_FILE: undefined,
+  GIT_OBJECT_DIRECTORY: undefined,
+  GIT_WORK_TREE: undefined
+} as const;
+
 const TrackedPrSchema = z.strictObject({
   checkout: z.string().refine(path.isAbsolute),
   number: z.number().int().positive(),
@@ -60,12 +69,19 @@ export async function runPrsCreate(
     "--show-toplevel"
   ]);
 
-  const files = resolvePrFileArgs(runtime.cwd, args);
+  const gitDir = gitOutput(runtime, checkout, ["rev-parse", "--absolute-git-dir"]);
 
-  const created = await runtime.execAsync("gh", ["pr", "create", ...files.args], {
+  // Keep gh in the invocation directory so relative file flags and inline Markdown image paths
+  // resolve against the same base while Git targets the selected checkout.
+  const created = await runtime.execAsync("gh", ["pr", "create", ...args], {
     allowFailure: true,
-    cwd: checkout,
-    stdin: files.stdin ? await Bun.stdin.text() : undefined
+    cwd: runtime.cwd,
+    env: {
+      ...CLEARED_GIT_ENV,
+      GIT_DIR: gitDir,
+      GIT_WORK_TREE: checkout
+    },
+    stdin: readsBodyFromStdin(args) ? await Bun.stdin.text() : undefined
   });
 
   const output = created.stdout.trim();
@@ -101,9 +117,8 @@ export async function runPrsCreate(
   }
 }
 
-/** Keep caller-owned files anchored to the invocation directory when gh changes checkout. */
-function resolvePrFileArgs(cwd: string, args: string[]) {
-  const resolved = [...args];
+/** Detect whether gh pr create will read the PR body from standard input. */
+function readsBodyFromStdin(args: string[]) {
   let stdin = false;
 
   for (let index = 0; index < args.length; index += 1) {
@@ -141,28 +156,9 @@ function resolvePrFileArgs(cwd: string, args: string[]) {
     if (flag === "--body-file" || flag === "F") {
       stdin = value === "-";
     }
-
-    // gh's --template selects a repository template by name, rather than opening a file.
-    if (!["--body-file", "F", "--attach", "--recover"].includes(flag)) {
-      continue;
-    }
-
-    const absolute = invocationFile(cwd, value);
-    resolved[valueIndex] = inline
-      ? rawFlag + (inline.startsWith("=") ? "=" : "") + absolute
-      : absolute;
   }
 
-  return { args: resolved, stdin };
-}
-
-function invocationFile(cwd: string, value: string) {
-  if (value === "" || value === "-" || path.isAbsolute(value)) {
-    return value;
-  }
-
-  // Prefix without cleaning: gh interprets #alt text, and filenames may themselves contain #.
-  return `${path.resolve(cwd)}${path.sep}${value}`;
+  return stdin;
 }
 
 export async function runPrsTrack(
@@ -408,7 +404,7 @@ function parsePullRequestUrl(url: string) {
 }
 
 function gitOutput(runtime: Runtime, cwd: string, args: string[]) {
-  return runtime.exec("git", args, { cwd }).stdout.trim();
+  return runtime.exec("git", args, { cwd, env: CLEARED_GIT_ENV }).stdout.trim();
 }
 
 function trackedPrsPath(runtime: Runtime) {
