@@ -100,12 +100,19 @@ export default function () {
   it("records Resource command outputs during spawn in the Checkout resource store without exporting them to dotenv", () => {
     const scenario = createResourceCommandScenario({
       module: `import { writeFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
-export default function ({ previous }) {
+if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
+  throw new Error("direct execution path should not run during resource import");
+}
+
+export default async function ({ previous }) {
   writeFileSync("command-cwd.log", process.cwd() + "\\n");
   writeFileSync("command-stdin.json", JSON.stringify(previous));
   console.log("Resource command progress");
   console.error("Resource command detail");
+  await Promise.resolve();
   return {
     E2E_FLOW1_SYMBOL: "SOL/USDT:USDT",
     E2E_FLOW2_SYMBOL: "LINK/USDT:USDT",
@@ -113,7 +120,8 @@ export default function ({ previous }) {
 }
 `,
       name: "single-repo-resource-commands",
-      outputs: ["E2E_FLOW1_SYMBOL", "E2E_FLOW2_SYMBOL"]
+      outputs: ["E2E_FLOW1_SYMBOL", "E2E_FLOW2_SYMBOL"],
+      run: "./..commands/resource-command.ts"
     });
 
     scenario.spawn("banana");
@@ -174,7 +182,7 @@ resources:
       "scripts/resource-command.ts": `import { resourceValue } from "@demo/resource-lib";
 
 export default function () {
-  return { E2E_FLOW1_SYMBOL: resourceValue };
+  return { E2E_FLOW1_SYMBOL: process.env.WORKSPACE_RUNNER + ":" + resourceValue };
 }
 `
     });
@@ -187,6 +195,14 @@ export default function () {
     });
 
     const worktreeRoot = getExpectedWorktreePath(home, repoRoot, "fresh");
+
+    const executed = runMonke({
+      args: ["resources", "exec", "--", "printenv", "E2E_FLOW1_SYMBOL"],
+      cwd: worktreeRoot,
+      monkeHome: home
+    });
+
+    expect(executed.stdout.trim()).toBe("pnpm:SOL/USDT:USDT");
     expect(read(worktreeRoot, ".env")).toBe("API_PORT=10000\n");
   });
 
@@ -216,6 +232,7 @@ resources:
     scenario.spawn("banana");
     expect(scenario.readWorktree("banana", "bootstrap-saw-command-env")).toBe("");
 
+    scenario.writeWorktree("banana", ".env", "API_PORT=10000\nE2E_FLOW1_SYMBOL=stale\n");
     scenario.materialize("banana");
 
     expect(scenario.readWorktree("banana", "bootstrap-saw-command-env")).toBe("");
@@ -509,6 +526,10 @@ export default function ({ previous }) {
 
     scenario.spawn("second");
 
+    expect(scenario.recordedCommands("second")[0]?.outputs).toStrictEqual([
+      { env: "E2E_FLOW1_SYMBOL", value: "SOL/USDT:USDT" },
+      { env: "E2E_FLOW2_SYMBOL", value: "LINK/USDT:USDT" }
+    ]);
     expect(scenario.readWorktree("second", ".env")).toBe("API_PORT=10000\n");
   });
 
@@ -672,6 +693,11 @@ export default function () {
     expect(scenario.readWorktree("banana", "command-runs")).toBe("1");
     expect(scenario.readWorktree("banana", ".env")).toBe("API_PORT=10000\n");
 
+    scenario.writeWorktree(
+      "banana",
+      ".env",
+      "API_PORT=10000\nE2E_FLOW1_SYMBOL=stale\nE2E_FLOW2_SYMBOL=retired\n"
+    );
     scenario.writeRoot("monke.yml", appOnlyMonkeYml());
     scenario.materialize("banana");
 
@@ -720,6 +746,10 @@ export default function () {
     scenario.materialize("banana");
 
     expect(scenario.readWorktree("banana", "command-runs")).toBe("2");
+    expect(scenario.recordedCommands("banana")[0]?.outputs).toStrictEqual([
+      { env: "E2E_FLOW1_SYMBOL", value: "LINK/USDT:USDT" },
+      { env: "E2E_FLOW2_SYMBOL", value: "ATOM/USDT:USDT" }
+    ]);
     expect(scenario.readWorktree("banana", ".env")).toBe("API_PORT=10000\n");
   });
 
@@ -798,6 +828,7 @@ export default function () {
       { env: "E2E_FLOW2_SYMBOL", value: "LINK/USDT:USDT" }
     ]);
 
+    scenario.writeWorktree("banana", ".env", "API_PORT=10000\nE2E_FLOW2_SYMBOL=retired\n");
     scenario.writeWorktree("banana", "apps/api/.env.local", "PORT=3000\n");
     scenario.materialize("banana");
 
@@ -904,63 +935,6 @@ export default function () {
     expect(() => scenario.spawn("banana")).toThrow(
       /Resource command e2e-symbols failed[\s\S]*(?:Cannot find module|Module not found)/u
     );
-  });
-
-  it("accepts async default exports during spawn and ignores stdout and stderr logging on success", () => {
-    const scenario = createResourceCommandScenario({
-      module: `export default async function () {
-  console.log("stdout should not affect success");
-  console.error("stderr should not affect success");
-  await Promise.resolve();
-  return { E2E_FLOW1_SYMBOL: "SOL/USDT:USDT" };
-}
-`,
-      name: "single-repo-resource-command-async-success"
-    });
-
-    scenario.spawn("banana");
-
-    expect(scenario.readWorktree("banana", ".env")).toBe("API_PORT=10000\n");
-  });
-
-  it("accepts resource command run paths whose first segment starts with two dots during spawn", () => {
-    const scenario = createResourceCommandScenario({
-      module: `export default function () {
-  return { E2E_FLOW1_SYMBOL: "SOL/USDT:USDT" };
-}
-`,
-      name: "single-repo-resource-command-dot-prefix-path",
-      run: "./..commands/resource-command.ts"
-    });
-
-    scenario.spawn("banana");
-
-    expect(scenario.readWorktree("banana", ".env")).toBe("API_PORT=10000\n");
-  });
-
-  it("imports resource modules during spawn without triggering direct execution guards", () => {
-    const scenario = createResourceCommandScenario({
-      module: `import { resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-
-export default function () {
-  return { E2E_FLOW1_SYMBOL: "SOL/USDT:USDT" };
-}
-
-if (isDirectExecution(import.meta.url)) {
-  throw new Error("direct execution path should not run during resource import");
-}
-
-function isDirectExecution(importMetaUrl) {
-  return Boolean(process.argv[1] && fileURLToPath(importMetaUrl) === resolve(process.argv[1]));
-}
-`,
-      name: "single-repo-resource-command-direct-guard"
-    });
-
-    scenario.spawn("banana");
-
-    expect(scenario.readWorktree("banana", ".env")).toBe("API_PORT=10000\n");
   });
 
   it("reports thrown resource command failures during spawn with stderr and omits stdout", () => {
@@ -1162,7 +1136,7 @@ fi
 
 if [ "\${1:-}" = "exec" ] && [ "\${2:-}" = "bun" ]; then
   shift 2
-  exec bun "$@"
+  WORKSPACE_RUNNER=pnpm exec bun "$@"
 fi
 
 echo "unsupported pnpm invocation: $*" >&2

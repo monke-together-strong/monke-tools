@@ -3,6 +3,7 @@ import path from "node:path";
 
 import { describe, expect, it } from "vite-plus/test";
 
+import { CheckoutResourceStore, resourceOwner } from "../src/checkout-resource-store.ts";
 import { createRepo, makeTempDir, read, runMonke, spawnMonkeWorker, write } from "./helpers.ts";
 
 describe("checkout resources", () => {
@@ -175,6 +176,53 @@ describe("checkout resources", () => {
     run("resources", "release");
     expect(JSON.parse(read(cwd, "released"))).toStrictEqual({ AUX: "two", SLOT: "one" });
   });
+
+  it.each([false, true])(
+    "retains each retired output once when checkpointing a new command for legacy=%s",
+    (legacy) => {
+      const sandbox = makeTempDir("checkout-resource-retired");
+      const home = path.join(sandbox, "home");
+
+      const retainedConfig = (outputs: string) =>
+        `apps: {}\nresources:\n  commands:\n    retained:\n      run: retained.ts\n      outputs: [${outputs}]\n`;
+
+      const cwd = createRepo(path.join(sandbox, "repo"), {
+        "monke.yml": retainedConfig("KEPT, RETIRED"),
+        "new.ts": 'export function acquire() { return { NEW: "new" }; }',
+        "retained.ts": `export ${legacy ? "default function" : "function acquire"}() { return { KEPT: "kept", RETIRED: "retired" }; }`
+      });
+
+      const acquire = () => runMonke({ args: ["resources", "acquire"], cwd, monkeHome: home });
+      acquire();
+      write(
+        cwd,
+        "monke.yml",
+        `${retainedConfig("KEPT")}    new:\n      run: new.ts\n      outputs: [NEW]\n`
+      );
+      acquire();
+
+      const stored = new CheckoutResourceStore(home).get(resourceOwner(cwd, cwd));
+      expect(stored.resourceCommandOutputs).toStrictEqual([
+        {
+          legacy,
+          name: "retained",
+          outputs: [
+            { env: "KEPT", value: "kept" },
+            { env: "RETIRED", value: "retired" }
+          ],
+          run: "retained.ts",
+          timeoutSeconds: 60
+        },
+        {
+          legacy: false,
+          name: "new",
+          outputs: [{ env: "NEW", value: "new" }],
+          run: "new.ts",
+          timeoutSeconds: 60
+        }
+      ]);
+    }
+  );
 
   it("uses current declarations in exec while retaining retired outputs for release", () => {
     const sandbox = makeTempDir("checkout-resource-replacement");

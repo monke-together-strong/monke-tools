@@ -132,7 +132,7 @@ export async function resolveResourceCommands(options: {
   existingRepoState:
     | Pick<SessionRepoState, "resourceValues" | "resourceCommandOutputs">
     | undefined;
-  onCommandExecutionStarting?: (commands: ResourceCommandState[]) => void;
+  onCommandExecutionStarting?: () => void;
   onResolvedCommandOutputs: (commands: ResourceCommandState[]) => void;
   repoConfig: RepoConfig;
   resourceValues: ResourceValueState[];
@@ -185,13 +185,7 @@ export async function resolveResourceCommands(options: {
           worktreePath: options.worktreePath
         });
 
-        options.onCommandExecutionStarting?.(
-          toImmediateResourceCommandStates(
-            options.repoConfig.resourceCommandsInOrder,
-            currentByName,
-            existingCommands
-          )
-        );
+        options.onCommandExecutionStarting?.();
         currentByName.set(
           command.name,
           await runResourceCommand({

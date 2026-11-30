@@ -96,6 +96,9 @@ apps: {}
       outputs:
         - E2E_FLOW1_SYMBOL
         - E2E_FLOW2_SYMBOL
+    second:
+      run: second.ts
+      outputs: [SECOND]
 apps:
   api:
     path: apps/api
@@ -114,34 +117,9 @@ apps:
         outputs: ["E2E_FLOW1_SYMBOL", "E2E_FLOW2_SYMBOL"],
         run: "scripts/e2e-symbols.ts",
         timeoutSeconds: 45
-      }
+      },
+      { name: "second", outputs: ["SECOND"], run: "second.ts", timeoutSeconds: 60 }
     ]);
-  });
-
-  it("defaults resource command timeoutSeconds to 60 in loadResolvedGraph", () => {
-    const sandbox = makeTempDir("config-resource-command-default-timeout");
-
-    const root = createFiles(path.join(sandbox, "root"), {
-      "apps/api/.env.local": "PORT=3000\n",
-      "monke.yml": `resources:
-  commands:
-    e2e-symbols:
-      run: ./scripts/e2e-symbols.ts
-      outputs:
-        - E2E_FLOW1_SYMBOL
-apps:
-  api:
-    path: apps/api
-    envFile: .env.local
-    mappings:
-      - port: API_PORT
-        env: PORT
-`
-    });
-
-    const graph = loadResolvedGraph(createRuntime({ cwd: root }), root);
-
-    expect(graph.reposByRoot.get(root)?.resourceCommandsInOrder[0]?.timeoutSeconds).toBe(60);
   });
 
   it.each([
