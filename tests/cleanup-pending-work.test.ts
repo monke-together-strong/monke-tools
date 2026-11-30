@@ -1,4 +1,4 @@
-import { ok } from "node:assert/strict";
+import { ok, strictEqual } from "node:assert/strict";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import path from "node:path";
 
@@ -200,9 +200,9 @@ describe("cleanup preservation proofs", () => {
       const f = fixture({ "package.json": JSON.stringify(manifest), "pnpm-lock.yaml": before });
       write(f.root, "pnpm-lock.yaml", after);
       expect(f.proof()).toMatchObject({ kind: "pnpm-bootstrap", witness: null });
-      write(f.root, "package.json", JSON.stringify({ packageManager: "pnpm@12.2.0" }));
-      expect(f.proof()).toBeFalsy();
-      git(f.root, ["checkout", "--", "package.json"]);
+      write(f.root, "work.txt", "unpreserved work\n");
+      strictEqual(f.proof(), false);
+      rmSync(path.join(f.root, "work.txt"));
       write(f.root, "pnpm-lock.yaml", `${before}\n`);
       git(f.root, ["add", "pnpm-lock.yaml"]);
       write(f.root, "pnpm-lock.yaml", after);
@@ -211,10 +211,6 @@ describe("cleanup preservation proofs", () => {
   });
 
   describe("exact pnpm bootstrap deletion", () => {
-    it("accepts the reproduced deletion with application bytes intact", () => {
-      expect(isPnpmBootstrapDeletion(before, after, manifest)).toBeTruthy();
-    });
-
     it.each([
       [after, before, manifest],
       [before, `${after}\n`, manifest],

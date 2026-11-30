@@ -283,7 +283,7 @@ ${resources}apps: {}
 }
 
 function cleanupCommand(label: string, cleanupLog: string) {
-  return `printf "${label}|%s|%s\\n" "$AUTH_VALUE" "$AUTH_OUTPUT" > "${cleanupLog}"`;
+  return `printf "${label}|%s|%s\\n" "$AUTH_VALUE" "$AUTH_OUTPUT" >> "${cleanupLog}"`;
 }
 
 async function waitForState(predicate: () => boolean) {

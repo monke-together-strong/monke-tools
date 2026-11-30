@@ -1184,6 +1184,12 @@ export function release({owner, outputs}) {
     );
     const a = f.addSession("feature/a");
     const b = f.addSession("feature/b", f.sources[0]);
+    const tips = new Map(f.sources.map((source) => [source, git(source, ["rev-parse", "HEAD"])]));
+
+    for (const source of f.sources) {
+      git(source, ["commit", "--allow-empty", "-m", "advance main beyond the Session branches"]);
+    }
+
     const unowned = path.join(f.cwd, "ordinary");
     git(f.root, ["worktree", "add", "-b", "ordinary", unowned]);
     const before = files(f.cwd);
@@ -1215,7 +1221,9 @@ export function release({owner, outputs}) {
 
       for (const repo of state.repos) {
         expect(existsSync(repo.worktreePath)).toBeFalsy();
-        expect(git(repo.sourceRoot, ["rev-parse", "--verify", state.session])).toBeTruthy();
+        expect(git(repo.sourceRoot, ["rev-parse", "--verify", state.session])).toBe(
+          tips.get(repo.sourceRoot)
+        );
       }
     }
 

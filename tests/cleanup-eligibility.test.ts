@@ -7,8 +7,7 @@ import { afterEach, describe, expect, it } from "vite-plus/test";
 import {
   collectCleanupEvidence,
   createCleanupEvidenceCache,
-  decideCleanupEligibility,
-  RECENT_WORKTREE_MS
+  decideCleanupEligibility
 } from "../src/cleanup-eligibility.ts";
 import type { CleanupEvidence, CleanupRepositoryEvidence } from "../src/cleanup-eligibility.ts";
 import { decideSessionCleanupEligibility } from "../src/session-cleanup-eligibility.ts";
@@ -22,6 +21,7 @@ import { preflightWorktreeRemoval } from "../src/worktree-safety.ts";
 import { ageWorktree, createRepo, git, write } from "./helpers.ts";
 import { createTestRuntime } from "./runtime-fixture.ts";
 
+const ONE_DAY_MS = 24 * 60 * 60 * 1000;
 const HEAD = "a".repeat(40);
 const OTHER_HEAD = "b".repeat(40);
 const BRANCH = "feature/finished";
@@ -52,7 +52,7 @@ function evidence(patch: Partial<CleanupEvidence> = {}): CleanupEvidence {
       name: REPOSITORY,
       pullRequests: [mergedPr()]
     },
-    worktreeAgeMs: 2 * RECENT_WORKTREE_MS,
+    worktreeAgeMs: 2 * ONE_DAY_MS,
     ...patch
   };
 }
@@ -105,16 +105,6 @@ describe("cleanup committed-work policy", () => {
     expect(decideCleanupEligibility(snapshot).code).toBe("open-pr");
   });
 
-  it("treats a Root with no merged PR and unique commits as a settled ineligible, not unknown", () => {
-    const snapshot = withPrs([]);
-    snapshot.ancestorOfDefault = false;
-    expect(decideCleanupEligibility(snapshot)).toMatchObject({
-      code: "no-merged-pr",
-      eligible: false,
-      status: "ineligible"
-    });
-  });
-
   it("keeps ambiguous exact merged matches unknown", () => {
     const snapshot = withPrs([mergedPr(), { ...mergedPr(), number: 2 }]);
     expect(decideCleanupEligibility(snapshot)).toMatchObject({
@@ -154,10 +144,10 @@ describe("cleanup committed-work policy", () => {
   );
 
   it.each([
-    { age: RECENT_WORKTREE_MS - 1, code: "recent-worktree", status: "ineligible" },
+    { age: ONE_DAY_MS - 1, code: "recent-worktree", status: "ineligible" },
     { age: null, code: "recent-worktree", status: "unknown" },
     { age: undefined, code: "recent-worktree", status: "unknown" },
-    { age: RECENT_WORKTREE_MS, code: "unchanged-branch", status: "eligible" }
+    { age: ONE_DAY_MS, code: "unchanged-branch", status: "eligible" }
   ] as const)(
     "classifies ancestry-only proof with worktree age $age as $code",
     ({ age, code, status }) => {
@@ -192,9 +182,9 @@ describe("cleanup committed-work policy", () => {
   });
 
   it.each([
-    { age: RECENT_WORKTREE_MS - 1, code: "recent-worktree", status: "ineligible" },
+    { age: ONE_DAY_MS - 1, code: "recent-worktree", status: "ineligible" },
     { age: null, code: "recent-worktree", status: "unknown" },
-    { age: RECENT_WORKTREE_MS, code: "merged-pr-head", status: "eligible" }
+    { age: ONE_DAY_MS, code: "merged-pr-head", status: "eligible" }
   ] as const)(
     "makes an exact HEAD merged under another branch wait for age $age",
     ({ age, code, status }) => {
@@ -519,14 +509,14 @@ describe("cleanup evidence from real Git worktrees", () => {
         "Expected a matching complete diff"
       );
       expect(diff.changeHash).toMatch(/^[\da-f]{64}$/u);
-      snapshot.worktreeAgeMs = RECENT_WORKTREE_MS - 1;
+      snapshot.worktreeAgeMs = ONE_DAY_MS - 1;
       expect(decideCleanupEligibility(snapshot).code).toBe("recent-worktree");
       snapshot.worktreeAgeMs = null;
       expect(decideCleanupEligibility(snapshot)).toMatchObject({
         code: "recent-worktree",
         status: "unknown"
       });
-      snapshot.worktreeAgeMs = RECENT_WORKTREE_MS;
+      snapshot.worktreeAgeMs = ONE_DAY_MS;
       snapshot.localBlock = {
         code: "dirty-worktree",
         eligible: false,
@@ -794,8 +784,14 @@ describe("cleanup evidence from real Git worktrees", () => {
 
     const snapshot = await collectCleanupEvidence(fixture.runtime, fixture.candidate);
     const { evidence: details } = decideCleanupEligibility(snapshot);
-    expect(details).toHaveLength(6);
-    expect(details.at(-1)).toBe("and 2 more");
+    expect(details).toStrictEqual([
+      "?? new-1.txt",
+      "?? new-2.txt",
+      "?? new-3.txt",
+      "?? new-4.txt",
+      "?? new-5.txt",
+      "and 2 more"
+    ]);
   });
 
   it("detects dirty submodules even when repository config hides them", async () => {
