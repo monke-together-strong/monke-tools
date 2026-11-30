@@ -414,7 +414,7 @@ async function discoverLocalGuidance(
               publisher,
               recipe.source
             );
-            await restoreLockedImports(publisher, false, runtime, store);
+            await restoreLockedImports(publisher, runtime, store);
           }
 
           return store;

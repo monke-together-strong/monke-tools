@@ -4,21 +4,28 @@ import type { RuntimeOptions } from "../src/runtime.ts";
 import type { MultiSelectPrompt, Runtime, SelectPrompt } from "../src/types.ts";
 
 export interface TestRuntimeOptions extends RuntimeOptions {
+  architecture?: string;
   cancelSelect?: boolean;
+  installationActivationBoundary?: Runtime["installationActivationBoundary"];
   multiSelectValues?: string[][];
   onMultiSelect?: (prompt: MultiSelectPrompt) => void;
   onSelect?: (prompt: SelectPrompt) => void;
   onStderr?: (text: string) => void;
   onStdout?: (text: string) => void;
+  platform?: NodeJS.Platform;
+  releaseDistribution?: Runtime["releaseDistribution"];
   selectValues?: string[];
+  stderrIsTTY?: boolean;
   stdinText?: string;
+  toolBuildIdentity?: string;
+  toolInstallRoot?: string;
 }
 
 /** Add scripted interaction to the real process adapter for command behavior tests. */
 export function createTestRuntime(options: TestRuntimeOptions = {}): Runtime {
   const runtime = createRuntime({
-    ...options,
-    writeStderr: options.onStderr ?? options.writeStderr,
+    cwd: options.cwd,
+    env: options.env,
     writeStdout: options.onStdout ?? options.writeStdout
   });
 
@@ -30,6 +37,8 @@ export function createTestRuntime(options: TestRuntimeOptions = {}): Runtime {
 
   return {
     ...runtime,
+    architecture: options.architecture ?? runtime.architecture,
+    installationActivationBoundary: options.installationActivationBoundary,
     async multiSelect(prompt) {
       options.onMultiSelect?.(prompt);
 
@@ -55,6 +64,7 @@ export function createTestRuntime(options: TestRuntimeOptions = {}): Runtime {
 
       return selected;
     },
+    platform: options.platform ?? runtime.platform,
     readLine(prompt) {
       if (input === undefined) {
         return runtime.readLine(prompt);
@@ -64,6 +74,7 @@ export function createTestRuntime(options: TestRuntimeOptions = {}): Runtime {
 
       return input.shift() ?? "";
     },
+    releaseDistribution: options.releaseDistribution ?? runtime.releaseDistribution,
     async select(prompt) {
       options.onSelect?.(prompt);
 
@@ -86,6 +97,10 @@ export function createTestRuntime(options: TestRuntimeOptions = {}): Runtime {
       }
 
       return selected;
-    }
+    },
+    stderrIsTTY: options.stderrIsTTY ?? runtime.stderrIsTTY,
+    toolBuildIdentity: options.toolBuildIdentity ?? runtime.toolBuildIdentity,
+    toolInstallRoot: options.toolInstallRoot ?? runtime.toolInstallRoot,
+    writeStderr: options.onStderr ?? runtime.writeStderr
   };
 }

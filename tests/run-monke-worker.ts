@@ -11,17 +11,14 @@ const [{ runCliAsync }, { createRuntime }] = await Promise.all([
 ]);
 
 try {
-  await runCliAsync(
-    Bun.argv.slice(2),
-    createRuntime({
-      platform,
-      sessionMaterializationBoundary(checkpoint) {
-        if (checkpoint === process.env.MONKE_TEST_INTERRUPT_CHECKPOINT) {
-          process.kill(process.pid, "SIGKILL");
-        }
+  await runCliAsync(Bun.argv.slice(2), {
+    ...createRuntime(),
+    sessionMaterializationBoundary(checkpoint) {
+      if (checkpoint === process.env.MONKE_TEST_INTERRUPT_CHECKPOINT) {
+        process.kill(process.pid, "SIGKILL");
       }
-    })
-  );
+    }
+  });
 } catch (cause) {
   process.stderr.write(cause instanceof Error ? cause.message : "Monke command failed");
   process.exitCode = 1;

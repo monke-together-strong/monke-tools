@@ -244,9 +244,14 @@ describe("cleanup evidence from real Git worktrees", () => {
     expect(decideCleanupEligibility(snapshot).eligible).toBeTruthy();
   });
 
-  it.each(["identical", "changed", "missing", "shallow"])(
-    "checks the complete merge tree after a history rewrite: %s",
-    async (kind) => {
+  it.each([
+    { code: "merged-pr-head", eligible: true, kind: "identical", status: "eligible" },
+    { code: "no-merged-pr", eligible: false, kind: "changed", status: "ineligible" },
+    { code: "ancestry-unavailable", eligible: false, kind: "missing", status: "unknown" },
+    { code: "ancestry-unavailable", eligible: false, kind: "shallow", status: "unknown" }
+  ])(
+    "checks the complete merge tree after a history rewrite: $kind",
+    async ({ kind, ...expected }) => {
       const fixture = createCommitPrFixture();
       const { sourceRoot, worktreePath } = fixture.candidate;
       // The landed tree includes unrelated work absent from the PR head.
@@ -282,9 +287,10 @@ describe("cleanup evidence from real Git worktrees", () => {
       });
 
       expect(snapshot.commitPullRequests?.[0]?.ancestorOfDefault).not.toBeTruthy();
-      expect(decideCleanupEligibility(snapshot).eligible).toBe(kind === "identical");
+      const result = decideCleanupEligibility(snapshot);
+      expect(result).toMatchObject(expected);
       expect(
-        decideCleanupEligibility(snapshot).evidence.includes(
+        result.evidence.includes(
           `complete merge tree ${git(sourceRoot, ["rev-parse", "HEAD^{tree}"])} equals ${rewrittenMerge} reachable from verified default HEAD ${rewrittenMerge}`
         )
       ).toBe(kind === "identical");

@@ -808,7 +808,10 @@ describe("Release update", () => {
     ["catalog lookup", /injected catalog failure/u],
     ["GitHub digest", /digest does not match GitHub metadata/u],
     ["published checksum", /checksum mismatch/u],
-    ["archive structure", /Command failed: tar -tzf/u],
+    [
+      "archive structure",
+      /Release archive verification failed: [\s\S]*(?:archive format|gzip format|tar archive)/iu
+    ],
     ["manifest provenance", /source commit does not match/u],
     ["manifest platform", /platform does not match linux-x64/u]
   ])(
@@ -917,6 +920,7 @@ describe("Release update", () => {
         cpSync(sameReleasePredecessor, strandedBackup, { recursive: true });
       }
 
+      write(strandedBackup, "instructions/GLOBAL.md", "Retained backup guidance.\n");
       writeCollisionRecovery(strandedBackup, predecessor);
       const candidate = prepareReleaseAsset(sandbox, "1.2.4");
 
@@ -955,7 +959,9 @@ describe("Release update", () => {
       );
       expect(existsSync(predecessor)).toBeTruthy();
       expect(existsSync(olderInstall)).toBeTruthy();
-      expect(existsSync(sameReleasePredecessor)).toBeTruthy();
+      expect(
+        readFileSync(path.join(sameReleasePredecessor, "instructions/GLOBAL.md"), "utf-8")
+      ).toBe("Retained backup guidance.\n");
       expect(existsSync(path.join(monkeHome, "install-backups"))).toBeFalsy();
       const stagingRoot = path.join(monkeHome, "install-staging");
       expect(existsSync(stagingRoot) ? readdirSync(stagingRoot) : []).toStrictEqual([]);

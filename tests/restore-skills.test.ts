@@ -1,13 +1,12 @@
 import { chmodSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 
 import { writeImportRecipeStore } from "../scripts/skill-import-recipes.ts";
 import { rememberRestoredRecipe, restoreSkillImports } from "../scripts/skill-lock.ts";
 import { errorMessage, ThrownValueSchema } from "../src/errors.ts";
 import { createRepo, git, makeTempDir, read, write, writeExecutable } from "./helpers.ts";
-import { createTestRuntime } from "./runtime-fixture.ts";
 
 describe("parallel locked skill restore", () => {
   it("preserves distinct skill and reference sources sharing a slug in batch restore", async () => {
@@ -38,15 +37,13 @@ cp -R "$4/skills/shared" .agents/skills/shared
 `
     );
 
-    const runtime = createTestRuntime({
-      cwd: target,
-      env: {
-        MONKE_HOME: path.join(sandbox, "home"),
-        PATH: `${bin}${path.delimiter}${process.env.PATH}`
-      }
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
     });
+    vi.stubEnv("MONKE_HOME", path.join(sandbox, "home"));
+    vi.stubEnv("PATH", `${bin}${path.delimiter}${process.env.PATH}`);
 
-    await restoreSkillImports(target, false, runtime);
+    await restoreSkillImports(target);
 
     expect(read(target, "skills/imported/shared/SKILL.md")).toContain("Distinct skill bytes.");
     expect(read(target, "skills/imported/shared/SKILL.md")).toContain(
@@ -58,7 +55,7 @@ cp -R "$4/skills/shared" .agents/skills/shared
     const marker = read(target, "skills/.monke-restored.json");
     writeExecutable(path.join(bin, "git"), "#!/bin/sh\nexit 42\n");
     writeExecutable(path.join(bin, "npx"), "#!/bin/sh\nexit 42\n");
-    await restoreSkillImports(target, false, runtime);
+    await restoreSkillImports(target);
     expect(read(target, "skills/.monke-restored.json")).toBe(marker);
   });
 
@@ -112,15 +109,10 @@ cp -R checkout/skills/remote .agents/skills/remote
       vi.stubEnv("GIT_CONFIG_KEY_0", `url.${sandbox}/.insteadOf`);
       vi.stubEnv("GIT_CONFIG_VALUE_0", "https://example.test/");
 
-      const runtime = createTestRuntime({
-        cwd: target,
-        env: {
-          MONKE_HOME: path.join(sandbox, "home"),
-          PATH: `${bin}${path.delimiter}${process.env.PATH}`
-        }
-      });
+      vi.stubEnv("MONKE_HOME", path.join(sandbox, "home"));
+      vi.stubEnv("PATH", `${bin}${path.delimiter}${process.env.PATH}`);
 
-      await restoreSkillImports(target, false, runtime);
+      await restoreSkillImports(target);
     } finally {
       vi.unstubAllEnvs();
     }
@@ -198,9 +190,14 @@ const index = importer
 const phase = importer ? "import" : "fetch";
 const marker = (name) => path.join(root, name);
 writeFileSync(marker(phase + "-start-" + index), "");
-const active = marker("active-" + phase + "-" + index);
+const active = marker("active-" + index + "-" + process.pid);
 writeFileSync(active, "");
-if (readdirSync(root).filter((name) => name.startsWith("active-")).length > limit) {
+const activeSources = new Set(
+  readdirSync(root)
+    .filter((name) => name.startsWith("active-"))
+    .map((name) => name.split("-")[1])
+);
+if (activeSources.size > limit) {
   throw new Error("More than " + limit + " sources ran at once");
 }
 async function waitFor(check) {

@@ -404,7 +404,8 @@ export async function openSkillComparison(
   }
 }
 
-export async function clearSkillReviews(runtime = createRuntime()) {
+export async function clearSkillReviews() {
+  const runtime = createRuntime();
   await withScopedLockAsync(getMonkeHome(runtime), "skill-review-cache", () => {
     rmSync(reviewPaths(runtime).root, { force: true, recursive: true });
   });
@@ -450,7 +451,7 @@ export async function reviewSkillRevisions(
               "skills"
             ))
         ) {
-          await restoreSkillImports(checkout, false);
+          await restoreSkillImports(checkout);
         }
 
         const snapshot = path.join(temporaryRoot, `snapshot-${index}`);

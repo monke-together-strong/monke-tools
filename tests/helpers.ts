@@ -166,8 +166,8 @@ export function readSpawnHintArguments(command: string | undefined) {
 }
 
 /** Backdate a linked worktree's creation marker so ancestry-only Cleanup proof applies. */
-export function ageWorktree(worktreePath: string, days = 2) {
-  const then = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
+export function ageWorktree(worktreePath: string) {
+  const then = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
   utimesSync(path.join(worktreePath, ".git"), then, then);
 }
 

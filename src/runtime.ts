@@ -24,14 +24,7 @@ import { errorMessage, MonkeError, ThrownValueSchema } from "./errors.ts";
 import { prepareForegroundCommand } from "./foreground-command.ts";
 import { ReleaseCatalogPageSchema } from "./release-catalog-schema.ts";
 import { sha256 } from "./sha256.ts";
-import type {
-  ExecOptions,
-  ExecResult,
-  InstallationActivationPhase,
-  ReleaseDistribution,
-  Runtime,
-  SessionMaterializationCheckpoint
-} from "./types.ts";
+import type { ExecOptions, ExecResult, ReleaseDistribution, Runtime } from "./types.ts";
 
 const GLOBAL_LOCK_TIMEOUT_MS = 5000;
 const ASYNC_TERMINATION_GRACE_MS = 250;
@@ -75,21 +68,9 @@ const LockMetadataSchema = z.object({
 const LockTimestampSchema = z.number();
 
 export interface RuntimeOptions {
-  architecture?: string;
   cwd?: string;
   /** Environment overrides merged over the process environment. */
   env?: Record<string, string | undefined>;
-  /** Runs at activation checkpoints for failure injection. */
-  installationActivationBoundary?: (phase: InstallationActivationPhase) => void;
-  platform?: NodeJS.Platform;
-  releaseDistribution?: ReleaseDistribution;
-  /** Runs after a Session checkpoint is persisted. */
-  sessionMaterializationBoundary?: (checkpoint: SessionMaterializationCheckpoint) => void;
-  stderrIsTTY?: boolean;
-  toolBuildIdentity?: string;
-  toolInstallRoot?: string;
-  /** Output sinks for embedding the CLI. */
-  writeStderr?: (text: string) => void;
   writeStdout?: (text: string) => void;
 }
 
@@ -104,14 +85,8 @@ export function createRuntime(options: RuntimeOptions = {}): Runtime {
       process.stdout.write(text);
     });
 
-  const writeStderr =
-    options.writeStderr ??
-    ((text: string) => {
-      process.stderr.write(text);
-    });
-
   return {
-    architecture: options.architecture ?? process.arch,
+    architecture: process.arch,
     cwd: runtimeCwd,
     env: runtimeEnv,
     exec(command: string, args: string[] = [], execOptions?: ExecOptions) {
@@ -120,7 +95,6 @@ export function createRuntime(options: RuntimeOptions = {}): Runtime {
     execAsync(command: string, args: string[] = [], execOptions?: ExecOptions) {
       return executeCommandAsync(runtimeEnv, runtimeCwd, command, args, execOptions);
     },
-    installationActivationBoundary: options.installationActivationBoundary,
     async multiSelect(prompt) {
       const selected = await autocompleteMultiselect({
         ...prompt,
@@ -134,13 +108,13 @@ export function createRuntime(options: RuntimeOptions = {}): Runtime {
 
       return selected;
     },
-    platform: options.platform ?? process.platform,
+    platform: process.platform,
     readLine(prompt: string) {
       writeStdout(prompt);
 
       return readLineFromStdin();
     },
-    releaseDistribution: options.releaseDistribution ?? createGitHubReleaseDistribution(runtimeEnv),
+    releaseDistribution: createGitHubReleaseDistribution(runtimeEnv),
     async select(prompt) {
       const selected = await autocomplete({ ...prompt, placeholder: "Type to search..." });
 
@@ -150,11 +124,12 @@ export function createRuntime(options: RuntimeOptions = {}): Runtime {
 
       return selected;
     },
-    sessionMaterializationBoundary: options.sessionMaterializationBoundary,
-    stderrIsTTY: options.stderrIsTTY ?? process.stderr.isTTY,
-    toolBuildIdentity: options.toolBuildIdentity ?? DEFAULT_TOOL_BUILD_IDENTITY,
-    toolInstallRoot: options.toolInstallRoot ?? resolveRunningToolInstallRoot(),
-    writeStderr,
+    stderrIsTTY: process.stderr.isTTY,
+    toolBuildIdentity: DEFAULT_TOOL_BUILD_IDENTITY,
+    toolInstallRoot: resolveRunningToolInstallRoot(),
+    writeStderr(text) {
+      process.stderr.write(text);
+    },
     writeStdout
   };
 }

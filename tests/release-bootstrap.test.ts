@@ -177,7 +177,7 @@ describe("public Release bootstrap", () => {
     expect(curlLog).not.toContain("api.github.com");
     expect(curlLog).not.toContain(secret);
     expect(readFileSync(fixture.curlConfigLog, "utf-8")).toContain(`Bearer ${secret}`);
-    expect(readFileSync(fixture.bootstrapOwnerLog, "utf-8")).toMatch(/^\d+\n$/u);
+    expect(readFileSync(fixture.bootstrapOwnerLog, "utf-8")).toBe(`${result.pid}\n`);
     expect(readFileSync(fixture.releaseIdentityLog, "utf-8").trim().split("\n")).toStrictEqual([
       "1.2.3",
       "monke-tools-v1.2.3",
@@ -233,39 +233,20 @@ describe("public Release bootstrap", () => {
     expect(existsSync(fixture.installLog)).toBeFalsy();
   });
 
-  it("prevents bundle-owned installer delegation on checksum failure", () => {
-    const fixture = prepareBootstrapFixture({ corruptChecksum: true });
-    const result = runBootstrap(fixture);
-
-    expect(result.exitCode).not.toBe(0);
-    expect(result.stderr.toString()).toContain("checksum");
-    expect(existsSync(fixture.installLog)).toBeFalsy();
-  });
-
-  it("prevents bundle-owned installer delegation on invalid selected commit metadata", () => {
-    const fixture = prepareBootstrapFixture({ sourceCommit: "main" });
-    const result = runBootstrap(fixture);
-
-    expect(result.exitCode).not.toBe(0);
-    expect(result.stderr.toString()).toContain("commit metadata is invalid");
-    expect(existsSync(fixture.installLog)).toBeFalsy();
-  });
-
-  it("prevents bundle-owned installer delegation on a mismatched catalog tag", () => {
-    const fixture = prepareBootstrapFixture({ catalogTag: "monke-tools-v9.9.9" });
-    const result = runBootstrap(fixture);
-
-    expect(result.exitCode).not.toBe(0);
-    expect(result.stderr.toString()).toContain("catalog identity is invalid");
-    expect(existsSync(fixture.installLog)).toBeFalsy();
-  });
-
   it.each([
+    {
+      expected: "Release archive checksum does not match the published checksums",
+      options: { corruptChecksum: true }
+    },
+    { expected: "commit metadata is invalid", options: { sourceCommit: "main" } },
+    { expected: "commit metadata is invalid", options: { sourceCommit: "abc" } },
+    { expected: "commit metadata is invalid", options: { sourceCommit: "g".repeat(40) } },
+    { expected: "catalog identity is invalid", options: { catalogTag: "monke-tools-v9.9.9" } },
     { expected: "Stable Release catalog lookup failed", options: { failLookup: true } },
     { expected: "archive download failed", options: { failDownload: true } },
     { expected: "missing valid platform asset digest", options: { missingAsset: true } },
     { expected: "archive extraction failed", options: { invalidArchive: true } }
-  ])("prevents installer delegation when $expected", ({ expected, options }) => {
+  ])("prevents installer delegation when $expected ($options)", ({ expected, options }) => {
     const fixture = prepareBootstrapFixture(options);
     const monkeHome = path.join(fixture.sandbox, "monke-home");
     const result = runBootstrap(fixture);
