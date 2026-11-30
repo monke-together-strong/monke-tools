@@ -1,29 +1,40 @@
 import { Database } from "bun:sqlite";
+import { chmodSync } from "node:fs";
 import path from "node:path";
 
 import { describe, expect, it } from "vite-plus/test";
+import { array, number, object, string } from "zod";
 
-import {
-  buildRemoteQueryScript,
-  parseCliArgs,
-  parseRemoteOutput,
-  verifyReportCitations
-} from "../skills/internal/retro-sweep/scripts/verify-report-citations.ts";
-import type { RemoteThreadMap } from "../skills/internal/retro-sweep/scripts/verify-report-citations.ts";
 import { makeTempDir, write } from "./helpers.ts";
 
-interface FixturePayload {
-  output?: string;
-  text?: string;
-}
+const scriptPath = path.resolve(
+  import.meta.dirname,
+  "../skills/internal/retro-sweep/scripts/verify-report-citations.ts"
+);
 
 interface FixtureItem {
   ordinal: number;
-  payload: FixturePayload;
+  payload: { output?: string; text?: string };
   type?: string;
 }
 
-function createStateDb(dir: string, envId: string, threads: Record<string, FixtureItem[]>): string {
+const VerificationResultSchema = object({
+  checkedEnvironments: array(string()),
+  failures: array(
+    object({
+      detail: string(),
+      envId: string(),
+      kind: string(),
+      line: number(),
+      threadId: string()
+    })
+  ),
+  skippedCitations: number(),
+  skippedEnvironments: array(string()),
+  verifiedCitations: number()
+});
+
+function createStateDb(dir: string, envId: string, threads: Record<string, FixtureItem[]>) {
   const dbPath = path.join(dir, "statev2.sqlite");
   write(dir, "environment-id", `${envId}\n`);
 
@@ -68,9 +79,56 @@ function createStateDb(dir: string, envId: string, threads: Record<string, Fixtu
   return dbPath;
 }
 
+async function runCli(
+  args: string[],
+  options: { cwd?: string; home: string; pathPrefix?: string }
+) {
+  const env = {
+    ...process.env,
+    HOME: options.home,
+    ...(options.pathPrefix === undefined
+      ? {}
+      : { PATH: `${options.pathPrefix}${path.delimiter}${process.env.PATH ?? ""}` })
+  };
+
+  const child = Bun.spawn([process.execPath, scriptPath, ...args], {
+    cwd: options.cwd,
+    env,
+    stderr: "pipe",
+    stdout: "pipe"
+  });
+
+  const [exitCode, stdout, stderr] = await Promise.all([
+    child.exited,
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text()
+  ]);
+
+  return { exitCode, stderr, stdout };
+}
+
+function createSshShim(remoteHome: string, argsLogPath: string) {
+  const shimDir = makeTempDir("retro-ssh-shim");
+  const shimPath = path.join(shimDir, "ssh");
+
+  write(
+    shimDir,
+    "ssh",
+    `${[
+      "#!/bin/sh",
+      `printf '%s\\n' "$@" > ${JSON.stringify(argsLogPath)}`,
+      `exec env HOME=${JSON.stringify(remoteHome)} python3 -`
+    ].join("\n")}\n`
+  );
+  chmodSync(shimPath, 0o755);
+
+  return shimDir;
+}
+
 describe("retro-sweep citation verifier", () => {
-  it("verifies dense 0-based citations in canonical, reverse, range, ellipsis, and encoded-id forms", () => {
+  it("verifies valid citations and ignores Out of scope, Deferred, prose quotes, code spans, and package versions", async () => {
     const dir = makeTempDir("retro-citations-valid");
+    const home = makeTempDir("retro-citations-home-empty");
     const envId = "env-local";
 
     const dbPath = createStateDb(dir, envId, {
@@ -79,259 +137,262 @@ describe("retro-sweep citation verifier", () => {
         { ordinal: 1_000_002, payload: { output: "can return success after a failed run" } }
       ],
       "thread-1": [
-        { ordinal: 1_000_001, payload: { text: "First turn" } },
+        { ordinal: 1_000_001, payload: { text: "row zero ends with alpha" } },
         { ordinal: 2_000_001, payload: { text: "Look at `main` — it has failed typecheck" } },
         {
           ordinal: 2_000_002,
-          payload: { text: "on its last three pushes after PR #12 merged." }
+          payload: { text: "on its last three pushes after PR #12 merged and beta starts." }
+        },
+        {
+          ordinal: 2_000_003,
+          payload: { text: "[docs](https://example.com) is required at @12" }
         }
       ]
     });
 
-    const report = [
-      "### G1. Example",
-      `Evidence: [First Thread](t3-thread://v2/${envId}/thread-1) @1–2: "main - it has failed ... last three pushes".<br>Since then: Fixed.`,
-      `Evidence: “can return success after a failed run” at @1. [Cleanup E2E](t3-thread://v2/${envId}/mcp%3Alaunch%3Aabc)`,
-      `- [Deferred Thread](t3-thread://v2/${envId}/thread-deferred) (waiting)`
-    ].join("\n");
+    const reportPath = path.join(dir, "report.md");
+    write(
+      dir,
+      "report.md",
+      [
+        "### G1. Example",
+        `Evidence: [First Thread](t3-thread://v2/${envId}/thread-1) @1–2: "main - it has failed ... last three pushes" (on bun@1.4.4, node@20-alpine, \`bun@9.9.9\`, \`mt "ignored"\`).<br>Since then: Fixed in [PR #42](https://example.com/42) ("export PATH") after [First Thread](t3-thread://v2/${envId}/thread-1).`,
+        `Evidence: “can return success after a failed run” at @1. [Cleanup E2E](t3-thread://v2/${envId}/mcp%3Alaunch%3Aabc)`,
+        `Evidence: [First Thread](t3-thread://v2/${envId}/thread-1) @3:`,
+        `"[docs](https://example.com) is required at @12" (see [PR "note"](https://example.com/@99)).`,
+        `Since then: Fixed per [First Thread](t3-thread://v2/${envId}/thread-1) @0, @2: "alpha ... beta".`,
+        `Evidence: [First Thread](t3-thread://v2/${envId}/thread-1) @0, @1: "alpha look at main".`,
+        "",
+        "```markdown",
+        `Evidence: [Code Fence Example](t3-thread://v2/${envId}/missing-thread) @999: "fake quote".`,
+        "```",
+        "",
+        "## Out of scope",
+        "",
+        `- [Auth bug](t3-thread://v2/${envId}/thread-1): OAuth fails with "invalid_grant".`,
+        "",
+        "## Deferred",
+        "",
+        `- [Deferred Thread](t3-thread://v2/${envId}/thread-deferred) (waiting)`
+      ].join("\n")
+    );
 
-    const result = verifyReportCitations(report, new Map([[envId, dbPath]]));
+    const run = await runCli([reportPath, "--db", dbPath, "--json"], { home });
 
+    expect(run.exitCode).toBe(0);
+    expect(run.stderr).toBe("");
+
+    const result = VerificationResultSchema.parse(JSON.parse(run.stdout));
     expect(result.failures).toStrictEqual([]);
-    expect(result.verifiedCitations).toBe(2);
+    expect(result.verifiedCitations).toBe(5);
     expect(result.skippedCitations).toBe(0);
     expect(result.checkedEnvironments).toStrictEqual([envId]);
   });
 
-  it("rejects a quote attached to the wrong thread", () => {
-    const dir = makeTempDir("retro-citations-swapped");
+  it("rejects swapped quotes, sparse ordinals, malformed ranges, wrapped/link mismatches, skipped gaps, nested titles, and bare URLs", async () => {
+    const dir = makeTempDir("retro-citations-invalid");
+    const home = makeTempDir("retro-citations-home-empty");
     const envId = "env-local";
 
     const dbPath = createStateDb(dir, envId, {
-      "thread-right": [{ ordinal: 1_000_001, payload: { text: "use the configured cli" } }],
-      "thread-wrong": [
-        { ordinal: 1_000_001, payload: { text: "Reviewing unrelated build settings" } }
-      ]
-    });
-
-    const report = `Evidence: “use the configured cli” at @0. [Wrong Thread](t3-thread://v2/${envId}/thread-wrong)\n`;
-    const result = verifyReportCitations(report, new Map([[envId, dbPath]]));
-
-    expect(result.failures).toHaveLength(1);
-    expect(result.failures[0]).toMatchObject({
-      kind: "quote_mismatch",
-      line: 1,
-      threadId: "thread-wrong"
-    });
-  });
-
-  it("rejects raw sparse SQLite ordinals, abbreviated ranges, malformed @-1, missing positions, and unsafe integers", () => {
-    const dir = makeTempDir("retro-citations-positions");
-    const envId = "env-local";
-
-    const dbPath = createStateDb(dir, envId, {
+      "thread-gap": [
+        { ordinal: 1_000_001, payload: { text: "row zero ends with alpha" } },
+        { ordinal: 1_000_002, payload: { text: "middle row separates them" } },
+        { ordinal: 1_000_003, payload: { text: "beta starts row two" } }
+      ],
       "thread-helper": [
-        { ordinal: 1_000_001, payload: { text: "Turn 0" } },
+        { ordinal: 1_000_001, payload: { text: "is required" } },
         { ordinal: 1_000_005, payload: { text: "the helper posted the test payload" } }
       ]
     });
 
-    const report = [
-      `Evidence: [Helper](t3-thread://v2/${envId}/thread-helper) @1000005: "the helper posted".`,
-      `Evidence: [Helper](t3-thread://v2/${envId}/thread-helper) @1000005–9: "the helper posted".`,
-      `Evidence: [Helper](t3-thread://v2/${envId}/thread-helper) @-1: "totally invented quote".`,
-      `Evidence: [Helper](t3-thread://v2/${envId}/thread-helper): "quoted without position".`,
-      `Evidence: [Helper](t3-thread://v2/${envId}/thread-helper) @9007199254740992–9007199254740992.`
-    ].join("\n");
+    const reportPath = path.join(dir, "invalid.md");
+    write(
+      dir,
+      "invalid.md",
+      [
+        `Evidence: “use the configured cli” at @0. [Helper](t3-thread://v2/${envId}/thread-helper)`,
+        `Evidence: [Helper](t3-thread://v2/${envId}/thread-helper) @1000005: "the helper posted".`,
+        `Evidence: [Helper](t3-thread://v2/${envId}/thread-helper) @1000005–9: "the helper posted".`,
+        `Evidence: [Helper](t3-thread://v2/${envId}/thread-helper) @0–: "is required".`,
+        `Evidence: [Helper](t3-thread://v2/${envId}/thread-helper) @-1: "totally invented quote".`,
+        `Evidence: [Helper](t3-thread://v2/${envId}/thread-helper): "quoted without position".`,
+        `Evidence: [Helper](t3-thread://v2/${envId}/thread-helper) @9007199254740992–9007199254740992.`,
+        `Evidence: [Helper](t3-thread://v2/${envId}/thread-helper) @0:`,
+        `"wrong quote on continuation line".`,
+        `Evidence: [Helper](t3-thread://v2/${envId}/thread-helper) @0: "[docs](https://example.com) is required".`,
+        `Evidence: [Gap](t3-thread://v2/${envId}/thread-gap) @0, @2: "alpha beta".`,
+        `Evidence: [Fix [BUG] crash](t3-thread://v2/${envId}/thread-helper) @0: "invented".`,
+        `Evidence: t3-thread://v2/${envId}/thread-helper @0: "invented bare".`,
+        `Evidence: "is required" at @0 [Helper](t3-thread://v2/${envId}/thread-helper); [Missing](t3-thread://v2/${envId}/thread-missing) @99: "invented b".`,
+        `Evidence: "is required" at @0 [Helper](t3-thread://v2/${envId}/thread-helper) [Gap](t3-thread://v2/${envId}/thread-gap) @99: "invented b".`
+      ].join("\n")
+    );
 
-    const result = verifyReportCitations(report, new Map([[envId, dbPath]]));
+    const run = await runCli([reportPath, "--db", dbPath, "--json"], { home });
 
+    expect(run.exitCode).toBe(1);
+
+    const result = VerificationResultSchema.parse(JSON.parse(run.stdout));
+    expect(result.verifiedCitations).toBe(1);
+    expect(result.checkedEnvironments).toStrictEqual([envId]);
     expect(result.failures.map((failure) => failure.kind)).toStrictEqual([
+      "ambiguous_layout",
+      "quote_mismatch",
       "sparse_ordinal",
       "invalid_range",
       "invalid_range",
+      "invalid_range",
       "missing_position",
-      "invalid_range"
+      "invalid_range",
+      "quote_mismatch",
+      "quote_mismatch",
+      "quote_mismatch",
+      "quote_mismatch",
+      "quote_mismatch",
+      "missing_thread"
     ]);
-    expect(result.failures[0]?.detail).toContain("use @1");
+    expect(result.failures.find((failure) => failure.kind === "sparse_ordinal")?.detail).toContain(
+      "use @1"
+    );
   });
 
-  it("ignores @numbers inside quote text and evaluates mixed-direction citations without dropping links", () => {
-    const dir = makeTempDir("retro-citations-mixed");
-    const envId = "env-local";
+  it("auto-loads local store alongside --db/--ssh, verifies remote stores via ssh, and rejects remote environment-id mismatches", async () => {
+    const localHome = makeTempDir("retro-local-home");
+    const remoteHome = makeTempDir("retro-remote-home");
+    const workDir = makeTempDir("retro-multi-host");
+    const injectedThreadId = "mcp:launch:abc; touch /tmp/pwned";
 
-    const dbPath = createStateDb(dir, envId, {
-      "thread-a": [{ ordinal: 1_000_001, payload: { text: "failed at @12 during run" } }],
-      "thread-b": [{ ordinal: 1_000_001, payload: { text: "other thread item" } }]
+    createStateDb(path.join(localHome, ".t3", "userdata"), "env-local", {
+      "thread-local": [{ ordinal: 1_000_001, payload: { text: "local evidence quote" } }]
     });
 
-    const quotedAt = `Evidence: [A](t3-thread://v2/${envId}/thread-a) @0: "failed at @12".\n`;
-    expect(verifyReportCitations(quotedAt, new Map([[envId, dbPath]])).failures).toStrictEqual([]);
-
-    const mixedWithSemicolon = `Evidence: "failed at @12" at @0 [A](t3-thread://v2/${envId}/thread-a); [B](t3-thread://v2/${envId}/thread-missing) @99: "invented b".\n`;
-    const semicolonResult = verifyReportCitations(mixedWithSemicolon, new Map([[envId, dbPath]]));
-    expect(semicolonResult.failures).toMatchObject([
-      { kind: "missing_thread", threadId: "thread-missing" }
-    ]);
-
-    const ambiguousNoSemicolon = `Evidence: "failed at @12" at @0 [A](t3-thread://v2/${envId}/thread-a) [B](t3-thread://v2/${envId}/thread-b) @99: "invented b".\n`;
-    const ambiguousResult = verifyReportCitations(ambiguousNoSemicolon, new Map([[envId, dbPath]]));
-    expect(ambiguousResult.failures.map((failure) => failure.kind)).toStrictEqual([
-      "ambiguous_layout"
-    ]);
-  });
-
-  it("encodes SSH thread IDs safely in stdin script and strictly validates SSH rows", () => {
-    const injectedId = "mcp:launch:abc; touch /tmp/pwned";
-    const script = buildRemoteQueryScript([injectedId]);
-
-    expect(script).not.toContain(injectedId);
-    expect(script).toContain(Buffer.from(JSON.stringify([injectedId]), "utf-8").toString("base64"));
-
-    const validLine = `thread-1\t0\t1000001\t${Buffer.from("hello", "utf-8").toString("base64")}\n`;
-    const parsed = parseRemoteOutput("remote-host", validLine);
-
-    expect(parsed.get("thread-1")).toStrictEqual([
-      { densePosition: 0, rawOrdinal: 1_000_001, searchableText: "hello" }
-    ]);
-
-    expect(() => parseRemoteOutput("remote-host", "thread-1\t\t1000001\taGVsbG8=\n")).toThrow(
-      "Malformed remote row"
-    );
-    expect(() => parseRemoteOutput("remote-host", "thread-1\t-1\t1000001\taGVsbG8=\n")).toThrow(
-      "Malformed remote row"
-    );
-    expect(() =>
-      parseRemoteOutput("remote-host", "thread-1\t9007199254740992\t1\taGVsbG8=\n")
-    ).toThrow("not a safe integer");
-    expect(() => parseRemoteOutput("remote-host", "thread-1\t0\t1\tnot!base64\n")).toThrow(
-      "Malformed remote row"
-    );
-  });
-
-  it("fails unmapped remote environments by default and verifies them when mapped over ssh", () => {
-    const localDir = makeTempDir("retro-citations-local");
-    const localEnv = "env-local";
-    const remoteEnv = "env-remote";
-    const localDb = createStateDb(localDir, localEnv, {});
-
-    const report = `Evidence: [Remote Thread](t3-thread://v2/${remoteEnv}/thread-remote) @1: "use the configured cli".\n`;
-
-    const unmapped = verifyReportCitations(report, new Map([[localEnv, localDb]]));
-
-    expect(unmapped.failures.map((failure) => failure.kind)).toStrictEqual([
-      "unmapped_environment"
-    ]);
-    expect(unmapped.verifiedCitations).toBe(0);
-    expect(unmapped.skippedCitations).toBe(1);
-
-    const remoteRows: RemoteThreadMap = new Map([
-      [
-        "thread-remote",
-        [
-          { densePosition: 0, rawOrdinal: 1_000_001, searchableText: "Setup" },
-          {
-            densePosition: 1,
-            rawOrdinal: 2_000_001,
-            searchableText: "use the configured cli"
-          }
-        ]
+    const remoteDb = createStateDb(path.join(remoteHome, ".t3", "userdata"), "env-remote", {
+      [injectedThreadId]: [
+        { ordinal: 1_000_001, payload: { text: "Setup" } },
+        { ordinal: 2_000_001, payload: { text: "use the configured cli" } }
       ]
-    ]);
-
-    const verified = verifyReportCitations(report, new Map([[localEnv, localDb]]), {
-      loadRemoteThreads(host, threadIds) {
-        expect(host).toBe("remote-host");
-        expect(threadIds).toStrictEqual(["thread-remote"]);
-
-        return remoteRows;
-      },
-      sshByEnv: new Map([[remoteEnv, "remote-host"]])
     });
 
-    expect(verified.failures).toStrictEqual([]);
-    expect(verified.verifiedCitations).toBe(1);
-    expect(verified.checkedEnvironments).toStrictEqual([remoteEnv]);
-  });
-
-  it("gives explicit --ssh priority over implicit local discovery and ignores missing implicit metadata", () => {
-    const homeWithoutMeta = makeTempDir("retro-home-no-meta");
-    write(path.join(homeWithoutMeta, ".t3", "userdata"), "statev2.sqlite", "");
-
-    const sshOnly = parseCliArgs(["report.md", "--ssh", "env-remote=remote-host"], homeWithoutMeta);
-
-    expect(sshOnly?.dbByEnv.size).toBe(0);
-    expect(sshOnly?.sshByEnv.get("env-remote")).toBe("remote-host");
-
-    const homeWithMeta = makeTempDir("retro-home-with-meta");
-    createStateDb(path.join(homeWithMeta, ".t3", "userdata"), "env-a", {});
-
-    const overridden = parseCliArgs(["report.md", "--ssh", "env-a=remote-host"], homeWithMeta);
-
-    expect(overridden?.dbByEnv.get("env-a")).toBeUndefined();
-    expect(overridden?.sshByEnv.get("env-a")).toBe("remote-host");
-
-    const explicitMissing = path.join(homeWithoutMeta, ".t3", "userdata", "statev2.sqlite");
-    expect(() => parseCliArgs(["report.md", "--db", explicitMissing], homeWithoutMeta)).toThrow(
-      "Cannot infer environment ID"
+    const reportPath = path.join(workDir, "cross-host.md");
+    write(
+      workDir,
+      "cross-host.md",
+      [
+        `Evidence: [Local](t3-thread://v2/env-local/thread-local) @0: "local evidence quote".`,
+        `Evidence: [Remote](t3-thread://v2/env-remote/${encodeURIComponent(injectedThreadId)}) @1: "use the configured cli".`
+      ].join("\n")
     );
+
+    const unmapped = await runCli([reportPath], { home: localHome });
+    expect(unmapped.exitCode).toBe(1);
+    expect(unmapped.stderr).toContain("[unmapped_environment]");
+
+    const allowedUnmapped = await runCli([reportPath, "--allow-unmapped"], { home: localHome });
+    expect(allowedUnmapped.exitCode).toBe(0);
+    expect(allowedUnmapped.stdout).toContain(
+      "Verified 1 citation(s) across 1 environment(s); skipped 1 unmapped citation(s) (env-remote)."
+    );
+
+    const withRemoteDb = await runCli([reportPath, "--db", `env-remote=${remoteDb}`], {
+      home: localHome
+    });
+
+    expect(withRemoteDb.exitCode).toBe(0);
+    expect(withRemoteDb.stdout).toContain("Verified 2 citation(s) across 2 environment(s).");
+
+    const argsLog = path.join(workDir, "ssh-args.txt");
+    const shimDir = createSshShim(remoteHome, argsLog);
+
+    const viaSsh = await runCli([reportPath, "--ssh", "env-remote=remote-host"], {
+      home: localHome,
+      pathPrefix: shimDir
+    });
+
+    expect(viaSsh.exitCode).toBe(0);
+    expect(viaSsh.stdout).toContain("Verified 2 citation(s) across 2 environment(s).");
+
+    const argsText = await Bun.file(argsLog).text();
+    const capturedArgv = argsText.trim().split("\n");
+    expect(capturedArgv).toStrictEqual([
+      "-o",
+      "BatchMode=yes",
+      "-o",
+      "ConnectTimeout=10",
+      "--",
+      "remote-host",
+      "python3",
+      "-"
+    ]);
+
+    const mismatchReport = path.join(workDir, "mismatch.md");
+    write(
+      workDir,
+      "mismatch.md",
+      `Evidence: [Wrong Env](t3-thread://v2/env-expected/${encodeURIComponent(injectedThreadId)}) @1: "use the configured cli".\n`
+    );
+
+    const envMismatch = await runCli([mismatchReport, "--ssh", "env-expected=remote-host"], {
+      home: localHome,
+      pathPrefix: shimDir
+    });
+
+    expect(envMismatch.exitCode).toBe(1);
+    expect(envMismatch.stderr).toContain("expected env-expected, got env-remote");
   });
 
-  it("runs as a CLI inferring sibling environment-id and distinguishes skipped from verified citations", async () => {
+  it("validates CLI flags and operands and reports runtime errors without stack traces", async () => {
     const dir = makeTempDir("retro-citations-cli");
-    const envId = "env-cli";
+    const home = makeTempDir("retro-citations-home-empty");
 
-    const dbPath = createStateDb(dir, envId, {
+    const dashDb = path.join(dir, "-store.sqlite");
+
+    const validDb = createStateDb(dir, "env-dash", {
       "thread-1": [{ ordinal: 1_000_001, payload: { text: "exact quote here" } }]
     });
 
-    const script = path.resolve(
-      import.meta.dirname,
-      "../skills/internal/retro-sweep/scripts/verify-report-citations.ts"
-    );
+    await Bun.write(dashDb, Bun.file(validDb));
 
-    const goodReport = path.join(dir, "good.md");
-    const badReport = path.join(dir, "bad.md");
-    const unmappedReport = path.join(dir, "unmapped.md");
+    const reportPath = path.join(dir, "report.md");
     write(
       dir,
-      "good.md",
-      `Evidence: [T](t3-thread://v2/${envId}/thread-1) @0: "exact quote here".\n`
-    );
-    write(dir, "bad.md", `Evidence: [T](t3-thread://v2/${envId}/thread-1) @0: "wrong quote".\n`);
-    write(
-      dir,
-      "unmapped.md",
-      `Evidence: [T](t3-thread://v2/env-other/thread-1) @0: "exact quote here".\n`
+      "report.md",
+      `Evidence: [T](t3-thread://v2/env-dash/thread-1) @0: "exact quote here".\n`
     );
 
-    const run = async (args: string[]) => {
-      const child = Bun.spawn([process.execPath, script, ...args], {
-        stderr: "pipe",
-        stdout: "pipe"
-      });
+    const help = await runCli(["--help"], { home });
+    expect(help.exitCode).toBe(0);
+    expect(help.stdout).toContain("Usage: bun verify-report-citations.ts");
 
-      const [exitCode, stdout, stderr] = await Promise.all([
-        child.exited,
-        new Response(child.stdout).text(),
-        new Response(child.stderr).text()
-      ]);
+    const invalidCases = [
+      [reportPath, "--db", "--json"],
+      [reportPath, "--db", "env-a="],
+      [reportPath, "--db", "=/tmp/statev2.sqlite"],
+      [reportPath, "--db="],
+      [reportPath, "--ssh", "env-a= "],
+      [reportPath, "--ssh", " =remote-host"],
+      [reportPath, "--ssh", "env-a=-oProxyCommand=bad"]
+    ];
 
-      return { exitCode, stderr, stdout };
-    };
+    for (const args of invalidCases) {
+      const res = await runCli(args, { home });
+      expect(res.exitCode).toBe(2);
+      expect(res.stderr).toContain("Usage: bun verify-report-citations.ts");
+    }
 
-    const ok = await run([goodReport, "--db", dbPath]);
-    expect(ok.exitCode).toBe(0);
-    expect(ok.stdout).toContain("Verified 1 citation(s) across 1 environment(s).");
+    const dashPathOk = await runCli([reportPath, "--db", "./-store.sqlite"], { cwd: dir, home });
+    expect(dashPathOk.exitCode).toBe(0);
+    expect(dashPathOk.stdout).toContain("Verified 1 citation(s) across 1 environment(s).");
 
-    const fail = await run([badReport, "--db", dbPath]);
-    expect(fail.exitCode).toBe(1);
-    expect(fail.stderr).toContain("[quote_mismatch]");
+    const noMetaDir = makeTempDir("retro-no-meta");
+    write(noMetaDir, "statev2.sqlite", "");
 
-    const skipped = await run([unmappedReport, "--db", dbPath, "--allow-unmapped"]);
-    expect(skipped.exitCode).toBe(0);
-    expect(skipped.stdout).toContain(
-      "Verified 0 citation(s) across 0 environment(s); skipped 1 unmapped citation(s) (env-other)."
-    );
+    const missingMeta = await runCli([reportPath, "--db", path.join(noMetaDir, "statev2.sqlite")], {
+      home
+    });
+
+    expect(missingMeta.exitCode).toBe(1);
+    expect(missingMeta.stderr).toContain("Cannot infer environment ID");
+    expect(missingMeta.stderr).not.toContain("at registerDbMapping");
   });
 });

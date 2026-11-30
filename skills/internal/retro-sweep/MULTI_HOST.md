@@ -1,7 +1,5 @@
 # Multi-host and SQLite fallback inventory
 
-Load this reference when a sweep spans linked T3 machines or reads T3's SQLite store directly because `t3_thread_read` is unavailable.
-
 ## Linked machines
 
 1. Run `t3_environment_links` to list reachable machines and their `environmentId` values.

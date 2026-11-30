@@ -40,7 +40,15 @@ When existing guidance already covers the case, report it only if it failed in t
 
 ## 4. Return
 
-Write each finding as the class of cases it covers, merging friction points with one cause. Name the literal tool, command, or file and describe what actually happened; keep a one-off operator or agent slip (such as passing the wrong file flag to a posting script) distinct from a broken default or misnamed tool role. Retain only `missing`, `unwired`, and `partial` causes that pass the scope and existing-guidance rules. Assign severity: `high` for active ongoing harm (silent data loss or corruption, credential or PII exposure, broken CI or deployment, or multi-thread recurring cost still reproducing today), `medium` when a real gap cost a user correction or significant agent time (including missing safety flags such as `--dry-run` exposed by a one-off slip), and `low` otherwise. Keep each field to one sentence and each quote under 15 words, using 0-based dense `t3_thread_read` positions (`@<position>`).
+Write each finding as the class of cases it covers, merging friction points with one cause. Name the literal tool, command, or file and describe what actually happened; keep a one-off slip distinct from a broken default or misnamed tool. Retain only `missing`, `unwired`, and `partial` causes that pass the scope and existing-guidance rules.
+
+Assign severity:
+
+- `high`: active ongoing harm (silent data loss or corruption, credential or PII exposure, broken CI or deployment, or multi-unit recurring cost still reproducing today).
+- `medium`: a real gap that cost a user correction or significant agent time (including missing safety guardrails exposed by a one-off slip).
+- `low`: all other retained gaps.
+
+Keep each field to one sentence and each quote under 15 words, using 0-based dense `t3_thread_read` positions (`@<position>`).
 
 ```markdown
 ### <remaining cause, as one sentence>

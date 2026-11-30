@@ -4,6 +4,7 @@ import { Database } from "bun:sqlite";
 import { existsSync, readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { parseArgs } from "node:util";
 
 const USAGE = `Usage: bun verify-report-citations.ts <report.md> [--db [<envId>=]<statev2.sqlite>]... [--ssh <envId>=<host>]... [--allow-unmapped] [--json]
 
@@ -12,7 +13,7 @@ Verifies every t3-thread://v2/<envId>/<threadId> citation with @<position> in a 
   2. Each @<position> is a 0-based dense t3_thread_read position (rejecting raw sparse SQLite ordinals).
   3. Every quoted string attached to the citation appears in the cited item(s) of that exact thread.
 
-When --db is omitted, loads ~/.t3/userdata/statev2.sqlite if sibling environment-id exists and is not overridden by --ssh.`;
+Auto-loads ~/.t3/userdata/statev2.sqlite when sibling environment-id exists and is not overridden by --db or --ssh.`;
 
 const TURN_ITEMS_SQL = `SELECT
   ROW_NUMBER() OVER (ORDER BY p.ordinal) - 1 AS dense_position,
@@ -30,26 +31,38 @@ WHERE p.thread_id = ?
 ORDER BY p.ordinal`;
 
 const THREAD_LINK_PATTERN =
-  /\[[^\]]*\]\(t3-thread:\/\/v2\/(?<envId>[^/\s)]+)\/(?<threadId>[^\s)]+)\)/gu;
+  /(?:\[(?:[^[\]]|\[[^\]]*\])*\]\(t3-thread:\/\/v2\/(?<mdEnvId>[^/\s)]+)\/(?<mdThreadId>[^\s)]+)\)|t3-thread:\/\/v2\/(?<bareEnvId>[^/\s)>]+)\/(?<bareThreadId>[^\s)>]+))/gu;
 
-const POSITION_PATTERN = /@(?<start>\d+)(?:\s*[–-]\s*(?<end>\d+))?/gu;
-const NEGATIVE_POSITION_PATTERN = /(?:^|[\s([,;:])(?<marker>@-\d+)/gu;
-const CURLY_QUOTE_PATTERN = /“(?<quote>[^”]+)”/gu;
-const STRAIGHT_QUOTE_PATTERN = /"(?<quote>[^"]+)"/gu;
-const NONNEGATIVE_INT_PATTERN = /^\d+$/u;
-const BASE64_PATTERN = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/u;
+const POSITION_PATTERN =
+  /(?:^|[\s([,;:])@(?<start>\d+)(?:\s*[–-]\s*(?<end>\d+)(?![\dA-Za-z_/–-]|\.\d)|(?<dangling>[–-](?!\s*[A-Za-z])|\s+[–-](?=\s*(?:$|[:,.;)\]])))|(?![\dA-Za-z_/–-]|\.\d))/gu;
+
+const NEGATIVE_POSITION_PATTERN = /(?:^|[\s([,;:])(?<marker>@-\d+)(?![\dA-Za-z_/]|\.\d)/gu;
+const EVIDENCE_FIELD_PATTERN = /^\s*(?:\*\*|__)?evidence(?:\*\*|__)?\s*:/iu;
+
+const FIELD_LABEL_PATTERN =
+  /^\s*(?:\*\*|__)?(?:window|coverage|category|severity|fix target|evidence|since then|remaining|fix|proposed change|already fixed|other exclusions|unverified|out of scope|deferred)(?:\*\*|__)?\s*:/iu;
+
+const SECTION_HEADING_PATTERN = /^\s*##\s+(?<title>.+?)\s*$/u;
+const FENCE_OPEN_PATTERN = /^\s*(?<fence>`{3,}|~{3,})/u;
+const SINGLE_LINE_BLOCK_PATTERN = /^\s*(?:#{1,6}\s|\||(?:[-*_]\s*){3,}$)/u;
+const LIST_ITEM_PATTERN = /^\s*(?:[-*+]\s|\d+[.)]\s)/u;
+const MARKDOWN_LINK_AT_START = /^\[(?:[^[\]]|\[[^\]]*\])*\]\([^)]*\)/u;
+const TRAILING_URL_PUNCTUATION = /[.,;:]+$/u;
+const SKIPPED_SECTIONS = new Set(["deferred", "out of scope"]);
 const MAX_RANGE_SPAN = 50;
+const SSH_QUERY_TIMEOUT_MS = 30_000;
 
-export interface ParsedCitation {
+interface ParsedCitation {
   envId: string;
   line: number;
   positions: number[];
   quotes: string[];
   rangeErrors: string[];
+  requirePosition: boolean;
   threadId: string;
 }
 
-export interface CitationFailure {
+interface CitationFailure {
   detail: string;
   envId: string;
   kind:
@@ -65,7 +78,7 @@ export interface CitationFailure {
   threadId: string;
 }
 
-export interface VerificationResult {
+interface VerificationResult {
   checkedEnvironments: string[];
   failures: CitationFailure[];
   skippedCitations: number;
@@ -73,23 +86,16 @@ export interface VerificationResult {
   verifiedCitations: number;
 }
 
-export interface RemoteThreadRow {
+interface ThreadRow {
   densePosition: number;
   rawOrdinal: number;
   searchableText: string;
 }
 
-export type RemoteThreadMap = Map<string, RemoteThreadRow[]>;
-
-export interface VerifyOptions {
-  allowUnmapped?: boolean;
-  loadRemoteThreads?: (host: string, threadIds: string[]) => RemoteThreadMap;
-  sshByEnv?: ReadonlyMap<string, string>;
-}
-
-interface ExtractedPositions {
-  positions: number[];
-  rangeErrors: string[];
+interface ThreadStore {
+  byDense: Map<number, ThreadRow>;
+  byRawOrdinal: Map<number, ThreadRow>;
+  count: number;
 }
 
 interface SegmentParseResult {
@@ -97,45 +103,155 @@ interface SegmentParseResult {
   failures: CitationFailure[];
 }
 
-interface ThreadStore {
-  byDense: Map<number, RemoteThreadRow>;
-  byRawOrdinal: Map<number, RemoteThreadRow>;
-  count: number;
+interface MarkdownUnit {
+  isBlockquote: boolean;
+  line: number;
+  requirePosition: boolean;
+  text: string;
 }
 
-export interface CliOptions {
-  allowUnmapped: boolean;
-  dbByEnv: Map<string, string>;
-  json: boolean;
-  reportPath: string;
-  sshByEnv: Map<string, string>;
+interface ThreadLinkMatch {
+  end: number;
+  envId: string;
+  start: number;
+  threadId: string;
 }
 
-/** Parse every thread citation with @positions and quotes from a retro-sweep report. */
-export function parseReportCitations(markdown: string): ParsedCitation[] {
-  return parseReport(markdown).citations;
+interface FenceState {
+  char: string;
+  length: number;
 }
 
-function parseReport(markdown: string): SegmentParseResult {
-  const citations: ParsedCitation[] = [];
-  const failures: CitationFailure[] = [];
+function isClosingFence(line: string, fence: FenceState) {
+  const trimmed = line.trim();
+
+  if (trimmed.length < fence.length) {
+    return false;
+  }
+
+  for (const char of trimmed) {
+    if (char !== fence.char) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+function matchFenceOpen(line: string): FenceState | null {
+  const fence = FENCE_OPEN_PATTERN.exec(line)?.groups?.fence;
+
+  return fence === undefined ? null : { char: fence[0] ?? "`", length: fence.length };
+}
+
+function groupMarkdownUnits(markdown: string) {
+  const units: MarkdownUnit[] = [];
   const lines = markdown.split(/\r?\n/u);
+  let current: MarkdownUnit | null = null;
+  let section = "";
+  let fence: FenceState | null = null;
+
+  const flush = () => {
+    if (current !== null) {
+      units.push(current);
+      current = null;
+    }
+  };
 
   for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
     const rawLine = lines[lineIndex] ?? "";
-    const segments = rawLine.split(/<br\s*\/?>/iu);
+    const lineNumber = lineIndex + 1;
 
-    for (const segment of segments) {
+    if (fence !== null) {
+      if (isClosingFence(rawLine, fence)) {
+        fence = null;
+      }
+
+      continue;
+    }
+
+    const openedFence = matchFenceOpen(rawLine);
+
+    if (openedFence !== null) {
+      flush();
+      fence = openedFence;
+      continue;
+    }
+
+    const headingTitle = SECTION_HEADING_PATTERN.exec(rawLine)?.groups?.title;
+
+    if (headingTitle !== undefined) {
+      flush();
+      section = headingTitle.trim().toLowerCase();
+      continue;
+    }
+
+    if (SKIPPED_SECTIONS.has(section)) {
+      continue;
+    }
+
+    const isBlockquote = /^\s*>/u.test(rawLine);
+    const content = isBlockquote ? rawLine.replace(/^\s*>\s?/u, "") : rawLine;
+    const trimmedContent = content.trim();
+
+    if (trimmedContent.length === 0) {
+      flush();
+      continue;
+    }
+
+    if (SINGLE_LINE_BLOCK_PATTERN.test(content)) {
+      flush();
+      units.push({ isBlockquote, line: lineNumber, requirePosition: false, text: content });
+      continue;
+    }
+
+    if (
+      current === null ||
+      current.isBlockquote !== isBlockquote ||
+      LIST_ITEM_PATTERN.test(content) ||
+      FIELD_LABEL_PATTERN.test(content)
+    ) {
+      flush();
+      current = {
+        isBlockquote,
+        line: lineNumber,
+        requirePosition: EVIDENCE_FIELD_PATTERN.test(content),
+        text: content
+      };
+      continue;
+    }
+
+    current.text = `${current.text} ${trimmedContent}`;
+  }
+
+  flush();
+
+  return units;
+}
+
+function parseReport(markdown: string) {
+  const citations: ParsedCitation[] = [];
+  const failures: CitationFailure[] = [];
+
+  for (const unit of groupMarkdownUnits(markdown)) {
+    const segments = unit.text.split(/<br\s*\/?>/iu);
+
+    for (let segmentIndex = 0; segmentIndex < segments.length; segmentIndex += 1) {
+      const segment = segments[segmentIndex] ?? "";
+
       if (!segment.includes("t3-thread://v2/")) {
         continue;
       }
+
+      const segmentRequiresPosition =
+        segmentIndex === 0 ? unit.requirePosition : EVIDENCE_FIELD_PATTERN.test(segment);
 
       for (const clause of splitOnTopLevelSemicolon(segment)) {
         if (!clause.includes("t3-thread://v2/")) {
           continue;
         }
 
-        const result = parseClauseCitations(clause, lineIndex + 1);
+        const result = parseClauseCitations(clause, unit.line, segmentRequiresPosition);
         citations.push(...result.citations);
         failures.push(...result.failures);
       }
@@ -145,7 +261,7 @@ function parseReport(markdown: string): SegmentParseResult {
   return { citations, failures };
 }
 
-function splitOnTopLevelSemicolon(segment: string): string[] {
+function splitOnTopLevelSemicolon(segment: string) {
   const parts: string[] = [];
   let start = 0;
   let inStraightQuote = false;
@@ -178,14 +294,51 @@ function splitOnTopLevelSemicolon(segment: string): string[] {
   return parts;
 }
 
-function parseClauseCitations(segment: string, line: number): SegmentParseResult {
-  const links = [...segment.matchAll(THREAD_LINK_PATTERN)].map((match) => ({
-    end: (match.index ?? 0) + match[0].length,
-    envId: decodeThreadSegment(match.groups?.envId ?? ""),
-    start: match.index ?? 0,
-    threadId: decodeThreadSegment(match.groups?.threadId ?? "")
-  }));
+function extractThreadLinks(segment: string) {
+  const links: ThreadLinkMatch[] = [];
 
+  for (const match of segment.matchAll(THREAD_LINK_PATTERN)) {
+    const start = match.index ?? 0;
+    const rawEnd = start + match[0].length;
+    const mdEnvId = match.groups?.mdEnvId;
+    const mdThreadId = match.groups?.mdThreadId;
+
+    if (mdEnvId !== undefined && mdThreadId !== undefined) {
+      links.push({
+        end: rawEnd,
+        envId: decodeThreadSegment(mdEnvId),
+        start,
+        threadId: decodeThreadSegment(mdThreadId)
+      });
+      continue;
+    }
+
+    const bareEnvId = match.groups?.bareEnvId ?? "";
+    const bareThreadId = match.groups?.bareThreadId ?? "";
+    const trimmedThreadId = bareThreadId.replace(TRAILING_URL_PUNCTUATION, "");
+    const trimmedChars = bareThreadId.length - trimmedThreadId.length;
+
+    if (bareEnvId.length === 0 || trimmedThreadId.length === 0) {
+      continue;
+    }
+
+    links.push({
+      end: rawEnd - trimmedChars,
+      envId: decodeThreadSegment(bareEnvId),
+      start,
+      threadId: decodeThreadSegment(trimmedThreadId)
+    });
+  }
+
+  return links;
+}
+
+function parseClauseCitations(
+  segment: string,
+  line: number,
+  requirePosition: boolean
+): SegmentParseResult {
+  const links = extractThreadLinks(segment);
   const [firstLink] = links;
   const lastLink = links.at(-1);
 
@@ -195,13 +348,23 @@ function parseClauseCitations(segment: string, line: number): SegmentParseResult
 
   if (links.length === 1) {
     const clause = `${segment.slice(0, firstLink.start)} ${segment.slice(firstLink.end)}`;
-    const citation = buildParsedCitation(firstLink.envId, firstLink.threadId, line, clause);
 
-    return { citations: citation === null ? [] : [citation], failures: [] };
+    const citation = buildParsedCitation(
+      firstLink.envId,
+      firstLink.threadId,
+      line,
+      clause,
+      requirePosition
+    );
+
+    return {
+      citations: citation === null ? [] : [citation],
+      failures: []
+    };
   }
 
-  const leadingTokens = hasCitationTokens(segment.slice(0, firstLink.start));
-  const trailingTokens = hasCitationTokens(segment.slice(lastLink.end));
+  const leadingTokens = hasCitationTokens(segment.slice(0, firstLink.start), requirePosition);
+  const trailingTokens = hasCitationTokens(segment.slice(lastLink.end), requirePosition);
 
   if (leadingTokens && trailingTokens) {
     return {
@@ -235,7 +398,7 @@ function parseClauseCitations(segment: string, line: number): SegmentParseResult
       ? segment.slice(previousLink ? previousLink.end : 0, link.start)
       : segment.slice(link.end, nextLink ? nextLink.start : segment.length);
 
-    const citation = buildParsedCitation(link.envId, link.threadId, line, clause);
+    const citation = buildParsedCitation(link.envId, link.threadId, line, clause, requirePosition);
 
     if (citation !== null) {
       parsed.push(citation);
@@ -249,14 +412,14 @@ function buildParsedCitation(
   envId: string,
   threadId: string,
   line: number,
-  clause: string
+  clause: string,
+  requirePosition: boolean
 ): ParsedCitation | null {
-  const withoutLinks = clause.replaceAll(/\[[^\]]*\]\([^)]*\)/gu, " ");
-  const quotes = extractQuotes(withoutLinks);
-  const withoutQuotes = stripQuotes(withoutLinks);
-  const { positions, rangeErrors } = extractPositions(withoutQuotes);
+  const { quotes, unquoted } = extractClauseParts(clause);
+  const { positions, rangeErrors } = extractPositions(unquoted);
+  const hasPositions = positions.length > 0 || rangeErrors.length > 0;
 
-  if (positions.length === 0 && rangeErrors.length === 0 && quotes.length === 0) {
+  if (!hasPositions && (!requirePosition || quotes.length === 0)) {
     return null;
   }
 
@@ -266,29 +429,107 @@ function buildParsedCitation(
     positions,
     quotes,
     rangeErrors,
+    requirePosition,
     threadId
   };
 }
 
-function stripQuotes(text: string): string {
-  return text.replaceAll(CURLY_QUOTE_PATTERN, " ").replaceAll(STRAIGHT_QUOTE_PATTERN, " ");
+function findCodeSpanEnd(text: string, start: number) {
+  let tickCount = 0;
+
+  while (text[start + tickCount] === "`") {
+    tickCount += 1;
+  }
+
+  let cursor = start + tickCount;
+
+  while (cursor < text.length) {
+    if (text[cursor] === "`") {
+      let run = 0;
+
+      while (text[cursor + run] === "`") {
+        run += 1;
+      }
+
+      if (run === tickCount) {
+        return cursor + run;
+      }
+
+      cursor += run;
+      continue;
+    }
+
+    cursor += 1;
+  }
+
+  return -1;
 }
 
-function hasCitationTokens(text: string): boolean {
-  const withoutLinks = text.replaceAll(/\[[^\]]*\]\([^)]*\)/gu, " ");
-  const quotes = extractQuotes(withoutLinks);
+function extractClauseParts(clause: string) {
+  const quotes: string[] = [];
+  let unquoted = "";
+  let index = 0;
 
-  if (quotes.length > 0) {
+  while (index < clause.length) {
+    const char = clause[index];
+
+    if (char === "`") {
+      const spanEnd = findCodeSpanEnd(clause, index);
+
+      if (spanEnd !== -1) {
+        unquoted += " ";
+        index = spanEnd;
+        continue;
+      }
+    }
+
+    if (char === "[") {
+      const linkMatch = MARKDOWN_LINK_AT_START.exec(clause.slice(index));
+
+      if (linkMatch !== null) {
+        unquoted += " ";
+        index += linkMatch[0].length;
+        continue;
+      }
+    }
+
+    if (char === '"' || char === "“") {
+      const closer = char === '"' ? '"' : "”";
+      const endIndex = clause.indexOf(closer, index + 1);
+
+      if (endIndex !== -1) {
+        const text = clause.slice(index + 1, endIndex).trim();
+
+        if (text.length > 0) {
+          quotes.push(text);
+        }
+
+        unquoted += " ";
+        index = endIndex + 1;
+        continue;
+      }
+    }
+
+    unquoted += char ?? "";
+    index += 1;
+  }
+
+  return { quotes, unquoted };
+}
+
+function hasCitationTokens(text: string, requirePosition: boolean) {
+  const { quotes, unquoted } = extractClauseParts(text);
+
+  if (requirePosition && quotes.length > 0) {
     return true;
   }
 
-  const withoutQuotes = stripQuotes(withoutLinks);
-  const { positions, rangeErrors } = extractPositions(withoutQuotes);
+  const { positions, rangeErrors } = extractPositions(unquoted);
 
   return positions.length > 0 || rangeErrors.length > 0;
 }
 
-function decodeThreadSegment(value: string): string {
+function decodeThreadSegment(value: string) {
   try {
     return decodeURIComponent(value);
   } catch {
@@ -296,7 +537,7 @@ function decodeThreadSegment(value: string): string {
   }
 }
 
-function extractPositions(quoteFreeClause: string): ExtractedPositions {
+function extractPositions(quoteFreeClause: string) {
   const positions: number[] = [];
   const seen = new Set<number>();
   const rangeErrors: string[] = [];
@@ -309,11 +550,18 @@ function extractPositions(quoteFreeClause: string): ExtractedPositions {
   }
 
   for (const match of quoteFreeClause.matchAll(POSITION_PATTERN)) {
+    const token = match[0].trim();
     const start = Number(match.groups?.start);
     const endText = match.groups?.end;
+    const dangling = match.groups?.dangling;
+
+    if (dangling !== undefined) {
+      rangeErrors.push(`Incomplete position range ${token}: include an end position.`);
+      continue;
+    }
 
     if (!Number.isSafeInteger(start)) {
-      rangeErrors.push(`Unsafe position value ${match[0]}: position must be a safe integer.`);
+      rangeErrors.push(`Unsafe position value ${token}: position must be a safe integer.`);
       continue;
     }
 
@@ -329,17 +577,17 @@ function extractPositions(quoteFreeClause: string): ExtractedPositions {
     const end = Number(endText);
 
     if (!Number.isSafeInteger(end)) {
-      rangeErrors.push(`Unsafe position value ${match[0]}: position must be a safe integer.`);
+      rangeErrors.push(`Unsafe position value ${token}: position must be a safe integer.`);
       continue;
     }
 
     if (end < start) {
-      rangeErrors.push(`Invalid abbreviated range ${match[0]}: write full 0-based end position.`);
+      rangeErrors.push(`Invalid abbreviated range ${token}: write full 0-based end position.`);
       continue;
     }
 
     if (end - start > MAX_RANGE_SPAN) {
-      rangeErrors.push(`Position range ${match[0]} exceeds ${MAX_RANGE_SPAN} items.`);
+      rangeErrors.push(`Position range ${token} exceeds ${MAX_RANGE_SPAN} items.`);
       continue;
     }
 
@@ -354,27 +602,11 @@ function extractPositions(quoteFreeClause: string): ExtractedPositions {
   return { positions, rangeErrors };
 }
 
-function extractQuotes(withoutLinks: string): string[] {
-  const quotes: string[] = [];
-
-  for (const pattern of [CURLY_QUOTE_PATTERN, STRAIGHT_QUOTE_PATTERN]) {
-    for (const match of withoutLinks.matchAll(pattern)) {
-      const text = (match.groups?.quote ?? "").trim();
-
-      if (text.length > 0) {
-        quotes.push(text);
-      }
-    }
-  }
-
-  return quotes;
-}
-
-/** Verify parsed report citations against local SQLite and optional SSH-backed T3 stores. */
-export function verifyReportCitations(
+function verifyReportCitations(
   markdown: string,
   dbByEnv: ReadonlyMap<string, string>,
-  options: VerifyOptions = {}
+  sshByEnv: ReadonlyMap<string, string>,
+  allowUnmapped: boolean
 ): VerificationResult {
   const parsed = parseReport(markdown);
   const failures: CitationFailure[] = [...parsed.failures];
@@ -382,25 +614,90 @@ export function verifyReportCitations(
   const skippedEnvironments = new Set<string>();
   const databases = new Map<string, Database>();
   const threadCache = new Map<string, ThreadStore | null>();
-  const sshByEnv = options.sshByEnv ?? new Map<string, string>();
-  const remoteLoader = options.loadRemoteThreads ?? loadRemoteThreadsViaSsh;
-  const counts = { skipped: 0, verified: 0 };
+  let skippedCitations = 0;
+  let verifiedCitations = 0;
 
-  preloadRemoteThreads(parsed.citations, dbByEnv, sshByEnv, remoteLoader, threadCache);
+  preloadRemoteThreads(parsed.citations, dbByEnv, sshByEnv, threadCache);
 
   try {
     for (const citation of parsed.citations) {
-      verifyCitation(citation, {
-        allowUnmapped: options.allowUnmapped === true,
-        checkedEnvironments,
-        counts,
-        databases,
-        dbByEnv,
-        failures,
-        skippedEnvironments,
-        sshByEnv,
-        threadCache
-      });
+      const initialFailureCount = failures.length;
+
+      for (const rangeError of citation.rangeErrors) {
+        failures.push({
+          detail: rangeError,
+          envId: citation.envId,
+          kind: "invalid_range",
+          line: citation.line,
+          threadId: citation.threadId
+        });
+      }
+
+      if (
+        citation.requirePosition &&
+        citation.quotes.length > 0 &&
+        citation.positions.length === 0 &&
+        citation.rangeErrors.length === 0
+      ) {
+        failures.push({
+          detail: `Quoted citation in thread ${citation.threadId} is missing an @<position> marker.`,
+          envId: citation.envId,
+          kind: "missing_position",
+          line: citation.line,
+          threadId: citation.threadId
+        });
+      }
+
+      const dbPath = dbByEnv.get(citation.envId);
+      const sshHost = dbPath === undefined ? sshByEnv.get(citation.envId) : undefined;
+
+      if (dbPath === undefined && sshHost === undefined) {
+        skippedEnvironments.add(citation.envId);
+        skippedCitations += 1;
+
+        if (!allowUnmapped) {
+          failures.push({
+            detail: `No store mapped for environment ${citation.envId}; pass --db ${citation.envId}=<statev2.sqlite> or --ssh ${citation.envId}=<host>.`,
+            envId: citation.envId,
+            kind: "unmapped_environment",
+            line: citation.line,
+            threadId: citation.threadId
+          });
+        }
+
+        continue;
+      }
+
+      checkedEnvironments.add(citation.envId);
+
+      const thread =
+        dbPath !== undefined
+          ? loadThreadStore(
+              getOrOpenDatabase(databases, citation.envId, dbPath),
+              threadCache,
+              citation.envId,
+              citation.threadId
+            )
+          : (threadCache.get(`${citation.envId}\0${citation.threadId}`) ?? null);
+
+      if (thread === null) {
+        const location = dbPath ?? `ssh:${sshHost}`;
+        failures.push({
+          detail: `Thread ${citation.threadId} has no turn items in ${location}.`,
+          envId: citation.envId,
+          kind: "missing_thread",
+          line: citation.line,
+          threadId: citation.threadId
+        });
+        continue;
+      }
+
+      const matchedItems = verifyCitationPositions(citation, thread, failures);
+      verifyCitationQuotes(citation, matchedItems, failures);
+
+      if (failures.length === initialFailureCount) {
+        verifiedCitations += 1;
+      }
     }
   } finally {
     for (const db of databases.values()) {
@@ -411,105 +708,18 @@ export function verifyReportCitations(
   return {
     checkedEnvironments: [...checkedEnvironments].toSorted(),
     failures,
-    skippedCitations: counts.skipped,
+    skippedCitations,
     skippedEnvironments: [...skippedEnvironments].toSorted(),
-    verifiedCitations: counts.verified
+    verifiedCitations
   };
-}
-
-interface CitationCheckContext {
-  allowUnmapped: boolean;
-  checkedEnvironments: Set<string>;
-  counts: { skipped: number; verified: number };
-  databases: Map<string, Database>;
-  dbByEnv: ReadonlyMap<string, string>;
-  failures: CitationFailure[];
-  skippedEnvironments: Set<string>;
-  sshByEnv: ReadonlyMap<string, string>;
-  threadCache: Map<string, ThreadStore | null>;
-}
-
-function verifyCitation(citation: ParsedCitation, context: CitationCheckContext): void {
-  for (const rangeError of citation.rangeErrors) {
-    context.failures.push({
-      detail: rangeError,
-      envId: citation.envId,
-      kind: "invalid_range",
-      line: citation.line,
-      threadId: citation.threadId
-    });
-  }
-
-  if (
-    citation.quotes.length > 0 &&
-    citation.positions.length === 0 &&
-    citation.rangeErrors.length === 0
-  ) {
-    context.failures.push({
-      detail: `Quoted citation in thread ${citation.threadId} is missing an @<position> marker.`,
-      envId: citation.envId,
-      kind: "missing_position",
-      line: citation.line,
-      threadId: citation.threadId
-    });
-  }
-
-  const dbPath = context.dbByEnv.get(citation.envId);
-  const sshHost = dbPath === undefined ? context.sshByEnv.get(citation.envId) : undefined;
-
-  if (dbPath === undefined && sshHost === undefined) {
-    context.skippedEnvironments.add(citation.envId);
-    context.counts.skipped += 1;
-
-    if (!context.allowUnmapped) {
-      context.failures.push({
-        detail: `No store mapped for environment ${citation.envId}; pass --db ${citation.envId}=<statev2.sqlite> or --ssh ${citation.envId}=<host>.`,
-        envId: citation.envId,
-        kind: "unmapped_environment",
-        line: citation.line,
-        threadId: citation.threadId
-      });
-    }
-
-    return;
-  }
-
-  context.checkedEnvironments.add(citation.envId);
-  context.counts.verified += 1;
-
-  const thread =
-    dbPath !== undefined
-      ? loadThreadStore(
-          getOrOpenDatabase(context.databases, citation.envId, dbPath),
-          context.threadCache,
-          citation.envId,
-          citation.threadId
-        )
-      : (context.threadCache.get(`${citation.envId}\0${citation.threadId}`) ?? null);
-
-  if (thread === null) {
-    const location = dbPath ?? `ssh:${sshHost}`;
-    context.failures.push({
-      detail: `Thread ${citation.threadId} has no turn items in ${location}.`,
-      envId: citation.envId,
-      kind: "missing_thread",
-      line: citation.line,
-      threadId: citation.threadId
-    });
-
-    return;
-  }
-
-  const matchedItems = verifyCitationPositions(citation, thread, context.failures);
-  verifyCitationQuotes(citation, matchedItems, context.failures);
 }
 
 function verifyCitationPositions(
   citation: ParsedCitation,
   thread: ThreadStore,
   failures: CitationFailure[]
-): RemoteThreadRow[] {
-  const matchedItems: RemoteThreadRow[] = [];
+) {
+  const matchedItems: ThreadRow[] = [];
 
   for (const position of citation.positions) {
     const denseItem = thread.byDense.get(position);
@@ -546,17 +756,17 @@ function verifyCitationPositions(
 
 function verifyCitationQuotes(
   citation: ParsedCitation,
-  matchedItems: RemoteThreadRow[],
+  matchedItems: ThreadRow[],
   failures: CitationFailure[]
-): void {
+) {
   if (citation.quotes.length === 0 || matchedItems.length === 0) {
     return;
   }
 
-  const combinedText = normalizeForMatch(matchedItems.map((item) => item.searchableText).join(" "));
+  const contiguousRuns = buildContiguousRuns(matchedItems);
 
   for (const quote of citation.quotes) {
-    if (!matchesQuote(combinedText, quote)) {
+    if (!matchesQuote(contiguousRuns, quote)) {
       failures.push({
         detail: `Quote "${quote}" not found in thread ${citation.threadId} at ${citation.positions.map((pos) => `@${pos}`).join(", ")}.`,
         envId: citation.envId,
@@ -568,13 +778,39 @@ function verifyCitationQuotes(
   }
 }
 
+function buildContiguousRuns(matchedItems: ThreadRow[]) {
+  const sorted = matchedItems.toSorted((left, right) => left.densePosition - right.densePosition);
+  const runs: string[] = [];
+  let currentParts: string[] = [];
+  let previousPosition: number | undefined;
+
+  for (const item of sorted) {
+    if (previousPosition !== undefined && item.densePosition === previousPosition) {
+      continue;
+    }
+
+    if (previousPosition !== undefined && item.densePosition !== previousPosition + 1) {
+      runs.push(normalizeForMatch(currentParts.join(" ")));
+      currentParts = [];
+    }
+
+    currentParts.push(item.searchableText);
+    previousPosition = item.densePosition;
+  }
+
+  if (currentParts.length > 0) {
+    runs.push(normalizeForMatch(currentParts.join(" ")));
+  }
+
+  return runs;
+}
+
 function preloadRemoteThreads(
   citations: ParsedCitation[],
   dbByEnv: ReadonlyMap<string, string>,
   sshByEnv: ReadonlyMap<string, string>,
-  loadRemoteThreads: (host: string, threadIds: string[]) => RemoteThreadMap,
   cache: Map<string, ThreadStore | null>
-): void {
+) {
   const threadsByEnv = new Map<string, Set<string>>();
 
   for (const citation of citations) {
@@ -595,107 +831,155 @@ function preloadRemoteThreads(
     }
 
     const threadIds = [...threadSet];
-    const fetched = loadRemoteThreads(host, threadIds);
+    const fetched = loadRemoteThreadsViaSsh(host, threadIds, envId);
 
     for (const threadId of threadIds) {
-      const rows = fetched.get(threadId) ?? [];
-      cache.set(`${envId}\0${threadId}`, buildThreadStore(rows));
+      cache.set(`${envId}\0${threadId}`, buildThreadStore(fetched.get(threadId) ?? []));
     }
   }
 }
 
-/** Build a fixed-argv remote Python script carrying thread IDs as base64 JSON over stdin. */
-export function buildRemoteQueryScript(threadIds: string[]): string {
-  const encodedIds = Buffer.from(JSON.stringify(threadIds), "utf-8").toString("base64");
+function buildRemoteQueryScript(threadIds: string[], expectedEnvId: string) {
+  const encodedPayload = Buffer.from(
+    JSON.stringify({ expectedEnvId, threadIds }),
+    "utf-8"
+  ).toString("base64");
 
   return `import base64, json, sqlite3
 from pathlib import Path
 
-thread_ids = json.loads(base64.b64decode("${encodedIds}").decode("utf-8"))
-db_path = Path.home() / ".t3" / "userdata" / "statev2.sqlite"
+payload = json.loads(base64.b64decode("${encodedPayload}").decode("utf-8"))
+expected_env_id = payload["expectedEnvId"]
+thread_ids = payload["threadIds"]
+userdata_dir = Path.home() / ".t3" / "userdata"
+env_id_path = userdata_dir / "environment-id"
+if not env_id_path.is_file():
+    raise SystemExit(f"Remote store is missing {env_id_path}")
+actual_env_id = env_id_path.read_text(encoding="utf-8").strip()
+if actual_env_id != expected_env_id:
+    raise SystemExit(f"Remote environment-id mismatch: expected {expected_env_id}, got {actual_env_id or '<empty>'}")
+print(json.dumps(actual_env_id))
+db_path = userdata_dir / "statev2.sqlite"
 conn = sqlite3.connect(db_path.as_uri() + "?mode=ro", uri=True)
 query = """${TURN_ITEMS_SQL}"""
 for thread_id in thread_ids:
     for dense_pos, raw_ord, text in conn.execute(query, (thread_id,)):
-        encoded = base64.b64encode((text or "").encode("utf-8")).decode("ascii")
-        print(f"{thread_id}\\t{dense_pos}\\t{raw_ord}\\t{encoded}")
+        print(json.dumps([thread_id, dense_pos, raw_ord, text or ""]))
 `;
 }
 
-/** Parse and strictly validate tab-delimited rows returned from a remote SSH query. */
-export function parseRemoteOutput(host: string, stdout: string): RemoteThreadMap {
-  const rowsByThread: RemoteThreadMap = new Map();
+function parseRemoteHeader(host: string, line: string, expectedEnvId: string) {
+  let raw: unknown;
 
-  for (const line of stdout.split(/\r?\n/u)) {
-    if (line.length === 0) {
-      continue;
-    }
+  try {
+    raw = JSON.parse(line);
+  } catch {
+    throw new Error(`Malformed JSON header from ${host}.`);
+  }
 
-    const parts = line.split("\t");
+  const actualEnvId = String(raw);
 
-    if (parts.length !== 4) {
-      throw new Error(`Malformed remote row from ${host}: expected 4 tab-separated fields.`);
-    }
+  if (raw !== actualEnvId || actualEnvId !== expectedEnvId) {
+    throw new Error(
+      `Remote environment-id mismatch on ${host}: expected ${expectedEnvId}, got ${actualEnvId || "<empty>"}.`
+    );
+  }
+}
 
-    const [threadId, denseText, rawText, encodedText] = parts;
+function parseRemoteRowLine(host: string, line: string) {
+  let raw: unknown;
 
-    if (
-      threadId === undefined ||
-      threadId.length === 0 ||
-      denseText === undefined ||
-      rawText === undefined ||
-      encodedText === undefined ||
-      !NONNEGATIVE_INT_PATTERN.test(denseText) ||
-      !NONNEGATIVE_INT_PATTERN.test(rawText) ||
-      !BASE64_PATTERN.test(encodedText)
-    ) {
-      throw new Error(`Malformed remote row from ${host}: invalid field format.`);
-    }
+  try {
+    raw = JSON.parse(line);
+  } catch {
+    throw new Error(`Malformed JSON row from ${host}.`);
+  }
 
-    const densePosition = Number(denseText);
-    const rawOrdinal = Number(rawText);
+  if (!Array.isArray(raw) || raw.length !== 4) {
+    throw new Error(`Malformed remote row from ${host}: expected 4-element tuple.`);
+  }
 
-    if (!Number.isSafeInteger(densePosition) || !Number.isSafeInteger(rawOrdinal)) {
-      throw new TypeError(`Malformed remote row from ${host}: position is not a safe integer.`);
-    }
+  const rawThreadId: unknown = raw[0];
+  const rawDense: unknown = raw[1];
+  const rawOrd: unknown = raw[2];
+  const rawText: unknown = raw[3];
 
+  const threadId = String(rawThreadId);
+  const densePosition = Number(rawDense);
+  const rawOrdinal = Number(rawOrd);
+  const searchableText = String(rawText);
+
+  if (
+    rawThreadId !== threadId ||
+    threadId.length === 0 ||
+    rawText !== searchableText ||
+    rawDense !== densePosition ||
+    !Number.isSafeInteger(densePosition) ||
+    densePosition < 0 ||
+    rawOrd !== rawOrdinal ||
+    !Number.isSafeInteger(rawOrdinal) ||
+    rawOrdinal < 0
+  ) {
+    throw new Error(`Invalid remote row field from ${host}.`);
+  }
+
+  return { row: { densePosition, rawOrdinal, searchableText }, threadId };
+}
+
+function parseRemoteJson(host: string, stdout: string, expectedEnvId: string) {
+  const lines = stdout.split(/\r?\n/u).filter((line) => line.length > 0);
+  const [headerLine, ...rowLines] = lines;
+
+  if (headerLine === undefined) {
+    throw new Error(`Malformed remote payload from ${host}: missing environment-id header.`);
+  }
+
+  parseRemoteHeader(host, headerLine, expectedEnvId);
+
+  const rowsByThread = new Map<string, ThreadRow[]>();
+
+  for (const line of rowLines) {
+    const { row, threadId } = parseRemoteRowLine(host, line);
     const list = rowsByThread.get(threadId) ?? [];
-
-    list.push({
-      densePosition,
-      rawOrdinal,
-      searchableText: Buffer.from(encodedText, "base64").toString("utf-8")
-    });
+    list.push(row);
     rowsByThread.set(threadId, list);
   }
 
   return rowsByThread;
 }
 
-function loadRemoteThreadsViaSsh(host: string, threadIds: string[]): RemoteThreadMap {
-  // Keep remote argv fixed and send thread IDs inside stdin so report text never reaches the shell.
-  const result = Bun.spawnSync(["ssh", "-o", "BatchMode=yes", host, "python3", "-"], {
-    stderr: "pipe",
-    stdin: Buffer.from(buildRemoteQueryScript(threadIds), "utf-8"),
-    stdout: "pipe"
-  });
+function loadRemoteThreadsViaSsh(host: string, threadIds: string[], expectedEnvId: string) {
+  // Keep remote argv fixed and send IDs via stdin so report text never reaches a remote shell.
+  const result = Bun.spawnSync(
+    ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "--", host, "python3", "-"],
+    {
+      stderr: "pipe",
+      stdin: Buffer.from(buildRemoteQueryScript(threadIds, expectedEnvId), "utf-8"),
+      stdout: "pipe",
+      timeout: SSH_QUERY_TIMEOUT_MS
+    }
+  );
+
+  if (result.exitedDueToTimeout) {
+    throw new Error(`Timed out after ${SSH_QUERY_TIMEOUT_MS}ms querying ${host} via ssh.`);
+  }
 
   if (result.exitCode !== 0) {
     throw new Error(
-      `Failed to query ${host} via ssh (exit ${result.exitCode}): ${result.stderr.toString().trim()}`
+      `Failed to query ${host} via ssh (exit ${result.exitCode ?? result.signalCode ?? "unknown"}): ${result.stderr.toString().trim()}`
     );
   }
 
-  return parseRemoteOutput(host, result.stdout.toString());
+  return parseRemoteJson(host, result.stdout.toString(), expectedEnvId);
 }
 
-function buildThreadStore(rows: RemoteThreadRow[]): ThreadStore | null {
+function buildThreadStore(rows: ThreadRow[]): ThreadStore | null {
   if (rows.length === 0) {
     return null;
   }
 
-  const byDense = new Map<number, RemoteThreadRow>();
-  const byRawOrdinal = new Map<number, RemoteThreadRow>();
+  const byDense = new Map<number, ThreadRow>();
+  const byRawOrdinal = new Map<number, ThreadRow>();
 
   for (const item of rows) {
     byDense.set(item.densePosition, item);
@@ -709,11 +993,7 @@ function buildThreadStore(rows: RemoteThreadRow[]): ThreadStore | null {
   };
 }
 
-function getOrOpenDatabase(
-  databases: Map<string, Database>,
-  envId: string,
-  dbPath: string
-): Database {
+function getOrOpenDatabase(databases: Map<string, Database>, envId: string, dbPath: string) {
   const existing = databases.get(envId);
 
   if (existing !== undefined) {
@@ -731,7 +1011,7 @@ function loadThreadStore(
   cache: Map<string, ThreadStore | null>,
   envId: string,
   threadId: string
-): ThreadStore | null {
+) {
   const key = `${envId}\0${threadId}`;
 
   if (cache.has(key)) {
@@ -757,7 +1037,7 @@ function loadThreadStore(
   return store;
 }
 
-function normalizeForMatch(text: string): string {
+function normalizeForMatch(text: string) {
   return text
     .replaceAll(/[‘’]/gu, "'")
     .replaceAll(/[“”]/gu, '"')
@@ -768,7 +1048,7 @@ function normalizeForMatch(text: string): string {
     .toLowerCase();
 }
 
-function matchesQuote(normalizedHaystack: string, rawQuote: string): boolean {
+function matchesQuote(contiguousRuns: string[], rawQuote: string) {
   const parts = rawQuote
     .split(/\s*(?:\.{3}|…)\s*/u)
     .map((part) => normalizeForMatch(part))
@@ -778,111 +1058,104 @@ function matchesQuote(normalizedHaystack: string, rawQuote: string): boolean {
     return true;
   }
 
+  let runIndex = 0;
   let cursor = 0;
 
   for (const part of parts) {
-    const found = normalizedHaystack.indexOf(part, cursor);
+    let matched = false;
 
-    if (found === -1) {
-      return false;
+    while (runIndex < contiguousRuns.length) {
+      const runText = contiguousRuns[runIndex] ?? "";
+      const found = runText.indexOf(part, cursor);
+
+      if (found !== -1) {
+        cursor = found + part.length;
+        matched = true;
+        break;
+      }
+
+      runIndex += 1;
+      cursor = 0;
     }
 
-    cursor = found + part.length;
+    if (!matched) {
+      return false;
+    }
   }
 
   return true;
 }
 
-/** Parse CLI flags, giving explicit --db and --ssh mappings priority over implicit local discovery. */
-export function parseCliArgs(argv: string[], homeDir: string = os.homedir()): CliOptions | null {
-  let reportPath: string | undefined;
-  let allowUnmapped = false;
-  let json = false;
+function parseRawCliArgs(argv: string[]) {
+  try {
+    return parseArgs({
+      allowPositionals: true,
+      args: argv,
+      options: {
+        "allow-unmapped": { default: false, type: "boolean" },
+        db: { multiple: true, type: "string" },
+        help: { default: false, short: "h", type: "boolean" },
+        json: { default: false, type: "boolean" },
+        ssh: { multiple: true, type: "string" }
+      },
+      strict: true
+    });
+  } catch {
+    return null;
+  }
+}
+
+function parseCliArgs(argv: string[]) {
+  const parsed = parseRawCliArgs(argv);
+
+  if (parsed === null) {
+    return { kind: "usage_error" as const };
+  }
+
+  if (parsed.values.help) {
+    return { kind: "help" as const };
+  }
+
+  const [reportPath] = parsed.positionals;
+
+  if (parsed.positionals.length !== 1 || reportPath === undefined) {
+    return { kind: "usage_error" as const };
+  }
+
   const dbByEnv = new Map<string, string>();
   const sshByEnv = new Map<string, string>();
 
-  for (let index = 0; index < argv.length; index += 1) {
-    const arg = argv[index];
-
-    if (arg === undefined) {
-      continue;
+  for (const spec of parsed.values.db ?? []) {
+    if (!registerDbMapping(dbByEnv, spec)) {
+      return { kind: "usage_error" as const };
     }
-
-    if (arg === "--help" || arg === "-h") {
-      return null;
-    }
-
-    if (arg === "--allow-unmapped") {
-      allowUnmapped = true;
-      continue;
-    }
-
-    if (arg === "--json") {
-      json = true;
-      continue;
-    }
-
-    if (arg === "--db") {
-      const value = argv[index + 1];
-
-      if (value === undefined) {
-        return null;
-      }
-
-      index += 1;
-      registerDbMapping(dbByEnv, value);
-      continue;
-    }
-
-    if (arg.startsWith("--db=")) {
-      registerDbMapping(dbByEnv, arg.slice("--db=".length));
-      continue;
-    }
-
-    if (arg === "--ssh") {
-      const value = argv[index + 1];
-
-      if (value === undefined || !registerSshMapping(sshByEnv, value)) {
-        return null;
-      }
-
-      index += 1;
-      continue;
-    }
-
-    if (arg.startsWith("--ssh=")) {
-      if (!registerSshMapping(sshByEnv, arg.slice("--ssh=".length))) {
-        return null;
-      }
-
-      continue;
-    }
-
-    if (arg.startsWith("-") || reportPath !== undefined) {
-      return null;
-    }
-
-    reportPath = arg;
   }
 
-  if (reportPath === undefined) {
-    return null;
+  for (const spec of parsed.values.ssh ?? []) {
+    if (!registerSshMapping(sshByEnv, spec)) {
+      return { kind: "usage_error" as const };
+    }
   }
 
-  if (dbByEnv.size === 0) {
-    registerImplicitLocalDb(dbByEnv, sshByEnv, homeDir);
-  }
+  registerImplicitLocalDb(dbByEnv, sshByEnv);
 
-  return { allowUnmapped, dbByEnv, json, reportPath, sshByEnv };
+  return {
+    allowUnmapped: parsed.values["allow-unmapped"],
+    dbByEnv,
+    json: parsed.values.json,
+    kind: "run" as const,
+    reportPath,
+    sshByEnv
+  };
 }
 
 function registerImplicitLocalDb(
   dbByEnv: Map<string, string>,
-  sshByEnv: ReadonlyMap<string, string>,
-  homeDir: string
-): void {
-  const defaultDb = path.join(homeDir, ".t3", "userdata", "statev2.sqlite");
-  const envIdFile = path.join(homeDir, ".t3", "userdata", "environment-id");
+  sshByEnv: ReadonlyMap<string, string>
+) {
+  const userdataDir = path.join(os.homedir(), ".t3", "userdata");
+  const defaultDb = path.join(userdataDir, "statev2.sqlite");
+  const envIdFile = path.join(userdataDir, "environment-id");
 
   if (!existsSync(defaultDb) || !existsSync(envIdFile)) {
     return;
@@ -890,25 +1163,36 @@ function registerImplicitLocalDb(
 
   const envId = readFileSync(envIdFile, "utf-8").trim();
 
-  if (envId.length === 0 || sshByEnv.has(envId)) {
+  if (envId.length === 0 || dbByEnv.has(envId) || sshByEnv.has(envId)) {
     return;
   }
 
   dbByEnv.set(envId, defaultDb);
 }
 
-function registerDbMapping(dbByEnv: Map<string, string>, spec: string): void {
-  const separator = spec.indexOf("=");
+function registerDbMapping(dbByEnv: Map<string, string>, spec: string) {
+  const trimmed = spec.trim();
 
-  if (separator > 0) {
-    const envId = spec.slice(0, separator).trim();
-    const dbPath = path.resolve(spec.slice(separator + 1).trim());
-    dbByEnv.set(envId, dbPath);
-
-    return;
+  if (trimmed.length === 0 || trimmed.startsWith("-")) {
+    return false;
   }
 
-  const dbPath = path.resolve(spec);
+  const separator = spec.indexOf("=");
+
+  if (separator !== -1) {
+    const envId = spec.slice(0, separator).trim();
+    const rawPath = spec.slice(separator + 1).trim();
+
+    if (envId.length === 0 || rawPath.length === 0) {
+      return false;
+    }
+
+    dbByEnv.set(envId, path.resolve(rawPath));
+
+    return true;
+  }
+
+  const dbPath = path.resolve(trimmed);
   const envIdFile = path.join(path.dirname(dbPath), "environment-id");
 
   if (!existsSync(envIdFile)) {
@@ -918,22 +1202,36 @@ function registerDbMapping(dbByEnv: Map<string, string>, spec: string): void {
   }
 
   const envId = readFileSync(envIdFile, "utf-8").trim();
-  dbByEnv.set(envId, dbPath);
-}
 
-function registerSshMapping(sshByEnv: Map<string, string>, spec: string): boolean {
-  const separator = spec.indexOf("=");
-
-  if (separator <= 0 || separator === spec.length - 1) {
-    return false;
+  if (envId.length === 0) {
+    throw new Error(`Sibling environment-id for ${dbPath} is empty.`);
   }
 
-  sshByEnv.set(spec.slice(0, separator).trim(), spec.slice(separator + 1).trim());
+  dbByEnv.set(envId, dbPath);
 
   return true;
 }
 
-function formatSuccessSummary(result: VerificationResult): string {
+function registerSshMapping(sshByEnv: Map<string, string>, spec: string) {
+  const separator = spec.indexOf("=");
+
+  if (separator === -1) {
+    return false;
+  }
+
+  const envId = spec.slice(0, separator).trim();
+  const host = spec.slice(separator + 1).trim();
+
+  if (envId.length === 0 || host.length === 0 || envId.startsWith("-") || host.startsWith("-")) {
+    return false;
+  }
+
+  sshByEnv.set(envId, host);
+
+  return true;
+}
+
+function formatSuccessSummary(result: VerificationResult) {
   const base = `Verified ${result.verifiedCitations} citation(s) across ${result.checkedEnvironments.length} environment(s)`;
 
   if (result.skippedCitations === 0) {
@@ -943,36 +1241,47 @@ function formatSuccessSummary(result: VerificationResult): string {
   return `${base}; skipped ${result.skippedCitations} unmapped citation(s) (${result.skippedEnvironments.join(", ")}).\n`;
 }
 
-function main(): void {
-  const options = parseCliArgs(process.argv.slice(2));
+function main() {
+  try {
+    const parsed = parseCliArgs(process.argv.slice(2));
 
-  if (options === null) {
-    process.stderr.write(`${USAGE}\n`);
-    process.exit(2);
-  }
-
-  const markdown = readFileSync(path.resolve(options.reportPath), "utf-8");
-
-  const result = verifyReportCitations(markdown, options.dbByEnv, {
-    allowUnmapped: options.allowUnmapped,
-    sshByEnv: options.sshByEnv
-  });
-
-  if (options.json) {
-    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
-  } else if (result.failures.length === 0) {
-    process.stdout.write(formatSuccessSummary(result));
-  } else {
-    for (const failure of result.failures) {
-      process.stderr.write(
-        `line ${failure.line} [${failure.kind}] (${failure.envId}/${failure.threadId}): ${failure.detail}\n`
-      );
+    if (parsed.kind === "help") {
+      process.stdout.write(`${USAGE}\n`);
+      process.exit(0);
     }
+
+    if (parsed.kind === "usage_error") {
+      process.stderr.write(`${USAGE}\n`);
+      process.exit(2);
+    }
+
+    const markdown = readFileSync(path.resolve(parsed.reportPath), "utf-8");
+
+    const result = verifyReportCitations(
+      markdown,
+      parsed.dbByEnv,
+      parsed.sshByEnv,
+      parsed.allowUnmapped
+    );
+
+    if (parsed.json) {
+      process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+    } else if (result.failures.length === 0) {
+      process.stdout.write(formatSuccessSummary(result));
+    } else {
+      for (const failure of result.failures) {
+        process.stderr.write(
+          `line ${failure.line} [${failure.kind}] (${failure.envId}/${failure.threadId}): ${failure.detail}\n`
+        );
+      }
+    }
+
+    process.exit(result.failures.length === 0 ? 0 : 1);
+  } catch (cause) {
+    const message = cause instanceof Error ? cause.message : String(cause);
+    process.stderr.write(`${message}\n`);
+    process.exit(1);
   }
-
-  process.exit(result.failures.length === 0 ? 0 : 1);
 }
 
-if (import.meta.main) {
-  main();
-}
+main();
