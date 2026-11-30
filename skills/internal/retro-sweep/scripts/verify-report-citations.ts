@@ -12,7 +12,7 @@ Verifies every t3-thread://v2/<envId>/<threadId> citation with @<position> in a 
   2. Each @<position> is a 0-based dense t3_thread_read position (rejecting raw sparse SQLite ordinals).
   3. Every quoted string attached to the citation appears in the cited item(s) of that exact thread.
 
-When neither --db nor --ssh is passed, loads ~/.t3/userdata/statev2.sqlite using sibling environment-id if present.`;
+When --db is omitted, loads ~/.t3/userdata/statev2.sqlite if sibling environment-id exists and is not overridden by --ssh.`;
 
 const TURN_ITEMS_SQL = `SELECT
   ROW_NUMBER() OVER (ORDER BY p.ordinal) - 1 AS dense_position,
@@ -29,24 +29,15 @@ JOIN orchestration_v2_projection_turn_items i USING (turn_item_id)
 WHERE p.thread_id = ?
 ORDER BY p.ordinal`;
 
-const REMOTE_QUERY_PYTHON = `import base64, sqlite3, sys
-from pathlib import Path
-
-db_path = Path.home() / ".t3" / "userdata" / "statev2.sqlite"
-conn = sqlite3.connect(db_path.as_uri() + "?mode=ro", uri=True)
-query = """${TURN_ITEMS_SQL}"""
-for thread_id in sys.argv[1:]:
-    for dense_pos, raw_ord, text in conn.execute(query, (thread_id,)):
-        encoded = base64.b64encode((text or "").encode("utf-8")).decode("ascii")
-        print(f"{thread_id}\\t{dense_pos}\\t{raw_ord}\\t{encoded}")
-`;
-
 const THREAD_LINK_PATTERN =
   /\[[^\]]*\]\(t3-thread:\/\/v2\/(?<envId>[^/\s)]+)\/(?<threadId>[^\s)]+)\)/gu;
 
 const POSITION_PATTERN = /@(?<start>\d+)(?:\s*[–-]\s*(?<end>\d+))?/gu;
+const NEGATIVE_POSITION_PATTERN = /(?:^|[\s([,;:])(?<marker>@-\d+)/gu;
 const CURLY_QUOTE_PATTERN = /“(?<quote>[^”]+)”/gu;
 const STRAIGHT_QUOTE_PATTERN = /"(?<quote>[^"]+)"/gu;
+const NONNEGATIVE_INT_PATTERN = /^\d+$/u;
+const BASE64_PATTERN = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/u;
 const MAX_RANGE_SPAN = 50;
 
 export interface ParsedCitation {
@@ -62,7 +53,9 @@ export interface CitationFailure {
   detail: string;
   envId: string;
   kind:
+    | "ambiguous_layout"
     | "invalid_range"
+    | "missing_position"
     | "missing_thread"
     | "position_out_of_range"
     | "quote_mismatch"
@@ -73,10 +66,11 @@ export interface CitationFailure {
 }
 
 export interface VerificationResult {
-  checkedCitations: number;
   checkedEnvironments: string[];
   failures: CitationFailure[];
+  skippedCitations: number;
   skippedEnvironments: string[];
+  verifiedCitations: number;
 }
 
 export interface RemoteThreadRow {
@@ -98,13 +92,18 @@ interface ExtractedPositions {
   rangeErrors: string[];
 }
 
+interface SegmentParseResult {
+  citations: ParsedCitation[];
+  failures: CitationFailure[];
+}
+
 interface ThreadStore {
   byDense: Map<number, RemoteThreadRow>;
   byRawOrdinal: Map<number, RemoteThreadRow>;
   count: number;
 }
 
-interface CliOptions {
+export interface CliOptions {
   allowUnmapped: boolean;
   dbByEnv: Map<string, string>;
   json: boolean;
@@ -114,7 +113,12 @@ interface CliOptions {
 
 /** Parse every thread citation with @positions and quotes from a retro-sweep report. */
 export function parseReportCitations(markdown: string): ParsedCitation[] {
+  return parseReport(markdown).citations;
+}
+
+function parseReport(markdown: string): SegmentParseResult {
   const citations: ParsedCitation[] = [];
+  const failures: CitationFailure[] = [];
   const lines = markdown.split(/\r?\n/u);
 
   for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
@@ -126,14 +130,55 @@ export function parseReportCitations(markdown: string): ParsedCitation[] {
         continue;
       }
 
-      citations.push(...parseSegmentCitations(segment, lineIndex + 1));
+      for (const clause of splitOnTopLevelSemicolon(segment)) {
+        if (!clause.includes("t3-thread://v2/")) {
+          continue;
+        }
+
+        const result = parseClauseCitations(clause, lineIndex + 1);
+        citations.push(...result.citations);
+        failures.push(...result.failures);
+      }
     }
   }
 
-  return citations;
+  return { citations, failures };
 }
 
-function parseSegmentCitations(segment: string, line: number): ParsedCitation[] {
+function splitOnTopLevelSemicolon(segment: string): string[] {
+  const parts: string[] = [];
+  let start = 0;
+  let inStraightQuote = false;
+  let curlyDepth = 0;
+  let parenDepth = 0;
+
+  for (let index = 0; index < segment.length; index += 1) {
+    const char = segment[index];
+
+    if (char === '"' && curlyDepth === 0) {
+      inStraightQuote = !inStraightQuote;
+    } else if (char === "“" && !inStraightQuote) {
+      curlyDepth += 1;
+    } else if (char === "”" && !inStraightQuote && curlyDepth > 0) {
+      curlyDepth -= 1;
+    } else if (!inStraightQuote && curlyDepth === 0) {
+      if (char === "(") {
+        parenDepth += 1;
+      } else if (char === ")" && parenDepth > 0) {
+        parenDepth -= 1;
+      } else if (char === ";" && parenDepth === 0) {
+        parts.push(segment.slice(start, index));
+        start = index + 1;
+      }
+    }
+  }
+
+  parts.push(segment.slice(start));
+
+  return parts;
+}
+
+function parseClauseCitations(segment: string, line: number): SegmentParseResult {
   const links = [...segment.matchAll(THREAD_LINK_PATTERN)].map((match) => ({
     end: (match.index ?? 0) + match[0].length,
     envId: decodeThreadSegment(match.groups?.envId ?? ""),
@@ -142,13 +187,38 @@ function parseSegmentCitations(segment: string, line: number): ParsedCitation[] 
   }));
 
   const [firstLink] = links;
+  const lastLink = links.at(-1);
 
-  if (firstLink === undefined) {
-    return [];
+  if (firstLink === undefined || lastLink === undefined) {
+    return { citations: [], failures: [] };
   }
 
-  const prefixBeforeFirst = segment.slice(0, firstLink.start);
-  const quotePrecedesLink = hasCitationTokens(prefixBeforeFirst);
+  if (links.length === 1) {
+    const clause = `${segment.slice(0, firstLink.start)} ${segment.slice(firstLink.end)}`;
+    const citation = buildParsedCitation(firstLink.envId, firstLink.threadId, line, clause);
+
+    return { citations: citation === null ? [] : [citation], failures: [] };
+  }
+
+  const leadingTokens = hasCitationTokens(segment.slice(0, firstLink.start));
+  const trailingTokens = hasCitationTokens(segment.slice(lastLink.end));
+
+  if (leadingTokens && trailingTokens) {
+    return {
+      citations: [],
+      failures: [
+        {
+          detail:
+            "Multiple thread links mix quote-before-link and link-before-quote without ';' separators; separate each citation with ';'.",
+          envId: firstLink.envId,
+          kind: "ambiguous_layout",
+          line,
+          threadId: firstLink.threadId
+        }
+      ]
+    };
+  }
+
   const parsed: ParsedCitation[] = [];
 
   for (let index = 0; index < links.length; index += 1) {
@@ -161,44 +231,61 @@ function parseSegmentCitations(segment: string, line: number): ParsedCitation[] 
     const previousLink = links[index - 1];
     const nextLink = links[index + 1];
 
-    const clause =
-      links.length === 1
-        ? `${segment.slice(0, link.start)} ${segment.slice(link.end)}`
-        : quotePrecedesLink
-          ? segment.slice(previousLink ? previousLink.end : 0, link.start)
-          : segment.slice(link.end, nextLink ? nextLink.start : segment.length);
+    const clause = leadingTokens
+      ? segment.slice(previousLink ? previousLink.end : 0, link.start)
+      : segment.slice(link.end, nextLink ? nextLink.start : segment.length);
 
-    const { positions, rangeErrors } = extractPositions(clause);
-    const quotes = extractQuotes(clause);
+    const citation = buildParsedCitation(link.envId, link.threadId, line, clause);
 
-    if (positions.length === 0 && rangeErrors.length === 0 && quotes.length === 0) {
-      continue;
+    if (citation !== null) {
+      parsed.push(citation);
     }
-
-    parsed.push({
-      envId: link.envId,
-      line,
-      positions,
-      quotes,
-      rangeErrors,
-      threadId: link.threadId
-    });
   }
 
-  return parsed;
+  return { citations: parsed, failures: [] };
+}
+
+function buildParsedCitation(
+  envId: string,
+  threadId: string,
+  line: number,
+  clause: string
+): ParsedCitation | null {
+  const withoutLinks = clause.replaceAll(/\[[^\]]*\]\([^)]*\)/gu, " ");
+  const quotes = extractQuotes(withoutLinks);
+  const withoutQuotes = stripQuotes(withoutLinks);
+  const { positions, rangeErrors } = extractPositions(withoutQuotes);
+
+  if (positions.length === 0 && rangeErrors.length === 0 && quotes.length === 0) {
+    return null;
+  }
+
+  return {
+    envId,
+    line,
+    positions,
+    quotes,
+    rangeErrors,
+    threadId
+  };
+}
+
+function stripQuotes(text: string): string {
+  return text.replaceAll(CURLY_QUOTE_PATTERN, " ").replaceAll(STRAIGHT_QUOTE_PATTERN, " ");
 }
 
 function hasCitationTokens(text: string): boolean {
-  const found =
-    POSITION_PATTERN.test(text) ||
-    CURLY_QUOTE_PATTERN.test(text) ||
-    STRAIGHT_QUOTE_PATTERN.test(text);
+  const withoutLinks = text.replaceAll(/\[[^\]]*\]\([^)]*\)/gu, " ");
+  const quotes = extractQuotes(withoutLinks);
 
-  POSITION_PATTERN.lastIndex = 0;
-  CURLY_QUOTE_PATTERN.lastIndex = 0;
-  STRAIGHT_QUOTE_PATTERN.lastIndex = 0;
+  if (quotes.length > 0) {
+    return true;
+  }
 
-  return found;
+  const withoutQuotes = stripQuotes(withoutLinks);
+  const { positions, rangeErrors } = extractPositions(withoutQuotes);
+
+  return positions.length > 0 || rangeErrors.length > 0;
 }
 
 function decodeThreadSegment(value: string): string {
@@ -209,14 +296,26 @@ function decodeThreadSegment(value: string): string {
   }
 }
 
-function extractPositions(clause: string): ExtractedPositions {
+function extractPositions(quoteFreeClause: string): ExtractedPositions {
   const positions: number[] = [];
   const seen = new Set<number>();
   const rangeErrors: string[] = [];
 
-  for (const match of clause.matchAll(POSITION_PATTERN)) {
+  for (const match of quoteFreeClause.matchAll(NEGATIVE_POSITION_PATTERN)) {
+    const marker = match.groups?.marker ?? match[0].trim();
+    rangeErrors.push(
+      `Malformed position ${marker}: positions must be nonnegative 0-based integers.`
+    );
+  }
+
+  for (const match of quoteFreeClause.matchAll(POSITION_PATTERN)) {
     const start = Number(match.groups?.start);
     const endText = match.groups?.end;
+
+    if (!Number.isSafeInteger(start)) {
+      rangeErrors.push(`Unsafe position value ${match[0]}: position must be a safe integer.`);
+      continue;
+    }
 
     if (endText === undefined) {
       if (!seen.has(start)) {
@@ -228,6 +327,11 @@ function extractPositions(clause: string): ExtractedPositions {
     }
 
     const end = Number(endText);
+
+    if (!Number.isSafeInteger(end)) {
+      rangeErrors.push(`Unsafe position value ${match[0]}: position must be a safe integer.`);
+      continue;
+    }
 
     if (end < start) {
       rangeErrors.push(`Invalid abbreviated range ${match[0]}: write full 0-based end position.`);
@@ -250,8 +354,7 @@ function extractPositions(clause: string): ExtractedPositions {
   return { positions, rangeErrors };
 }
 
-function extractQuotes(clause: string): string[] {
-  const withoutLinks = clause.replaceAll(/\[[^\]]*\]\([^)]*\)/gu, " ");
+function extractQuotes(withoutLinks: string): string[] {
   const quotes: string[] = [];
 
   for (const pattern of [CURLY_QUOTE_PATTERN, STRAIGHT_QUOTE_PATTERN]) {
@@ -273,22 +376,24 @@ export function verifyReportCitations(
   dbByEnv: ReadonlyMap<string, string>,
   options: VerifyOptions = {}
 ): VerificationResult {
-  const citations = parseReportCitations(markdown);
-  const failures: CitationFailure[] = [];
+  const parsed = parseReport(markdown);
+  const failures: CitationFailure[] = [...parsed.failures];
   const checkedEnvironments = new Set<string>();
   const skippedEnvironments = new Set<string>();
   const databases = new Map<string, Database>();
   const threadCache = new Map<string, ThreadStore | null>();
   const sshByEnv = options.sshByEnv ?? new Map<string, string>();
   const remoteLoader = options.loadRemoteThreads ?? loadRemoteThreadsViaSsh;
+  const counts = { skipped: 0, verified: 0 };
 
-  preloadRemoteThreads(citations, dbByEnv, sshByEnv, remoteLoader, threadCache);
+  preloadRemoteThreads(parsed.citations, dbByEnv, sshByEnv, remoteLoader, threadCache);
 
   try {
-    for (const citation of citations) {
+    for (const citation of parsed.citations) {
       verifyCitation(citation, {
         allowUnmapped: options.allowUnmapped === true,
         checkedEnvironments,
+        counts,
         databases,
         dbByEnv,
         failures,
@@ -304,16 +409,18 @@ export function verifyReportCitations(
   }
 
   return {
-    checkedCitations: citations.length,
     checkedEnvironments: [...checkedEnvironments].toSorted(),
     failures,
-    skippedEnvironments: [...skippedEnvironments].toSorted()
+    skippedCitations: counts.skipped,
+    skippedEnvironments: [...skippedEnvironments].toSorted(),
+    verifiedCitations: counts.verified
   };
 }
 
 interface CitationCheckContext {
   allowUnmapped: boolean;
   checkedEnvironments: Set<string>;
+  counts: { skipped: number; verified: number };
   databases: Map<string, Database>;
   dbByEnv: ReadonlyMap<string, string>;
   failures: CitationFailure[];
@@ -333,11 +440,26 @@ function verifyCitation(citation: ParsedCitation, context: CitationCheckContext)
     });
   }
 
+  if (
+    citation.quotes.length > 0 &&
+    citation.positions.length === 0 &&
+    citation.rangeErrors.length === 0
+  ) {
+    context.failures.push({
+      detail: `Quoted citation in thread ${citation.threadId} is missing an @<position> marker.`,
+      envId: citation.envId,
+      kind: "missing_position",
+      line: citation.line,
+      threadId: citation.threadId
+    });
+  }
+
   const dbPath = context.dbByEnv.get(citation.envId);
   const sshHost = dbPath === undefined ? context.sshByEnv.get(citation.envId) : undefined;
 
   if (dbPath === undefined && sshHost === undefined) {
     context.skippedEnvironments.add(citation.envId);
+    context.counts.skipped += 1;
 
     if (!context.allowUnmapped) {
       context.failures.push({
@@ -353,6 +475,7 @@ function verifyCitation(citation: ParsedCitation, context: CitationCheckContext)
   }
 
   context.checkedEnvironments.add(citation.envId);
+  context.counts.verified += 1;
 
   const thread =
     dbPath !== undefined
@@ -481,10 +604,79 @@ function preloadRemoteThreads(
   }
 }
 
+/** Build a fixed-argv remote Python script carrying thread IDs as base64 JSON over stdin. */
+export function buildRemoteQueryScript(threadIds: string[]): string {
+  const encodedIds = Buffer.from(JSON.stringify(threadIds), "utf-8").toString("base64");
+
+  return `import base64, json, sqlite3
+from pathlib import Path
+
+thread_ids = json.loads(base64.b64decode("${encodedIds}").decode("utf-8"))
+db_path = Path.home() / ".t3" / "userdata" / "statev2.sqlite"
+conn = sqlite3.connect(db_path.as_uri() + "?mode=ro", uri=True)
+query = """${TURN_ITEMS_SQL}"""
+for thread_id in thread_ids:
+    for dense_pos, raw_ord, text in conn.execute(query, (thread_id,)):
+        encoded = base64.b64encode((text or "").encode("utf-8")).decode("ascii")
+        print(f"{thread_id}\\t{dense_pos}\\t{raw_ord}\\t{encoded}")
+`;
+}
+
+/** Parse and strictly validate tab-delimited rows returned from a remote SSH query. */
+export function parseRemoteOutput(host: string, stdout: string): RemoteThreadMap {
+  const rowsByThread: RemoteThreadMap = new Map();
+
+  for (const line of stdout.split(/\r?\n/u)) {
+    if (line.length === 0) {
+      continue;
+    }
+
+    const parts = line.split("\t");
+
+    if (parts.length !== 4) {
+      throw new Error(`Malformed remote row from ${host}: expected 4 tab-separated fields.`);
+    }
+
+    const [threadId, denseText, rawText, encodedText] = parts;
+
+    if (
+      threadId === undefined ||
+      threadId.length === 0 ||
+      denseText === undefined ||
+      rawText === undefined ||
+      encodedText === undefined ||
+      !NONNEGATIVE_INT_PATTERN.test(denseText) ||
+      !NONNEGATIVE_INT_PATTERN.test(rawText) ||
+      !BASE64_PATTERN.test(encodedText)
+    ) {
+      throw new Error(`Malformed remote row from ${host}: invalid field format.`);
+    }
+
+    const densePosition = Number(denseText);
+    const rawOrdinal = Number(rawText);
+
+    if (!Number.isSafeInteger(densePosition) || !Number.isSafeInteger(rawOrdinal)) {
+      throw new TypeError(`Malformed remote row from ${host}: position is not a safe integer.`);
+    }
+
+    const list = rowsByThread.get(threadId) ?? [];
+
+    list.push({
+      densePosition,
+      rawOrdinal,
+      searchableText: Buffer.from(encodedText, "base64").toString("utf-8")
+    });
+    rowsByThread.set(threadId, list);
+  }
+
+  return rowsByThread;
+}
+
 function loadRemoteThreadsViaSsh(host: string, threadIds: string[]): RemoteThreadMap {
-  const result = Bun.spawnSync(["ssh", "-o", "BatchMode=yes", host, "python3", "-", ...threadIds], {
+  // Keep remote argv fixed and send thread IDs inside stdin so report text never reaches the shell.
+  const result = Bun.spawnSync(["ssh", "-o", "BatchMode=yes", host, "python3", "-"], {
     stderr: "pipe",
-    stdin: Buffer.from(REMOTE_QUERY_PYTHON),
+    stdin: Buffer.from(buildRemoteQueryScript(threadIds), "utf-8"),
     stdout: "pipe"
   });
 
@@ -494,35 +686,7 @@ function loadRemoteThreadsViaSsh(host: string, threadIds: string[]): RemoteThrea
     );
   }
 
-  const rowsByThread: RemoteThreadMap = new Map();
-
-  for (const line of result.stdout.toString().split(/\r?\n/u)) {
-    if (line.length === 0) {
-      continue;
-    }
-
-    const [threadId, denseText, rawText, encodedText] = line.split("\t");
-
-    if (
-      threadId === undefined ||
-      denseText === undefined ||
-      rawText === undefined ||
-      encodedText === undefined
-    ) {
-      throw new Error(`Malformed remote row from ${host}`);
-    }
-
-    const list = rowsByThread.get(threadId) ?? [];
-
-    list.push({
-      densePosition: Number(denseText),
-      rawOrdinal: Number(rawText),
-      searchableText: Buffer.from(encodedText, "base64").toString("utf-8")
-    });
-    rowsByThread.set(threadId, list);
-  }
-
-  return rowsByThread;
+  return parseRemoteOutput(host, result.stdout.toString());
 }
 
 function buildThreadStore(rows: RemoteThreadRow[]): ThreadStore | null {
@@ -629,7 +793,8 @@ function matchesQuote(normalizedHaystack: string, rawQuote: string): boolean {
   return true;
 }
 
-function parseCliArgs(argv: string[]): CliOptions | null {
+/** Parse CLI flags, giving explicit --db and --ssh mappings priority over implicit local discovery. */
+export function parseCliArgs(argv: string[], homeDir: string = os.homedir()): CliOptions | null {
   let reportPath: string | undefined;
   let allowUnmapped = false;
   let json = false;
@@ -705,14 +870,31 @@ function parseCliArgs(argv: string[]): CliOptions | null {
   }
 
   if (dbByEnv.size === 0) {
-    const defaultDb = path.join(os.homedir(), ".t3", "userdata", "statev2.sqlite");
-
-    if (existsSync(defaultDb)) {
-      registerDbMapping(dbByEnv, defaultDb);
-    }
+    registerImplicitLocalDb(dbByEnv, sshByEnv, homeDir);
   }
 
   return { allowUnmapped, dbByEnv, json, reportPath, sshByEnv };
+}
+
+function registerImplicitLocalDb(
+  dbByEnv: Map<string, string>,
+  sshByEnv: ReadonlyMap<string, string>,
+  homeDir: string
+): void {
+  const defaultDb = path.join(homeDir, ".t3", "userdata", "statev2.sqlite");
+  const envIdFile = path.join(homeDir, ".t3", "userdata", "environment-id");
+
+  if (!existsSync(defaultDb) || !existsSync(envIdFile)) {
+    return;
+  }
+
+  const envId = readFileSync(envIdFile, "utf-8").trim();
+
+  if (envId.length === 0 || sshByEnv.has(envId)) {
+    return;
+  }
+
+  dbByEnv.set(envId, defaultDb);
 }
 
 function registerDbMapping(dbByEnv: Map<string, string>, spec: string): void {
@@ -751,6 +933,16 @@ function registerSshMapping(sshByEnv: Map<string, string>, spec: string): boolea
   return true;
 }
 
+function formatSuccessSummary(result: VerificationResult): string {
+  const base = `Verified ${result.verifiedCitations} citation(s) across ${result.checkedEnvironments.length} environment(s)`;
+
+  if (result.skippedCitations === 0) {
+    return `${base}.\n`;
+  }
+
+  return `${base}; skipped ${result.skippedCitations} unmapped citation(s) (${result.skippedEnvironments.join(", ")}).\n`;
+}
+
 function main(): void {
   const options = parseCliArgs(process.argv.slice(2));
 
@@ -769,9 +961,7 @@ function main(): void {
   if (options.json) {
     process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
   } else if (result.failures.length === 0) {
-    process.stdout.write(
-      `Verified ${result.checkedCitations} citation(s) across ${result.checkedEnvironments.length} environment(s).\n`
-    );
+    process.stdout.write(formatSuccessSummary(result));
   } else {
     for (const failure of result.failures) {
       process.stderr.write(

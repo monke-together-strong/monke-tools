@@ -11,12 +11,14 @@ current problem. An old failure establishes history, not an outstanding fix.
    Exclude behavior that matched the request. It does not count as a repaired defect.
 2. Read the rest of the source thread and follow its handoffs, fix references,
    related PRs, and subsequent changes to the proposed fix location. Search the
-   available history and open PRs (`gh pr list --state open`) for the issue,
-   affected mechanism, and later repairs, even when the original thread has no
-   follow-up link. When a mid-incident quote reports a failure count or duration,
-   check the live execution ledger or logs (when accessible) for final impact and
-   sibling callers rather than freezing the mid-incident quote. The review window
-   limits which incidents to raise, not which later evidence to check.
+   available history and open PRs (use a targeted `gh pr list --state open --search "<terms>"`
+   in the affected repository and verify the result limit did not truncate the
+   search) for the issue, affected mechanism, and later repairs, even when the
+   original thread has no follow-up link. When a mid-incident quote reports a
+   failure count or duration, check the live execution ledger or logs (when
+   accessible) for final impact and sibling callers rather than freezing the
+   mid-incident quote. The review window limits which incidents to raise, not
+   which later evidence to check.
 3. Read the current editable source and inspect the effective installation or
    caller, along with sibling commands or callers sharing the same surface (such
    as sibling CLI endpoints, error paths, or companion repos). For Global or
