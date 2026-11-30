@@ -5,8 +5,27 @@ import { describe, expect, it } from "vite-plus/test";
 import { parse } from "yaml";
 import { array as arraySchema, looseObject, string as stringSchema } from "zod";
 
-import { renderCodeRabbitConfig } from "../scripts/generate-coderabbit-config.ts";
-import { createRepo, git, makeTempDir, write } from "./helpers.ts";
+import { createRepo, git, makeTempDir, read, write } from "./helpers.ts";
+
+const generator = path.resolve(import.meta.dirname, "../scripts/generate-coderabbit-config.ts");
+
+function renderConfig(repoRoot: string, sourceCommit = "abc123") {
+  const output = "generated/config.yaml";
+
+  const result = Bun.spawnSync(
+    [process.execPath, generator, "render", "--source-commit", sourceCommit, "--output", output],
+    { cwd: repoRoot }
+  );
+
+  if (result.exitCode !== 0) {
+    throw new Error(result.stderr.toString());
+  }
+
+  return {
+    sources: result.stdout.toString().trimEnd().split("\n"),
+    yaml: read(repoRoot, output)
+  };
+}
 
 const BaselineConfigSchema = looseObject({
   reviews: looseObject({
@@ -85,7 +104,7 @@ Do not include these sub-agent instructions.
 `
     );
 
-    const rendered = renderCodeRabbitConfig({ repoRoot, sourceCommit: "abc123" });
+    const rendered = renderConfig(repoRoot);
     const [baseline] = BaselineConfigSchema.parse(parse(rendered.yaml)).reviews.path_instructions;
 
     expect(rendered.sources).toContain("skills/references/imported/code-review/MAIN.md");
@@ -123,7 +142,7 @@ Do not include these sub-agent instructions.
     );
     write(repoRoot, "skills/references/imported/code-review/MAIN.md", source);
 
-    expect(() => renderCodeRabbitConfig({ repoRoot, sourceCommit: "abc123" })).toThrow(expected);
+    expect(() => renderConfig(repoRoot)).toThrow(expected);
   });
 
   it.each([
@@ -142,9 +161,7 @@ Do not include these sub-agent instructions.
     const repoRoot = makeCodeRabbitRepo("coderabbit-config-unexpected-manifest-field");
     write(repoRoot, "config/coderabbit/sources.yaml", manifest);
 
-    expect(() => renderCodeRabbitConfig({ repoRoot, sourceCommit: "abc123" })).toThrow(
-      "Unrecognized key"
-    );
+    expect(() => renderConfig(repoRoot)).toThrow("Unrecognized key");
   });
 
   it("renders recursively linked Team coding baseline documents with provenance", () => {
@@ -174,10 +191,7 @@ Follow the [shared rules](../imported/shared.md).
 `
     );
 
-    const rendered = renderCodeRabbitConfig({
-      repoRoot,
-      sourceCommit: "0123456789abcdef0123456789abcdef01234567"
-    });
+    const rendered = renderConfig(repoRoot, "0123456789abcdef0123456789abcdef01234567");
 
     expect(rendered.sources).toStrictEqual([
       "skills/references/internal/CODING_STANDARDS.md",
@@ -215,7 +229,7 @@ Follow the [shared rules](../imported/shared.md).
       "Return to the [baseline][root].\n\n[root]: ../internal/CODING_STANDARDS.md\n"
     );
 
-    const rendered = renderCodeRabbitConfig({ repoRoot, sourceCommit: "abc123" });
+    const rendered = renderConfig(repoRoot);
 
     expect(rendered.sources).toStrictEqual([
       "skills/references/internal/CODING_STANDARDS.md",
@@ -231,7 +245,7 @@ Follow the [shared rules](../imported/shared.md).
       "Read [missing](../imported/missing.md).\n"
     );
 
-    expect(() => renderCodeRabbitConfig({ repoRoot, sourceCommit: "abc123" })).toThrow(
+    expect(() => renderConfig(repoRoot)).toThrow(
       "Linked Markdown file does not exist: skills/references/imported/missing.md"
     );
   });
@@ -245,7 +259,7 @@ Follow the [shared rules](../imported/shared.md).
       "Read [outside](../../../outside.md).\n"
     );
 
-    expect(() => renderCodeRabbitConfig({ repoRoot, sourceCommit: "abc123" })).toThrow(
+    expect(() => renderConfig(repoRoot)).toThrow(
       "Linked Markdown file is outside skills/references: outside.md"
     );
   });
@@ -264,7 +278,7 @@ Follow the [shared rules](../imported/shared.md).
       path.join(repoRoot, "skills/references/imported/outside.md")
     );
 
-    expect(() => renderCodeRabbitConfig({ repoRoot, sourceCommit: "abc123" })).toThrow(
+    expect(() => renderConfig(repoRoot)).toThrow(
       "Linked Markdown file is outside skills/references: skills/references/imported/outside.md"
     );
   });
@@ -282,7 +296,7 @@ Follow the [shared rules](../imported/shared.md).
       ].join("\n")
     );
 
-    const rendered = renderCodeRabbitConfig({ repoRoot, sourceCommit: "abc123" });
+    const rendered = renderConfig(repoRoot);
 
     expect(rendered.sources).toStrictEqual(["skills/references/internal/CODING_STANDARDS.md"]);
   });
@@ -299,7 +313,7 @@ Follow the [shared rules](../imported/shared.md).
 `
     );
 
-    expect(() => renderCodeRabbitConfig({ repoRoot, sourceCommit: "abc123" })).toThrow(
+    expect(() => renderConfig(repoRoot)).toThrow(
       'Template reviews.path_instructions must not contain the generated path "**/*"'
     );
   });
@@ -323,9 +337,7 @@ reviews:
 `
     );
 
-    const parsed = CustomizedConfigSchema.parse(
-      parse(renderCodeRabbitConfig({ repoRoot, sourceCommit: "abc123" }).yaml)
-    );
+    const parsed = CustomizedConfigSchema.parse(parse(renderConfig(repoRoot).yaml));
 
     expect(parsed.language).toBe("en-US");
     expect(parsed.knowledge_base.code_guidelines.filePatterns).toStrictEqual([
@@ -341,7 +353,7 @@ reviews:
   it("accepts a 20,000-character generated instruction and rejects one more character", () => {
     const repoRoot = makeCodeRabbitRepo("coderabbit-config-size-limit");
     const document = "skills/references/internal/CODING_STANDARDS.md";
-    const render = () => renderCodeRabbitConfig({ repoRoot, sourceCommit: "abc123" });
+    const render = () => renderConfig(repoRoot);
 
     const instructions = () =>
       BaselineConfigSchema.parse(parse(render().yaml)).reviews.path_instructions[0]?.instructions ??
@@ -377,7 +389,7 @@ reviews:
         [
           process.execPath,
           "run",
-          path.resolve(import.meta.dirname, "../scripts/generate-coderabbit-config.ts"),
+          generator,
           "relevant",
           "--repo-root",
           repoRoot,

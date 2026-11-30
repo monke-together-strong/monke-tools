@@ -125,7 +125,7 @@ export default function () {
       monkeHome: home
     });
 
-    expect(interrupted.error).not.toBeNull();
+    expect(interrupted.signal).toBe("SIGKILL");
     const partial = loadSessionState(home, repoRoot, "interrupted");
     const [partialRepo] = partial.repos;
     expect(partial.generation.status).toBe(interruption.expectedGeneration);
@@ -200,7 +200,7 @@ apps: {}
       monkeHome: home
     });
 
-    expect(interrupted.error).not.toBeNull();
+    expect(interrupted.signal).toBe("SIGKILL");
     expect(loadSessionState(home, repoRoot, "retained").repos[0]).toMatchObject({
       cleanupCommand: `touch "${oldCleanupMarker}"`,
       cleanupObligated: true,

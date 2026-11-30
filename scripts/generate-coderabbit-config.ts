@@ -130,7 +130,7 @@ function listChangedPaths(repoRoot: string, before: string, after: string) {
   return stdout.split("\0").filter(Boolean);
 }
 
-export function renderCodeRabbitConfig(options: output<typeof RenderOptionsSchema>) {
+function renderCodeRabbitConfig(options: output<typeof RenderOptionsSchema>) {
   const documents = [
     ...readLinkedDocuments(options.repoRoot),
     ...readConfiguredExcerpts(options.repoRoot)

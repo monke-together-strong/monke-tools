@@ -44,7 +44,7 @@ describe(findExecutable, () => {
 });
 
 describe("runtime", () => {
-  it("preserves UTF-8 in interactive lines across CRLF and final EOF", () => {
+  it("prints prompts and preserves UTF-8 in interactive lines across CRLF and final EOF", () => {
     const runtimeUrl = new URL("../src/runtime.ts", import.meta.url).href;
 
     const result = Bun.spawnSync(
@@ -54,14 +54,14 @@ describe("runtime", () => {
         `
       import { createRuntime } from ${JSON.stringify(runtimeUrl)};
       const runtime = createRuntime();
-      console.log(JSON.stringify([runtime.readLine(""), runtime.readLine(""), runtime.readLine("")]));
+      console.log(JSON.stringify([runtime.readLine("First: "), runtime.readLine("Next: "), runtime.readLine("")]));
     `
       ],
       { stdin: Buffer.from("café/日本語\r\nsecond/🍌") }
     );
 
     expect(result.exitCode).toBe(0);
-    expect(JSON.parse(result.stdout.toString())).toStrictEqual(["café/日本語", "second/🍌", ""]);
+    expect(result.stdout.toString()).toBe('First: Next: ["café/日本語","second/🍌",""]\n');
   });
 
   it("executes through createRuntime with its cwd, environment, and stdin", () => {

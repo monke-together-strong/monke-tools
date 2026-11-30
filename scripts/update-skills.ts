@@ -332,7 +332,7 @@ async function updateSkillCollections(
 
     try {
       if (comparison) {
-        await openSkillComparison(comparison, { adapter: options.adapter, runtime, writeMessage });
+        await openSkillComparison(comparison, runtime, options.adapter);
       } else if (failures.length === 0) {
         writeMessage("No skill changes.\n");
       }

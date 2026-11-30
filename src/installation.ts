@@ -168,7 +168,6 @@ export async function runActivateReleaseInstall(
         installId,
         manifest,
         monkeHome,
-        runtime,
         stagedInstall
       });
     } catch (cause) {
@@ -338,7 +337,6 @@ export async function runActivateLocalInstall(
       installId: manifest.installId,
       manifest,
       monkeHome,
-      runtime,
       stagedInstall
     });
 
@@ -417,7 +415,6 @@ function activateStagedInstall(options: {
   installId: string;
   manifest: ToolInstallManifest;
   monkeHome: string;
-  runtime: Runtime;
   stagedInstall: string;
 }) {
   const installsRoot = path.join(options.monkeHome, "installs");
@@ -442,7 +439,6 @@ function activateStagedInstall(options: {
   );
 
   try {
-    options.runtime.installationActivationBoundary?.("final-rename");
     renameSync(options.stagedInstall, installRoot);
   } catch (cause) {
     rmSync(options.stagedInstall, { force: true, recursive: true });
@@ -456,7 +452,6 @@ function activateStagedInstall(options: {
     installStableCommand(stableMt, path.join(currentPointer, "mt"));
     installStableCommand(stableMonke, stableMt);
     symlinkSync(path.relative(options.monkeHome, installRoot), temporaryPointer, "dir");
-    options.runtime.installationActivationBoundary?.("pointer-replacement");
     renameSync(temporaryPointer, currentPointer);
   } catch (cause) {
     rmSync(temporaryPointer, { force: true });

@@ -77,8 +77,8 @@ describe("skill update summaries", () => {
     });
 
     const alpha = prompts.find((prompt) => prompt.includes("skill alpha."));
-    expect(alpha).toContain(path.join(before, "skills/imported/alpha"));
-    expect(alpha).toContain(path.join(after, "skills/imported/alpha"));
+    expect(alpha).toContain(`Before: ${path.join(before, "skills/imported/alpha")}`);
+    expect(alpha).toContain(`After: ${path.join(after, "skills/imported/alpha")}`);
     expect(prompts.find((prompt) => prompt.includes("skill added."))).toContain(
       "Before: absent; the skill was added"
     );
@@ -89,7 +89,7 @@ describe("skill update summaries", () => {
     expect(read(after, "SKILL_UPDATE_SUMMARY.md")).toBe(
       "# Skill update summary\n\n## alpha\n\n- Updated alpha.\n\n## removed\n\n- Updated removed.\n\n## added\n\n- Updated added.\n"
     );
-    expect(messages.join("")).toContain("## alpha\n\n- Updated alpha.");
+    expect(messages.join("")).toContain(read(after, "SKILL_UPDATE_SUMMARY.md"));
   });
 
   it("summarizes a change shared by collections once and labels distinct checkout changes", async () => {

@@ -1,5 +1,5 @@
 import { hash } from "node:crypto";
-import {
+import fs, {
   cpSync,
   existsSync,
   mkdirSync,
@@ -13,7 +13,7 @@ import {
 } from "node:fs";
 import path from "node:path";
 
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 
 import { saveGlobalMonkeConfig } from "../src/global-config.ts";
 import { runCliAsync } from "../src/index.ts";
@@ -31,6 +31,12 @@ import {
   release,
   SOURCE_COMMIT
 } from "./update-fixtures.ts";
+
+vi.mock(import("node:fs"), async (importOriginal) => {
+  const actual = await importOriginal();
+
+  return { ...actual, renameSync: vi.fn<typeof renameSync>(actual.renameSync) };
+});
 
 function releaseAssetResponse(contents: Uint8Array) {
   return new Response(contents);
@@ -922,6 +928,23 @@ describe("Release update", () => {
 
       write(strandedBackup, "instructions/GLOBAL.md", "Retained backup guidance.\n");
       writeCollisionRecovery(strandedBackup, predecessor);
+
+      const current = path.join(monkeHome, "current");
+      const staging = path.join(monkeHome, "install-staging");
+      vi.mocked(renameSync).mockImplementation((from, to) => {
+        if (
+          phase === "pointer-replacement"
+            ? to === current
+            : to === sameReleasePredecessor && path.dirname(String(from)) === staging
+        ) {
+          throw new Error(`injected ${phase} failure`);
+        }
+
+        fs.renameSync(from, to);
+      });
+      onTestFinished(() => {
+        vi.mocked(renameSync).mockReset();
+      });
       const candidate = prepareReleaseAsset(sandbox, "1.2.4");
 
       const update = runCliAsync(
@@ -930,11 +953,6 @@ describe("Release update", () => {
           architecture: "x64",
           cwd: sandbox,
           env: { HOME: home, MONKE_HOME: monkeHome, PATH: "/usr/bin:/bin", SHELL: "/bin/zsh" },
-          installationActivationBoundary(currentPhase) {
-            if (currentPhase === phase) {
-              throw new Error(`injected ${phase} failure`);
-            }
-          },
           onStderr() {},
           onStdout() {},
           platform: "linux",
@@ -963,6 +981,11 @@ describe("Release update", () => {
         readFileSync(path.join(sameReleasePredecessor, "instructions/GLOBAL.md"), "utf-8")
       ).toBe("Retained backup guidance.\n");
       expect(existsSync(path.join(monkeHome, "install-backups"))).toBeFalsy();
+      expect(
+        readdirSync(monkeHome, { withFileTypes: true })
+          .filter((entry) => entry.isSymbolicLink())
+          .map((entry) => entry.name)
+      ).toStrictEqual(["current"]);
       const stagingRoot = path.join(monkeHome, "install-staging");
       expect(existsSync(stagingRoot) ? readdirSync(stagingRoot) : []).toStrictEqual([]);
     }

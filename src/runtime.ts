@@ -67,23 +67,16 @@ const LockMetadataSchema = z.object({
 
 const LockTimestampSchema = z.number();
 
-export interface RuntimeOptions {
+interface RuntimeOptions {
   cwd?: string;
   /** Environment overrides merged over the process environment. */
   env?: Record<string, string | undefined>;
-  writeStdout?: (text: string) => void;
 }
 
 export function createRuntime(options: RuntimeOptions = {}): Runtime {
   // oxlint-disable-next-line node/no-process-env -- This adapter centralizes access to the process environment.
   const runtimeEnv = { ...process.env, ...options.env };
   const runtimeCwd = options.cwd ?? process.cwd();
-
-  const writeStdout =
-    options.writeStdout ??
-    ((text: string) => {
-      process.stdout.write(text);
-    });
 
   return {
     architecture: process.arch,
@@ -110,7 +103,7 @@ export function createRuntime(options: RuntimeOptions = {}): Runtime {
     },
     platform: process.platform,
     readLine(prompt: string) {
-      writeStdout(prompt);
+      process.stdout.write(prompt);
 
       return readLineFromStdin();
     },
@@ -130,7 +123,9 @@ export function createRuntime(options: RuntimeOptions = {}): Runtime {
     writeStderr(text) {
       process.stderr.write(text);
     },
-    writeStdout
+    writeStdout(text) {
+      process.stdout.write(text);
+    }
   };
 }
 
