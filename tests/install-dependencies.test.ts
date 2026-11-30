@@ -108,23 +108,29 @@ describe("dependency installation", () => {
     expect(readFileSync(versionFile, "utf-8")).toBe("codiff v1.14.0\n");
   });
 
-  it("resolves Codiff outside PATH from the prefix after a successful Homebrew install", async () => {
+  it("verifies the Codiff installed outside PATH against the required minimum", async () => {
     const sandbox = makeTempDir("install-dependencies-prefix-fallback");
     const binDirectory = path.join(sandbox, "shim-bin");
     const homebrewBinDirectory = path.join(sandbox, "homebrew", "bin");
     const versionFile = path.join(sandbox, "codiff-version");
-    const brewLog = path.join(sandbox, "brew.log");
-    installBrew({
-      binDirectory,
-      homebrewBinDirectory,
-      logPath: brewLog,
-      versionFile
-    });
 
-    await runCliAsync(["install-dependencies"], dependencyRuntime({ binDirectory }));
+    function installWithVersion(afterVersion: string) {
+      installBrew({
+        afterVersion,
+        binDirectory,
+        homebrewBinDirectory,
+        logPath: path.join(sandbox, "brew.log"),
+        versionFile
+      });
 
+      return runCliAsync(["install-dependencies"], dependencyRuntime({ binDirectory }));
+    }
+
+    await expect(installWithVersion("1.13.9")).rejects.toThrow(
+      "could not verify Codiff 1.14.0 or newer"
+    );
+    await installWithVersion("1.14.0");
     expect(existsSync(path.join(binDirectory, "codiff"))).toBeFalsy();
-    expect(readFileSync(path.join(homebrewBinDirectory, "codiff"), "utf-8")).toContain(versionFile);
   });
 
   it("upgrades below-minimum Homebrew-owned Codiff", async () => {
@@ -267,8 +273,12 @@ describe("dependency installation", () => {
     expect(existsSync(path.join(binDirectory, "codiff"))).toBeFalsy();
   });
 
-  it("never invokes Homebrew on non-macOS platforms", async () => {
-    const sandbox = makeTempDir("install-dependencies-linux");
+  it.each([
+    ["linux", "x64"],
+    ["linux", "arm64"],
+    ["darwin", "x64"]
+  ] as const)("skips Homebrew on %s/%s", async (platform, architecture) => {
+    const sandbox = makeTempDir("install-dependencies-platform");
     const binDirectory = path.join(sandbox, "bin");
     const versionFile = path.join(sandbox, "codiff-version");
     const brewLog = path.join(sandbox, "brew.log");
@@ -276,7 +286,7 @@ describe("dependency installation", () => {
 
     await runCliAsync(
       ["install-dependencies"],
-      dependencyRuntime({ architecture: "x64", binDirectory, platform: "linux" })
+      dependencyRuntime({ architecture, binDirectory, platform })
     );
 
     expect(existsSync(brewLog)).toBeFalsy();

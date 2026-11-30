@@ -17,7 +17,7 @@ import { object, string } from "zod";
 import { createFiles, createRepo, git, makeTempDir, writeExecutable } from "./helpers.ts";
 
 const projectRoot = fileURLToPath(new URL("..", import.meta.url));
-const INSTALL_ID_ARGUMENT_PATTERN = /--install-id (?<identity>\S+)/u;
+const INSTALL_ID_ARGUMENT_PATTERN = /--install-id (?<identity>local-0123456-\S+)/u;
 const installScript = readFileSync(path.join(projectRoot, "scripts", "install-local.sh"), "utf-8");
 
 function prepareInstallFixture(checkout: string, binDirectory: string, dirty: boolean) {
@@ -142,7 +142,10 @@ describe("Local install refresh script", () => {
     expect(sourceCheckout).toBe(checkout);
     expect(activation).toContain(`--install-id ${path.basename(stagedInstall)}`);
     expect(activation).toContain("--source-commit 0123456789abcdef0123456789abcdef01234567");
-    expect(activation).toContain("--dirty --installation-lock-held --targets codex");
+    expect(activation.split(" ")).toStrictEqual(
+      expect.arrayContaining(["--dirty", "--installation-lock-held"])
+    );
+    expect(activation).toContain("--targets codex");
     expect(existsSync(path.join(monkeHome, "locks", "installation.lock"))).toBeFalsy();
   });
 
@@ -179,6 +182,9 @@ describe("Local install refresh script", () => {
       .trim()
       .split("\n")
       .map((line) => INSTALL_ID_ARGUMENT_PATTERN.exec(line)?.groups?.identity);
+
+    expect(installIdentities).toHaveLength(2);
+    expect(installIdentities).not.toContain(undefined);
 
     expect(new Set(installIdentities).size).toBe(2);
   });

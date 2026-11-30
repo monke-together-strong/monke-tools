@@ -29,7 +29,7 @@ printf '%s\n' "$@" > ${JSON.stringify(logPath)}
     });
 
     expect(result.exitCode).toBe(0);
-    expect(readFileSync(logPath, "utf-8").split("\n").filter(Boolean)).toStrictEqual([
+    expect(readFileSync(logPath, "utf-8").split("\n").slice(0, -1)).toStrictEqual([
       "activate-release-install",
       bundleRoot,
       "--targets",
