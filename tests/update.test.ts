@@ -374,6 +374,8 @@ describe("Release update", () => {
         init?.headers ?? (input instanceof Request ? input.headers : undefined)
       );
 
+      const method = init?.method ?? (input instanceof Request ? input.method : "GET");
+      expect(method.toUpperCase()).toBe("GET");
       expect(headers.get("Authorization")).toBe("Bearer fallback-token");
       expect(init?.signal ?? (input instanceof Request ? input.signal : undefined)).toBeInstanceOf(
         AbortSignal

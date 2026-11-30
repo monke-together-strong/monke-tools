@@ -14,6 +14,7 @@ interface MockResponse {
   body: string;
   status?: number;
   statusText?: string;
+  url?: string;
 }
 
 async function runWithResponses(args: string[], ...responses: MockResponse[]) {
@@ -22,9 +23,11 @@ async function runWithResponses(args: string[], ...responses: MockResponse[]) {
   await Bun.write(
     preload,
     `const responses = ${JSON.stringify(responses)};
-     globalThis.fetch = async () => {
-       const { body, ...init } = responses.shift();
-       return new Response(body, init);
+     globalThis.fetch = async (input, init) => {
+       const { body, url, ...responseInit } = responses.shift();
+       const request = new Request(input, init);
+       if (url && request.url !== url) throw new Error("Unexpected request: " + request.url);
+       return new Response(body, responseInit);
      };`
   );
 
@@ -95,12 +98,15 @@ describe("Better Stack content I/O", () => {
         Bun.write(sqlFile, sql),
         Bun.write(
           preloadFile,
-          `globalThis.fetch = async (url, options) => new Response(JSON.stringify({
-          authorization: options.headers.Authorization,
-          method: options.method,
-          sql: options.body,
-          url
-        }));`
+          `globalThis.fetch = async (input, init) => {
+          const request = new Request(input, init);
+          return Response.json({
+            authorization: request.headers.get("Authorization"),
+            method: request.method,
+            sql: Buffer.from(await request.arrayBuffer()).toString("utf8"),
+            url: request.url
+          });
+        };`
         )
       ]);
 
@@ -153,7 +159,7 @@ describe("Better Stack content I/O", () => {
         authorization: `Basic ${Buffer.from("inherited-user:file-password").toString("base64")}`,
         method: "POST",
         sql,
-        url: "https://test-connect.betterstackdata.com"
+        url: "https://test-connect.betterstackdata.com/"
       });
     }
   );
@@ -161,8 +167,8 @@ describe("Better Stack content I/O", () => {
   it("warns when unavailable source metadata skips the table and source endpoint checks", async () => {
     const { exitCode, stderr, stdout } = await runWithResponses(
       [...queryArgs, "--token", "metadata-token"],
-      failedResponse,
-      { body: "ok" }
+      { ...failedResponse, url: "https://telemetry.betterstack.com/api/v1/sources/1" },
+      { body: "ok", url: "https://test-connect.betterstackdata.com/" }
     );
 
     expect(stderr).toBe(
