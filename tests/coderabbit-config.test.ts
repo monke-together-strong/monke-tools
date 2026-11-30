@@ -5,10 +5,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { parse } from "yaml";
 import { array as arraySchema, looseObject, string as stringSchema } from "zod";
 
-import {
-  renderCodeRabbitConfig,
-  runCodeRabbitConfigGenerator
-} from "../scripts/generate-coderabbit-config.ts";
+import { renderCodeRabbitConfig } from "../scripts/generate-coderabbit-config.ts";
 import { createRepo, git, makeTempDir, write } from "./helpers.ts";
 
 const BaselineConfigSchema = looseObject({
@@ -341,34 +338,26 @@ reviews:
     });
   });
 
-  it("rejects a generated instruction over CodeRabbit's 20,000-character limit", () => {
+  it("accepts a 20,000-character generated instruction and rejects one more character", () => {
     const repoRoot = makeCodeRabbitRepo("coderabbit-config-size-limit");
-    write(repoRoot, "skills/references/internal/CODING_STANDARDS.md", "a".repeat(20_000));
+    const document = "skills/references/internal/CODING_STANDARDS.md";
+    const render = () => renderCodeRabbitConfig({ repoRoot, sourceCommit: "abc123" });
 
-    expect(() => renderCodeRabbitConfig({ repoRoot, sourceCommit: "abc123" })).toThrow(
+    const instructions = () =>
+      BaselineConfigSchema.parse(parse(render().yaml)).reviews.path_instructions[0]?.instructions ??
+      "";
+
+    write(repoRoot, document, "");
+    const padding = "a".repeat(20_000 - instructions().length);
+    write(repoRoot, document, padding);
+    expect(instructions()).toHaveLength(20_000);
+    write(repoRoot, document, `${padding}a`);
+    expect(render).toThrow(
       "Generated reviews.path_instructions instructions exceed CodeRabbit's 20,000-character limit"
     );
   });
 
-  it("accepts a generated instruction at CodeRabbit's 20,000-character limit", () => {
-    const repoRoot = makeCodeRabbitRepo("coderabbit-config-exact-size-limit");
-    write(repoRoot, "skills/references/internal/CODING_STANDARDS.md", "");
-
-    const [emptyBaseline] = BaselineConfigSchema.parse(
-      parse(renderCodeRabbitConfig({ repoRoot, sourceCommit: "abc123" }).yaml)
-    ).reviews.path_instructions;
-
-    expect(emptyBaseline).toBeDefined();
-    write(
-      repoRoot,
-      "skills/references/internal/CODING_STANDARDS.md",
-      "a".repeat(20_000 - (emptyBaseline?.instructions.length ?? 0))
-    );
-
-    expect(() => renderCodeRabbitConfig({ repoRoot, sourceCommit: "abc123" })).not.toThrow();
-  });
-
-  it("reports push relevance from the current graph and Git commit range", async () => {
+  it("reports push relevance from the current graph and Git commit range", () => {
     const repoRoot = createRepo(makeTempDir("coderabbit-config-relevance-cli"), {
       "config/coderabbit/sources.yaml": "excerpts: []\n",
       "config/coderabbit/template.yaml": "reviews: {}\n",
@@ -382,64 +371,43 @@ reviews:
     git(repoRoot, ["add", "."]);
     git(repoRoot, ["commit", "-m", "change shared rules"]);
     const afterRelevant = git(repoRoot, ["rev-parse", "HEAD"]);
-    let output = "";
 
-    await runCodeRabbitConfigGenerator(
-      ["relevant", "--repo-root", repoRoot, "--before", beforeRelevant, "--after", afterRelevant],
-      (message) => {
-        output += message;
-      }
-    );
+    function relevance(before: string, after: string) {
+      const result = Bun.spawnSync(
+        [
+          process.execPath,
+          "run",
+          path.resolve(import.meta.dirname, "../scripts/generate-coderabbit-config.ts"),
+          "relevant",
+          "--repo-root",
+          repoRoot,
+          "--before",
+          before,
+          "--after",
+          after
+        ],
+        { cwd: import.meta.dirname }
+      );
 
-    expect(output).toBe("true\n");
+      expect(result.exitCode).toBe(0);
+
+      return result.stdout.toString();
+    }
+
+    expect(relevance(beforeRelevant, afterRelevant)).toBe("true\n");
 
     write(repoRoot, "skills/references/imported/unrelated.md", "# Unrelated\n\nChanged.\n");
     git(repoRoot, ["add", "."]);
     git(repoRoot, ["commit", "-m", "change unrelated rules"]);
     const afterIrrelevant = git(repoRoot, ["rev-parse", "HEAD"]);
-    output = "";
-
-    await runCodeRabbitConfigGenerator(
-      ["relevant", "--repo-root", repoRoot, "--before", afterRelevant, "--after", afterIrrelevant],
-      (message) => {
-        output += message;
-      }
-    );
-
-    expect(output).toBe("false\n");
+    expect(relevance(afterRelevant, afterIrrelevant)).toBe("false\n");
 
     write(repoRoot, "monke.yml", "skills: []\n");
     git(repoRoot, ["add", "."]);
     git(repoRoot, ["commit", "-m", "change locked guidance"]);
     const afterLock = git(repoRoot, ["rev-parse", "HEAD"]);
-    output = "";
-    await runCodeRabbitConfigGenerator(
-      ["relevant", "--repo-root", repoRoot, "--before", afterIrrelevant, "--after", afterLock],
-      (message) => {
-        output += message;
-      }
-    );
-    expect(output).toBe("true\n");
-
-    const fallbackBeforeCommits = [
-      "0".repeat(beforeRelevant.length),
-      "f".repeat(beforeRelevant.length)
-    ];
-
-    const fallbackOutputs = await Promise.all(
-      fallbackBeforeCommits.map(async (before) => {
-        let fallbackOutput = "";
-        await runCodeRabbitConfigGenerator(
-          ["relevant", "--repo-root", repoRoot, "--before", before, "--after", afterIrrelevant],
-          (message) => {
-            fallbackOutput += message;
-          }
-        );
-
-        return fallbackOutput;
-      })
-    );
-
-    expect(fallbackOutputs).toStrictEqual(["true\n", "true\n"]);
+    expect(relevance(afterIrrelevant, afterLock)).toBe("true\n");
+    expect(relevance("0".repeat(beforeRelevant.length), afterIrrelevant)).toBe("true\n");
+    expect(relevance("f".repeat(beforeRelevant.length), afterIrrelevant)).toBe("true\n");
   });
 });
