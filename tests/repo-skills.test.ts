@@ -339,9 +339,15 @@ cp -R "$4/skills/Fancy Folder" .agents/skills/fancy-folder
       })
     });
 
-    await expect(
-      runCliAsync(["skills", "add", `${publisher}#HEAD`, "--project", "--skill", "first"], runtime)
-    ).rejects.toThrow(/No valid skills|Importer transport failed/u);
+    const failure = await runCliAsync(
+      ["skills", "add", `${publisher}#HEAD`, "--project", "--skill", "first"],
+      runtime
+    ).then(() => "", String);
+
+    for (const result of results) {
+      expect(failure).toContain(result.error);
+    }
+
     expect(
       JSON.parse(read(repo, ".git/monke-tools/skill-registry/skills.lock.json"))
     ).toMatchObject({ recipes: [] });
@@ -2227,7 +2233,7 @@ else console.log(table);
     await runCliAsync(["skills", "update", "--repo", "--adapter", "codiff"], runtime);
     expect(read(repo, "monke.yml")).toContain(git(upstream, ["rev-parse", "HEAD"]));
     expect(read(repo, "skills/imported/first/SKILL.md")).toContain("Pinned first.");
-    expect(read(repo, path.relative(repo, reviewLog))).toContain("--commit");
+    expect(read(repo, path.relative(repo, reviewLog)).split("--commit")).toHaveLength(2);
   });
 
   it("lets update accept a handwritten selection first published after its recorded pin", async () => {

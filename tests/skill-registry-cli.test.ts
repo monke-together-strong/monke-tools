@@ -712,7 +712,11 @@ describe("Skill import registry CLI", () => {
           `#!/bin/sh
 set -eu
 source="$4"
-[ -d "$source" ] || source=upstream-validation
+if [ ! -d "$source" ]; then
+  git clone --quiet "\${source%/tree/*}.git" checkout
+  git -C checkout checkout --quiet "\${source##*/}"
+  source=checkout
+fi
 shift 4
 mkdir -p .agents/skills
 while [ "$1" = --skill ]; do
@@ -2203,10 +2207,9 @@ cp -R ${shellQuote(path.join(upstream, "course/skills/typography"))} .agents/ski
         );
         await runCliAsync(["skills", "add", source, "--skill", "typography"], fixture.runtime);
         await runCliAsync(["skills", "update"], fixture.runtime);
-        const registry = read(fixture.registry, "skills.lock.json");
-        expect(registry.match(/"source":/gu)).toHaveLength(1);
-        expect(registry).toContain(`"source": "${expectedSource}"`);
-        expect(registry).toContain('"name": "course"');
+        expect(JSON.parse(read(fixture.registry, "skills.lock.json"))).toMatchObject({
+          recipes: [{ name: "course", source: expectedSource }]
+        });
         expect(read(fixture.installed.codex, "typography/SKILL.md")).toContain(
           "description: Consumer trigger."
         );
@@ -3023,11 +3026,12 @@ cp -R ${shellQuote(path.join(upstream, "course/skills/typography"))} .agents/ski
         }
       };
 
-      await expect(
-        runCliAsync(["skills", "adopt", fixture.checkout], fixture.runtime)
-      ).rejects.toThrow(
-        obstructRecovery ? /Recovery copies retained at/u : /Controlled target publication failure/u
-      );
+      const failure = await runCliAsync(
+        ["skills", "adopt", fixture.checkout],
+        fixture.runtime
+      ).then(() => "", String);
+
+      expect(failure).toContain("Controlled target publication failure");
       expect(failed).toBeTruthy();
       expect(readImportRecipeStore(fixture.registry)).toStrictEqual(previous);
       expect(read(fixture.installed.claude, ".monke-tools-flat-skills.json")).toBe(
@@ -3047,6 +3051,9 @@ cp -R ${shellQuote(path.join(upstream, "course/skills/typography"))} .agents/ski
 
       expect(recoveryNames).toHaveLength(obstructRecovery ? 1 : 0);
       const recovery = path.join(fixture.monkeHome, recoveryNames[0] ?? "missing");
+      expect(failure.includes(`Recovery copies retained at ${recovery} (see recovery.json)`)).toBe(
+        obstructRecovery
+      );
       const recoveryIndex = existsSync(recovery) ? read(recovery, "recovery.json") : "";
       expect(recoveryIndex.includes(path.join(fixture.source, "typography"))).toBe(
         obstructRecovery

@@ -201,7 +201,17 @@ done
     const original = `# Shared values\napps:\n  upstream:\n    path: &source ${upstream}\nskills:\n  - source: *source\n    commit: &pin ${git(upstream, ["rev-parse", "HEAD"])}\n    skills: [example]\n  - source: ${copy}\n    commit: *pin\n    skills: [other]\n# Keep the tail.\n`;
     write(repo, "monke.yml", original);
     await runCliAsync(["skills", "restore", "--repo"], runtime);
-    await runCliAsync(["skills", "list", "--repo"], runtime);
+    let listing = "";
+    await runCliAsync(["skills", "list", "--repo"], {
+      ...runtime,
+      writeStdout(text) {
+        listing += text;
+      }
+    });
+    const pin = git(upstream, ["rev-parse", "HEAD"]);
+    expect(listing.trimEnd().split("\n").toSorted()).toStrictEqual(
+      [`${upstream}\t${pin}\t1 skills`, `${copy}\t${pin}\t1 skills`].toSorted()
+    );
     expect(read(repo, "monke.yml")).toBe(original);
     expect(read(repo, "skills/imported/example/SKILL.md")).toContain("Example.");
     expect(read(repo, "skills/imported/other/SKILL.md")).toContain("Other.");

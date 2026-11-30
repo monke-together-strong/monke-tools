@@ -214,6 +214,11 @@ describe("skills CLI", () => {
         })
       )
     ).rejects.toThrow("Failed to reconcile 1 Skill install target");
+    const namespace = path.join(osHome, ".codex", "skills", "monke-tools");
+    expect(lstatSync(namespace).isDirectory()).toBeTruthy();
+    expect(readFileSync(path.join(namespace, "internal/monke-tools-core/SKILL.md"), "utf-8")).toBe(
+      "---\nname: monke-tools-core\n---\n"
+    );
     expect(loadGlobalMonkeConfig(monkeHome).skillInstallPreference).toStrictEqual({
       targets: [{ kind: "claude" }]
     });
@@ -526,6 +531,7 @@ describe("skills CLI", () => {
   });
 
   it.each([
+    "",
     "No trailing newline",
     "One trailing newline\n",
     "Two trailing newlines\n\n",
@@ -560,30 +566,6 @@ describe("skills CLI", () => {
       expect(readFileSync(path.join(osHome, ".codex", "AGENTS.md"), "utf-8")).toBe(userGuidance);
     }
   );
-
-  it("preserves a pre-existing empty instruction file on deselection during mt skills local-install", async () => {
-    const sandbox = makeTempDir("skills-local-install-instructions-empty");
-    const monkeHome = path.join(sandbox, "monke-home");
-    const osHome = path.join(sandbox, "home");
-    const sourceCheckout = path.join(sandbox, "source");
-    const destinationPath = path.join(osHome, ".codex", "AGENTS.md");
-    writeSkillSource(sourceCheckout);
-    write(osHome, ".codex/AGENTS.md", "");
-    selectActiveLocalInstall(monkeHome, sourceCheckout);
-
-    const runtime = createTestRuntime({
-      cwd: sandbox,
-      env: skillsEnvironment(osHome, monkeHome),
-      onStderr() {},
-      onStdout() {}
-    });
-
-    await runCliAsync(["skills", "local-install", sourceCheckout, "--targets", "codex"], runtime);
-    await runCliAsync(["skills", "local-install", sourceCheckout, "--targets", "cursor"], runtime);
-
-    expect(existsSync(destinationPath)).toBeTruthy();
-    expect(readFileSync(destinationPath, "utf-8")).toBe("");
-  });
 
   it("honors Codex and Claude config dirs, ignores GEMINI_HOME, and preserves instruction symlinks during mt skills local-install", async () => {
     const sandbox = makeTempDir("skills-local-install-instructions-config");

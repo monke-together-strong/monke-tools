@@ -131,9 +131,9 @@ describe("linked publisher collections", () => {
         expect(realpathSync(skillRoot)).toBe(physical);
         expect(read(physical, "personal/SKILL.md")).toBe("Personal instructions.\n");
         expect(read(consumer, ".git/info/exclude")).toBe(originalExclude);
-        expect(read(consumer, ".git/monke-tools/skill-registry/skills.lock.json")).toContain(
-          '"recipes": []'
-        );
+        expect(
+          JSON.parse(read(consumer, ".git/monke-tools/skill-registry/skills.lock.json"))
+        ).toMatchObject({ recipes: [] });
       } finally {
         chmodSync(exclude, 0o644);
       }
@@ -246,13 +246,18 @@ describe("linked publisher collections", () => {
     }
   );
 
-  it("publishes declared references beside linked own skills under default selection", async () => {
+  it.each([
+    { args: [], includesOwn: true, selection: "default" },
+    { args: ["--skill", "base"], includesOwn: false, selection: "reference only" }
+  ])("publishes declared references with $selection selection", async ({ args, includesOwn }) => {
     const { installed, publisher, runtime } = fixture();
-    await runCliAsync(["skills", "add", publisher, "--link", "--project"], runtime);
+    await runCliAsync(["skills", "add", publisher, "--link", "--project", ...args], runtime);
     expect(read(installed, "references/imported/base/MAIN.md")).toBe("Base instructions.\n");
     expect(existsSync(path.join(installed, "imported/base/SKILL.md"))).toBeFalsy();
-    expect(realpathSync(path.join(installed, "imported/own"))).toBe(
-      realpathSync(path.join(publisher, "skills/own"))
+    const own = path.join(installed, "imported/own");
+    const ownTarget = lstatSync(own, { throwIfNoEntry: false }) && realpathSync(own);
+    expect(ownTarget).toBe(
+      includesOwn ? realpathSync(path.join(publisher, "skills/own")) : undefined
     );
     expect(
       lstatSync(path.join(publisher, "skills/references/imported/base")).isDirectory()
@@ -260,16 +265,6 @@ describe("linked publisher collections", () => {
     expect(git(publisher, ["check-ignore", "skills/references/imported/base/MAIN.md"])).toBe(
       "skills/references/imported/base/MAIN.md"
     );
-  });
-
-  it("lets selection install only a declared reference", async () => {
-    const { installed, publisher, runtime } = fixture();
-    await runCliAsync(
-      ["skills", "add", publisher, "--link", "--project", "--skill", "base"],
-      runtime
-    );
-    expect(read(installed, "references/imported/base/MAIN.md")).toBe("Base instructions.\n");
-    expect(existsSync(path.join(installed, "imported/own"))).toBeFalsy();
   });
 
   it("isolates consumer overrides from publisher restores in linked publisher imports", async () => {
@@ -488,9 +483,9 @@ describe("linked publisher collections", () => {
     ).rejects.toThrow(/own.*collides/u);
     expect(existsSync(path.join(installed, "imported/own"))).toBeFalsy();
     expect(existsSync(path.join(publisher, "skills/references/imported/own"))).toBeFalsy();
-    expect(read(consumer, ".git/monke-tools/skill-registry/skills.lock.json")).toContain(
-      '"recipes": []'
-    );
+    expect(
+      JSON.parse(read(consumer, ".git/monke-tools/skill-registry/skills.lock.json"))
+    ).toMatchObject({ recipes: [] });
   });
 
   it("follows publisher kind changes in updates and preserves consumer metadata overrides", async () => {

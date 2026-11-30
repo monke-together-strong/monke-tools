@@ -89,16 +89,17 @@ cp -R "$4/skills/shared" .agents/skills/shared
     });
 
     const bin = path.join(sandbox, "bin");
-    const importerUrls = path.join(sandbox, "importer-urls");
+    const importerFetches = path.join(sandbox, "importer-fetches");
 
     writeExecutable(
       path.join(bin, "npx"),
       `#!/bin/sh
 set -eu
 url=\${4%%#*}
-# Default and internal discovery run concurrently, so append each call's URLs as one line.
-echo "$(git ls-remote --get-url "$url") $(git ls-remote --get-url https://example.test/sibling)" >> ${JSON.stringify(importerUrls)}
 git clone --quiet "$url" checkout
+# Both the private checkout at the pin and the inherited sibling rewrite must be available.
+checkout_url=$(git ls-remote --get-url "$url")
+echo "$(git -C "$checkout_url" rev-parse HEAD) $(git ls-remote --get-url https://example.test/sibling)" >> ${JSON.stringify(importerFetches)}
 mkdir -p .agents/skills
 cp -R checkout/skills/remote .agents/skills/remote
 `
@@ -126,9 +127,9 @@ cp -R checkout/skills/remote .agents/skills/remote
 
     expect(read(target, "skills/imported/remote/SKILL.md")).toContain("Pinned.");
 
-    for (const line of read(sandbox, "importer-urls").trim().split("\n")) {
-      const [sourceUrl, siblingUrl] = line.split(" ");
-      expect(sourceUrl).toMatch(/\/upstream-validation$/u);
+    for (const line of read(sandbox, "importer-fetches").trim().split("\n")) {
+      const [fetchedCommit, siblingUrl] = line.split(" ");
+      expect(fetchedCommit).toBe(commit);
       expect(siblingUrl).toBe(`${sandbox}/sibling`);
     }
   });
