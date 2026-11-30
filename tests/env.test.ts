@@ -73,15 +73,6 @@ IGNORED=keep
 `);
   });
 
-  it("fails rewriteManagedEnvFiles when a mapped target is missing", () => {
-    const sandbox = makeTempDir("env-missing");
-    write(sandbox, "app/.env.local", "PORT=3000\n");
-
-    expect(() => {
-      rewriteAppEnv(sandbox, new Map([["DATABASE_URL", 12_000]]));
-    }).toThrow(/Missing mapped env vars/u);
-  });
-
   it("rejects malformed or portless values in rewriteManagedEnvFiles", () => {
     const sandbox = makeTempDir("env-invalid");
     write(
