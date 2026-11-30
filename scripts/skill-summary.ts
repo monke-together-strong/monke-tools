@@ -25,9 +25,8 @@ export async function summarizeSkillChanges(options: {
   before: string;
   collections?: string[];
   runtime: Runtime;
-  writeMessage: (message: string) => void;
 }) {
-  const { after, before, runtime, writeMessage } = options;
+  const { after, before, runtime } = options;
   const output = path.join(after, "SKILL_UPDATE_SUMMARY.md");
   const responses = mkdtempSync(path.join(tmpdir(), "monke-skill-summary-"));
 
@@ -38,7 +37,7 @@ export async function summarizeSkillChanges(options: {
       return;
     }
 
-    writeMessage("Generating skill update summaries with Codex.\n");
+    runtime.writeStdout("Generating skill update summaries with Codex.\n");
     const limit = pLimit(8);
 
     // Summarize each change separately so one failure or timeout keeps the other summaries.
@@ -72,10 +71,10 @@ export async function summarizeSkillChanges(options: {
 
     const summary = `# Skill update summary\n\n${sections.join("\n\n")}\n`;
     await Bun.write(output, summary);
-    writeMessage(summary);
+    runtime.writeStdout(summary);
   } catch (cause) {
     rmSync(output, { force: true });
-    writeMessage(
+    runtime.writeStdout(
       `Skill update summary unavailable: ${errorMessage(ThrownValueSchema.parse(cause))}\n`
     );
   } finally {

@@ -44,7 +44,14 @@ describe("skill update summaries", () => {
     snapshot(after, ["alpha", "unchanged", "added"]);
     write(before, "skills/imported/alpha/reference.md", "Old guidance.");
     write(after, "skills/imported/alpha/reference.md", "New guidance.");
-    const runtime = createTestRuntime({ cwd: root });
+    let stdout = "";
+
+    const runtime = createTestRuntime({
+      cwd: root,
+      onStdout(message) {
+        stdout += message;
+      }
+    });
 
     const exec = vi.fn<typeof runtime.execAsync>(async (_command, args, options) =>
       respond(
@@ -54,15 +61,7 @@ describe("skill update summaries", () => {
     );
 
     runtime.execAsync = exec;
-    const messages: string[] = [];
-    await summarizeSkillChanges({
-      after,
-      before,
-      runtime,
-      writeMessage: (message) => {
-        messages.push(message);
-      }
-    });
+    await summarizeSkillChanges({ after, before, runtime });
     expect(exec).toHaveBeenCalledTimes(3);
 
     const prompts = exec.mock.calls.map(([command, args, options]) => {
@@ -79,17 +78,17 @@ describe("skill update summaries", () => {
     const alpha = prompts.find((prompt) => prompt.includes("skill alpha."));
     expect(alpha).toContain(`Before: ${path.join(before, "skills/imported/alpha")}`);
     expect(alpha).toContain(`After: ${path.join(after, "skills/imported/alpha")}`);
-    expect(prompts.find((prompt) => prompt.includes("skill added."))).toContain(
-      "Before: absent; the skill was added"
-    );
-    expect(prompts.find((prompt) => prompt.includes("skill removed."))).toContain(
-      "After: absent; the skill was removed"
-    );
+    const added = prompts.find((prompt) => prompt.includes("skill added."));
+    expect(added).toContain("Before: absent; the skill was added");
+    expect(added).toContain(`After: ${path.join(after, "skills/imported/added")}`);
+    const removed = prompts.find((prompt) => prompt.includes("skill removed."));
+    expect(removed).toContain(`Before: ${path.join(before, "skills/imported/removed")}`);
+    expect(removed).toContain("After: absent; the skill was removed");
     expect(prompts.join("")).not.toContain("unchanged");
     expect(read(after, "SKILL_UPDATE_SUMMARY.md")).toBe(
       "# Skill update summary\n\n## alpha\n\n- Updated alpha.\n\n## removed\n\n- Updated removed.\n\n## added\n\n- Updated added.\n"
     );
-    expect(messages.join("")).toContain(read(after, "SKILL_UPDATE_SUMMARY.md"));
+    expect(stdout).toContain(read(after, "SKILL_UPDATE_SUMMARY.md"));
   });
 
   it("summarizes a change shared by collections once and labels distinct checkout changes", async () => {
@@ -105,7 +104,7 @@ describe("skill update summaries", () => {
 
     write(after, "skills/imported/own/SKILL.md", "Consumer update.");
     write(after, "repositories/publisher/skills/imported/own/SKILL.md", "Publisher update.");
-    const runtime = createTestRuntime({ cwd: root });
+    const runtime = createTestRuntime({ cwd: root, onStdout() {} });
     let running = 0;
     let overlapped = false;
 
@@ -124,8 +123,7 @@ describe("skill update summaries", () => {
       after,
       before,
       collections: ["repositories/publisher"],
-      runtime,
-      writeMessage() {}
+      runtime
     });
     expect(exec).toHaveBeenCalledTimes(3);
     expect(overlapped).toBeTruthy();
@@ -140,14 +138,14 @@ describe("skill update summaries", () => {
     const after = path.join(root, "after");
     snapshot(before, []);
     snapshot(after, ["fast", "slow"]);
-    const runtime = createTestRuntime({ cwd: root });
+    const runtime = createTestRuntime({ cwd: root, onStdout() {} });
 
     runtime.execAsync = async (_command, args, options) =>
       options?.stdin?.includes("skill slow.")
         ? { exitCode: 1, stderr: "", stdout: "", timedOut: true }
         : respond(args, "- Added fast guidance.");
 
-    await summarizeSkillChanges({ after, before, runtime, writeMessage() {} });
+    await summarizeSkillChanges({ after, before, runtime });
     expect(read(after, "SKILL_UPDATE_SUMMARY.md")).toBe(
       "# Skill update summary\n\n## fast\n\n- Added fast guidance.\n\n## slow\n\nSummary unavailable: Codex timed out\n"
     );
@@ -159,7 +157,15 @@ describe("skill update summaries", () => {
     const after = path.join(root, "after");
     snapshot(before, []);
     snapshot(after, ["alpha"]);
-    const runtime = createTestRuntime({ cwd: root });
+    let stdout = "";
+
+    const runtime = createTestRuntime({
+      cwd: root,
+      onStdout(message) {
+        stdout += message;
+      }
+    });
+
     write(after, "SKILL_UPDATE_SUMMARY.md", "Previous summary.\n");
     let partial = "";
     runtime.execAsync = async (_command, args = []) => {
@@ -171,16 +177,8 @@ describe("skill update summaries", () => {
       return { exitCode: 1, stderr: "Unavailable", stdout: "" };
     };
 
-    let messages = "";
-    await summarizeSkillChanges({
-      after,
-      before,
-      runtime,
-      writeMessage: (message) => {
-        messages += message;
-      }
-    });
-    expect(messages).toContain("Skill update summary unavailable: Unavailable");
+    await summarizeSkillChanges({ after, before, runtime });
+    expect(stdout).toContain("Skill update summary unavailable: Unavailable");
     expect(existsSync(partial)).toBeFalsy();
     expect(existsSync(path.join(after, "SKILL_UPDATE_SUMMARY.md"))).toBeFalsy();
     expect(read(after, "skills/imported/alpha/SKILL.md")).toBe("Guidance for alpha.");
@@ -192,11 +190,11 @@ describe("skill update summaries", () => {
     const after = path.join(root, "after");
     snapshot(before, ["alpha"]);
     snapshot(after, ["alpha"]);
-    const runtime = createTestRuntime({ cwd: root });
+    const runtime = createTestRuntime({ cwd: root, onStdout() {} });
     const previous = readdirSync(after).toSorted();
     const exec = vi.fn<typeof runtime.execAsync>();
     runtime.execAsync = exec;
-    await summarizeSkillChanges({ after, before, runtime, writeMessage() {} });
+    await summarizeSkillChanges({ after, before, runtime });
     expect(exec).not.toHaveBeenCalled();
     expect(readdirSync(after).toSorted()).toStrictEqual(previous);
   });

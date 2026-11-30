@@ -1,4 +1,4 @@
-import { copyFileSync, mkdirSync, symlinkSync } from "node:fs";
+import { cpSync, mkdirSync, symlinkSync } from "node:fs";
 import path from "node:path";
 
 import { describe, expect, it } from "vite-plus/test";
@@ -15,11 +15,7 @@ function guidanceFixture() {
 
   write(root, "instructions/GLOBAL.md", "Global instructions.\n");
 
-  mkdirSync(path.join(root, "scripts"));
-  copyFileSync(
-    new URL("../scripts/check-skill-links.ts", import.meta.url),
-    path.join(root, "scripts/check-skill-links.ts")
-  );
+  cpSync(new URL("../scripts", import.meta.url), path.join(root, "scripts"), { recursive: true });
 
   for (const directory of ["src", "node_modules"]) {
     symlinkSync(

@@ -68,7 +68,7 @@ describe("single-repo sessions", () => {
       monkeHome: home
     });
 
-    const worktreeRoot = getExpectedWorktreePath(home, repoRoot, "banana");
+    const worktreeRoot = path.join(home, "worktrees", "root", "banana");
     expect(result.stdout).toBe(`${worktreeRoot}\n`);
     expect(result.stderr).toBe(
       `Spawned or updated Session banana\nSwitch to ${worktreeRoot}\nRun mt shell install to enable automatic switching.\n`

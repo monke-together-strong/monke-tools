@@ -82,42 +82,17 @@ apps:
     expect(graph.reposByRoot.get(root)?.bootstrapCommand).toBe("pnpm install && pnpm generate");
   });
 
-  it("accepts repo-level seedPaths in loadResolvedGraph", () => {
-    const sandbox = makeTempDir("config-seedpaths");
-
-    const root = createFiles(path.join(sandbox, "root"), {
-      "apps/api/.env.local": "PORT=3000\n",
-      "apps/frostbite-crawler/data/sessions/hoangbn/Preferences": "{}\n",
-      "monke.yml": `seedPaths:
-  - apps/frostbite-crawler/data/sessions
-  - scripts/bootstrap.sh
-apps:
-  api:
-    path: apps/api
-    envFile: .env.local
-    mappings:
-      - port: API_PORT
-        env: PORT
-`,
-      "scripts/bootstrap.sh": "#!/bin/sh\n"
-    });
-
-    const graph = loadResolvedGraph(createRuntime({ cwd: root }), root);
-
-    expect(graph.reposByRoot.get(root)?.seedPaths).toStrictEqual([
-      "apps/frostbite-crawler/data/sessions",
-      "scripts/bootstrap.sh"
-    ]);
-  });
-
-  it("accepts in-repo paths whose names begin with two dots in loadResolvedGraph", () => {
+  it("preserves Seed path order and accepts in-repo names beginning with two dots", () => {
     const sandbox = makeTempDir("config-dotdot-prefix");
 
     const root = createFiles(path.join(sandbox, "root"), {
       "..app/..env": "PORT=3000\n",
       "..seed": "seeded\n",
+      "apps/frostbite-crawler/data/sessions/hoangbn/Preferences": "{}\n",
       "monke.yml": `seedPaths:
+  - scripts/bootstrap.sh
   - ..seed
+  - apps/frostbite-crawler/data/sessions
 apps:
   api:
     path: ..app
@@ -125,7 +100,8 @@ apps:
     mappings:
       - port: API_PORT
         env: PORT
-`
+`,
+      "scripts/bootstrap.sh": "#!/bin/sh\n"
     });
 
     const graph = loadResolvedGraph(createRuntime({ cwd: root }), root);
@@ -135,7 +111,11 @@ apps:
       path.join(root, "..app")
     );
     expect(repo?.appsInOrder.find((app) => app.label === "api")?.relativeEnvFile).toBe("..env");
-    expect(repo?.seedPaths).toStrictEqual(["..seed"]);
+    expect(repo?.seedPaths).toStrictEqual([
+      "scripts/bootstrap.sh",
+      "..seed",
+      "apps/frostbite-crawler/data/sessions"
+    ]);
   });
 
   it.each([

@@ -314,7 +314,7 @@ async function updateSkillCollections(
       }
 
       try {
-        await summarizeSkillChanges({ after, before, collections, runtime, writeMessage });
+        await summarizeSkillChanges({ after, before, collections, runtime });
         comparison = await saveSkillComparison(before, after, runtime);
 
         // A failed save must leave prior baselines available for the next review.

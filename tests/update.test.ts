@@ -357,6 +357,39 @@ describe("Release update", () => {
       minimumCodiffVersion: "2.0.0"
     });
 
+    const catalog = "https://api.github.com/repos/monke-together-strong/monke-tools/releases";
+
+    const assets =
+      "https://github.com/monke-together-strong/monke-tools/releases/download/monke-tools-v1.2.4";
+
+    const responses = new Map<string, string | Uint8Array>([
+      [`${catalog}?page=1&per_page=100`, JSON.stringify([candidate.metadata])],
+      [`${catalog}?page=2&per_page=100`, "[]"],
+      [`${assets}/${candidate.archiveName}`, candidate.archive],
+      [`${assets}/${candidate.checksumsName}`, candidate.checksums]
+    ]);
+
+    const fetchRelease = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const headers = new Headers(
+        init?.headers ?? (input instanceof Request ? input.headers : undefined)
+      );
+
+      expect(headers.get("Authorization")).toBe("Bearer fallback-token");
+      expect(init?.signal ?? (input instanceof Request ? input.signal : undefined)).toBeInstanceOf(
+        AbortSignal
+      );
+      const url = new URL(input instanceof Request ? input.url : input);
+      url.searchParams.sort();
+
+      const body = responses.get(url.href);
+
+      return body === undefined ? new Response(null, { status: 404 }) : new Response(body);
+    });
+
+    onTestFinished(() => {
+      fetchRelease.mockRestore();
+    });
+
     const stagingRoot = path.join(monkeHome, "install-staging");
     mkdirSync(path.join(stagingRoot, "update-interrupted"), { recursive: true });
     mkdirSync(path.join(stagingRoot, "release-interrupted"), { recursive: true });
@@ -377,28 +410,19 @@ describe("Release update", () => {
       createTestRuntime({
         architecture: "x64",
         cwd: sandbox,
-        env: { HOME: home, MONKE_HOME: monkeHome, PATH: "/usr/bin:/bin", SHELL: "/bin/zsh" },
+        env: {
+          GH_TOKEN: "",
+          GITHUB_TOKEN: "fallback-token",
+          HOME: home,
+          MONKE_HOME: monkeHome,
+          PATH: "/usr/bin:/bin",
+          SHELL: "/bin/zsh"
+        },
         onStderr(text) {
           stderr += text;
         },
         onStdout() {},
         platform: "linux",
-        releaseDistribution: {
-          async downloadReleaseAsset(url) {
-            if (url.endsWith(candidate.archiveName)) {
-              return releaseAssetResponse(candidate.archive);
-            }
-
-            if (url.endsWith(candidate.checksumsName)) {
-              return releaseAssetResponse(candidate.checksums);
-            }
-
-            throw new Error(`Unexpected Release asset URL: ${url}`);
-          },
-          async listReleases(page) {
-            return page === 1 ? [candidate.metadata] : [];
-          }
-        },
         toolBuildIdentity: "1.2.3",
         toolInstallRoot: predecessor
       })

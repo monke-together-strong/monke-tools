@@ -388,28 +388,6 @@ await runtime.execAsync(
     }
   });
 
-  it("falls through an empty GH_TOKEN to GITHUB_TOKEN for Release requests", async () => {
-    let authorization = "";
-    let signal: AbortSignal | null | undefined;
-
-    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {
-      authorization = new Headers(init?.headers).get("Authorization") ?? "";
-      signal = init?.signal;
-
-      return new Response("[]", { status: 200 });
-    });
-
-    try {
-      const runtime = createRuntime({ env: { GH_TOKEN: "", GITHUB_TOKEN: "fallback-token" } });
-      await runtime.releaseDistribution.listReleases(1);
-    } finally {
-      fetchMock.mockRestore();
-    }
-
-    expect(authorization).toBe("Bearer fallback-token");
-    expect(signal).toBeInstanceOf(AbortSignal);
-  });
-
   it("rejects unapproved Release asset download URLs before sending credentials", async () => {
     const fetchMock = vi.spyOn(globalThis, "fetch");
 
