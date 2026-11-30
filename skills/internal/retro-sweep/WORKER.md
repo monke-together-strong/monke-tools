@@ -11,9 +11,10 @@ A **friction point** is a moment where the work went off course: a user correcti
 ## 1. Skim every unit
 
 Read each unit's thread and sidechats with `t3_thread_read` in the `messages`
-view. Start at `afterPosition: -1` and page with `nextPosition` until the end.
-Use inherited messages and messages outside the window for context. Record
-only in-window friction and its position.
+view (or the read-only store route in the briefed reference when reading
+outside local T3). Start at `afterPosition: -1` and page with `nextPosition`
+until the end. Use inherited messages and messages outside the window for
+context. Record only in-window friction and its position.
 
 When the parent supplies context only, read up to 10 messages through the
 sidechat's fork. Use the `recentRuns` ordinals to locate the boundary by
@@ -48,7 +49,7 @@ Assign severity:
 - `medium`: a real gap that cost a user correction or significant agent time (including missing safety guardrails exposed by a one-off slip).
 - `low`: all other retained gaps.
 
-Keep each field to one sentence and each quote under 15 words, using 0-based dense `t3_thread_read` positions (`@<position>`).
+Keep each field to one sentence and each quote under 15 words, using 0-based dense `t3_thread_read` positions (`@<position>`) or the active store's citation format when briefed with an external store reference.
 
 ```markdown
 ### <remaining cause, as one sentence>

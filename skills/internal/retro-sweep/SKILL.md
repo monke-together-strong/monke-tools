@@ -84,7 +84,7 @@ Save the worker returns and a disposition ledger to `reports/<end as YYYY-MM-DDT
 
 ## 5. Write the report
 
-Write `reports/<end as YYYY-MM-DDTHH-MM-SSZ>-retro-sweep.md`. The template below is the whole report, written for a human deciding in five minutes. Order findings by severity. Keep at most 5 Global and 3 per repo in full, emitting repo headlines only for `high` or `medium` fixes (omit repos with none rather than padding with low-value items). Summarize the rest under each section's **Minor** heading with the remaining gap, subsequent-repair qualification, and a link to its ledger proof. Keep each field to one sentence and each quote under 15 words, with at most three quotes per finding. Use 0-based dense `t3_thread_read` positions (`@<position>`) and full end positions for ranges (`@12–15`), or the active store's citation format when reading outside T3.
+Write `reports/<end as YYYY-MM-DDTHH-MM-SSZ>-retro-sweep.md`. The template below is the whole report, written for a human deciding in five minutes. Order findings by severity. Keep at most 5 Global and 3 per repo in full, emitting repo sections only for repos with `high` or `medium` fixes (omit repos with none rather than padding with low-value headlines). Summarize lower-priority retained findings under each emitted section's **Minor** heading—and place `low`-only findings from omitted repos under the top-level `## Minor` section—with the remaining gap, subsequent-repair qualification, and a link to its ledger proof. Keep each field to one sentence and each quote under 15 words, with at most three quotes per finding. Use 0-based dense `t3_thread_read` positions (`@<position>`) and full end positions for ranges (`@12–15`), or the active store's citation format when reading outside T3.
 
 ```markdown
 # Retro sweep: <end date>
@@ -107,6 +107,10 @@ Fix: <target>: <smallest structural change that covers the remaining case; separ
 ## <repo>
 
 ### <repo>-1. …
+
+## Minor
+
+- <repo or scope>: <remaining gap, subsequent-repair qualification, and ledger link>
 
 ## Out of scope
 

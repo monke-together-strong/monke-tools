@@ -42,7 +42,9 @@ const EVIDENCE_FIELD_PATTERN = /^\s*(?:\*\*|__)?evidence(?:\*\*|__)?\s*:/iu;
 const FIELD_LABEL_PATTERN =
   /^\s*(?:\*\*|__)?(?:window|coverage|category|severity|fix target|evidence|since then|remaining|fix|proposed change|already fixed|other exclusions|unverified|out of scope|deferred)(?:\*\*|__)?\s*:/iu;
 
-const SECTION_HEADING_PATTERN = /^\s*##\s+(?<title>.+?)\s*$/u;
+const ATX_HEADING_PATTERN = /^\s*(?<hashes>#{1,6})(?:\s+(?<title>.*?))?\s*$/u;
+const CLOSING_ATX_HASHES_PATTERN = /(?:^|\s)#+\s*$/u;
+const BR_TAG_AT_START = /^<br\s*\/?>/iu;
 const FENCE_OPEN_PATTERN = /^\s*(?<fence>`{3,}|~{3,})/u;
 const SINGLE_LINE_BLOCK_PATTERN = /^\s*(?:#{1,6}\s|\||(?:[-*_]\s*){3,}$)/u;
 const LIST_ITEM_PATTERN = /^\s*(?:[-*+]\s|\d+[.)]\s)/u;
@@ -144,11 +146,25 @@ function matchFenceOpen(line: string): FenceState | null {
   return fence === undefined ? null : { char: fence[0] ?? "`", length: fence.length };
 }
 
+function parseAtxHeading(line: string) {
+  const match = ATX_HEADING_PATTERN.exec(line);
+  const hashes = match?.groups?.hashes;
+
+  if (hashes === undefined) {
+    return null;
+  }
+
+  const rawTitle = match?.groups?.title ?? "";
+  const title = rawTitle.replace(CLOSING_ATX_HASHES_PATTERN, "").trim().toLowerCase();
+
+  return { level: hashes.length, title };
+}
+
 function groupMarkdownUnits(markdown: string) {
   const units: MarkdownUnit[] = [];
   const lines = markdown.split(/\r?\n/u);
   let current: MarkdownUnit | null = null;
-  let section = "";
+  let skippedLevel: number | null = null;
   let fence: FenceState | null = null;
 
   const flush = () => {
@@ -178,15 +194,19 @@ function groupMarkdownUnits(markdown: string) {
       continue;
     }
 
-    const headingTitle = SECTION_HEADING_PATTERN.exec(rawLine)?.groups?.title;
+    const heading = parseAtxHeading(rawLine);
 
-    if (headingTitle !== undefined) {
+    if (heading !== null) {
       flush();
-      section = headingTitle.trim().toLowerCase();
+
+      if (skippedLevel === null || heading.level <= skippedLevel) {
+        skippedLevel = SKIPPED_SECTIONS.has(heading.title) ? heading.level : null;
+      }
+
       continue;
     }
 
-    if (SKIPPED_SECTIONS.has(section)) {
+    if (skippedLevel !== null) {
       continue;
     }
 
@@ -234,7 +254,7 @@ function parseReport(markdown: string) {
   const failures: CitationFailure[] = [];
 
   for (const unit of groupMarkdownUnits(markdown)) {
-    const segments = unit.text.split(/<br\s*\/?>/iu);
+    const segments = splitTopLevelBr(unit.text);
 
     for (let segmentIndex = 0; segmentIndex < segments.length; segmentIndex += 1) {
       const segment = segments[segmentIndex] ?? "";
@@ -261,14 +281,61 @@ function parseReport(markdown: string) {
   return { citations, failures };
 }
 
+function splitTopLevelBr(text: string) {
+  const parts: string[] = [];
+  let start = 0;
+  let inStraightQuote = false;
+  let curlyDepth = 0;
+  let index = 0;
+
+  while (index < text.length) {
+    const char = text[index];
+
+    if (char === '"' && curlyDepth === 0) {
+      inStraightQuote = !inStraightQuote;
+    } else if (char === "“" && !inStraightQuote) {
+      curlyDepth += 1;
+    } else if (char === "”" && !inStraightQuote && curlyDepth > 0) {
+      curlyDepth -= 1;
+    } else if (!inStraightQuote && curlyDepth === 0) {
+      if (char === "`") {
+        const spanEnd = findCodeSpanEnd(text, index);
+
+        if (spanEnd !== -1) {
+          index = spanEnd;
+          continue;
+        }
+      }
+
+      if (char === "<") {
+        const brMatch = BR_TAG_AT_START.exec(text.slice(index));
+
+        if (brMatch !== null) {
+          parts.push(text.slice(start, index));
+          index += brMatch[0].length;
+          start = index;
+          continue;
+        }
+      }
+    }
+
+    index += 1;
+  }
+
+  parts.push(text.slice(start));
+
+  return parts;
+}
+
 function splitOnTopLevelSemicolon(segment: string) {
   const parts: string[] = [];
   let start = 0;
   let inStraightQuote = false;
   let curlyDepth = 0;
   let parenDepth = 0;
+  let index = 0;
 
-  for (let index = 0; index < segment.length; index += 1) {
+  while (index < segment.length) {
     const char = segment[index];
 
     if (char === '"' && curlyDepth === 0) {
@@ -278,6 +345,15 @@ function splitOnTopLevelSemicolon(segment: string) {
     } else if (char === "”" && !inStraightQuote && curlyDepth > 0) {
       curlyDepth -= 1;
     } else if (!inStraightQuote && curlyDepth === 0) {
+      if (char === "`") {
+        const spanEnd = findCodeSpanEnd(segment, index);
+
+        if (spanEnd !== -1) {
+          index = spanEnd;
+          continue;
+        }
+      }
+
       if (char === "(") {
         parenDepth += 1;
       } else if (char === ")" && parenDepth > 0) {
@@ -287,6 +363,8 @@ function splitOnTopLevelSemicolon(segment: string) {
         start = index + 1;
       }
     }
+
+    index += 1;
   }
 
   parts.push(segment.slice(start));
@@ -1187,7 +1265,20 @@ function registerDbMapping(dbByEnv: Map<string, string>, spec: string) {
       return false;
     }
 
-    dbByEnv.set(envId, path.resolve(rawPath));
+    const dbPath = path.resolve(rawPath);
+    const envIdFile = path.join(path.dirname(dbPath), "environment-id");
+
+    if (existsSync(envIdFile)) {
+      const siblingEnvId = readFileSync(envIdFile, "utf-8").trim();
+
+      if (siblingEnvId.length > 0 && siblingEnvId !== envId) {
+        throw new Error(
+          `Local store environment-id mismatch for ${dbPath}: expected ${envId}, got ${siblingEnvId}.`
+        );
+      }
+    }
+
+    dbByEnv.set(envId, dbPath);
 
     return true;
   }

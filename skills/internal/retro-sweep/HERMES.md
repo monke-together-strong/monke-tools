@@ -14,6 +14,7 @@ Inspect the installed store's schema and distinct session sources before queryin
 
 - Automated runs (scheduled jobs, oneshot runs, subagents, evals) still record their prompt as a user-role message. Filter to interactive human sources with in-window active user turns rather than relying on message role alone.
 - Attach child subagent sessions to their parent unit, matching how T3 bundles subagent threads.
+- Add each eligible parent session (with its attached child subagents) to the batch inventory alongside T3 units, grouped by owning repository or host under the same batch caps, and pass each unit's host, store path, and session ID in the worker brief.
 
 ## Citations and current-state checks
 

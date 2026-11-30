@@ -81,14 +81,22 @@ function createStateDb(dir: string, envId: string, threads: Record<string, Fixtu
 
 async function runCli(
   args: string[],
-  options: { cwd?: string; home: string; pathPrefix?: string }
+  options: {
+    cwd?: string;
+    home: string;
+    pathPrefix?: string;
+    sshArgsLog?: string;
+    sshRemoteHome?: string;
+  }
 ) {
   const env = {
     ...process.env,
     HOME: options.home,
     ...(options.pathPrefix === undefined
       ? {}
-      : { PATH: `${options.pathPrefix}${path.delimiter}${process.env.PATH ?? ""}` })
+      : { PATH: `${options.pathPrefix}${path.delimiter}${process.env.PATH ?? ""}` }),
+    ...(options.sshArgsLog === undefined ? {} : { RETRO_SSH_ARGS_LOG: options.sshArgsLog }),
+    ...(options.sshRemoteHome === undefined ? {} : { RETRO_SSH_REMOTE_HOME: options.sshRemoteHome })
   };
 
   const child = Bun.spawn([process.execPath, scriptPath, ...args], {
@@ -107,7 +115,7 @@ async function runCli(
   return { exitCode, stderr, stdout };
 }
 
-function createSshShim(remoteHome: string, argsLogPath: string) {
+function createSshShim() {
   const shimDir = makeTempDir("retro-ssh-shim");
   const shimPath = path.join(shimDir, "ssh");
 
@@ -116,8 +124,8 @@ function createSshShim(remoteHome: string, argsLogPath: string) {
     "ssh",
     `${[
       "#!/bin/sh",
-      `printf '%s\\n' "$@" > ${JSON.stringify(argsLogPath)}`,
-      `exec env HOME=${JSON.stringify(remoteHome)} python3 -`
+      'printf \'%s\\n\' "$@" > "$RETRO_SSH_ARGS_LOG"',
+      'exec env HOME="$RETRO_SSH_REMOTE_HOME" python3 -'
     ].join("\n")}\n`
   );
   chmodSync(shimPath, 0o755);
@@ -222,10 +230,22 @@ describe("retro-sweep citation verifier", () => {
         `"wrong quote on continuation line".`,
         `Evidence: [Helper](t3-thread://v2/${envId}/thread-helper) @0: "[docs](https://example.com) is required".`,
         `Evidence: [Gap](t3-thread://v2/${envId}/thread-gap) @0, @2: "alpha beta".`,
+        `Evidence: [Helper](t3-thread://v2/${envId}/thread-helper) @0: "alpha<br>beta".`,
+        `Evidence: [Helper](t3-thread://v2/${envId}/thread-helper) @0 \`a; b\`: "wrong after code semicolon".`,
         `Evidence: [Fix [BUG] crash](t3-thread://v2/${envId}/thread-helper) @0: "invented".`,
         `Evidence: t3-thread://v2/${envId}/thread-helper @0: "invented bare".`,
         `Evidence: "is required" at @0 [Helper](t3-thread://v2/${envId}/thread-helper); [Missing](t3-thread://v2/${envId}/thread-missing) @99: "invented b".`,
-        `Evidence: "is required" at @0 [Helper](t3-thread://v2/${envId}/thread-helper) [Gap](t3-thread://v2/${envId}/thread-gap) @99: "invented b".`
+        `Evidence: "is required" at @0 [Helper](t3-thread://v2/${envId}/thread-helper) [Gap](t3-thread://v2/${envId}/thread-gap) @99: "invented b".`,
+        "",
+        "## Deferred ##",
+        "",
+        "### Details",
+        "",
+        `Evidence: [Skipped](t3-thread://v2/${envId}/thread-missing) @0: "ignored inside deferred".`,
+        "",
+        "# Findings",
+        "",
+        `Evidence: [Helper](t3-thread://v2/${envId}/thread-helper) @0: "wrong after level-1 heading".`
       ].join("\n")
     );
 
@@ -250,7 +270,10 @@ describe("retro-sweep citation verifier", () => {
       "quote_mismatch",
       "quote_mismatch",
       "quote_mismatch",
-      "missing_thread"
+      "quote_mismatch",
+      "quote_mismatch",
+      "missing_thread",
+      "quote_mismatch"
     ]);
     expect(result.failures.find((failure) => failure.kind === "sparse_ordinal")?.detail).toContain(
       "use @1"
@@ -302,11 +325,13 @@ describe("retro-sweep citation verifier", () => {
     expect(withRemoteDb.stdout).toContain("Verified 2 citation(s) across 2 environment(s).");
 
     const argsLog = path.join(workDir, "ssh-args.txt");
-    const shimDir = createSshShim(remoteHome, argsLog);
+    const shimDir = createSshShim();
 
     const viaSsh = await runCli([reportPath, "--ssh", "env-remote=remote-host"], {
       home: localHome,
-      pathPrefix: shimDir
+      pathPrefix: shimDir,
+      sshArgsLog: argsLog,
+      sshRemoteHome: remoteHome
     });
 
     expect(viaSsh.exitCode).toBe(0);
@@ -334,7 +359,9 @@ describe("retro-sweep citation verifier", () => {
 
     const envMismatch = await runCli([mismatchReport, "--ssh", "env-expected=remote-host"], {
       home: localHome,
-      pathPrefix: shimDir
+      pathPrefix: shimDir,
+      sshArgsLog: argsLog,
+      sshRemoteHome: remoteHome
     });
 
     expect(envMismatch.exitCode).toBe(1);
@@ -384,12 +411,18 @@ describe("retro-sweep citation verifier", () => {
     expect(dashPathOk.exitCode).toBe(0);
     expect(dashPathOk.stdout).toContain("Verified 1 citation(s) across 1 environment(s).");
 
-    const noMetaDir = makeTempDir("retro-no-meta");
-    write(noMetaDir, "statev2.sqlite", "");
+    const localEnvMismatch = await runCli([reportPath, "--db", `env-other=${validDb}`], { home });
+    expect(localEnvMismatch.exitCode).toBe(1);
+    expect(localEnvMismatch.stderr).toContain("expected env-other, got env-dash");
 
-    const missingMeta = await runCli([reportPath, "--db", path.join(noMetaDir, "statev2.sqlite")], {
-      home
-    });
+    const noMetaDir = makeTempDir("retro-no-meta");
+    const copiedDb = path.join(noMetaDir, "statev2.sqlite");
+    await Bun.write(copiedDb, Bun.file(validDb));
+
+    const explicitCopyOk = await runCli([reportPath, "--db", `env-dash=${copiedDb}`], { home });
+    expect(explicitCopyOk.exitCode).toBe(0);
+
+    const missingMeta = await runCli([reportPath, "--db", copiedDb], { home });
 
     expect(missingMeta.exitCode).toBe(1);
     expect(missingMeta.stderr).toContain("Cannot infer environment ID");
