@@ -10,20 +10,28 @@ current problem. An old failure establishes history, not an outstanding fix.
    defect. Keep changed requirements distinct from failures of the earlier ones.
    Exclude behavior that matched the request. It does not count as a repaired defect.
 2. Read the rest of the source thread and follow its handoffs, fix references,
-   related PRs, and subsequent changes to the proposed fix location. Search the
-   available history for the issue, affected mechanism, and later repairs, even
-   when the original thread has no follow-up link. The review window limits which
-   incidents to raise, not which later evidence to check.
+   related PRs, and subsequent changes to the proposed fix location. Search
+   available history and open PRs using a targeted query (so large PR lists do
+   not truncate results) for the issue, affected mechanism, and later repairs,
+   even when the original thread has no follow-up link. When a quote cites
+   mid-incident counts or durations, check current logs or run history (when
+   accessible) for the final impact. The review window limits which incidents to
+   raise, not which later evidence to check.
 3. Read the current editable source and inspect the effective installation or
-   caller. For Git sources, verify the remote default-branch tip before using
-   local refs. Include staged and unstaged edits, open fix PRs, and active
-   links or versions. Record revisions or content hashes, check time, and any
+   caller, along with sibling commands or callers sharing the same surface (such
+   as sibling CLI endpoints, error paths, or companion repos). When linked hosts
+   exist, inspect every reachable host for global or harness targets rather than
+   only the incident host. For Git sources, verify the remote default-branch tip
+   before using local refs. Include staged and unstaged edits and active links
+   or versions. Record revisions or content hashes, check time, and any
    difference between the default branch and the effective copy. For an imported
    skill, identify its upstream and whether a local wrapper owns the change.
 4. Split independently repaired parts of a bundled claim. Record the incident's
-   outcome separately from the mechanism's repair. A completed ticket does not
-   prove prevention, and a remaining instruction gap does not mean the original
-   ticket is still unfinished. Credit existing repairs before proposing more.
+   outcome separately from the mechanism's repair, and separate immediate live
+   remediation (such as stranded branches, broken live jobs, or unapplied host
+   config) from preventive changes. A completed ticket does not prove prevention,
+   and a remaining instruction gap does not mean the original ticket is still
+   unfinished. Credit existing repairs before proposing more.
 
 ## Classify each remaining cause
 
