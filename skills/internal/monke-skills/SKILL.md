@@ -42,7 +42,8 @@ imports keep their own copies. A local checkout prefers `skills/` over
 `.agents/skills`. Pass the exact skill directory to use another location.
 
 The first project install saves the global selection of Codex, Claude, and
-Cursor targets or uses those defaults if no selection exists. Project installs
+Cursor targets or uses those defaults if no selection exists. A global `all`
+selection saves all three. Project installs
 skip Antigravity because its project skill root, `.agents/skills`, is the Codex
 one. If you have only a custom or Antigravity target, select Codex, Claude, or
 Cursor first. Later global changes leave this clone's

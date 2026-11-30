@@ -28,7 +28,9 @@ curl -fsSL https://raw.githubusercontent.com/monke-together-strong/monke-tools/m
 	sh -s -- --targets codex claude
 ```
 
-Built-in `--targets` choices are `codex`, `claude`, `cursor`, and `antigravity`.
+Built-in `--targets` choices are `codex`, `claude`, `cursor`, `antigravity`,
+and `all`. `all` covers every built-in agent, including agents that later
+releases add.
 Add `--custom-target <path>` for a custom Agent skill root. Pass the same target
 options with `vpr install:local` for local automation. Explicit options replace
 the saved targets.

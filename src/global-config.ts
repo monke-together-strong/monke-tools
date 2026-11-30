@@ -18,8 +18,10 @@ const AbsolutePathSchema = z
   .refine((value) => path.isAbsolute(value), { error: "must be an absolute path" })
   .transform((value) => path.resolve(value));
 
+// `all` selects every built-in target, including ones added by later releases.
 const SkillInstallTargetPreferenceSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: BuiltInSkillInstallTargetKindSchema }),
+  z.strictObject({ kind: z.literal("all") }),
   z.strictObject({ kind: z.literal("custom"), path: AbsolutePathSchema })
 ]);
 
@@ -30,9 +32,18 @@ export const SkillInstallPreferenceSchema = z.strictObject({
       error: "must be a non-empty array"
     })
     .superRefine((targets, context) => {
-      const seen = new Set<SkillInstallTargetKind>();
+      const seen = new Set<SkillInstallTargetPreference["kind"]>();
+      const all = targets.some((target) => target.kind === "all");
 
       for (const [index, target] of targets.entries()) {
+        if (all && target.kind !== "all" && target.kind !== "custom") {
+          context.addIssue({
+            code: "custom",
+            message: `all already includes ${target.kind}`,
+            path: [index, "kind"]
+          });
+        }
+
         if (seen.has(target.kind)) {
           context.addIssue({
             code: "custom",
@@ -101,11 +112,26 @@ export type BuiltInSkillInstallTargetKind = z.output<typeof BuiltInSkillInstallT
 
 export type SkillInstallTargetPreference = z.output<typeof SkillInstallTargetPreferenceSchema>;
 
-export type SkillInstallTargetKind = SkillInstallTargetPreference["kind"];
+/** A target that resolves to one Agent skill root. */
+export type ConcreteSkillInstallTargetPreference = Exclude<
+  SkillInstallTargetPreference,
+  { kind: "all" }
+>;
+
+export type SkillInstallTargetKind = ConcreteSkillInstallTargetPreference["kind"];
 
 export type SkillInstallPreference = z.output<typeof SkillInstallPreferenceSchema>;
 
 export type GlobalMonkeConfig = z.output<typeof GlobalMonkeConfigSchema>;
+
+/** Replace `all` with every built-in target this release supports. */
+export function expandSkillInstallTargets(
+  preference: SkillInstallPreference
+): ConcreteSkillInstallTargetPreference[] {
+  return preference.targets.flatMap((target) =>
+    target.kind === "all" ? BUILT_IN_SKILL_INSTALL_TARGET_KINDS.map((kind) => ({ kind })) : [target]
+  );
+}
 
 /** Load versioned Global monke config from `config.yml`, returning defaults when absent. */
 export function loadGlobalMonkeConfig(home: string): GlobalMonkeConfig {

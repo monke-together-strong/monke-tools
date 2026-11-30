@@ -8,7 +8,7 @@ import { configureCliParser, reportCliFailure } from "./cli-errors.ts";
 import { createWaitForGateCommand } from "./deployment-gate.ts";
 import { runDiffConfigure, runDiffInteractive } from "./diff.ts";
 import { MonkeError, ThrownValueSchema } from "./errors.ts";
-import { BUILT_IN_SKILL_INSTALL_TARGET_KINDS, MODEL_ROLES } from "./global-config.ts";
+import { MODEL_ROLES } from "./global-config.ts";
 import { runLocalInstallSkills, runSkillsConfigure } from "./guidance-installation.ts";
 import { addInstallGuidance } from "./install-guidance.ts";
 import {
@@ -30,6 +30,7 @@ import { runResources, runResourcesExec } from "./resource-lifecycle.ts";
 import { createRuntime, getMonkeHome } from "./runtime.ts";
 import { runShellInit, runShellInstall } from "./shell.ts";
 import { runSkillsRegistry } from "./skill-registry.ts";
+import { BUILT_IN_SKILL_TARGET_CHOICES } from "./skills.ts";
 import type { ExplicitSkillTargetSelection } from "./skills.ts";
 import { runSwing } from "./swing.ts";
 import type { Runtime } from "./types.ts";
@@ -312,8 +313,8 @@ function createProgram(runtime: Runtime) {
     .addOption(
       new Option(
         "--targets <targets...>",
-        "Replace the saved Skill install preference with built-in targets"
-      ).choices(BUILT_IN_SKILL_INSTALL_TARGET_KINDS)
+        "Replace the saved Skill install preference with built-in targets, or all of them"
+      ).choices(BUILT_IN_SKILL_TARGET_CHOICES)
     )
     .action((bundleRoot, options) =>
       runActivateReleaseInstall(runtime, {
@@ -339,8 +340,8 @@ function createProgram(runtime: Runtime) {
     .addOption(
       new Option(
         "--targets <targets...>",
-        "Replace the saved Skill install preference with built-in targets"
-      ).choices(BUILT_IN_SKILL_INSTALL_TARGET_KINDS)
+        "Replace the saved Skill install preference with built-in targets, or all of them"
+      ).choices(BUILT_IN_SKILL_TARGET_CHOICES)
     )
     .action((stagedInstall, sourceCheckout, options) =>
       runActivateLocalInstall(runtime, {
@@ -532,8 +533,8 @@ function createProgram(runtime: Runtime) {
     .addOption(
       new Option(
         "--targets <targets...>",
-        "Replace the saved Skill install preference with built-in targets"
-      ).choices(BUILT_IN_SKILL_INSTALL_TARGET_KINDS)
+        "Replace the saved Skill install preference with built-in targets, or all of them"
+      ).choices(BUILT_IN_SKILL_TARGET_CHOICES)
     )
     .action((sourceCheckout, options) =>
       runLocalInstallSkills(

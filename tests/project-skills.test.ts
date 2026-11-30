@@ -437,6 +437,26 @@ describe("project skill installation", () => {
     expect(git(other, ["status", "--porcelain"])).toBe("");
   });
 
+  it("inherits the project-capable agents from a global all selection", async () => {
+    const f = fixture();
+    saveGlobalMonkeConfig(f.monkeHome, {
+      diffAdapter: "codiff",
+      skillInstallPreference: { targets: [{ kind: "all" }] },
+      version: 1
+    });
+
+    await runCliAsync(["skills", "add", f.source, "--project", "--skill", "ms-view"], f.runtime);
+
+    for (const destination of f.installedAt(f.repo, "ms-view")) {
+      expect(realpathSync(destination)).toBe(path.join(f.source, "ms-view"));
+    }
+
+    expect(existsSync(path.join(f.repo, ".gemini"))).toBeFalsy();
+    expect(loadGlobalMonkeConfig(f.registry).skillInstallPreference).toStrictEqual({
+      targets: [{ kind: "codex" }, { kind: "claude" }, { kind: "cursor" }]
+    });
+  });
+
   it("lets an unconfigured user link into a fresh repository before its first commit", async () => {
     const f = fixture();
     rmSync(path.join(f.monkeHome, "config.yml"));

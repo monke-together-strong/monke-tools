@@ -12,7 +12,11 @@ import path from "node:path";
 
 import { readImportRecipeStore, writeImportRecipeStore } from "../scripts/skill-import-recipes.ts";
 import { MonkeError } from "./errors.ts";
-import { loadGlobalMonkeConfig, saveGlobalMonkeConfig } from "./global-config.ts";
+import {
+  expandSkillInstallTargets,
+  loadGlobalMonkeConfig,
+  saveGlobalMonkeConfig
+} from "./global-config.ts";
 import type { SkillInstallTargetKind } from "./global-config.ts";
 import { assertDirectoryMutationAccess } from "./path-boundary.ts";
 import { containsPath } from "./path-identity.ts";
@@ -83,11 +87,9 @@ export function initializeProjectSkillRegistry(
   if (!config.skillInstallPreference) {
     const configured = loadGlobalMonkeConfig(getMonkeHome(runtime)).skillInstallPreference;
 
-    const targets = configured?.targets.filter((target) => isProjectSkillTarget(target.kind)) ?? [
-      { kind: "codex" as const },
-      { kind: "claude" as const },
-      { kind: "cursor" as const }
-    ];
+    const targets = configured
+      ? expandSkillInstallTargets(configured).filter((target) => isProjectSkillTarget(target.kind))
+      : [{ kind: "codex" as const }, { kind: "claude" as const }, { kind: "cursor" as const }];
 
     if (targets.length === 0) {
       throw new MonkeError(
@@ -98,7 +100,11 @@ export function initializeProjectSkillRegistry(
     config.skillInstallPreference = { targets };
   }
 
-  if (config.skillInstallPreference.targets.some((target) => !isProjectSkillTarget(target.kind))) {
+  if (
+    expandSkillInstallTargets(config.skillInstallPreference).some(
+      (target) => !isProjectSkillTarget(target.kind)
+    )
+  ) {
     throw new MonkeError(
       "Project skills support the Codex, Claude, and Cursor targets inside the checkout only"
     );
