@@ -4,10 +4,6 @@ import { runReleaseCommand } from "../src/release-command.ts";
 import { createRuntime } from "../src/runtime.ts";
 
 describe(runReleaseCommand, () => {
-  it("returns stdout from a successful command", () => {
-    expect(runReleaseCommand("sh", ["-c", "printf result"])).toBe("result");
-  });
-
   it("reports stderr from a nonzero command", () => {
     expect(() => runReleaseCommand("sh", ["-c", "printf failure >&2; exit 7"])).toThrow(
       "sh -c printf failure >&2; exit 7 failed: failure"

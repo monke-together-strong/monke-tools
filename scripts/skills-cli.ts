@@ -7,16 +7,10 @@ import { createRuntime } from "../src/runtime.ts";
 export const SKILLS_CLI_VERSION = "1.7.0";
 const NPX_COMMAND = process.platform === "win32" ? "npx.cmd" : "npx";
 
-export interface BuildSkillsInstallArgsOptions {
-  importerVersion?: string;
-  selectors: readonly string[];
-  source: string;
-}
-
-export function buildSkillsInstallArgs(options: BuildSkillsInstallArgsOptions) {
+export function buildSkillsInstallArgs(options: { selectors: readonly string[]; source: string }) {
   return [
     "--yes",
-    `skills@${options.importerVersion ?? SKILLS_CLI_VERSION}`,
+    `skills@${SKILLS_CLI_VERSION}`,
     "add",
     options.source,
 

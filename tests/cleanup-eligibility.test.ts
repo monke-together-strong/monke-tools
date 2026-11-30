@@ -87,13 +87,15 @@ describe("cleanup committed-work policy", () => {
     });
   });
 
-  it("uses the exact head to distinguish older uses of the same branch", () => {
-    const snapshot = withPrs([
-      mergedPr(),
-      { ...mergedPr(), head: { ...mergedPr().head, sha: OTHER_HEAD }, number: 2 }
-    ]);
+  it.each(["first", "last"])("uses the exact head when the matching PR is %s", (position) => {
+    const exact = mergedPr();
+    const stale = { ...exact, head: { ...exact.head, sha: OTHER_HEAD }, number: 2 };
+    const snapshot = withPrs(position === "first" ? [exact, stale] : [stale, exact]);
 
-    expect(decideCleanupEligibility(snapshot).eligible).toBeTruthy();
+    expect(decideCleanupEligibility(snapshot)).toMatchObject({
+      code: "exact-merged-pr",
+      eligible: true
+    });
   });
 
   it("lets a new open PR on a reused branch block an older exact merged match", () => {

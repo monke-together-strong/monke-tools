@@ -1,9 +1,9 @@
 import { hash } from "node:crypto";
-import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { runCliAsync } from "../src/index.ts";
-import { write, writeGlobalInstructionsSource } from "./helpers.ts";
+import { write, writeExecutable, writeGlobalInstructionsSource } from "./helpers.ts";
 import { createTestRuntime } from "./runtime-fixture.ts";
 import type { TestRuntimeOptions } from "./runtime-fixture.ts";
 
@@ -27,6 +27,25 @@ export function prepareStagedInstall(monkeHome: string, installId: string) {
   return stagedInstall;
 }
 
+export function writeReleaseExecutables(
+  bundleRoot: string,
+  version: string,
+  executableContents = `#!/bin/sh
+case "$1" in
+  -V|--version) printf '%s\\n' '${version}' ;;
+  *) exit 1 ;;
+esac
+`
+) {
+  writeExecutable(path.join(bundleRoot, "mt"), executableContents);
+  copyFileSync(
+    new URL("../scripts/install-release.sh", import.meta.url),
+    path.join(bundleRoot, "install.sh")
+  );
+
+  return executableContents;
+}
+
 export function prepareReleaseBundle(
   sandbox: string,
   options: { platform?: "linux-x64" | "macos-arm64" } = {}
@@ -40,11 +59,7 @@ export function prepareReleaseBundle(
   write(bundleRoot, "instructions/GLOBAL.md", "Release baseline.\n");
   write(bundleRoot, "skills/codex/.keep", "\n");
   write(bundleRoot, "skills/imported/.keep", "\n");
-  write(bundleRoot, "install.sh", "#!/bin/sh\nexit 0\n");
-  const executableContents = "#!/bin/sh\nprintf '1.2.3\\n'\n";
-  write(bundleRoot, "mt", executableContents);
-  chmodSync(path.join(bundleRoot, "install.sh"), 0o755);
-  chmodSync(path.join(bundleRoot, "mt"), 0o755);
+  const executableContents = writeReleaseExecutables(bundleRoot, "1.2.3");
 
   const manifest = {
     artifactDigest: hash("sha256", executableContents, "hex"),

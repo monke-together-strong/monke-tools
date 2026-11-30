@@ -24,69 +24,53 @@ import {
 } from "./helpers.ts";
 
 describe("Diff", () => {
-  it("verifies the official Codiff CLI before diff shows a picker", async () => {
-    const sandbox = makeTempDir("diff-missing-codiff");
-    const binDirectory = path.join(sandbox, "bin");
-    const home = path.join(sandbox, "home");
-    const repoRoot = createRepo(path.join(sandbox, "root"), { "README.md": "hello\n" });
-    installGitShim(binDirectory);
-    let prompt: SelectPrompt | undefined;
-
-    await expect(
-      runMonkeAsync({
-        args: ["diff"],
-        cwd: repoRoot,
-        extraEnv: { PATH: binDirectory },
-        monkeHome: home,
-        onSelect(value) {
-          prompt = value;
-        }
-      })
-    ).rejects.toThrow(
-      "Codiff 1.14.0 or newer is required. Install it with: brew install --cask --require-sha nkzw-tech/tap/codiff"
-    );
-    expect(prompt).toBeUndefined();
-  });
+  const installError =
+    "Codiff 1.14.0 or newer is required. Install it with: brew install --cask --require-sha nkzw-tech/tap/codiff";
 
   it.each([
+    {
+      expected: `${installError}\nInstallation guidance: ${path.resolve(import.meta.dirname, "../skills/internal/monke-install/SKILL.md")}`,
+      name: "a missing Codiff executable",
+      version: null
+    },
     {
       expected:
         "Codiff 1.14.0 or newer is required; found 1.8.9. Upgrade it with: brew upgrade --cask nkzw-tech/tap/codiff",
       name: "an old Codiff version",
       version: "codiff v1.8.9"
     },
-    {
-      expected:
-        "Codiff 1.14.0 or newer is required. Install it with: brew install --cask --require-sha nkzw-tech/tap/codiff",
-      name: "an unrelated executable",
-      version: "different v9.0.0"
-    },
-    {
-      expected:
-        "Codiff 1.14.0 or newer is required. Install it with: brew install --cask --require-sha nkzw-tech/tap/codiff",
-      name: "malformed version output",
-      version: "codiff banana"
-    }
-  ])("rejects $name before diff interaction", async ({ expected, version }) => {
-    const sandbox = makeTempDir("diff-codiff-version");
+    { expected: installError, name: "an unrelated executable", version: "different v9.0.0" },
+    { expected: installError, name: "malformed version output", version: "codiff banana" }
+  ])("checks $name before automatic Diff or the base picker", async ({ expected, version }) => {
+    const sandbox = makeTempDir("diff-codiff-preflight");
     const binDirectory = path.join(sandbox, "bin");
     const home = path.join(sandbox, "home");
     const repoRoot = createRepo(path.join(sandbox, "root"), { "README.md": "hello\n" });
-    installFakeCodiff(binDirectory, { version });
-    let prompt: SelectPrompt | undefined;
+    installGitShim(binDirectory);
 
-    await expect(
-      runMonkeAsync({
-        args: ["diff"],
-        binDirectory,
-        cwd: repoRoot,
-        monkeHome: home,
-        onSelect(value) {
-          prompt = value;
-        }
-      })
-    ).rejects.toThrow(expected);
-    expect(prompt).toBeUndefined();
+    if (version !== null) {
+      installFakeCodiff(binDirectory, { version });
+    }
+
+    async function assertPreflight(args: string[]) {
+      let prompt: SelectPrompt | undefined;
+      await expect(
+        runMonkeAsync({
+          args,
+          cwd: repoRoot,
+          extraEnv: { PATH: binDirectory },
+          monkeHome: home,
+          onSelect(value) {
+            prompt = value;
+          },
+          selectValues: ["local"]
+        })
+      ).rejects.toThrow(expected);
+      expect(prompt).toBeUndefined();
+    }
+
+    await assertPreflight(["diff"]);
+    await assertPreflight(["diff", "--pick"]);
   });
 
   it("accepts Codiff versions newer than the minimum for diff", async () => {

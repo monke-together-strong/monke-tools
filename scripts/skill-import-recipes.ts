@@ -99,8 +99,6 @@ const SkillImportRecipeStoreSchema = z.strictObject(
 /** Recipes for one imported guidance collection. */
 export type SkillImportRecipeStore = z.output<typeof SkillImportRecipeStoreSchema>;
 
-export type ImportedGuidanceKind = "skill" | "reference";
-
 export type SkillImportRecipe = z.output<typeof SkillImportRecipeSchema>;
 
 /** Mapping between an upstream Skill import selector and local Skill slug. */

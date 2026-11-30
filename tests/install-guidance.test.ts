@@ -3,7 +3,6 @@ import path from "node:path";
 
 import { describe, expect, it } from "vite-plus/test";
 
-import { verifyCodiffAsync } from "../src/codiff.ts";
 import { runCliAsync } from "../src/index.ts";
 import { makeTempDir, write } from "./helpers.ts";
 import { createTestRuntime } from "./runtime-fixture.ts";
@@ -77,20 +76,6 @@ describe("Installation guidance in errors", () => {
       )
     ).rejects.toThrow(
       `Active install pointer is not a symbolic link: ${path.join(monkeHome, "current")}\nInstallation guidance: ${path.join(toolInstallRoot, skillPath)}`
-    );
-  });
-
-  it("points to installation guidance for missing Codiff while retaining the install command", async () => {
-    const sandbox = makeTempDir("install-guidance-codiff");
-    await expect(
-      verifyCodiffAsync(
-        createTestRuntime({
-          cwd: sandbox,
-          env: { MONKE_HOME: path.join(sandbox, "monke-home"), PATH: path.join(sandbox, "bin") }
-        })
-      )
-    ).rejects.toThrow(
-      `Install it with: brew install --cask --require-sha nkzw-tech/tap/codiff\nInstallation guidance: ${path.join(projectRoot, skillPath)}`
     );
   });
 

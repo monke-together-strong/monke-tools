@@ -37,7 +37,7 @@ function releaseAssetResponse(contents: Uint8Array) {
 }
 
 describe("Release update", () => {
-  it.each(["archive listing", "archive extraction", "mt --version", "install.sh --verify"])(
+  it.each(["archive listing", "archive extraction", "mt", "install.sh"])(
     "preserves the active install when runtime verification fails at %s",
     async (stage) => {
       const sandbox = makeTempDir("release-update-verification-runtime");
@@ -70,7 +70,7 @@ describe("Release update", () => {
       const execute = runtime.exec;
       const failure = `injected ${stage} failure`;
       runtime.exec = (command, args, options) => {
-        if ([path.basename(command), ...(args ?? [])].join(" ") === stage) {
+        if (path.basename(command) === stage) {
           return { exitCode: 7, stderr: failure, stdout: "" };
         }
 

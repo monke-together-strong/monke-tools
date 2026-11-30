@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { hash } from "node:crypto";
-import { appendFileSync, chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { describe, expect, it } from "vite-plus/test";
@@ -18,6 +18,7 @@ import {
   verifyReleaseArchive
 } from "../src/release-contract.ts";
 import { createFiles, createRepo, git, makeTempDir } from "./helpers.ts";
+import { writeReleaseExecutables } from "./installation-fixtures.ts";
 
 const RELEASE_BUNDLE_BUILD_TIMEOUT_MS = 120_000;
 
@@ -55,10 +56,6 @@ function makeReleaseArchive(options: ReleaseFixtureOptions = {}) {
   const skillContents = "# Example skill\n";
   const referenceContents = "# Example reference\n";
 
-  const executableContents =
-    options.executableContents ??
-    `#!/bin/sh\nprintf '%s\\n' '${options.executableVersion ?? RELEASE_VERSION}'\n`;
-
   mkdirSync(path.join(bundleRoot, "instructions"), { recursive: true });
   mkdirSync(path.join(bundleRoot, "skills", "codex"), { recursive: true });
   mkdirSync(path.join(bundleRoot, "skills", "internal", "example"), { recursive: true });
@@ -75,10 +72,12 @@ function makeReleaseArchive(options: ReleaseFixtureOptions = {}) {
     "utf-8"
   );
   writeFileSync(path.join(bundleRoot, "instructions", "GLOBAL.md"), "# Global\n", "utf-8");
-  writeFileSync(path.join(bundleRoot, "mt"), executableContents);
-  writeFileSync(path.join(bundleRoot, "install.sh"), "#!/bin/sh\nexit 0\n");
-  chmodSync(path.join(bundleRoot, "mt"), 0o755);
-  chmodSync(path.join(bundleRoot, "install.sh"), 0o755);
+
+  const executableContents = writeReleaseExecutables(
+    bundleRoot,
+    options.executableVersion ?? RELEASE_VERSION,
+    options.executableContents
+  );
 
   if (options.legacySkillLock !== undefined) {
     writeFileSync(path.join(bundleRoot, "skills.lock.json"), options.legacySkillLock);
