@@ -14,6 +14,7 @@ interface Sandbox {
   bin: string;
   home: string;
   launchctl: () => string[][];
+  media: string;
   monkeHome: string;
   skill: string;
   source: string;
@@ -26,6 +27,8 @@ function createSandbox(): Sandbox {
   const source = createRepo(path.join(root, "source"), { "README.md": "Source.\n" });
   const worktree = path.join(root, "worktree");
   git(source, ["worktree", "add", "-b", "feature/x", worktree]);
+  const media = path.join(root, "media");
+  write(media, ".keep", "");
   const monkeHome = path.join(root, "monke");
   const skill = path.join(monkeHome, "skill-registry/skills/internal/post-merge/SKILL.md");
   writeExecutable(skill, "Post-merge.\n");
@@ -34,9 +37,10 @@ function createSandbox(): Sandbox {
     bin: path.join(root, "bin"),
     home: path.join(root, "home"),
     launchctl: () => [],
+    media: realpathSync.native(media),
     monkeHome,
     skill,
-    source,
+    source: realpathSync.native(source),
     systemctl: () => [],
     worktree: realpathSync.native(worktree)
   };
@@ -53,12 +57,13 @@ async function mt(
   sandbox: Sandbox,
   args: string[],
   platform: NodeJS.Platform = process.platform,
-  onStdout?: (text: string) => void
+  onStdout?: (text: string) => void,
+  cwd: string = sandbox.source
 ): Promise<string> {
   let stdout = "";
 
   const runtime = createTestRuntime({
-    cwd: sandbox.source,
+    cwd,
     env: {
       HOME: sandbox.home,
       MONKE_HOME: sandbox.monkeHome,
@@ -82,16 +87,28 @@ function installRecordingCommand(sandbox: Sandbox, name: string, body = "exit 0"
   const log = path.join(sandbox.bin, `${name}.log`);
   writeExecutable(
     path.join(sandbox.bin, name),
-    `#!/bin/sh\nfor arg in "$@"; do printf '%s\\n' "$arg" >> '${log}'; done\nprintf '%s\\n' '__MT_CALL_END__' >> '${log}'\n${body}\n`
+    `#!/bin/sh\nfor arg in "$@"; do printf '%s\\0' "$arg" >> '${log}'; done\nprintf '__MT_CALL_END__\\0' >> '${log}'\n${body}\n`
   );
 
-  return () =>
-    existsSync(log)
-      ? readFileSync(log, "utf-8")
-          .split("__MT_CALL_END__\n")
-          .filter(Boolean)
-          .map((call) => call.trimEnd().split("\n"))
-      : [];
+  return () => {
+    if (!existsSync(log)) {
+      return [];
+    }
+
+    const calls: string[][] = [];
+    let current: string[] = [];
+
+    for (const token of readFileSync(log, "utf-8").split("\0").slice(0, -1)) {
+      if (token === "__MT_CALL_END__") {
+        calls.push(current);
+        current = [];
+      } else {
+        current.push(token);
+      }
+    }
+
+    return calls;
+  };
 }
 
 function parseThreadStart(call: string[] | undefined) {
@@ -130,16 +147,23 @@ async function track(sandbox: Sandbox, number: number, platform?: NodeJS.Platfor
 }
 
 describe("mt prs", () => {
-  it("creates in the PR checkout and registers tracking and scheduling before success", async () => {
+  it("keeps gh in the invocation directory, binds Git to the PR checkout, and registers tracking", async () => {
     const sandbox = createSandbox();
 
     write(sandbox.source, "body.md", "Body from invocation directory.\n");
     write(sandbox.source, "screen shot.png", "Attachment from invocation directory.\n");
+    write(sandbox.worktree, "screen shot.png", "Wrong checkout.\n");
 
     const ghCalls = installRecordingCommand(
       sandbox,
       "gh",
-      `set -eu\ncat "$8" > '${sandbox.bin}/body-read'\ncat "\${10}" > '${sandbox.bin}/attachment-read'\ntest "$PWD" = '${sandbox.worktree}' || exit 1\nprintf '${prUrl(661)}\\n'`
+      `set -eu
+cat "$8" > '${sandbox.bin}/body-read'
+cat "\${10}" > '${sandbox.bin}/attachment-read'
+test "$PWD" = '${sandbox.source}' || exit 1
+test "$(git rev-parse --show-toplevel)" = '${sandbox.worktree}' || exit 1
+test "$(git rev-parse --abbrev-ref HEAD)" = 'feature/x' || exit 1
+printf '${prUrl(661)}\\n'`
     );
 
     const args = [
@@ -171,59 +195,155 @@ describe("mt prs", () => {
     expect(readFileSync(path.join(sandbox.bin, "attachment-read"), "utf-8")).toBe(
       "Attachment from invocation directory.\n"
     );
-    expect(ghCalls()).toStrictEqual([
-      [
-        "pr",
-        "create",
-        ...args.slice(0, 5),
-        path.join(sandbox.source, "body.md"),
-        "--attach",
-        path.join(sandbox.source, "screen shot.png")
-      ]
-    ]);
+    expect(ghCalls()).toStrictEqual([["pr", "create", ...args]]);
     await expect(mt(sandbox, ["prs", "list"])).resolves.toBe(
       `${prUrl(661)}\tthread thread-661\tcheckout ${sandbox.worktree}\n`
     );
     expect([...sandbox.launchctl(), ...sandbox.systemctl()].length).toBeGreaterThan(0);
   });
 
-  it.each([
-    ["--body-file", "=", false],
-    ["-F", "separate", true],
-    ["-F", "attached", false],
-    ["-F", "=", false],
-    ["-dF", "attached", false],
-    ["--attach", "separate", true],
-    ["--attach", "=", false],
-    ["--recover", "=", false]
-  ] as const)(
-    "reads %s (%s, absolute=%s) from the invocation directory",
-    async (flag, style, absolute) => {
+  it.each(["body", "body-file", "stdin"] as const)(
+    "resolves inline Markdown image references and --attach to the same non-repo media file via %s",
+    async (mode) => {
       const sandbox = createSandbox();
-      const relative = "input files/body or media.png";
-      write(sandbox.source, relative, "From the invocation directory.\n");
-      write(sandbox.worktree, relative, "Wrong checkout.\n");
-      const suffix = flag === "--attach" ? "#Before/after ../ fix #1" : "";
-      const input = (absolute ? path.join(sandbox.source, relative) : `./${relative}`) + suffix;
-      const expected = absolute ? input : `${sandbox.source}${path.sep}${input}`;
+      const bodyText = "First paragraph.\n\n![Before](./screen%20shot.png)\n\nSecond paragraph.\n";
 
-      const args =
-        style === "separate" ? [flag, input] : [flag + (style === "=" ? "=" : "") + input];
+      write(sandbox.media, "screen shot.png", "Caller media.\n");
+      write(sandbox.media, "body.md", bodyText);
+      write(sandbox.worktree, "screen shot.png", "Wrong checkout.\n");
 
+      const bodyArg =
+        mode === "body"
+          ? ["--body", bodyText]
+          : mode === "body-file"
+            ? ["-F", "body.md"]
+            : ["-F", "-"];
+
+      const args = ["--attach", "screen shot.png#Fallback", ...bodyArg];
+      const resultFile = path.join(sandbox.bin, `matched-${mode}`);
+
+      // Mirror gh's filepath.Abs matching of --attach and Markdown destinations against gh's cwd.
       const ghCalls = installRecordingCommand(
         sandbox,
         "gh",
         `set -eu
-value="$3"
-if [ "$#" -eq 4 ]; then value="$4"; else value="\${value#${flag}}"; fi
-value="\${value#=}"
-file="\${value%%#*}"
-cat "$file" > '${sandbox.bin}/file-read'
-test "$PWD" = '${sandbox.worktree}'
+test "$PWD" = '${sandbox.media}' || exit 1
+test "$(git rev-parse --show-toplevel)" = '${sandbox.worktree}' || exit 1
+test "$(git rev-parse --abbrev-ref HEAD)" = 'feature/x' || exit 1
+'${process.execPath}' -e '
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const args = process.argv.slice(1);
+  const attach = args[args.indexOf("--attach") + 1].split("#")[0];
+  let body;
+  if (args.includes("--body")) {
+    body = args[args.indexOf("--body") + 1];
+  } else {
+    const file = args[args.indexOf("-F") + 1];
+    body = file === "-" ? fs.readFileSync(0, "utf-8") : fs.readFileSync(file, "utf-8");
+  }
+  const match = /!\\[Before\\]\\(([^)]+)\\)/.exec(body);
+  if (!match) process.exit(2);
+  const refPath = path.resolve(decodeURIComponent(match[1]));
+  const attachPath = path.resolve(attach);
+  if (refPath !== attachPath) process.exit(3);
+  fs.writeFileSync(${JSON.stringify(resultFile)}, fs.readFileSync(refPath, "utf-8"));
+' -- "$@"
 printf '${prUrl(661)}\\n'`
       );
 
-      await mt(sandbox, [
+      let exitCode = 0;
+      let stdout = "";
+      let stderr = "";
+
+      if (mode === "stdin") {
+        const child = Bun.spawn(
+          [
+            process.execPath,
+            path.resolve(import.meta.dirname, "../src/index.ts"),
+            "prs",
+            "create",
+            "--thread",
+            "thread-661",
+            "--checkout",
+            sandbox.worktree,
+            "--",
+            ...args
+          ],
+          {
+            cwd: sandbox.media,
+            env: {
+              ...process.env,
+              HOME: sandbox.home,
+              MONKE_HOME: sandbox.monkeHome,
+              PATH: `${sandbox.bin}${path.delimiter}${process.env.PATH ?? ""}`,
+              XDG_CONFIG_HOME: path.join(sandbox.home, ".config")
+            },
+            stderr: "pipe",
+            stdin: new TextEncoder().encode(bodyText),
+            stdout: "pipe"
+          }
+        );
+
+        [exitCode, stdout, stderr] = await Promise.all([
+          child.exited,
+          new Response(child.stdout).text(),
+          new Response(child.stderr).text()
+        ]);
+      } else {
+        stdout = await mt(
+          sandbox,
+          [
+            "prs",
+            "create",
+            "--thread",
+            "thread-661",
+            "--checkout",
+            sandbox.worktree,
+            "--",
+            ...args
+          ],
+          process.platform,
+          undefined,
+          sandbox.media
+        );
+      }
+
+      expect(stderr).toBe("");
+      expect(exitCode).toBe(0);
+      expect(stdout).toBe(`Tracking ${prUrl(661)}\n`);
+      expect(readFileSync(resultFile, "utf-8")).toBe("Caller media.\n");
+      expect(ghCalls()).toStrictEqual([["pr", "create", ...args]]);
+    }
+  );
+
+  it("ignores leaked parent GIT_DIR and GIT_WORK_TREE when binding gh to --checkout", async () => {
+    const sandbox = createSandbox();
+
+    const ghCalls = installRecordingCommand(
+      sandbox,
+      "gh",
+      `set -eu
+test "$PWD" = '${sandbox.media}' || exit 1
+test "$(git rev-parse --show-toplevel)" = '${sandbox.worktree}' || exit 1
+test "$(git rev-parse --abbrev-ref HEAD)" = 'feature/x' || exit 1
+printf '${prUrl(661)}\\n'`
+    );
+
+    const runtime = createTestRuntime({
+      cwd: sandbox.media,
+      env: {
+        GIT_DIR: path.join(sandbox.source, ".git"),
+        GIT_WORK_TREE: sandbox.source,
+        HOME: sandbox.home,
+        MONKE_HOME: sandbox.monkeHome,
+        PATH: `${sandbox.bin}${path.delimiter}${process.env.PATH ?? ""}`,
+        XDG_CONFIG_HOME: path.join(sandbox.home, ".config")
+      }
+    });
+
+    await runCliAsync(
+      [
         "prs",
         "create",
         "--thread",
@@ -231,23 +351,16 @@ printf '${prUrl(661)}\\n'`
         "--checkout",
         sandbox.worktree,
         "--",
-        ...args
-      ]);
+        "--title",
+        "From hook",
+        "--body",
+        "Body"
+      ],
+      runtime
+    );
 
-      expect(readFileSync(path.join(sandbox.bin, "file-read"), "utf-8")).toBe(
-        "From the invocation directory.\n"
-      );
-      expect(ghCalls()).toStrictEqual([
-        [
-          "pr",
-          "create",
-          ...(style === "separate"
-            ? [flag, expected]
-            : [flag + (style === "=" ? "=" : "") + expected])
-        ]
-      ]);
-    }
-  );
+    expect(ghCalls()).toStrictEqual([["pr", "create", "--title", "From hook", "--body", "Body"]]);
+  });
 
   it.each([["--template", "feature.md"], ["--template=feature.md"], ["-Tfeature.md"]])(
     "preserves template selectors with %s",
@@ -296,7 +409,7 @@ printf '${prUrl(661)}\\n'`
     expect(ghCalls()).toStrictEqual([["pr", "create", ...args]]);
   });
 
-  it.each(["--body-file", "-F", "--body-file=", "-F-"])(
+  it.each(["--body-file", "-F", "--body-file=", "-F-", "-dF-"])(
     "pipes stdin through %s without treating - as a path",
     async (flag) => {
       const sandbox = createSandbox();
@@ -307,7 +420,7 @@ printf '${prUrl(661)}\\n'`
         `set -eu\ncat > '${sandbox.bin}/stdin-read'\nprintf '${prUrl(661)}\\n'`
       );
 
-      const args = flag === "-F-" ? [flag] : flag.endsWith("=") ? [`${flag}-`] : [flag, "-"];
+      const args = flag.endsWith("-") ? [flag] : flag.endsWith("=") ? [`${flag}-`] : [flag, "-"];
 
       const child = Bun.spawn(
         [
