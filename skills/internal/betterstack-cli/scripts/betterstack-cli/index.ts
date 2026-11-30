@@ -4,16 +4,10 @@ import { existsSync } from "node:fs";
 
 import { Command, InvalidArgumentError } from "@commander-js/extra-typings";
 import type { OptionValues } from "@commander-js/extra-typings";
-import type { ZodType } from "zod";
 
-import {
-  BetterStackApiError,
-  BetterStackClient,
-  BetterStackConnectionsResponseSchema,
-  BetterStackSourceResponseSchema,
-  normalizeQueryUrl
-} from "./client";
+import { BetterStackClient, normalizeQueryUrl } from "./client";
 import { getFirstEnvValue, loadEnvFileIfPresent } from "./env";
+import { BetterStackCliError, BetterStackInvalidResponseError } from "./errors";
 
 async function main() {
   const program = createProgram();
@@ -167,7 +161,7 @@ async function handleSourceList(options: PaginationOptions) {
   const { page } = options;
   const { perPage } = options;
 
-  writeStdout(await client.listSources(page, perPage));
+  writeStdout(JSON.stringify(await client.listSources(page, perPage)));
 }
 
 async function handleSourceGet(options: SourceGetOptions) {
@@ -176,7 +170,7 @@ async function handleSourceGet(options: SourceGetOptions) {
   const client = createMetadataClient(options.token);
   const { id } = options;
 
-  writeStdout(await client.getSource(id));
+  writeStdout(JSON.stringify(await client.getSource(id)));
 }
 
 async function handleConnectionList(options: PaginationOptions) {
@@ -186,7 +180,7 @@ async function handleConnectionList(options: PaginationOptions) {
   const { page } = options;
   const { perPage } = options;
 
-  writeStdout(await client.listConnections(page, perPage));
+  writeStdout(JSON.stringify(await client.listConnections(page, perPage)));
 }
 
 async function handleQueryRun(options: QueryRunOptions) {
@@ -230,20 +224,6 @@ interface BetterStackConnectionMetadata {
   teamIds: number[];
   teamNames: string[];
   username: string;
-}
-
-class BetterStackCliError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "BetterStackCliError";
-  }
-}
-
-class BetterStackInvalidResponseError extends BetterStackCliError {
-  constructor(message: string) {
-    super(message);
-    this.name = "BetterStackInvalidResponseError";
-  }
 }
 
 async function resolveQueryCredentials(options: QueryRunOptions, context: ResolvedQueryContext) {
@@ -338,13 +318,7 @@ function requireQueryCredential(value: string | undefined, message: string) {
 
 async function loadSourceMetadata(token: string, sourceId: number) {
   const client = createMetadataClient(token);
-  const raw = await client.getSource(sourceId);
-
-  const parsed = parseMetadataResponse(
-    raw,
-    BetterStackSourceResponseSchema,
-    "Invalid Better Stack source response: expected data.attributes."
-  );
+  const parsed = await client.getSource(sourceId);
 
   return {
     dataRegion: parsed.data.attributes.data_region,
@@ -358,13 +332,7 @@ async function loadSourceMetadata(token: string, sourceId: number) {
 
 async function loadConnections(token: string) {
   const client = createMetadataClient(token);
-  const raw = await client.listConnections(1, 100);
-
-  const parsed = parseMetadataResponse(
-    raw,
-    BetterStackConnectionsResponseSchema,
-    "Invalid Better Stack connections response: expected data[].attributes."
-  );
+  const parsed = await client.listConnections(1, 100);
 
   return parsed.data.map((connection) => ({
     host: connection.attributes.host,
@@ -404,12 +372,7 @@ async function tryLoadConnections(token: string) {
 }
 
 function warnSkippedCheck(check: string, metadata: string, cause: unknown) {
-  const reason =
-    cause instanceof BetterStackApiError
-      ? `${cause.status} ${cause.statusText}`
-      : cause instanceof Error
-        ? cause.message
-        : String(cause);
+  const reason = cause instanceof Error ? cause.message : String(cause);
 
   process.stderr.write(
     `Warning: skipped Better Stack ${check}; could not load ${metadata}: ${reason}\n`
@@ -486,20 +449,6 @@ function formatHostAndPort(host: string, port: number) {
   return port === 443 ? host : `${host}:${port}`;
 }
 
-function parseMetadataResponse<T extends ZodType>(raw: string, schema: T, errorMessage: string) {
-  try {
-    const parsed = schema.safeParse(JSON.parse(raw));
-
-    if (parsed.success) {
-      return parsed.data;
-    }
-  } catch {
-    // The shared contract error below covers malformed JSON and invalid payloads.
-  }
-
-  return invalidResponse(errorMessage);
-}
-
 function createMetadataClient(tokenOverride?: string) {
   const token = tokenOverride ?? getFirstEnvValue(["BETTER_STACK_TOKEN", "BETTERSTACK_API_TOKEN"]);
 
@@ -552,27 +501,11 @@ function fail(message: string): never {
   throw new BetterStackCliError(message);
 }
 
-function invalidResponse(message: string): never {
-  throw new BetterStackInvalidResponseError(message);
-}
-
 function writeStdout(text: string) {
   process.stdout.write(text.endsWith("\n") ? text : `${text}\n`);
 }
 
 function reportFailure(cause: unknown) {
-  if (cause instanceof BetterStackApiError) {
-    process.stderr.write(`${cause.status} ${cause.statusText}\n`);
-
-    if (cause.body) {
-      process.stderr.write(cause.body.endsWith("\n") ? cause.body : `${cause.body}\n`);
-    }
-
-    process.exitCode = 1;
-
-    return;
-  }
-
   const message =
     cause instanceof BetterStackCliError
       ? cause.message
