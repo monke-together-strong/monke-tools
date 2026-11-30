@@ -60,6 +60,7 @@ describe("Packaged skill links", () => {
       "skills/internal/core/SKILL.md",
       [
         '[Shared](../../references/internal/Shared%20reference.md#recovery "Recovery")',
+        "[Missing](missing%20guide.md)",
         "[Directory](../../references/internal/)",
         "[Percent](100%.md)",
         "[Heading](#heading)",
@@ -72,6 +73,8 @@ describe("Packaged skill links", () => {
       ].join("\n\n")
     );
 
-    await expect(checkSkillLinks(root)).resolves.toStrictEqual([]);
+    await expect(checkSkillLinks(root)).resolves.toStrictEqual([
+      "skills/internal/core/SKILL.md:3: missing packaged link target: missing%20guide.md"
+    ]);
   });
 });
