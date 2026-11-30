@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { hash } from "node:crypto";
-import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { describe, expect, it } from "vite-plus/test";
@@ -8,8 +8,6 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   buildReleaseBundle,
   deriveNextReleaseVersion,
-  hasReleaseOwnedChanges,
-  isReleaseOwnedPath,
   verifyReleaseAssets,
   writeReleaseChecksums,
   writeStableReleaseCatalog
@@ -19,7 +17,7 @@ import {
   releaseChecksumsName,
   verifyReleaseArchive
 } from "../src/release-contract.ts";
-import { makeTempDir } from "./helpers.ts";
+import { createFiles, createRepo, git, makeTempDir } from "./helpers.ts";
 
 const RELEASE_BUNDLE_BUILD_TIMEOUT_MS = 120_000;
 
@@ -297,21 +295,29 @@ describe("Release bundle verifier", () => {
   it("requires checksums for both supported platform archives", () => {
     const directory = makeTempDir("release-assets");
     const source = makeReleaseArchive({ platform: "macos-arm64", sandbox: directory });
-    makeReleaseArchive({ platform: "linux-x64", sandbox: directory });
+    const linux = makeReleaseArchive({ platform: "linux-x64", sandbox: directory });
     const checksumPath = writeReleaseChecksums(directory, RELEASE_VERSION);
 
-    const manifests = verifyReleaseAssets({
-      directory,
-      expectedGuidanceRoot: source.bundleRoot,
-      sourceCommit: SOURCE_COMMIT,
-      version: RELEASE_VERSION
-    });
+    const verify = () =>
+      verifyReleaseAssets({
+        directory,
+        expectedGuidanceRoot: source.bundleRoot,
+        sourceCommit: SOURCE_COMMIT,
+        version: RELEASE_VERSION
+      });
 
-    expect(manifests.map((manifest) => manifest.platform)).toStrictEqual([
+    expect(verify().map((manifest) => manifest.platform)).toStrictEqual([
       "macos-arm64",
       "linux-x64"
     ]);
     expect(readFileSync(checksumPath, "utf-8").trim().split("\n")).toHaveLength(2);
+
+    for (const { archivePath } of [source, linux]) {
+      const original = readFileSync(archivePath);
+      appendFileSync(archivePath, "\0");
+      expect(verify).toThrow(`Release checksum mismatch for ${path.basename(archivePath)}`);
+      writeFileSync(archivePath, original);
+    }
   });
 
   it("requires one Codiff policy across platform archives", () => {
@@ -419,20 +425,22 @@ describe("Mainline Release selection", () => {
       deriveNextReleaseVersion([
         "monke-tools-v1.9.9",
         "monke-tools-v1.10.2",
-        "monke-tools-v2.0.0",
+        "monke-tools-v2.10.10",
+        "monke-tools-v2.9.20",
+        "monke-tools-v2.10.9",
         "monke-tools-v09.0.0",
         "monke-tools-v99.0.0-rc.1",
         "monke-tools-vbanana",
         "other-package-v99.0.0"
       ])
-    ).toBe("2.0.1");
+    ).toBe("2.10.11");
   });
 
   it("orders version components larger than unsigned 64-bit integers", () => {
     expect(
       deriveNextReleaseVersion([
-        "monke-tools-v18446744073709551615.999.999",
-        "monke-tools-v18446744073709551616.0.0"
+        "monke-tools-v18446744073709551616.0.0",
+        "monke-tools-v18446744073709551615.999.999"
       ])
     ).toBe("18446744073709551616.0.1");
   });
@@ -444,22 +452,40 @@ describe("Mainline Release selection", () => {
   });
 
   it.each([
-    ["src/index.ts", true],
-    ["skills/codex/example/SKILL.md", true],
-    ["install.sh", true],
-    [".github/workflows/publish.yml", true],
-    [".github/workflows/publish-packages.yml", false],
-    ["bun.lock", false],
-    ["README.md", false],
-    ["docs/adr/0009-distribute-monke-tools-as-atomic-release-bundles.md", false],
-    ["packages/oxc-config/src/oxlint.ts", false]
-  ])("classifies %s as release-owned: %s", (filePath, expected) => {
-    expect(isReleaseOwnedPath(filePath)).toBe(expected);
-  });
+    { paths: ["src/index.ts"], relevant: true },
+    { paths: ["skills/codex/example/SKILL.md"], relevant: true },
+    { paths: ["install.sh"], relevant: true },
+    { paths: [".github/workflows/publish.yml"], relevant: true },
+    { paths: [".github/workflows/publish-packages.yml"], relevant: false },
+    { paths: ["README.md"], relevant: false },
+    {
+      paths: ["docs/adr/0009-distribute-monke-tools-as-atomic-release-bundles.md"],
+      relevant: false
+    },
+    { paths: ["packages/oxc-config/src/oxlint.ts"], relevant: false },
+    { paths: ["bun.lock", "packages/oxc-config/package.json"], relevant: false },
+    { paths: ["bun.lock", "package.json"], relevant: true },
+    { paths: ["bun.lock", "packages/oxc-config/package.json", "package.json"], relevant: true },
+    { paths: ["bun.lock"], relevant: true }
+  ])("reports release relevance $relevant for $paths", ({ paths, relevant }) => {
+    const repo = createRepo(makeTempDir("release-selection"), { "initial.txt": "initial" });
+    const before = git(repo, ["rev-parse", "HEAD"]);
+    createFiles(repo, Object.fromEntries(paths.map((file) => [file, "changed"])));
+    git(repo, ["add", "."]);
+    git(repo, ["commit", "-m", "change release inputs"]);
+    const after = git(repo, ["rev-parse", "HEAD"]);
 
-  it("skips an unrelated workspace dependency and lockfile change", () => {
-    expect(hasReleaseOwnedChanges(["bun.lock", "packages/oxc-config/package.json"])).toBeFalsy();
-    expect(hasReleaseOwnedChanges(["bun.lock", "package.json"])).toBeTruthy();
-    expect(hasReleaseOwnedChanges(["bun.lock"])).toBeTruthy();
+    const result = spawnSync(
+      "bun",
+      ["run", "scripts/release-bundle.ts", "relevant", "--before", before, "--after", after],
+      {
+        cwd: path.resolve(import.meta.dirname, ".."),
+        encoding: "utf-8",
+        env: { ...process.env, GIT_DIR: path.join(repo, ".git") }
+      }
+    );
+
+    expect(result.status).toBe(0);
+    expect(result.stdout.trim()).toBe(String(relevant));
   });
 });

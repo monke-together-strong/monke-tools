@@ -73,11 +73,14 @@ printf '%s\n' "$@" > "$MONKE_BOOTSTRAP_TEST_INSTALL_LOG"
     `${options.corruptChecksum ? "0".repeat(64) : archiveHash}  ${archiveName}\n`
   );
   const assetDigest = options.missingAsset ? "-" : `sha256:${archiveHash}`;
+  const otherPlatformDigest = `sha256:${"0".repeat(64)}`;
+  const macosDigest = platform === "macos-arm64" ? assetDigest : otherPlatformDigest;
+  const linuxDigest = platform === "linux-x64" ? assetDigest : otherPlatformDigest;
   const checksumsDigest = hash("sha256", readFileSync(checksumPath), "hex");
   write(
     responses,
     "stable.tsv",
-    `1\t${selectedVersion}\t${options.catalogTag ?? selectedTag}\t${options.sourceCommit ?? SOURCE_COMMIT}\t${assetDigest}\t${assetDigest}\tsha256:${checksumsDigest}\n`
+    `1\t${selectedVersion}\t${options.catalogTag ?? selectedTag}\t${options.sourceCommit ?? SOURCE_COMMIT}\t${macosDigest}\t${linuxDigest}\tsha256:${checksumsDigest}\n`
   );
   writeExecutable(
     path.join(bin, "uname"),
@@ -164,7 +167,7 @@ describe("public Release bootstrap", () => {
     });
 
     expect(result.exitCode).toBe(0);
-    expect(readFileSync(fixture.installLog, "utf-8").split("\n").filter(Boolean)).toStrictEqual([
+    expect(readFileSync(fixture.installLog, "utf-8").split("\n").slice(0, -1)).toStrictEqual([
       "--targets",
       "codex"
     ]);
@@ -226,6 +229,7 @@ describe("public Release bootstrap", () => {
     expect(result.exitCode).not.toBe(0);
     expect(result.stderr.toString()).toContain("macOS arm64, Linux x64");
     expect(existsSync(fixture.curlLog)).toBeFalsy();
+    expect(existsSync(path.join(fixture.sandbox, "monke-home"))).toBeFalsy();
     expect(existsSync(fixture.installLog)).toBeFalsy();
   });
 

@@ -27,10 +27,10 @@ describe(runReleaseCommand, () => {
   });
 
   it.skipIf(process.platform === "win32")("reports signal termination through a runtime", () => {
-    const { exec } = createRuntime();
+    const { exec } = createRuntime({ env: { RELEASE_TEST_SIGNAL: "TERM" } });
 
-    expect(() => runReleaseCommand("sh", ["-c", "kill -TERM $$"], { exec })).toThrow(
-      "terminated by signal SIGTERM"
-    );
+    expect(() =>
+      runReleaseCommand("sh", ["-c", 'kill -s "$RELEASE_TEST_SIGNAL" $$'], { exec })
+    ).toThrow("terminated by signal SIGTERM");
   });
 });
