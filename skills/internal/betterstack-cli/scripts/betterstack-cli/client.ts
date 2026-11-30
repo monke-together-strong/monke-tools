@@ -1,6 +1,7 @@
-import { array, number, object, string } from "zod";
+import { array, literal, number, object, string } from "zod";
+import type { ZodType } from "zod";
 
-import { BetterStackApiError } from "./api-error";
+import { BetterStackApiError, BetterStackInvalidResponseError } from "./errors";
 
 interface QueryCredentials {
   password: string;
@@ -10,22 +11,30 @@ interface QueryCredentials {
 
 const REQUEST_TIMEOUT_MS = 30_000;
 
-export { BetterStackApiError } from "./api-error";
-
-export const BetterStackSourceResponseSchema = object({
-  data: object({
-    attributes: object({
-      data_region: string(),
-      name: string(),
-      table_name: string(),
-      team_id: number(),
-      team_name: string()
-    }),
-    id: string()
-  })
+const sourceSchema = object({
+  attributes: object({
+    data_region: string(),
+    name: string(),
+    table_name: string(),
+    team_id: number(),
+    team_name: string()
+  }),
+  id: string(),
+  type: literal("source").optional()
 });
 
-export const BetterStackConnectionsResponseSchema = object({
+const paginationSchema = object({
+  first: string().optional(),
+  last: string().optional(),
+  next: string().nullish(),
+  prev: string().nullish(),
+  total_count: number().optional()
+}).optional();
+
+const sourceResponseSchema = object({ data: sourceSchema });
+const sourcesResponseSchema = object({ data: array(sourceSchema), pagination: paginationSchema });
+
+const connectionsResponseSchema = object({
   data: array(
     object({
       attributes: object({
@@ -34,16 +43,22 @@ export const BetterStackConnectionsResponseSchema = object({
         team_ids: array(number()),
         team_names: array(string()),
         username: string()
-      })
+      }),
+      id: string().optional(),
+      type: literal("connection").optional()
     })
-  )
+  ),
+  pagination: paginationSchema
 });
 
 export class BetterStackClient {
   constructor(private readonly token: string) {}
 
   getSource(id: number) {
-    return this.#requestJsonText(`https://telemetry.betterstack.com/api/v1/sources/${id}`);
+    return this.#requestMetadata(
+      `https://telemetry.betterstack.com/api/v1/sources/${id}`,
+      sourceResponseSchema
+    );
   }
 
   listSources(page?: number, perPage?: number) {
@@ -57,7 +72,7 @@ export class BetterStackClient {
       url.searchParams.set("per_page", String(perPage));
     }
 
-    return this.#requestJsonText(url.toString());
+    return this.#requestMetadata(url.toString(), sourcesResponseSchema);
   }
 
   listConnections(page?: number, perPage?: number) {
@@ -71,7 +86,7 @@ export class BetterStackClient {
       url.searchParams.set("per_page", String(perPage));
     }
 
-    return this.#requestJsonText(url.toString());
+    return this.#requestMetadata(url.toString(), connectionsResponseSchema);
   }
 
   static async runQuery(credentials: QueryCredentials, query: string) {
@@ -85,10 +100,12 @@ export class BetterStackClient {
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
     });
 
-    return await readTextResponse(response);
+    assertOk(response);
+
+    return await response.text();
   }
 
-  async #requestJsonText(url: string) {
+  async #requestMetadata<T>(url: string, schema: ZodType<T>) {
     const response = await fetch(url, {
       headers: {
         Authorization: `Bearer ${this.token}`
@@ -96,7 +113,13 @@ export class BetterStackClient {
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
     });
 
-    return await readTextResponse(response);
+    assertOk(response);
+
+    try {
+      return schema.parse(await response.json());
+    } catch {
+      throw new BetterStackInvalidResponseError();
+    }
   }
 }
 
@@ -116,12 +139,8 @@ export function normalizeQueryUrl(input: string) {
   return `https://${input}${separator}output_format_pretty_row_numbers=0`;
 }
 
-async function readTextResponse(response: Response) {
-  const body = await response.text();
-
+function assertOk(response: Response) {
   if (!response.ok) {
-    throw new BetterStackApiError(response.status, response.statusText, body);
+    throw new BetterStackApiError(response.status);
   }
-
-  return body;
 }

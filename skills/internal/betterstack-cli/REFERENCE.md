@@ -5,14 +5,19 @@ Before writing SQL, use `source get` to confirm the source ID, `team_id`,
 `data_region`. Include the metadata token when querying to validate the
 table and endpoint against that source. Use CLI help for credential options.
 
-The `source get` response includes the source's ingestion `token`; redact it
-before keeping or showing the output. Trust live `data_region` over region
-maps in docs or memory. In an isolated worktree where a repo wrapper's
+Source and connection commands omit ingestion tokens. List commands keep the
+`first`, `last`, `prev`, and `next` page links and `total_count` when present.
+
+Trust live `data_region` over region maps in docs or memory.
+In an isolated worktree where a repo wrapper's
 sibling skill path is missing, run the shared CLI directly with
 `--env-file` pointing at the source checkout's env file. A missing path or
 wrong env file is not an invalid credential.
 
 ## Query shape
+
+`query run` prints the columns your SQL selects. Raw telemetry logs can contain
+private data. Select only the fields you need to share.
 
 Use an explicit time window and `LIMIT`. Prefer `FORMAT JSONEachRow` for
 machine-readable output. For retained log history, query both hot and cold

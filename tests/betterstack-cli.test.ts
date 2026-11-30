@@ -10,6 +10,68 @@ const cliPath = path.resolve(
   "../skills/internal/betterstack-cli/scripts/betterstack-cli/index.ts"
 );
 
+interface MockResponse {
+  body: string;
+  status?: number;
+  statusText?: string;
+}
+
+async function runWithResponses(args: string[], ...responses: MockResponse[]) {
+  const cwd = makeTempDir("betterstack-responses");
+  const preload = path.join(cwd, "fetch.ts");
+  await Bun.write(
+    preload,
+    `const responses = ${JSON.stringify(responses)};
+     globalThis.fetch = async () => {
+       const { body, ...init } = responses.shift();
+       return new Response(body, init);
+     };`
+  );
+
+  const child = Bun.spawn([process.execPath, "--preload", preload, cliPath, ...args], {
+    cwd,
+    env: {
+      ...process.env,
+      BETTER_STACK_TOKEN: "",
+      BETTERSTACK_API_TOKEN: "",
+      BETTERSTACK_ENV_FILE: undefined
+    },
+    stderr: "pipe",
+    stdout: "pipe"
+  });
+
+  const [exitCode, stdout, stderr] = await Promise.all([
+    child.exited,
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text()
+  ]);
+
+  return { exitCode, stderr, stdout };
+}
+
+const queryArgs = [
+  "query",
+  "run",
+  "--source-id",
+  "1",
+  "--table",
+  "logs",
+  "--sql",
+  "SELECT 1",
+  "--url",
+  "https://test-connect.betterstackdata.com",
+  "--username",
+  "user",
+  "--password",
+  "password"
+];
+
+const failedResponse = {
+  body: '{"details":{"reason":"PRIVATE_ERROR_BODY"}}',
+  status: 503,
+  statusText: "PRIVATE_STATUS_TEXT"
+};
+
 describe("Better Stack content I/O", () => {
   it.each(["explicit", "variable", "demo"])(
     "loads %s Better Stack env credentials before sending SQL file contents",
@@ -97,54 +159,14 @@ describe("Better Stack content I/O", () => {
   );
 
   it("warns when unavailable source metadata skips the table and source endpoint checks", async () => {
-    const directory = makeTempDir("betterstack-metadata-unavailable");
-    const preloadFile = path.join(directory, "fail-metadata.ts");
-    await Bun.write(
-      preloadFile,
-      `globalThis.fetch = async (url) => String(url).startsWith("https://telemetry.betterstack.com/")
-        ? new Response("unavailable", { status: 503, statusText: "Service Unavailable" })
-        : new Response("ok");`
+    const { exitCode, stderr, stdout } = await runWithResponses(
+      [...queryArgs, "--token", "metadata-token"],
+      failedResponse,
+      { body: "ok" }
     );
-
-    const child = Bun.spawn(
-      [
-        process.execPath,
-        "--preload",
-        preloadFile,
-        cliPath,
-        "query",
-        "run",
-        "--source-id",
-        "1",
-        "--table",
-        "logs",
-        "--sql",
-        "SELECT 1",
-        "--url",
-        "https://test-connect.betterstackdata.com",
-        "--username",
-        "user",
-        "--password",
-        "password",
-        "--token",
-        "metadata-token"
-      ],
-      {
-        cwd: directory,
-        env: { ...process.env, BETTERSTACK_ENV_FILE: undefined },
-        stderr: "pipe",
-        stdout: "pipe"
-      }
-    );
-
-    const [exitCode, stdout, stderr] = await Promise.all([
-      child.exited,
-      new Response(child.stdout).text(),
-      new Response(child.stderr).text()
-    ]);
 
     expect(stderr).toBe(
-      "Warning: skipped Better Stack table and source endpoint checks; could not load source metadata: 503 Service Unavailable\n"
+      "Warning: skipped Better Stack table and source endpoint checks; could not load source metadata: Better Stack API request failed with HTTP 503.\n"
     );
     expect(exitCode).toBe(0);
     expect(stdout).toBe("ok\n");
@@ -156,5 +178,130 @@ describe("Better Stack content I/O", () => {
       loadEnvFileIfPresent(path.join(directory, "missing.env"))
     ).resolves.toBeUndefined();
     await expect(loadEnvFileIfPresent(directory)).rejects.toMatchObject({ code: "EISDIR" });
+  });
+});
+
+describe("Better Stack metadata output", () => {
+  const source = {
+    attributes: {
+      data_region: "us",
+      name: "Logs",
+      table_name: "logs",
+      team_id: 7,
+      team_name: "Ops"
+    },
+    id: "1",
+    type: "source"
+  };
+
+  const connection = {
+    attributes: {
+      host: "us-connect.betterstackdata.com",
+      port: 443,
+      team_ids: [7],
+      team_names: ["Ops"],
+      username: "reader"
+    },
+    id: "2",
+    type: "connection"
+  };
+
+  const privateFields = {
+    token: "PRIVATE_INGESTION_TOKEN",
+    unfamiliar: { nested: "PRIVATE_NESTED" }
+  };
+
+  const rawSource = {
+    ...source,
+    ...privateFields,
+    attributes: { ...source.attributes, ...privateFields }
+  };
+
+  const rawConnection = {
+    ...connection,
+    ...privateFields,
+    attributes: { ...connection.attributes, password: "PRIVATE_PASSWORD", ...privateFields }
+  };
+
+  function pagination(resource: string) {
+    const base = `https://telemetry.betterstack.com/api/v1/${resource}`;
+
+    return {
+      first: `${base}?page=1`,
+      last: `${base}?page=3`,
+      next: `${base}?page=2`,
+      prev: null,
+      total_count: 3
+    };
+  }
+
+  it.each([
+    {
+      args: ["source", "get", "--id", "1"],
+      expected: { data: source },
+      raw: { data: rawSource, ...privateFields }
+    },
+    {
+      args: ["source", "list"],
+      expected: { data: [source], pagination: pagination("sources") },
+      raw: {
+        data: [rawSource],
+        pagination: { ...pagination("sources"), ...privateFields },
+        ...privateFields
+      }
+    },
+    {
+      args: ["connection", "list"],
+      expected: { data: [connection], pagination: pagination("connections") },
+      raw: {
+        data: [rawConnection],
+        pagination: { ...pagination("connections"), ...privateFields },
+        ...privateFields
+      }
+    }
+  ])("prints only supported metadata for $args", async ({ args, expected, raw }) => {
+    const { exitCode, stderr, stdout } = await runWithResponses(
+      [...args, "--token", "metadata-token"],
+      { body: JSON.stringify(raw) }
+    );
+
+    expect(exitCode).toBe(0);
+    expect(stderr).toBe("");
+    expect(stdout).not.toContain("PRIVATE_");
+    expect(JSON.parse(stdout)).toStrictEqual(expected);
+  });
+
+  it.each([
+    { args: ["source", "get", "--id", "1"], body: "PRIVATE_INVALID_JSON" },
+    {
+      args: ["source", "list"],
+      body: JSON.stringify({ data: [rawSource, { attributes: privateFields }] })
+    },
+    {
+      args: ["connection", "list"],
+      body: JSON.stringify({ data: [rawConnection], pagination: { next: privateFields } })
+    }
+  ])(
+    "rejects malformed metadata for $args without printing any payload",
+    async ({ args, body }) => {
+      await expect(
+        runWithResponses([...args, "--token", "metadata-token"], { body })
+      ).resolves.toStrictEqual({
+        exitCode: 1,
+        stderr: "Invalid Better Stack metadata response.\n",
+        stdout: ""
+      });
+    }
+  );
+
+  it.each([
+    { args: ["source", "list", "--token", "metadata-token"], status: 401 },
+    { args: queryArgs, status: 503 }
+  ])("reports only the HTTP status on failure for $args", async ({ args, status }) => {
+    await expect(runWithResponses(args, { ...failedResponse, status })).resolves.toStrictEqual({
+      exitCode: 1,
+      stderr: `Better Stack API request failed with HTTP ${status}.\n`,
+      stdout: ""
+    });
   });
 });
