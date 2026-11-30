@@ -1066,54 +1066,6 @@ external:
     );
   });
 
-  it("passes direct external path env bindings to bootstrap commands", () => {
-    const sandbox = makeTempDir("multi-repo-bootstrap-pathenv");
-    const binDirectory = path.join(sandbox, "bin");
-    const home = path.join(sandbox, "home");
-
-    const depRoot = createRepo(path.join(sandbox, "dep"), {
-      "monke.yml": `apps:
-  db:
-    path: services/db
-    envFile: .env.local
-    mappings:
-      - port: DEP_POSTGRES_PORT
-        env: PORT
-`,
-      "services/db/.env.local": "PORT=5432\n"
-    });
-
-    const root = createRepo(path.join(sandbox, "root"), {
-      "apps/api/.env.local": "DATABASE_URL=postgres://localhost:5432/app\n",
-      "monke.yml": `bootstrapCommand: printf '%s' "$DEP_DIR" > .bootstrap-path
-apps:
-  api:
-    path: apps/api
-    envFile: .env.local
-    mappings: []
-external:
-  dep:
-    path: ../dep
-    pathEnv: DEP_DIR
-    mappings:
-      - port: DEP_POSTGRES_PORT
-        app: api
-        env: DATABASE_URL
-`
-    });
-
-    runMonke({
-      args: ["spawn", "bootstrap-path"],
-      binDirectory,
-      cwd: root,
-      monkeHome: home
-    });
-
-    const rootWorktree = getExpectedWorktreePath(home, root, "bootstrap-path");
-    const depWorktree = getExpectedWorktreePath(home, depRoot, "bootstrap-path");
-    expect(read(rootWorktree, ".bootstrap-path")).toBe(path.relative(rootWorktree, depWorktree));
-  });
-
   it("runs Dependency repo bootstrap before Root repo bootstrap and lets the Root repo rely on synced Path env values", () => {
     const sandbox = makeTempDir("multi-repo-bootstrap");
     const binDirectory = path.join(sandbox, "bin");
@@ -1134,7 +1086,13 @@ apps:
 
     const root = createRepo(path.join(sandbox, "root"), {
       "apps/api/.env.local": "DATABASE_URL=postgres://localhost:5432/app\n",
-      "monke.yml": `bootstrapCommand: 'set -a && . ./.env && set +a && test -f "$DEP_DIR/.dep-ready" && printf "%s" "$DEP_DIR" > root-saw-dep'
+      "monke.yml": `bootstrapCommand: |
+  set -e
+  printf "%s" "$DEP_DIR" > inherited-path
+  unset DEP_DIR
+  . ./.env
+  test -f "$DEP_DIR/.dep-ready"
+  printf "%s" "$DEP_DIR" > root-saw-dep
 apps:
   api:
     path: apps/api
@@ -1161,6 +1119,7 @@ external:
     const depWorktree = getExpectedWorktreePath(home, depRoot, "swing");
     const rootWorktree = getExpectedWorktreePath(home, root, "swing");
 
+    expect(read(rootWorktree, "inherited-path")).toBe(path.relative(rootWorktree, depWorktree));
     expect(read(depWorktree, ".dep-ready")).toBe("");
     expect(read(rootWorktree, "root-saw-dep")).toBe(path.relative(rootWorktree, depWorktree));
   });

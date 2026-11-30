@@ -57,17 +57,17 @@ describe("Worktree preparation", () => {
       return { admin, branch, index, worktree };
     });
 
-    let failure;
-
-    try {
+    async function prepare() {
       if (mode === "fresh") {
         assertFreshSessionWorktreeAvailable(runtime, home, sourceRoot, session);
       } else {
         await prepareFromSessionBranch(runtime, home, sourceRoot, session);
       }
-    } catch (cause) {
-      failure = cause;
     }
+
+    await expect(prepare()).rejects.toThrow(
+      /Worktree registration needs recovery.*mt cleanup --dry-run/u
+    );
 
     for (const entry of retained) {
       expect(existsSync(path.join(entry.admin, "index"))).toBeTruthy();
@@ -77,8 +77,6 @@ describe("Worktree preparation", () => {
       );
       expect(existsSync(entry.worktree)).toBeFalsy();
     }
-
-    expect(failure).toBeInstanceOf(Error);
   });
 
   it("rejects invalid session names before worktree operations", async () => {

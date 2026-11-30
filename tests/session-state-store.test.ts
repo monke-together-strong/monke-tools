@@ -96,7 +96,10 @@ repos:
 `
     );
 
-    expect(loadSessionState(home, sourceRoot, "banana").repos[0]?.diffBaseRef).toBeUndefined();
+    const { repos } = loadSessionState(home, sourceRoot, "banana");
+    expect(repos).toHaveLength(1);
+    expect(repos[0]).toMatchObject({ sourceRoot, worktreePath: "/worktree" });
+    expect(repos[0]?.diffBaseRef).toBeUndefined();
   });
 
   it("rejects an externally persisted empty Diff base in loadSessionState", () => {

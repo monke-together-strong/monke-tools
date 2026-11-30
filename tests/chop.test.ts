@@ -2037,7 +2037,7 @@ apps: {}
   it("does not run Cleanup commands or mutate Session state for Ordinary Chop", () => {
     const fixture = createOrdinaryFixture("chop-no-session-state", {
       files: {
-        "monke.yml": "cleanupCommand: 'touch cleanup-ran'\n",
+        "monke.yml": "cleanupCommand: 'touch ../cleanup-ran'\n",
         "README.md": "source\n"
       }
     });
@@ -2052,6 +2052,6 @@ apps: {}
     });
 
     expect(readFileSync(statePath, "utf-8")).toBe("untouched\n");
-    expect(existsSync(path.join(fixture.sourceRoot, "cleanup-ran"))).toBeFalsy();
+    expect(existsSync(path.join(fixture.sandbox, "cleanup-ran"))).toBeFalsy();
   });
 });

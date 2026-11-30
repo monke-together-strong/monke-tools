@@ -109,17 +109,21 @@ describe("adopting an Ordinary worktree", () => {
   });
 
   it("chops an adopted Session from inside its worktree and keeps the branches", () => {
-    const { foreignPath, home, root } = createAdoptionFixture("adopt-chop");
+    const { depRoot, foreignPath, home, root } = createAdoptionFixture("adopt-chop");
     const depWorktree = path.join(home, "worktrees", "dep", SESSION);
     runMonke({ args: ["materialize", "--adopt"], cwd: foreignPath, monkeHome: home });
     expect(existsSync(depWorktree)).toBeTruthy();
 
+    const branchRef = `refs/heads/${SESSION}`;
+    const rootHead = git(foreignPath, ["rev-parse", "HEAD"]);
+    const depHead = git(depWorktree, ["rev-parse", "HEAD"]);
     runMonke({ args: ["chop", "--force"], cwd: foreignPath, monkeHome: home });
 
     expect(existsSync(foreignPath)).toBeFalsy();
     expect(existsSync(depWorktree)).toBeFalsy();
     expect(() => loadSessionState(home, root, SESSION)).toThrow("Missing retained Session state");
-    expect(git(root, ["branch", "--list", SESSION]).trim()).not.toBe("");
+    expect(git(root, ["rev-parse", "--verify", branchRef])).toBe(rootHead);
+    expect(git(depRoot, ["rev-parse", "--verify", branchRef])).toBe(depHead);
   });
 
   it("refuses to replace a missing adopted worktree", () => {
