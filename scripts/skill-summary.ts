@@ -11,8 +11,6 @@ import type { SkillImportRecipeSkill } from "./skill-import-recipes.ts";
 import { readImportRecipeStore } from "./skill-import-recipes.ts";
 import { guidanceDigest } from "./skill-lock.ts";
 
-export const SKILL_SUMMARY_FILE = "SKILL_UPDATE_SUMMARY.md";
-
 interface SkillChange {
   after?: string;
   before?: string;
@@ -30,7 +28,7 @@ export async function summarizeSkillChanges(options: {
   writeMessage: (message: string) => void;
 }) {
   const { after, before, runtime, writeMessage } = options;
-  const output = path.join(after, SKILL_SUMMARY_FILE);
+  const output = path.join(after, "SKILL_UPDATE_SUMMARY.md");
   const responses = mkdtempSync(path.join(tmpdir(), "monke-skill-summary-"));
 
   try {

@@ -1,11 +1,11 @@
 import { ok } from "node:assert/strict";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { writeImportRecipeStore } from "../scripts/skill-import-recipes.ts";
-import { SKILL_SUMMARY_FILE, summarizeSkillChanges } from "../scripts/skill-summary.ts";
+import { summarizeSkillChanges } from "../scripts/skill-summary.ts";
 import { makeTempDir, read, write } from "./helpers.ts";
 import { createTestRuntime } from "./runtime-fixture.ts";
 
@@ -86,7 +86,7 @@ describe("skill update summaries", () => {
       "After: absent; the skill was removed"
     );
     expect(prompts.join("")).not.toContain("unchanged");
-    expect(read(after, SKILL_SUMMARY_FILE)).toBe(
+    expect(read(after, "SKILL_UPDATE_SUMMARY.md")).toBe(
       "# Skill update summary\n\n## alpha\n\n- Updated alpha.\n\n## removed\n\n- Updated removed.\n\n## added\n\n- Updated added.\n"
     );
     expect(messages.join("")).toContain("## alpha\n\n- Updated alpha.");
@@ -129,7 +129,7 @@ describe("skill update summaries", () => {
     });
     expect(exec).toHaveBeenCalledTimes(3);
     expect(overlapped).toBeTruthy();
-    expect(read(after, SKILL_SUMMARY_FILE)).toBe(
+    expect(read(after, "SKILL_UPDATE_SUMMARY.md")).toBe(
       "# Skill update summary\n\n## own\n\n- Changed.\n\n## shared\n\n- Changed.\n\n## own in publisher\n\n- Changed.\n"
     );
   });
@@ -148,7 +148,7 @@ describe("skill update summaries", () => {
         : respond(args, "- Added fast guidance.");
 
     await summarizeSkillChanges({ after, before, runtime, writeMessage() {} });
-    expect(read(after, SKILL_SUMMARY_FILE)).toBe(
+    expect(read(after, "SKILL_UPDATE_SUMMARY.md")).toBe(
       "# Skill update summary\n\n## fast\n\n- Added fast guidance.\n\n## slow\n\nSummary unavailable: Codex timed out\n"
     );
   });
@@ -160,6 +160,7 @@ describe("skill update summaries", () => {
     snapshot(before, []);
     snapshot(after, ["alpha"]);
     const runtime = createTestRuntime({ cwd: root });
+    write(after, "SKILL_UPDATE_SUMMARY.md", "Previous summary.\n");
     let partial = "";
     runtime.execAsync = async (_command, args = []) => {
       const output = args[args.indexOf("--output-last-message") + 1];
@@ -181,7 +182,7 @@ describe("skill update summaries", () => {
     });
     expect(messages).toContain("Skill update summary unavailable: Unavailable");
     expect(existsSync(partial)).toBeFalsy();
-    expect(existsSync(path.join(after, SKILL_SUMMARY_FILE))).toBeFalsy();
+    expect(existsSync(path.join(after, "SKILL_UPDATE_SUMMARY.md"))).toBeFalsy();
     expect(read(after, "skills/imported/alpha/SKILL.md")).toBe("Guidance for alpha.");
   });
 
@@ -192,10 +193,11 @@ describe("skill update summaries", () => {
     snapshot(before, ["alpha"]);
     snapshot(after, ["alpha"]);
     const runtime = createTestRuntime({ cwd: root });
+    const previous = readdirSync(after).toSorted();
     const exec = vi.fn<typeof runtime.execAsync>();
     runtime.execAsync = exec;
     await summarizeSkillChanges({ after, before, runtime, writeMessage() {} });
     expect(exec).not.toHaveBeenCalled();
-    expect(existsSync(path.join(after, SKILL_SUMMARY_FILE))).toBeFalsy();
+    expect(readdirSync(after).toSorted()).toStrictEqual(previous);
   });
 });
