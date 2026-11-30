@@ -28,10 +28,11 @@ curl -fsSL https://raw.githubusercontent.com/monke-together-strong/monke-tools/m
 	sh -s -- --targets codex claude
 ```
 
-Built-in `--targets` choices are `codex`, `claude`, `cursor`, and `antigravity`.
-Add `--custom-target <path>` for a custom Agent skill root. Pass the same target
-options with `vpr install:local` for local automation. Explicit options replace
-the saved targets.
+Choices for `--targets` are `codex`, `claude`, `cursor`, `antigravity`, and
+`all`. Use `all` to cover every built-in agent, including agents added in later
+releases. Add `--custom-target <path>` for a custom Agent skill root. Pass the
+same target options with `vpr install:local` for local automation. Explicit
+options replace the saved targets.
 
 To set up or repair shell integration from Bash or Zsh, run `mt shell install`
 and restart your shell. To install or verify Codiff (managed through Homebrew on

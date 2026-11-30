@@ -806,6 +806,7 @@ describe("skills CLI", () => {
       initialValues: [],
       message: "Skill install targets",
       options: [
+        { label: "All built-in agents, including future ones", value: "all" },
         { label: "Codex", value: "codex" },
         { label: "Claude", value: "claude" },
         { label: "Cursor", value: "cursor" },
@@ -825,6 +826,72 @@ describe("skills CLI", () => {
     expect(stderr).toContain("Configured monke-tools skills");
     expect(installationLockObserved).toBeTruthy();
     expect(existsSync(path.join(monkeHome, "locks", "installation.lock"))).toBeFalsy();
+  });
+
+  it("saves all instead of the built-in targets it covers and publishes to every agent", async () => {
+    const sandbox = makeTempDir("skills-configure-all");
+    const monkeHome = path.join(sandbox, "monke-home");
+    const osHome = path.join(sandbox, "home");
+    const sourceCheckout = path.join(sandbox, "source");
+    writeSkillSource(sourceCheckout);
+    selectActiveLocalInstall(monkeHome, sourceCheckout);
+    let prompt: MultiSelectPrompt | undefined;
+
+    const runtimeSelecting = (selection: string[]) =>
+      createTestRuntime({
+        cwd: sandbox,
+        env: skillsEnvironment(osHome, monkeHome),
+        multiSelectValues: [selection],
+        onMultiSelect(value) {
+          prompt = value;
+        },
+        onStderr() {},
+        onStdout() {}
+      });
+
+    await runCliAsync(["skills", "configure"], runtimeSelecting(["all", "codex"]));
+
+    expect(loadGlobalMonkeConfig(monkeHome).skillInstallPreference).toStrictEqual({
+      targets: [{ kind: "all" }]
+    });
+    expect(lstatSync(path.join(osHome, ".codex/skills/monke-tools")).isDirectory()).toBeTruthy();
+    expect(lstatSync(path.join(osHome, ".cursor/skills/monke-tools")).isDirectory()).toBeTruthy();
+
+    for (const flatRoot of [".claude/skills", ".gemini/config/skills"]) {
+      expect(
+        lstatSync(path.join(osHome, flatRoot, "monke-tools-core")).isSymbolicLink()
+      ).toBeTruthy();
+    }
+
+    await runCliAsync(["skills", "configure"], runtimeSelecting(["all"]));
+
+    expect(prompt?.initialValues).toStrictEqual(["all"]);
+  });
+
+  it("keeps all saved across refreshes after mt skills local-install --targets all", async () => {
+    const sandbox = makeTempDir("skills-local-install-all");
+    const monkeHome = path.join(sandbox, "monke-home");
+    const osHome = path.join(sandbox, "home");
+    const sourceCheckout = path.join(sandbox, "source");
+    writeSkillSource(sourceCheckout);
+    selectActiveLocalInstall(monkeHome, sourceCheckout);
+
+    const runtime = createTestRuntime({
+      cwd: sandbox,
+      env: skillsEnvironment(osHome, monkeHome),
+      onStderr() {},
+      onStdout() {}
+    });
+
+    await runCliAsync(["skills", "local-install", sourceCheckout, "--targets", "all"], runtime);
+    await runCliAsync(["skills", "local-install", sourceCheckout], runtime);
+
+    expect(loadGlobalMonkeConfig(monkeHome).skillInstallPreference).toStrictEqual({
+      targets: [{ kind: "all" }]
+    });
+    expect(readFileSync(path.join(osHome, ".gemini", "GEMINI.md"), "utf-8")).toBe(
+      managedInstructions("Team baseline.\n")
+    );
   });
 
   it("preselects existing targets when reconfiguring with mt skills configure", async () => {

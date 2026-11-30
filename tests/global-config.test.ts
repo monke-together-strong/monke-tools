@@ -37,6 +37,7 @@ describe("global configuration", () => {
 
   it.each([
     [{ kind: "codex" }, { kind: "codex" }],
+    [{ kind: "all" }, { kind: "codex" }],
     [
       { kind: "custom", path: "/tmp/first" },
       { kind: "custom", path: "/tmp/second" }

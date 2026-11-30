@@ -21,6 +21,7 @@ import type { SkillImportRecipeStore } from "../scripts/skill-import-recipes.ts"
 import { errorMessage, MonkeError, ThrownValueSchema } from "./errors.ts";
 import {
   BUILT_IN_SKILL_INSTALL_TARGET_KINDS,
+  expandSkillInstallTargets,
   loadGlobalMonkeConfig,
   SkillInstallPreferenceSchema
 } from "./global-config.ts";
@@ -60,7 +61,21 @@ const BUILT_IN_TARGET_ROOTS = {
   antigravity: path.join(".gemini", "config", "skills")
 } satisfies Record<BuiltInSkillInstallTargetKind, string>;
 
-const SkillInstallTargetKindSchema = z.enum(["codex", "claude", "cursor", "antigravity", "custom"]);
+const SkillInstallTargetSelectionSchema = z.enum([
+  "all",
+  "codex",
+  "claude",
+  "cursor",
+  "antigravity",
+  "custom"
+]);
+
+export const BUILT_IN_SKILL_TARGET_CHOICES = [
+  "all",
+  ...BUILT_IN_SKILL_INSTALL_TARGET_KINDS
+] as const;
+
+type BuiltInSkillTargetChoice = (typeof BUILT_IN_SKILL_TARGET_CHOICES)[number];
 
 const TARGET_OPTIONS: { kind: SkillInstallTargetKind; label: string }[] = [
   { kind: "codex", label: "Codex" },
@@ -94,7 +109,7 @@ export interface SkillPublicationScope {
 
 /** Noninteractive Skill install targets supplied by install automation. */
 export interface ExplicitSkillTargetSelection {
-  builtInTargetKinds?: BuiltInSkillInstallTargetKind[];
+  builtInTargetKinds?: BuiltInSkillTargetChoice[];
   customTargetPath?: string;
 }
 
@@ -103,7 +118,7 @@ export function resolveSkillInstallTargets(options: {
   preference: SkillInstallPreference;
   project?: boolean;
 }) {
-  return options.preference.targets.map((target) => {
+  return expandSkillInstallTargets(options.preference).map((target) => {
     const agentSkillRoot =
       target.kind === "custom"
         ? normalizeCustomSkillRoot({
@@ -325,8 +340,7 @@ export function explicitSkillInstallPreference(
     return;
   }
 
-  const targets: SkillInstallTargetPreference[] =
-    explicitTargets.builtInTargetKinds?.map((kind) => ({ kind })) ?? [];
+  const targets = builtInTargetPreferences(explicitTargets.builtInTargetKinds ?? []);
 
   if (explicitTargets.customTargetPath !== undefined) {
     targets.push({
@@ -1081,35 +1095,39 @@ function normalizeCustomSkillRoot(options: { homeDirectory: string; input: strin
   return normalized;
 }
 
+function builtInTargetPreferences(
+  kinds: readonly BuiltInSkillTargetChoice[]
+): SkillInstallTargetPreference[] {
+  return kinds.includes("all") ? [{ kind: "all" }] : kinds.map((kind) => ({ kind }));
+}
+
 export async function promptForSkillInstallPreference(
   runtime: Runtime,
   previousPreference: SkillInstallPreference | null,
   homeDirectory: string
 ) {
   const selectedKinds = unwrapBoundaryResult(
-    z.array(SkillInstallTargetKindSchema).safeParse(
+    z.array(SkillInstallTargetSelectionSchema).safeParse(
       await runtime.multiSelect({
         initialValues: previousPreference?.targets.map((target) => target.kind) ?? [],
         message: "Skill install targets",
-        options: TARGET_OPTIONS.map((option) => ({
-          label: option.label,
-          value: option.kind
-        })),
+        options: [
+          { label: "All built-in agents, including future ones", value: "all" },
+          ...TARGET_OPTIONS.map((option) => ({
+            label: option.label,
+            value: option.kind
+          }))
+        ],
         required: true
       })
     ),
     "Skill install target selection"
   );
 
-  const targets: SkillInstallTargetPreference[] = [];
+  const targets = builtInTargetPreferences(selectedKinds.filter((kind) => kind !== "custom"));
   const previousCustom = previousPreference?.targets.find((target) => target.kind === "custom");
 
-  for (const kind of selectedKinds) {
-    if (kind !== "custom") {
-      targets.push({ kind });
-      continue;
-    }
-
+  if (selectedKinds.includes("custom")) {
     const previousCustomPath = previousCustom?.path;
 
     const customAnswer = runtime.readLine(
