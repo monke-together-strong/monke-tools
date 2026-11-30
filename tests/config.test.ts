@@ -54,7 +54,9 @@ external:
       root
     ]);
     expect(graph.reposByRoot.get(root)?.localPortOrder).toStrictEqual(["API_PORT"]);
-    expect(graph.reposByRoot.get(root)?.externalMappingsInOrder).toHaveLength(1);
+    expect(graph.reposByRoot.get(root)?.externalMappingsInOrder).toStrictEqual([
+      { portKey: "DEP_POSTGRES_PORT", targetApp: "consumer", targetEnv: "DATABASE_URL" }
+    ]);
     expect(graph.reposByRoot.get(root)?.externalInOrder[0]?.pathEnv).toBe("DEP_DIR");
     expect(graph.reposByRoot.get(root)?.bootstrapCommand).toBeUndefined();
   });

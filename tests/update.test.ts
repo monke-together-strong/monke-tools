@@ -37,53 +37,63 @@ function releaseAssetResponse(contents: Uint8Array) {
 }
 
 describe("Release update", () => {
-  it("uses the runtime for archive verification and preserves the active install on failure", async () => {
-    const sandbox = makeTempDir("release-update-verification-runtime");
-    const monkeHome = path.join(sandbox, "monke-home");
-    const installRoot = prepareActiveRelease(monkeHome, "1.2.3");
-    const previousCurrent = readlinkSync(path.join(monkeHome, "current"));
-    const candidate = prepareReleaseAsset(sandbox, "1.2.4");
+  it.each(["archive listing", "archive extraction", "mt --version", "install.sh --verify"])(
+    "preserves the active install when runtime verification fails at %s",
+    async (stage) => {
+      const sandbox = makeTempDir("release-update-verification-runtime");
+      const monkeHome = path.join(sandbox, "monke-home");
+      const installRoot = prepareActiveRelease(monkeHome, "1.2.3");
+      const previousCurrent = readlinkSync(path.join(monkeHome, "current"));
+      const candidate = prepareReleaseAsset(sandbox, "1.2.4");
 
-    const runtime = createTestRuntime({
-      architecture: "x64",
-      cwd: sandbox,
-      env: { HOME: path.join(sandbox, "home"), MONKE_HOME: monkeHome },
-      onStderr() {},
-      onStdout() {},
-      platform: "linux",
-      releaseDistribution: {
-        async downloadReleaseAsset(url) {
-          return releaseAssetResponse(
-            url.endsWith(candidate.archiveName) ? candidate.archive : candidate.checksums
-          );
+      const runtime = createTestRuntime({
+        architecture: "x64",
+        cwd: sandbox,
+        env: { HOME: path.join(sandbox, "home"), MONKE_HOME: monkeHome },
+        onStderr() {},
+        onStdout() {},
+        platform: "linux",
+        releaseDistribution: {
+          async downloadReleaseAsset(url) {
+            return releaseAssetResponse(
+              url.endsWith(candidate.archiveName) ? candidate.archive : candidate.checksums
+            );
+          },
+          async listReleases(page) {
+            return page === 1 ? [candidate.metadata] : [];
+          }
         },
-        async listReleases(page) {
-          return page === 1 ? [candidate.metadata] : [];
+        toolBuildIdentity: "1.2.3",
+        toolInstallRoot: installRoot
+      });
+
+      const execute = runtime.exec;
+      const failure = `injected ${stage} failure`;
+      runtime.exec = (command, args, options) => {
+        if ([path.basename(command), ...(args ?? [])].join(" ") === stage) {
+          return { exitCode: 7, stderr: failure, stdout: "" };
         }
-      },
-      toolBuildIdentity: "1.2.3",
-      toolInstallRoot: installRoot
-    });
 
-    const execute = runtime.exec;
-    const commands: string[] = [];
-    runtime.exec = (command, args, options) => {
-      commands.push(`${path.basename(command)} ${args?.[0]}`);
+        const result = execute(command, args, options);
 
-      if (path.basename(command) === "install.sh" && args?.[0] === "--verify") {
-        return { exitCode: 7, stderr: "injected installer verification failure", stdout: "" };
-      }
+        if (path.basename(command) === "tar") {
+          const operation = result.stdout.trim() ? "archive listing" : "archive extraction";
 
-      return execute(command, args, options);
-    };
+          if (operation === stage) {
+            throw new Error(failure);
+          }
+        }
 
-    await expect(runCliAsync(["update"], runtime)).rejects.toThrow(
-      "injected installer verification failure"
-    );
-    expect(commands).toStrictEqual(["tar -tzf", "tar -xzf", "mt --version", "install.sh --verify"]);
-    expect(readlinkSync(path.join(monkeHome, "current"))).toBe(previousCurrent);
-    expect(existsSync(installRoot)).toBeTruthy();
-  });
+        return result;
+      };
+
+      await expect(runCliAsync(["update"], runtime)).rejects.toThrow(
+        new RegExp(`Release archive verification failed: .*${failure}`, "u")
+      );
+      expect(readlinkSync(path.join(monkeHome, "current"))).toBe(previousCurrent);
+      expect(existsSync(installRoot)).toBeTruthy();
+    }
+  );
 
   it("ignores stray backups and absent retained roots during install recovery", () => {
     const sandbox = makeTempDir("release-update-recovery-strays");
@@ -269,11 +279,11 @@ describe("Release update", () => {
                 { ...release("99.0.0"), tag_name: "@monke/other@99.0.0" },
                 release("9.0.0", { draft: true }),
                 release("2.0.0", { prerelease: true }),
-                release("1.2.4")
+                release("1.2.8")
               ];
             }
 
-            return [];
+            return page === 2 ? [release("1.2.10"), release("1.2.9")] : [];
           }
         },
         toolBuildIdentity: "1.2.3",
@@ -281,7 +291,7 @@ describe("Release update", () => {
       })
     );
 
-    expect(stderr).toContain("Release update available: 1.2.3 -> 1.2.4");
+    expect(stderr).toContain("Release update available: 1.2.3 -> 1.2.10");
     expect(stderr).not.toContain("Checking the stable");
     expect(stderr).not.toContain("\u001B[");
     expect(readlinkSync(path.join(monkeHome, "current"))).toBe(

@@ -66,7 +66,11 @@ describe("runtime", () => {
 
   it("executes through createRuntime with its cwd, environment, and stdin", () => {
     const sandbox = makeTempDir("runtime-sync-input");
-    const runtime = createRuntime({ cwd: sandbox, env: { MONKE_VALUE: "value" } });
+
+    const runtime = createRuntime({
+      cwd: sandbox,
+      env: { MONKE_SHELL_DIR_DIRECTIVE: "parent-only", MONKE_VALUE: "value" }
+    });
 
     expect(
       runtime.exec(
@@ -114,16 +118,27 @@ describe("runtime", () => {
 
   it("executes asynchronously through createRuntime with its cwd, environment, and stdin", async () => {
     const sandbox = makeTempDir("runtime-async-input");
-    const runtime = createRuntime({ cwd: sandbox, env: { MONKE_VALUE: "value" } });
+
+    const runtime = createRuntime({
+      cwd: sandbox,
+      env: { MONKE_SHELL_DIR_DIRECTIVE: "parent-only", MONKE_VALUE: "value" }
+    });
 
     await expect(
-      runtime.execAsync("sh", ["-c", 'printf "%s|%s|" "$PWD" "$MONKE_VALUE"; cat'], {
-        stdin: "input"
-      })
+      runtime.execAsync(
+        "sh",
+        [
+          "-c",
+          `printf "%s|%s|%s|" "$PWD" "$MONKE_VALUE" "\${MONKE_SHELL_DIR_DIRECTIVE-unset}"; cat`
+        ],
+        {
+          stdin: "input"
+        }
+      )
     ).resolves.toStrictEqual({
       exitCode: 0,
       stderr: "",
-      stdout: `${sandbox}|value|input`
+      stdout: `${sandbox}|value|unset|input`
     });
   });
 
@@ -467,7 +482,7 @@ await runtime.execAsync(
       stdout: "pipe"
     });
 
-    expect(withGlobalLock(home, () => "acquired")).toBe("acquired");
+    expect(withGlobalLock(home, () => existsSync(reclaimPath))).toBeFalsy();
     await expect(reclaimer.exited).resolves.toBe(0);
     expect(existsSync(reclaimPath)).toBeFalsy();
   });

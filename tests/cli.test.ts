@@ -6,7 +6,6 @@ import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vite-plus/test";
 
-import { runCliAsync } from "../src/index.ts";
 import { makeTempDir } from "./helpers.ts";
 
 const projectRoot = fileURLToPath(new URL("..", import.meta.url));
@@ -54,10 +53,6 @@ describe("CLI", () => {
     expect(result.stderr).toBe("");
   });
 
-  it("accepts at most one target for Chop", async () => {
-    await expect(runCliAsync(["chop", "first", "second"])).rejects.toThrow(/too many arguments/u);
-  });
-
   it.each([
     ["root", [], "Usage: mt [options] [command]"],
     ["nested", ["shell"], "Usage: mt shell [options] [command]"]
@@ -84,7 +79,7 @@ describe("CLI", () => {
 
     expect(result.status).toBe(1);
     expect(result.stdout).toBe("");
-    expect(result.stderr).toMatch(/^error: [^\n]+\n$/u);
+    expect(result.stderr).toMatch(/^error: too many arguments for [^\n]+\n$/u);
   });
 
   it.each([

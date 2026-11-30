@@ -127,6 +127,7 @@ DATABASE_URL=${malformedDsn}
     expect(malformedMessage).toContain(`Malformed URL or DSN at ${envPath}:DATABASE_URL`);
     expect(malformedMessage).toContain(`<redacted length=${malformedDsn.length}>`);
     expect(malformedMessage).not.toContain(malformedDsn);
+    expect(malformedMessage).not.toContain("fake_password");
   });
 });
 
