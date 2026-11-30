@@ -303,11 +303,13 @@ describe("cleanup evidence from real Git worktrees", () => {
       `merge commit ${fixture.commitPr.merge_commit_sha} is an ancestor of verified default HEAD ${snapshot.repository?.defaultHead}`
     );
     await collectCleanupEvidence(fixture.runtime, fixture.candidate, cache);
-    expect(fixture.lookups()).toBe(1);
-    expect(fixture.requests[0]).toContain(
-      `repos/${REPOSITORY}/commits/${fixture.commitPr.head.sha}/pulls?per_page=100`
-    );
-    expect(fixture.requests[0]).toContain("--paginate");
+    expect(fixture.requests).toStrictEqual([
+      expect.arrayContaining([
+        `repos/${REPOSITORY}/commits/${fixture.commitPr.head.sha}/pulls?per_page=100`,
+        "--paginate",
+        "--slurp"
+      ])
+    ]);
     write(fixture.candidate.worktreePath, "uncommitted.txt", "new work\n");
     expect(
       decideCleanupEligibility(
@@ -932,16 +934,23 @@ describe("cleanup evidence from real Git worktrees", () => {
     ).toMatchObject({ code, eligible: false });
   });
 
-  it("treats provider failure as unknown, never as a clean/unmerged success", async () => {
-    const fixture = createFixture();
-    fixture.runtime.execAsync = async () => {
-      throw new Error("offline");
-    };
+  it.each(["offline", "malformed"])(
+    "classifies %s provider evidence as unknown",
+    async (failure) => {
+      const fixture = createFixture();
+      fixture.runtime.execAsync = async () => {
+        if (failure === "offline") {
+          throw new Error("offline");
+        }
 
-    expect(
-      decideCleanupEligibility(await collectCleanupEvidence(fixture.runtime, fixture.candidate))
-    ).toMatchObject({ code: "repository-unavailable", eligible: false, status: "unknown" });
-  });
+        return { exitCode: 0, stderr: "", stdout: "{}" };
+      };
+
+      expect(
+        decideCleanupEligibility(await collectCleanupEvidence(fixture.runtime, fixture.candidate))
+      ).toMatchObject({ code: "repository-unavailable", eligible: false, status: "unknown" });
+    }
+  );
 
   it.each(
     [
@@ -1111,15 +1120,6 @@ describe("cleanup evidence from real Git worktrees", () => {
     }
   );
 
-  it("fails closed on malformed provider evidence", async () => {
-    const fixture = createFixture();
-    fixture.runtime.execAsync = async () => ({ exitCode: 0, stderr: "", stdout: "{}" });
-    expect(
-      decideCleanupEligibility(await collectCleanupEvidence(fixture.runtime, fixture.candidate))
-        .eligible
-    ).toBeFalsy();
-  });
-
   it.each(["head", "dirty"])(
     "rechecks %s after provider lookup, even with a shared cache",
     async (change) => {
@@ -1192,12 +1192,10 @@ function createCommitPrFixture(commits = 1) {
     state: "closed"
   };
 
-  let lookups = 0;
   const requests: string[][] = [];
   const original = fixture.runtime.execAsync;
   fixture.runtime.execAsync = async (command, args, options) => {
     if (args?.[1]?.includes("/commits/")) {
-      lookups += 1;
       requests.push(args);
 
       return { exitCode: 0, stderr: "", stdout: JSON.stringify([[], [commitPr]]) };
@@ -1210,7 +1208,7 @@ function createCommitPrFixture(commits = 1) {
     return await original(command, args, options);
   };
 
-  return { ...fixture, commitPr, lookups: () => lookups, requests };
+  return { ...fixture, commitPr, requests };
 }
 
 function createFixture() {
@@ -1230,24 +1228,7 @@ function createFixture() {
   const runtime: Runtime = {
     ...baseRuntime,
     exec(command, args, options) {
-      if (command === "gh") {
-        const result =
-          args?.[0] === "repo"
-            ? { nameWithOwner: REPOSITORY }
-            : [
-                {
-                  baseRefName: "main",
-                  headRefName: BRANCH,
-                  headRefOid: pr.head.sha,
-                  isCrossRepository: false,
-                  mergedAt: pr.merged_at,
-                  number: 1
-                }
-              ];
-
-        return { exitCode: 0, stderr: "", stdout: JSON.stringify(result) };
-      }
-
+      expect(command).toBe("git");
       expect(options?.env).toMatchObject({ GIT_NO_LAZY_FETCH: "1", GIT_OPTIONAL_LOCKS: "0" });
       expect(args).not.toContain("fetch");
 
@@ -1263,18 +1244,25 @@ function createFixture() {
         return { exitCode: 0, stderr: "", stdout: "[[]]" };
       }
 
+      if (
+        endpoint === `repos/${REPOSITORY}/pulls?state=all&per_page=100` &&
+        args?.includes("--paginate") &&
+        args.includes("--slurp")
+      ) {
+        return { exitCode: 0, stderr: "", stdout: JSON.stringify([[], [pr]]) };
+      }
+
       const responses = {
         [`repos/${REPOSITORY}/git/ref/heads/develop`]: {
           object: { sha: git(sourceRoot, ["rev-parse", "HEAD"]) }
         },
-        [`repos/${REPOSITORY}/pulls?state=all&per_page=100`]: [[pr]],
         [`repos/${REPOSITORY}`]: { default_branch: "develop", full_name: REPOSITORY }
       };
 
       const value = Object.entries(responses).find(([key]) => key === endpoint)?.[1];
 
       if (!value) {
-        throw new Error(`Unexpected API endpoint: ${endpoint}`);
+        throw new Error(`Unexpected gh arguments: ${args?.join(" ")}`);
       }
 
       return { exitCode: 0, stderr: "", stdout: JSON.stringify(value) };

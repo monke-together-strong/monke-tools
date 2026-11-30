@@ -7,14 +7,17 @@ import { runCliAsync } from "../src/index.ts";
 import { makeTempDir, writeExecutable } from "./helpers.ts";
 import { createTestRuntime } from "./runtime-fixture.ts";
 
-function installCodiff(binDirectory: string, versionFile: string) {
-  writeExecutable(
-    path.join(binDirectory, "codiff"),
-    `#!/bin/sh
+function codiffVersionScript(versionFile: string) {
+  return `#!/bin/sh
 set -eu
-/bin/cat '${versionFile}'
-`
-  );
+case "$*" in
+  --version|-v) exec /bin/cat '${versionFile}' ;;
+  *) exit 2 ;;
+esac`;
+}
+
+function installCodiff(binDirectory: string, versionFile: string) {
+  writeExecutable(path.join(binDirectory, "codiff"), codiffVersionScript(versionFile));
 }
 
 function installBrew(options: {
@@ -45,9 +48,7 @@ if [ "\${1:-}" = "install" ] || [ "\${1:-}" = "upgrade" ]; then
   [ ${String(options.commandExit ?? 0)} -eq 0 ] || exit ${String(options.commandExit ?? 0)}
   printf '%s\n' 'codiff v${options.afterVersion ?? "1.14.0"}' > '${options.versionFile}'
   /bin/cat > '${codiffPath}' <<'EOF'
-#!/bin/sh
-set -eu
-/bin/cat '${options.versionFile}'
+${codiffVersionScript(options.versionFile)}
 EOF
   /bin/chmod +x '${codiffPath}'
   exit 0

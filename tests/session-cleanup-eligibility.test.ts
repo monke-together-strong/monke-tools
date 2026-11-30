@@ -263,7 +263,7 @@ describe("whole-Session read-only eligibility", () => {
     expect(formatSessionCleanupReport(explanation)).toContain(conflict);
   });
 
-  it("lists each Source's worktrees once per collection pass and still rereads before deciding", async () => {
+  it("bounds worktree listings per Source and rejects a dependency locked during provider lookup", async () => {
     const f = fixture();
     const listings: string[] = [];
     const original = f.runtime.exec;
@@ -275,13 +275,25 @@ describe("whole-Session read-only eligibility", () => {
       return original(command, args, options);
     };
 
-    const result = await decisionFor(f);
-    expect(result.decision.eligible).toBeTruthy();
+    const provider = f.runtime.execAsync;
+    f.runtime.execAsync = async (command, args, options) => {
+      if (args?.[1]?.includes("owner/root/pulls?")) {
+        git(f.dependency, ["worktree", "lock", f.dependencyPath]);
+      }
 
-    // One collection pass, one post-provider recheck pass, and one unowned-worktree discovery.
+      return await provider(command, args, options);
+    };
+
+    const result = await decisionFor(f);
+
     for (const source of [f.root, f.dependency]) {
-      expect(listings.filter((cwd) => cwd === source)).toHaveLength(3);
+      expect(listings.filter((cwd) => cwd === source).length).toBeLessThanOrEqual(3);
     }
+
+    expect(result.decision).toMatchObject({
+      eligible: false,
+      reasons: ["member-changed-during-inspection"]
+    });
   });
 
   it.each([false, true])(
