@@ -70,7 +70,6 @@ const SkillInstallTargetSelectionSchema = z.enum([
   "custom"
 ]);
 
-/** Built-in kinds a caller can select, where `all` follows every later built-in target. */
 export const BUILT_IN_SKILL_TARGET_CHOICES = [
   "all",
   ...BUILT_IN_SKILL_INSTALL_TARGET_KINDS
@@ -1096,7 +1095,6 @@ function normalizeCustomSkillRoot(options: { homeDirectory: string; input: strin
   return normalized;
 }
 
-/** Selecting `all` subsumes individually selected built-in targets. */
 function builtInTargetPreferences(
   kinds: readonly BuiltInSkillTargetChoice[]
 ): SkillInstallTargetPreference[] {

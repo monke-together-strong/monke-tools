@@ -124,7 +124,6 @@ export type SkillInstallPreference = z.output<typeof SkillInstallPreferenceSchem
 
 export type GlobalMonkeConfig = z.output<typeof GlobalMonkeConfigSchema>;
 
-/** Replace `all` with every built-in target this release supports. */
 export function expandSkillInstallTargets(
   preference: SkillInstallPreference
 ): ConcreteSkillInstallTargetPreference[] {

@@ -116,7 +116,7 @@ Part of the [domain glossary](../../GLOSSARY.md).
 
 **Custom skill install target**: The one user-provided destination path for installing monke-tools **Distributed skills** outside the built-in agent destinations.
 
-**Skill install preference**: The remembered set of **Skill install targets** used by later installs and skill updates.
+**Skill install preference**: The remembered set of **Skill install targets** used by later installs and skill updates. It can store `all` in place of the **Built-in skill install targets**, which covers every built-in target the active release supports.
 
 ## Relationships
 

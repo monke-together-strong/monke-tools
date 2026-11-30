@@ -313,7 +313,7 @@ function createProgram(runtime: Runtime) {
     .addOption(
       new Option(
         "--targets <targets...>",
-        "Replace the saved Skill install preference with built-in targets, or all of them"
+        "Replace the saved Skill install preference with built-in targets, or all to include future ones"
       ).choices(BUILT_IN_SKILL_TARGET_CHOICES)
     )
     .action((bundleRoot, options) =>
@@ -340,7 +340,7 @@ function createProgram(runtime: Runtime) {
     .addOption(
       new Option(
         "--targets <targets...>",
-        "Replace the saved Skill install preference with built-in targets, or all of them"
+        "Replace the saved Skill install preference with built-in targets, or all to include future ones"
       ).choices(BUILT_IN_SKILL_TARGET_CHOICES)
     )
     .action((stagedInstall, sourceCheckout, options) =>
@@ -533,7 +533,7 @@ function createProgram(runtime: Runtime) {
     .addOption(
       new Option(
         "--targets <targets...>",
-        "Replace the saved Skill install preference with built-in targets, or all of them"
+        "Replace the saved Skill install preference with built-in targets, or all to include future ones"
       ).choices(BUILT_IN_SKILL_TARGET_CHOICES)
     )
     .action((sourceCheckout, options) =>
