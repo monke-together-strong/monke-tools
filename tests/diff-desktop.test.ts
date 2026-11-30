@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { describe, expect, it } from "vite-plus/test";
+import { parse } from "yaml";
 
 import {
   createConfiguredRepo,
@@ -344,10 +345,13 @@ describe("Desktop Diff", () => {
     await runMonkeAsync({
       args: ["diff", "configure"],
       cwd: sandbox,
+      extraEnv: { PATH: sandbox },
       monkeHome: home,
       selectValues: ["codiff"]
     });
-    expect(readFileSync(path.join(home, "config.yml"), "utf-8")).toContain("diffAdapter: codiff");
+    expect(parse(readFileSync(path.join(home, "config.yml"), "utf-8"))).toMatchObject({
+      diffAdapter: "codiff"
+    });
   });
 
   it("saves --adapter configuration and leaves it untouched when launching an explicit commit via --path", async () => {
@@ -362,7 +366,7 @@ describe("Desktop Diff", () => {
       monkeHome: home
     });
     const saved = readFileSync(path.join(home, "config.yml"), "utf-8");
-    expect(saved).toContain("diffAdapter: codiff");
+    expect(parse(saved)).toMatchObject({ diffAdapter: "codiff" });
     await runMonkeAsync({
       args: ["diff", "--commit", "HEAD", "--adapter", "codiff", "--path", repo],
       binDirectory,

@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import path from "node:path";
 
 import { describe, expect, it } from "vite-plus/test";
+import { parse } from "yaml";
 
 import { getExpectedWorktreePath } from "../src/git.ts";
 import { shellQuote } from "../src/shell-quote.ts";
@@ -96,6 +97,7 @@ describe("Monke See Diff", () => {
 
   it.each([
     { stdout: "not JSON" },
+    { stdout: JSON.stringify({ ...JSON.parse(success), ok: false }) },
     { stdout: JSON.stringify({ ...JSON.parse(success), version: 2 }) },
     { stdout: JSON.stringify({ ...JSON.parse(success), command: "review.show" }) },
     { stdout: JSON.stringify({ ...JSON.parse(success), data: {} }) },
@@ -223,6 +225,7 @@ describe("Monke See Diff", () => {
 
     const configured = await runMonkeAsync({
       args: ["diff", "configure"],
+      binDirectory,
       cwd: repo,
       monkeHome: home,
       onSelect(prompt) {
@@ -234,8 +237,10 @@ describe("Monke See Diff", () => {
     expect(configured.stdout).toBe("Diff adapter: ms\n");
     expect(existsSync(log)).toBeFalsy();
     const saved = readFileSync(configPath, "utf-8");
-    expect(saved).toContain("diffAdapter: ms");
-    expect(saved).toContain("kind: codex");
+    expect(parse(saved)).toMatchObject({
+      diffAdapter: "ms",
+      skillInstallPreference: { targets: [{ kind: "codex" }] }
+    });
 
     const automatic = await runMonkeAsync({
       args: ["diff"],

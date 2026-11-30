@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { describe, expect, it } from "vite-plus/test";
+import { object, string } from "zod";
 
 import { getExpectedWorktreePath } from "../src/git.ts";
 import { loadSessionState, saveSessionState } from "../src/session-state-store.ts";
@@ -372,13 +373,21 @@ touch "${discoveryReached}"`
       expect(prompt).toBeUndefined();
       expect(existsSync(codiffLog)).toBeFalsy();
 
-      writeFileSync(path.join(repoRoot, "staged.txt"), "staged\n");
-      git(repoRoot, ["add", "staged.txt"]);
-      writeFileSync(path.join(repoRoot, "README.md"), "unstaged\n");
+      async function expectLocalReview() {
+        writeFileSync(codiffLog, "");
+        await runMonkeAsync({ ...options, args: ["diff"] });
+        expect(prompt).toBeUndefined();
+        expect(readFileSync(codiffLog, "utf-8")).toBe(`${repoRoot}\n`);
+      }
+
+      writeFileSync(path.join(repoRoot, "README.md"), "staged\n");
+      git(repoRoot, ["add", "README.md"]);
+      await expectLocalReview();
+      git(repoRoot, ["restore", "--staged", "README.md"]);
+      await expectLocalReview();
+      git(repoRoot, ["restore", "README.md"]);
       writeFileSync(path.join(repoRoot, "untracked.txt"), "untracked\n");
-      await runMonkeAsync({ ...options, args: ["diff"] });
-      expect(prompt).toBeUndefined();
-      expect(readFileSync(codiffLog, "utf-8")).toBe(`${repoRoot}\n`);
+      await expectLocalReview();
 
       await runMonkeAsync({ ...options, args: ["diff", "--pick"] });
       expect(prompt?.message).toBe("Diff base");
@@ -993,14 +1002,14 @@ touch "${discoveryReached}"`
     writeFileSync(path.join(ordinaryWorktree, "dirty.txt"), "change\n", "utf-8");
     const codiffLog = installFakeCodiff(binDirectory);
     const brewLog = installBrewShim(binDirectory);
-    const gitLog = installGitShim(binDirectory);
+    const gitTrace = path.join(sandbox, "git-trace.jsonl");
     const shellDirective = path.join(sandbox, "shell-directive");
 
     await runMonkeAsync({
       args: ["diff", "--pick"],
       binDirectory,
       cwd: ordinaryWorktree,
-      extraEnv: { MONKE_SHELL_DIR_DIRECTIVE: shellDirective },
+      extraEnv: { GIT_TRACE2_EVENT: gitTrace, MONKE_SHELL_DIR_DIRECTIVE: shellDirective },
       monkeHome: home,
       selectValues: ["local"]
     });
@@ -1009,11 +1018,18 @@ touch "${discoveryReached}"`
     expect(existsSync(brewLog)).toBeFalsy();
     expect(existsSync(shellDirective)).toBeFalsy();
     expect(existsSync(path.join(home, "swing-history"))).toBeFalsy();
-    expect(
-      readFileSync(gitLog, "utf-8")
-        .split("\n")
-        .some((line) => line.startsWith("fetch"))
-    ).toBeFalsy();
+
+    const traceEvent = object({ event: string(), name: string().optional() });
+
+    const gitCommands = readFileSync(gitTrace, "utf-8")
+      .trimEnd()
+      .split("\n")
+      .map((line) => traceEvent.parse(JSON.parse(line)))
+      .filter(({ event }) => event === "cmd_name")
+      .map(({ name }) => name);
+
+    expect(gitCommands.length).toBeGreaterThan(0);
+    expect(gitCommands).not.toContain("fetch");
   });
 
   it("warns in plain and forced remembered Diff when the attached base has local changes", async () => {
@@ -1025,7 +1041,7 @@ touch "${discoveryReached}"`
     const sessionWorktree = getExpectedWorktreePath(home, repoRoot, "session");
     git(sessionWorktree, ["commit", "--allow-empty", "-m", "feature"]);
     writeFileSync(path.join(repoRoot, "dirty.txt"), "change\n", "utf-8");
-    installFakeCodiff(binDirectory);
+    const codiffLog = installFakeCodiff(binDirectory);
 
     const result = await runMonkeAsync({
       args: ["diff"],
@@ -1048,6 +1064,9 @@ touch "${discoveryReached}"`
 
     expect(forced.stderr).toContain(
       "Warning: main has local changes; Diff uses its committed branch state only."
+    );
+    expect(readFileSync(codiffLog, "utf-8")).toBe(
+      `--branch\nrefs/heads/main\n${sessionWorktree}\n`.repeat(2)
     );
   });
 
@@ -1382,6 +1401,7 @@ mv "${replacementRepo}" "${racyWorktree}"`
 
     const rootWorktree = getExpectedWorktreePath(home, root, "session");
     const dependencyWorktree = getExpectedWorktreePath(home, dependency, "session");
+    git(dependency, ["branch", "dependency-base"]);
     git(root, ["worktree", "add", "-b", "session", rootWorktree]);
     git(dependency, ["worktree", "add", "-b", "session", dependencyWorktree]);
     git(dependencyWorktree, ["commit", "--allow-empty", "-m", "feature"]);
@@ -1390,7 +1410,7 @@ mv "${replacementRepo}" "${racyWorktree}"`
       completeSessionState({
         repos: [
           materializedRepoState({
-            diffBaseRef: "refs/heads/main",
+            diffBaseRef: "refs/heads/dependency-base",
             sourceRoot: dependency,
             worktreePath: dependencyWorktree
           }),
@@ -1414,7 +1434,7 @@ mv "${replacementRepo}" "${racyWorktree}"`
     });
 
     expect(readFileSync(codiffLog, "utf-8")).toBe(
-      `--branch\nrefs/heads/main\n${dependencyWorktree}\n`
+      `--branch\nrefs/heads/dependency-base\n${dependencyWorktree}\n`
     );
   });
 });

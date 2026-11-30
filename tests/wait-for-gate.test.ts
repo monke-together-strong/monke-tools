@@ -33,14 +33,25 @@ async function waitForGate(
     }
   }
 
+  const repo = args[args.indexOf("--repo") + 1];
+  const sha = args[args.indexOf("--sha") + 1];
   writeExecutable(
     path.join(bin, "gh"),
     `#!/bin/sh
+[ "$1" = api ] || exit 1
 case "$2" in
-  */jobs\\?*) key=jobs ;;
-  */actions/runs\\?*) key=runs ;;
-  *\\&page=2) key=statusPage2 ;;
-  *) key=status ;;
+  repos/${repo}/actions/runs/7/jobs\\?*) key=jobs ;;
+  repos/${repo}/actions/runs\\?*)
+    case "&\${2#*\\?}&" in
+      *"&head_sha=${sha}&"*) key=runs ;;
+      *) exit 1 ;;
+    esac ;;
+  repos/${repo}/commits/${sha}/statuses\\?*)
+    case "&\${2#*\\?}&" in
+      *"&page=2&"*) key=statusPage2 ;;
+      *) key=status ;;
+    esac ;;
+  *) echo "unexpected gh $*" >&2; exit 1 ;;
 esac
 dir=$(dirname "$0")
 n=$(cat "$dir/$key.next" 2>/dev/null || echo 0)
