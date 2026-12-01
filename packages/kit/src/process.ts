@@ -217,8 +217,9 @@ function getProcessGroupId(pid: number): number | undefined {
 }
 
 /**
- * Spawn a child process in its own process group, with deterministic teardown. Bind the returned
- * handle with `await using` so the whole child tree is terminated even on errors.
+ * Spawn a child process in its own process group. Bind the returned handle with `await using` so
+ * the child and everything still in its group are stopped even on errors. A descendant that moved
+ * to a group of its own is not stopped.
  */
 export function spawnManagedProcess(
   command: string,

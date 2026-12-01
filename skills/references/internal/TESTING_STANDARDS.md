@@ -15,7 +15,7 @@
 
 A test that fails halfway must still remove what it created. Leaked temp directories and orphaned servers pile up across runs.
 
-- Bind temp directories with `using` or `await using`: `createTempDir` and `createTempDirSync` from `@monke-together-strong/kit`, or Node's `fs.mkdtempDisposable*`. Bind `spawnManagedProcess` with `await using`. For resources that outlive one block, hand them to a `DisposableStack` or `AsyncDisposableStack` disposed in `afterEach` or `afterAll`.
+- Bind temp directories with `using` or `await using`: `createTempDir` and `createTempDirSync` from `@monke-together-strong/kit`, or Node's `fs.mkdtempDisposable*`. Bind `spawnManagedProcess` with `await using`. For resources that outlive one block, hand them to a `DisposableStack` disposed in `afterEach` or `afterAll`. A resource that only disposes asynchronously, such as a managed process or `fs.mkdtempDisposable`, needs an `AsyncDisposableStack`, awaited in the hook.
 - Spawn managed child processes with `spawnManagedProcess` instead of raw `detached` spawns so disposal stops the whole process group. For helpers that must exit even if the parent dies from `SIGKILL`, pass `ownerPipe: true` and call `watchOwnerPipe()` in the helper.
 - Run suites through `mts-test-run -- <test command>`. The wrapper gives the run its own `TMPDIR`, reaps processes left in the run, deletes that directory, and exits non-zero if it had to reap any process.
 - Start test servers and fixtures from Playwright `globalSetup` or `webServer`, not at config load time.

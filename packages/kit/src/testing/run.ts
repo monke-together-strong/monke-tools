@@ -710,9 +710,15 @@ export function readInheritedRunDir(): string | undefined {
   }
 }
 
-function readProcessEnv(): NodeJS.ProcessEnv {
-  // oxlint-disable-next-line node/no-process-env -- The reaper inherits the caller's environment.
-  return process.env;
+/**
+ * This process's environment without the run variables, so no run's cleanup counts a reaper among
+ * its leftover processes.
+ */
+function readEnvOutsideAnyRun(): NodeJS.ProcessEnv {
+  // oxlint-disable-next-line node/no-process-env -- The reaper inherits the caller's environment, minus the run variables.
+  const { MONKE_TEST_RUN_DIR: _runDir, TMPDIR: _tmpdir, ...env } = process.env;
+
+  return env;
 }
 
 /**
@@ -736,7 +742,7 @@ function startReaper(
       String(gracefulTimeoutMs),
       String(process.pid)
     ],
-    { detached: true, env: readProcessEnv(), stdio: ["pipe", "ignore", "ignore"] }
+    { detached: true, env: readEnvOutsideAnyRun(), stdio: ["pipe", "ignore", "ignore"] }
   );
 
   const { stdin } = reaper;

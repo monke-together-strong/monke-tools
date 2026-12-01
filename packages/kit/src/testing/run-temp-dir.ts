@@ -96,7 +96,6 @@ export function provisionRunTempDir(options: ProvisionRunTempDirOptions = {}): R
     };
   }
 
-  // Start the run before changing the environment, so its reaper does not look like part of the run.
   const run = startRun({ ...options, reapEntry: REAP_ENTRY });
   const previousEnv = applyRunDir(run.dir);
   let cleaned: Promise<RunTempDirCleanupResult> | undefined;
