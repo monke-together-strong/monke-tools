@@ -104,7 +104,7 @@ async function waitForRemoval(targetPath: string, timeoutMs = 8000): Promise<boo
   return !existsSync(targetPath);
 }
 
-/** Environment for a child that must not look like part of the run these tests execute in. */
+/** Environment with `MONKE_TEST_RUN_DIR` cleared so a child does not adopt the outer test run. */
 function outsideAnyRun(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
   return { ...process.env, [MONKE_TEST_RUN_DIR_ENV]: undefined, ...extra };
 }

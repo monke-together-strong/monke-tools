@@ -26,7 +26,7 @@ export interface ProvisionRunTempDirOptions {
 export interface RunTempDirCleanupResult {
   /** Processes that were still tied to the run and had to be stopped. */
   readonly leakedProcesses: readonly DiscoveredProcess[];
-  /** Whether this call removed the run directory. */
+  /** Whether the run directory was removed. */
   readonly removed: boolean;
 }
 
@@ -34,7 +34,7 @@ export interface RunTempDir extends AsyncDisposable {
   /** Stop leftover processes and remove the run directory. Does nothing unless `owned`. */
   readonly cleanup: () => Promise<RunTempDirCleanupResult>;
   readonly dir: string;
-  /** Whether this process created the run directory. */
+  /** Whether this handle created and owns the run directory. */
   readonly owned: boolean;
   readonly [Symbol.asyncDispose]: () => Promise<void>;
 }
@@ -72,13 +72,13 @@ function restoreEnv(previous: PreviousEnv): void {
 }
 
 /**
- * Point `TMPDIR` at a per-run temporary directory.
+ * Point `TMPDIR` and `MONKE_TEST_RUN_DIR` at a per-run temporary directory.
  *
- * Inside a run that an outer runner such as `mts-test-run` provisioned, this adopts that run's
- * directory and owns nothing. Otherwise it creates a run directory this process owns. An owned run
- * is cleaned up by `cleanup()`, or when this process exits for any reason, including `SIGKILL`:
- * leftover processes whose environment points at the directory are stopped and the directory is
- * removed.
+ * Unless `baseDir` is set, calling this inside a run provisioned by an outer runner such as
+ * `mts-test-run` adopts that run's directory and owns nothing. Otherwise it creates a run directory
+ * this process owns. An owned run is cleaned up by `cleanup()`, by `await using`, or when this
+ * process exits for any reason, including `SIGKILL`. Cleanup stops leftover processes whose
+ * environment points at the directory and removes the directory.
  */
 export function provisionRunTempDir(options: ProvisionRunTempDirOptions = {}): RunTempDir {
   const inheritedDir = options.baseDir === undefined ? readInheritedRunDir() : undefined;

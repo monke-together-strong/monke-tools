@@ -32,7 +32,7 @@ Run a test command with an isolated per-run TMPDIR. When the command exits,
 stop every process still tied to the run and remove the run directory. The same
 cleanup runs if mts-test-run itself is killed. When stdin is not a terminal, the
 command also runs in its own process group, and anything left in that group
-after it exits is stopped too. POSIX only.
+after it exits is stopped too. macOS and Linux only.
 
 Options:
   --allow-leaked-processes     Warn instead of exiting 1 when leaked processes are reaped
@@ -194,7 +194,7 @@ async function run(): Promise<number> {
     return 2;
   }
 
-  // Inside a run an outer mts-test-run provisioned, share its directory and leave cleanup to it.
+  // Inside an outer run, share its directory and leave run-directory cleanup to the outer owner.
   const inheritedDir = parsed.baseDir === undefined ? readInheritedRunDir() : undefined;
 
   const ownRun =

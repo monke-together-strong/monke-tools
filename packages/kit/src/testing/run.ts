@@ -76,7 +76,7 @@ export interface RunEnv {
 }
 
 export interface StartRunOptions {
-  /** Parent directory for run directories. Defaults to a short path under the user's cache. */
+  /** Parent directory for run directories. Defaults to a short cache or temp path. */
   readonly baseDir?: string;
   /** Milliseconds between `SIGTERM` and `SIGKILL` when reaping leftover processes. */
   readonly gracefulTimeoutMs?: number;
@@ -724,7 +724,6 @@ function startReaper(
   gracefulTimeoutMs: number,
   reapEntry: string
 ): (line: string, onFlushed?: () => void) => void {
-  // oxlint-disable-next-line mts/no-raw-detached-spawn -- The reaper must outlive this process to clean up after it.
   const reaper = spawn(
     "/bin/sh",
     [
@@ -770,8 +769,8 @@ function startReaper(
 }
 
 /**
- * Create a run directory this process owns and start its reaper. The caller points `TMPDIR` at it
- * through `env`, for itself or for the command it runs.
+ * Create a run directory this process owns and start its reaper. Callers set `TMPDIR` and
+ * `MONKE_TEST_RUN_DIR` to `dir` for themselves or for the command they run.
  */
 export function startRun(options: StartRunOptions): Run {
   const { gracefulTimeoutMs = DEFAULT_GRACEFUL_TIMEOUT_MS, reapEntry } = options;

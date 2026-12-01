@@ -209,7 +209,7 @@ function getProcessGroupId(pid: number): number | undefined {
 
 /**
  * Spawn a child process in its own process group, with deterministic teardown. Bind the returned
- * handle with `await using` so the whole child tree is terminated even on errors. POSIX only.
+ * handle with `await using` so the whole child tree is terminated even on errors.
  */
 export function spawnManagedProcess(
   command: string,
@@ -417,7 +417,7 @@ export function watchOwnerPipe(options: WatchOwnerPipeOptions = {}): () => void 
     return noop;
   }
 
-  // spawnManagedProcess gives POSIX children a socket. macOS reports libuv's kqueue descriptor as a
+  // spawnManagedProcess gives children a socket. macOS reports libuv's kqueue descriptor as a
   // FIFO, so an inherited marker alone never makes a FIFO on FD 3 an owner pipe.
   const isOwnerPipe = stats.isSocket() || (stats.isFIFO() && explicitFd !== undefined);
 
