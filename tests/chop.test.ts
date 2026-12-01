@@ -1158,7 +1158,7 @@ external:
     expect(readFileSync(directivePath, "utf-8")).toBe("");
   });
 
-  it("does not request shell relocation after Cleanup failure without an adapter", () => {
+  it("does not request shell relocation after Cleanup command failure without an adapter", () => {
     const fixture = createFailingCleanupSessionFixture("chop-cleanup-failure-no-shell");
 
     const result = runMonkeCapturingFailure({
@@ -1167,7 +1167,7 @@ external:
       monkeHome: fixture.home
     });
 
-    expect(result.error).toBeInstanceOf(Error);
+    expect(result.error?.message).toContain("Cleanup command failed");
     expect(result.stdout).toBe("");
     expect(result.stderr).not.toContain("removed worktree");
     expect(existsSync(fixture.statePath)).toBeTruthy();
@@ -1516,6 +1516,9 @@ apps: {}
     const otherWorktree = path.join(fixture.sandbox, "other");
     git(fixture.sourceRoot, ["branch", "other"]);
     git(fixture.sourceRoot, ["worktree", "add", otherWorktree, "other"]);
+    const unrelatedStale = path.join(fixture.sandbox, "unrelated-stale");
+    git(fixture.sourceRoot, ["worktree", "add", "--detach", unrelatedStale]);
+    rmSync(unrelatedStale, { recursive: true });
     rmSync(fixture.worktreePath, { recursive: true });
 
     runMonke({
@@ -1527,6 +1530,7 @@ apps: {}
     const registrations = git(fixture.sourceRoot, ["worktree", "list", "--porcelain"]);
     expect(registrations).not.toContain(fixture.worktreePath);
     expect(registrations).toContain(otherWorktree);
+    expect(registrations).toContain(unrelatedStale);
     expect(existsSync(otherWorktree)).toBeTruthy();
     expect(git(fixture.sourceRoot, ["rev-parse", "--verify", "refs/heads/feature"])).not.toBe("");
   });

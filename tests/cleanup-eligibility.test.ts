@@ -96,14 +96,25 @@ describe("cleanup committed-work policy", () => {
     });
   });
 
-  it("lets a new open PR on a reused branch block an older exact merged match", () => {
-    const snapshot = withPrs([
-      mergedPr(),
-      { ...mergedPr(), merged_at: null, number: 2, state: "open" }
-    ]);
+  it.each([
+    { label: "the same head", sha: HEAD },
+    { label: "a different head", sha: OTHER_HEAD }
+  ])(
+    "lets a new open PR on a reused branch block an older exact merged match with $label",
+    ({ sha }) => {
+      const merged = mergedPr();
 
-    expect(decideCleanupEligibility(snapshot).code).toBe("open-pr");
-  });
+      const snapshot = withPrs([
+        merged,
+        { ...merged, head: { ...merged.head, sha }, merged_at: null, number: 2, state: "open" }
+      ]);
+
+      expect(decideCleanupEligibility(snapshot)).toMatchObject({
+        code: "open-pr",
+        eligible: false
+      });
+    }
+  );
 
   it("keeps ambiguous exact merged matches unknown", () => {
     const snapshot = withPrs([mergedPr(), { ...mergedPr(), number: 2 }]);
