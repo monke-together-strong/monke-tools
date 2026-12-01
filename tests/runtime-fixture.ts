@@ -21,7 +21,7 @@ export interface TestRuntimeOptions {
   toolInstallRoot?: string;
 }
 
-/** Add scripted interaction to the real process adapter for command behavior tests. */
+/** Wrap the real process runtime with scripted interaction and test overrides. */
 export function createTestRuntime(options: TestRuntimeOptions = {}): Runtime {
   const runtime = createRuntime({
     cwd: options.cwd,

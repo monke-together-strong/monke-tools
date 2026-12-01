@@ -9,7 +9,6 @@ import { readOnlyCleanupRuntime } from "../src/cleanup-eligibility.ts";
 import { createRepo, git, write } from "./helpers.ts";
 import { createTestRuntime } from "./runtime-fixture.ts";
 
-// Git returns false for a known mismatch and null when it cannot collect the evidence.
 const MISMATCH = false;
 const sandboxes: string[] = [];
 
