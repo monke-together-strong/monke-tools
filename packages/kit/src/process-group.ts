@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { readdirSync, readFileSync } from "node:fs";
 
 import { getErrnoCode, waitUntil } from "./internal.ts";
 
@@ -6,7 +7,10 @@ const DRAIN_WAIT_MS = 500;
 const KILL_WAIT_MS = 500;
 const POLL_INTERVAL_MS = 25;
 const PS_MAX_BUFFER_BYTES = 32 * 1024 * 1024;
-const PS_LINE_PATTERN = /^\s*(?<pid>\d+)\s+(?<ppid>\d+)\s+(?<pgid>\d+)\s+(?<command>.*)$/u;
+const ZOMBIE_STATE = "Z";
+
+const PS_LINE_PATTERN =
+  /^\s*(?<pid>\d+)\s+(?<ppid>\d+)\s+(?<pgid>\d+)\s+(?<state>\S+)\s+(?<command>.*)$/u;
 
 export interface ProcessGroupMember {
   readonly command: string;
@@ -15,7 +19,7 @@ export interface ProcessGroupMember {
   readonly ppid: number;
 }
 
-function isProcessGroupAlive(pgid: number): boolean {
+function canProbeProcessGroup(pgid: number): boolean {
   try {
     process.kill(-pgid, 0);
 
@@ -36,11 +40,59 @@ function signalProcessGroup(pgid: number, signal: NodeJS.Signals): void {
   }
 }
 
-function listProcessGroup(pgid: number): ProcessGroupMember[] {
+/**
+ * The running members of process group `pgid` read from `/proc`, or `undefined` when `/proc` cannot
+ * be read. Needs no `ps`, which slim container images leave out.
+ */
+function readLinuxProcessGroup(pgid: number): ProcessGroupMember[] | undefined {
+  let names: string[];
+
+  try {
+    names = readdirSync("/proc");
+  } catch {
+    return undefined;
+  }
+
+  const members: ProcessGroupMember[] = [];
+
+  for (const name of names) {
+    const pid = Number(name);
+
+    if (!Number.isInteger(pid) || pid === process.pid) {
+      continue;
+    }
+
+    try {
+      const statText = readFileSync(`/proc/${name}/stat`, "utf-8");
+      const nameEnd = statText.lastIndexOf(")");
+      const [state, ppid, memberPgid] = statText.slice(nameEnd + 2).split(" ");
+
+      if (Number(memberPgid) !== pgid || state === ZOMBIE_STATE) {
+        continue;
+      }
+
+      const args = readFileSync(`/proc/${name}/cmdline`, "utf-8").replaceAll("\0", " ").trim();
+
+      members.push({
+        command: args.length > 0 ? args : statText.slice(statText.indexOf("(") + 1, nameEnd),
+        pgid,
+        pid,
+        ppid: Number(ppid)
+      });
+    } catch {
+      // The process exited while it was being read.
+    }
+  }
+
+  return members;
+}
+
+/** The running members of process group `pgid` listed by `ps`, or `undefined` when `ps` fails. */
+function readPsProcessGroup(pgid: number): ProcessGroupMember[] | undefined {
   let output: string;
 
   try {
-    output = execFileSync("ps", ["-A", "-ww", "-o", "pid=,ppid=,pgid=,args="], {
+    output = execFileSync("ps", ["-A", "-ww", "-o", "pid=,ppid=,pgid=,stat=,args="], {
       encoding: "utf-8",
       env: { PATH: "/bin:/usr/bin" },
       maxBuffer: PS_MAX_BUFFER_BYTES,
@@ -48,7 +100,7 @@ function listProcessGroup(pgid: number): ProcessGroupMember[] {
       timeout: 10_000
     });
   } catch {
-    return [];
+    return undefined;
   }
 
   const members: ProcessGroupMember[] = [];
@@ -63,7 +115,7 @@ function listProcessGroup(pgid: number): ProcessGroupMember[] {
     const memberPgid = Number(groups.pgid);
     const pid = Number(groups.pid);
 
-    if (memberPgid === pgid && pid !== process.pid) {
+    if (memberPgid === pgid && pid !== process.pid && !groups.state?.startsWith(ZOMBIE_STATE)) {
       members.push({
         command: (groups.command ?? "").trim(),
         pgid: memberPgid,
@@ -74,6 +126,28 @@ function listProcessGroup(pgid: number): ProcessGroupMember[] {
   }
 
   return members;
+}
+
+function listProcessGroup(pgid: number): ProcessGroupMember[] | undefined {
+  return (
+    (process.platform === "linux" ? readLinuxProcessGroup(pgid) : undefined) ??
+    readPsProcessGroup(pgid)
+  );
+}
+
+/**
+ * Whether process group `pgid` still has a running member.
+ *
+ * A zombie has already exited and only waits for its parent to collect it, so it does not count.
+ * Where nothing collects orphans, as in a container without an init process, a zombie stays in its
+ * group for good, and Linux keeps answering a signal probe for that group.
+ */
+export function isProcessGroupRunning(pgid: number): boolean {
+  if (!canProbeProcessGroup(pgid)) {
+    return false;
+  }
+
+  return process.platform !== "linux" || readLinuxProcessGroup(pgid)?.length !== 0;
 }
 
 /**
@@ -88,7 +162,7 @@ export async function reapProcessGroup(
   // Helpers such as esbuild's service exit on their own shortly after their parent; they are not
   // leaks.
   const drained = await waitUntil(
-    () => !isProcessGroupAlive(pgid),
+    () => !isProcessGroupRunning(pgid),
     Date.now() + DRAIN_WAIT_MS,
     POLL_INTERVAL_MS
   );
@@ -98,18 +172,27 @@ export async function reapProcessGroup(
   }
 
   const members = listProcessGroup(pgid);
+
+  if (members?.length === 0) {
+    return [];
+  }
+
   signalProcessGroup(pgid, "SIGTERM");
 
   const exited = await waitUntil(
-    () => !isProcessGroupAlive(pgid),
+    () => !isProcessGroupRunning(pgid),
     Date.now() + Math.max(0, gracefulTimeoutMs),
     POLL_INTERVAL_MS
   );
 
   if (!exited) {
     signalProcessGroup(pgid, "SIGKILL");
-    await waitUntil(() => !isProcessGroupAlive(pgid), Date.now() + KILL_WAIT_MS, POLL_INTERVAL_MS);
+    await waitUntil(
+      () => !isProcessGroupRunning(pgid),
+      Date.now() + KILL_WAIT_MS,
+      POLL_INTERVAL_MS
+    );
   }
 
-  return members.length > 0 ? members : [{ command: "(exited)", pgid, pid: pgid, ppid: 1 }];
+  return members ?? [{ command: "(unknown)", pgid, pid: pgid, ppid: 1 }];
 }

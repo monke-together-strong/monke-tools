@@ -250,10 +250,10 @@ async function run(): Promise<number> {
       if (escalationTimer !== undefined) {
         clearTimeout(escalationTimer);
       }
-
-      process.off("SIGINT", onSigint);
-      process.off("SIGTERM", onSigterm);
     }
+
+    // The signal handlers stay installed. A signal during teardown is forwarded to whatever is left
+    // of the group, and this process still reaps it and removes the run directory before exiting.
 
     if (ownGroup && child.pid !== undefined) {
       groupLeaks = await reapProcessGroup(child.pid, parsed.gracefulTimeoutMs);

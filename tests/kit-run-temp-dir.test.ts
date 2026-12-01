@@ -231,6 +231,41 @@ setInterval(() => {}, 60_000);`
     expect(existsSync(freshUninitializedDir)).toBeTruthy();
   });
 
+  it("removes run dirs a dead sweeper had claimed and leaves a live sweeper's claims alone", async () => {
+    await using base = await createTempDir("kit-sweep-claims");
+    const deadPid = spawnSync("/bin/sh", ["-c", "exit 0"]).pid;
+
+    const claimRunDir = (claimantPid: number): string => {
+      const claimedDir = path.join(
+        base.path,
+        `.reaping-${String(deadPid)}-deadbeef-${String(claimantPid)}-0a1b2c3d`
+      );
+
+      mkdirSync(claimedDir, { recursive: true });
+      writeFileSync(
+        path.join(claimedDir, ".mts-owner.json"),
+        JSON.stringify({
+          createdAt: new Date(Date.now() - 60_000).toISOString(),
+          pid: deadPid,
+          startTime: "Mon Jan  1 00:00:00 2020",
+          token: "deadbeefcafebabe"
+        }),
+        "utf-8"
+      );
+
+      return claimedDir;
+    };
+
+    const strandedClaim = claimRunDir(deadPid);
+    const liveClaim = claimRunDir(process.pid);
+
+    const sweep = await sweepAbandonedRunDirs(base.path, { gracefulTimeoutMs: 100 });
+
+    expect(sweep.removedDirs).toStrictEqual([path.join(base.path, `${String(deadPid)}-deadbeef`)]);
+    expect(existsSync(strandedClaim)).toBeFalsy();
+    expect(existsSync(liveClaim)).toBeTruthy();
+  });
+
   it("throws LeakedTestProcessesError after reaping when failOnLeakedProcesses is true", async () => {
     await using base = await createTempDir("kit-leak-error");
 
@@ -468,6 +503,93 @@ process.exit(0);`;
       expect(result.stderr).toContain("reaped 1 leaked process");
       expect(result.stderr).toContain("sleep 300");
       await expect(waitForPidExit(sleepPid, 3000)).resolves.toBeTruthy();
+    }
+  );
+
+  it.each(CLI_RUNTIMES)(
+    "mts-test-run does not report an exited process that nothing collected ($label)",
+    async ({ cli, runtime }) => {
+      await using base = await createTempDir("kit-cli-zombie");
+
+      // The helper forks a child that exits at once, then leaves the group without collecting it, so
+      // the group holds only a zombie. `env -i` keeps the helper itself out of the run's environment scan.
+      const helper = String.raw`my $pid = fork(); exit 0 if $pid == 0; POSIX::setpgid(0, 0); sleep 2;`;
+
+      const result = spawnSync(
+        runtime,
+        [
+          cli,
+          "--base-dir",
+          base.path,
+          "--graceful-timeout-ms=300",
+          "--",
+          "/bin/sh",
+          "-c",
+          `env -i /usr/bin/perl -MPOSIX -e '${helper}' >/dev/null 2>&1 & sleep 0.3`
+        ],
+        {
+          encoding: "utf-8",
+          env: {
+            ...process.env,
+            [MONKE_TEST_RUN_DIR_ENV]: undefined,
+            [MONKE_TEST_RUN_TOKEN_ENV]: undefined
+          }
+        }
+      );
+
+      expect(result.stderr).not.toContain("leaked process");
+      expect(result.status).toBe(0);
+    }
+  );
+
+  it.each(CLI_RUNTIMES)(
+    "mts-test-run finishes its teardown when signalled after the command exits ($label)",
+    async ({ cli, runtime }) => {
+      await using base = await createTempDir("kit-cli-teardown-signal");
+      const pidFile = path.join(base.path, "sleep.pid");
+
+      await using wrapper = spawnManagedProcess(
+        runtime,
+        [
+          cli,
+          "--base-dir",
+          base.path,
+          "--graceful-timeout-ms=300",
+          "--",
+          "/bin/sh",
+          "-c",
+          `sleep 300 >/dev/null 2>&1 & echo $! > ${JSON.stringify(pidFile)}; exit 0`
+        ],
+        {
+          env: {
+            ...process.env,
+            [MONKE_TEST_RUN_DIR_ENV]: undefined,
+            [MONKE_TEST_RUN_TOKEN_ENV]: undefined
+          },
+          stdio: "ignore"
+        }
+      );
+
+      const sleepPid = Number(await waitForFileContent(pidFile));
+
+      // The leaked sleep is outside the wrapper's own process group, so stop it if the wrapper fails to.
+      onTestFinished(() => {
+        if (isPidAlive(sleepPid)) {
+          process.kill(sleepPid, "SIGKILL");
+        }
+      });
+
+      // Let the command exit so the signal lands while the wrapper waits for the group to drain.
+      await delay(150);
+      process.kill(wrapper.pid ?? 0, "SIGTERM");
+      await wrapper.exited;
+
+      await expect(waitForPidExit(sleepPid, 3000)).resolves.toBeTruthy();
+      expect(
+        readdirSync(base.path).filter(
+          (entry) => entry !== ".metadata_never_index" && entry !== "sleep.pid"
+        )
+      ).toStrictEqual([]);
     }
   );
 });

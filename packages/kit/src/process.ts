@@ -6,6 +6,7 @@ import type { Readable, Writable } from "node:stream";
 import { Worker } from "node:worker_threads";
 
 import { getErrnoCode, sleepAsync, sleepSync, waitUntil } from "./internal.ts";
+import { isProcessGroupRunning } from "./process-group.ts";
 
 const DEFAULT_GRACEFUL_TIMEOUT_MS = 3000;
 const DEFAULT_OWNER_EXIT_TIMEOUT_MS = 2000;
@@ -93,19 +94,6 @@ export interface WatchOwnerPipeOptions {
   readonly timeoutMs?: number;
 }
 
-function isProcessGroupAlive(pgid: number): boolean {
-  try {
-    process.kill(-pgid, 0);
-
-    return true;
-  } catch (cause) {
-    const code = getErrnoCode(cause);
-
-    // On macOS, probing a process group that contains only unreaped zombies returns EPERM.
-    return code !== "ESRCH" && code !== "EPERM";
-  }
-}
-
 function isPidAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
@@ -161,7 +149,7 @@ function cleanupActiveProcessesOnExit(): void {
   }
 
   for (const pgid of activeProcessGroups) {
-    if (isProcessGroupAlive(pgid)) {
+    if (isProcessGroupRunning(pgid)) {
       try {
         signalProcessGroup(pgid, "SIGKILL");
       } catch {
@@ -195,7 +183,7 @@ function untrackIfDead(pid: number): void {
     return;
   }
 
-  if (!isProcessGroupAlive(pid)) {
+  if (!isProcessGroupRunning(pid)) {
     activeProcessGroups.delete(pid);
   }
 }
@@ -346,8 +334,12 @@ export function spawnManagedProcess(
       resolve(result);
     };
 
-    child.once("error", (error) => {
-      finish({ code: null, error, signal: null });
+    child.on("error", (error) => {
+      // A child that started reports later errors, such as an abort or a failed kill, while it may
+      // still be running. Only its exit settles the handle.
+      if (pid === undefined) {
+        finish({ code: null, error, signal: null });
+      }
     });
 
     child.once("exit", (code, exitSignal) => {
@@ -361,7 +353,7 @@ export function spawnManagedProcess(
     }
 
     if (isPosix) {
-      return isProcessGroupAlive(pid);
+      return isProcessGroupRunning(pid);
     }
 
     return !settled && isPidAlive(pid);
@@ -386,7 +378,7 @@ export function spawnManagedProcess(
         return;
       }
 
-      if (!isProcessGroupAlive(pid)) {
+      if (!isProcessGroupRunning(pid)) {
         activeProcessGroups.delete(pid);
 
         return;
@@ -395,7 +387,7 @@ export function spawnManagedProcess(
       signalProcessGroup(pid, killSignal);
 
       const exitedGracefully = await waitUntil(
-        () => settled && !isProcessGroupAlive(pid),
+        () => settled && !isProcessGroupRunning(pid),
         Date.now() + Math.max(0, timeoutMs),
         DEFAULT_POLL_INTERVAL_MS
       );
@@ -406,10 +398,10 @@ export function spawnManagedProcess(
         return;
       }
 
-      if (isProcessGroupAlive(pid)) {
+      if (isProcessGroupRunning(pid)) {
         signalProcessGroup(pid, "SIGKILL");
         await waitUntil(
-          () => !isProcessGroupAlive(pid),
+          () => !isProcessGroupRunning(pid),
           Date.now() + KILL_WAIT_MS,
           DEFAULT_POLL_INTERVAL_MS
         );
@@ -439,7 +431,7 @@ export function spawnManagedProcess(
       return;
     }
 
-    if (!isProcessGroupAlive(pid)) {
+    if (!isProcessGroupRunning(pid)) {
       activeProcessGroups.delete(pid);
 
       return;
@@ -449,16 +441,16 @@ export function spawnManagedProcess(
 
     const gracefulDeadline = Date.now() + SYNC_GRACEFUL_TIMEOUT_MS;
 
-    while (Date.now() < gracefulDeadline && isProcessGroupAlive(pid)) {
+    while (Date.now() < gracefulDeadline && isProcessGroupRunning(pid)) {
       sleepSync(10);
     }
 
-    if (isProcessGroupAlive(pid)) {
+    if (isProcessGroupRunning(pid)) {
       signalProcessGroup(pid, "SIGKILL");
 
       const killDeadline = Date.now() + SYNC_KILL_WAIT_MS;
 
-      while (Date.now() < killDeadline && isProcessGroupAlive(pid)) {
+      while (Date.now() < killDeadline && isProcessGroupRunning(pid)) {
         sleepSync(10);
       }
     }

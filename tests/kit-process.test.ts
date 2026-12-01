@@ -121,6 +121,29 @@ describe("@monke-together-strong/kit/process", () => {
     expect(result.code).toBeNull();
   });
 
+  it("keeps exited pending while the child outlives an abort", async () => {
+    await using dir = await createTempDir("kit-abort");
+    const readyFile = path.join(dir.path, "ready");
+    const controller = new AbortController();
+
+    await using proc = spawnManagedProcess(
+      "/bin/sh",
+      ["-c", `trap '' TERM; echo ready > "${readyFile}"; while true; do sleep 1; done`],
+      { gracefulTimeoutMs: 150, signal: controller.signal, stdio: "ignore" }
+    );
+
+    await waitForFileContent(readyFile);
+    controller.abort();
+
+    const outcome = await Promise.race([
+      proc.exited.then(() => "exited"),
+      delay(300).then(() => "still running")
+    ]);
+
+    expect(outcome).toBe("still running");
+    expect(isPidAlive(proc.pid ?? 0)).toBeTruthy();
+  });
+
   it("supports synchronous disposal via using", async () => {
     await using dir = await createTempDir("kit-sync-proc");
     const readyFile = path.join(dir.path, "ready");

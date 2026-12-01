@@ -38,6 +38,10 @@ const DARWIN_MAX_BASE_DIR_BYTES = 45;
 
 const RUN_DIR_NAME_PATTERN = /^\d+-[0-9a-f]{8,}$/u;
 const REAPING_PREFIX = ".reaping-";
+
+const CLAIM_NAME_PATTERN =
+  /^\.reaping-(?<runName>\d+-[0-9a-f]{8,})-(?<claimantPid>\d+)-[0-9a-f]{8}$/u;
+
 const PS_LINE_PATTERN = /^\s*(?<pid>\d+)\s+(?<ppid>\d+)\s+(?<pgid>\d+)\s+(?<rest>[\s\S]*)$/u;
 const PS_ARGS_LINE_PATTERN = /^\s*(?<pid>\d+)\s+(?<command>[\s\S]*)$/u;
 const LINUX_ENV_PATH_KEYS = new Set([MONKE_TEST_RUN_DIR_ENV, "HOME", "TEMP", "TMP", "TMPDIR"]);
@@ -411,7 +415,8 @@ function isOwnerAlive(metadata: RunOwnerMetadata): boolean {
   if (metadata.startTime !== null) {
     const currentStartTime = getProcessStartTime(metadata.pid);
 
-    if (currentStartTime === null || currentStartTime !== metadata.startTime) {
+    // A failed lookup says nothing about the owner, so it must not let a sweep claim a live run.
+    if (currentStartTime !== null && currentStartTime !== metadata.startTime) {
       return false;
     }
   }
@@ -955,11 +960,15 @@ function claimAbandonedCandidates(
   const claimed: AbandonedCandidate[] = [];
 
   for (const entry of entries) {
-    if (entry === SPOTLIGHT_NEVER_INDEX_FILE || entry.startsWith(REAPING_PREFIX)) {
-      continue;
-    }
+    // A sweeper that died between claiming a run directory and removing it leaves the claim behind.
+    const strandedClaim = CLAIM_NAME_PATTERN.exec(entry)?.groups;
+    const runName = strandedClaim?.runName ?? entry;
 
-    if (!RUN_DIR_NAME_PATTERN.test(entry)) {
+    if (strandedClaim === undefined) {
+      if (!RUN_DIR_NAME_PATTERN.test(entry)) {
+        continue;
+      }
+    } else if (isPidAlive(Number(strandedClaim.claimantPid))) {
       continue;
     }
 
@@ -995,7 +1004,7 @@ function claimAbandonedCandidates(
       continue;
     }
 
-    const claimName = `${REAPING_PREFIX}${entry}-${String(process.pid)}-${randomBytes(4).toString("hex")}`;
+    const claimName = `${REAPING_PREFIX}${runName}-${String(process.pid)}-${randomBytes(4).toString("hex")}`;
     const claimedPath = path.join(baseDir, claimName);
 
     try {
@@ -1007,7 +1016,7 @@ function claimAbandonedCandidates(
 
     claimed.push({
       claimedPath,
-      originalPath: candidatePath,
+      originalPath: path.join(baseDir, runName),
       token: metadata?.token
     });
   }
