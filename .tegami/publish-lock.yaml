@@ -1,14 +1,17 @@
 core:changelogs:
-  - content: "---\npackages:\n  \"@monke-together-strong/oxc-config\":\n    type: patch\n---\n\n### Allow two-handler `.then(ok, err)`\n\nDisable `promise/prefer-catch`. `.then(ok, err)` and `.then(ok).catch(err)` are not equivalent: the `.catch` also receives failures thrown by `ok`, so the rule pushed deliberate two-handler code toward a behavior change. Oxlint offers no fix for the two-handler form for that reason. Replace `oxlint-disable` comments for `promise/prefer-catch` with plain comments when you upgrade.\n"
-    filename: 2026-11-19-promise-prefer-catch.md
+  - content: "---\npackages:\n  \"@monke-together-strong/oxc-config\":\n    type: minor\n---\n\n### Enforce test cleanup and suppression reasons\n\nBundle a first-party `mts` Oxlint plugin. In test files and `playwright*.config.*`, `mts/no-raw-temp-dir`, `mts/require-disposable-using`, and `mts/no-raw-detached-spawn` reject temp directories and child processes that are not tied to a disposable scope. Every file now gets `mts/require-suppression-reason` and `unicorn/no-abusive-eslint-disable`, so each `eslint-disable` or `oxlint-disable` directive must state a reason after `--`.\n\nWhen you upgrade, replace `mkdtemp*` in tests with `createTempDir` or `createTempDirSync` from `@monke-together-strong/kit/temp`, or `fs.mkdtempDisposable*`, bound with `using` or `await using`. Replace detached `spawn` calls with `spawnManagedProcess`, and add reasons after `--` to bare suppressions. Add `\"ESNext.Disposable\"` to `compilerOptions.lib` unless `lib` includes `ESNext` or your program loads `@types/node`. No `ES20xx` lib declares `Disposable`.\n"
+    filename: 2026-11-30-test-cleanup-rules.md
     v: 0.0.0
 core:packages:
   - id: npm:monke-tools
     updated: false
+  - id: npm:@monke-together-strong/kit
+    updated: false
   - changelogIds:
-      - 2026-11-19-promise-prefer-catch.md
+      - 2026-11-30-test-cleanup-rules.md
     id: npm:@monke-together-strong/oxc-config
     updated: true
 npm:packages:
   - id: npm:monke-tools
+  - id: npm:@monke-together-strong/kit
   - id: npm:@monke-together-strong/oxc-config
