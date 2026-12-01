@@ -318,7 +318,11 @@ describe("project skill installation", () => {
     await runCliAsync(["skills", "add", f.source, "--name", "ms", "--project"], f.runtime);
     writeSkill(path.join(f.repo, ".claude/skills"), "personal", "Personal instructions.\n");
     await runCliAsync(["skills", "remove", "ms", "--project"], f.runtime);
-    expect(f.installedAt(f.repo, "ms-view").some(existsSync)).toBeFalsy();
+
+    for (const destination of f.installedAt(f.repo, "ms-view")) {
+      expect(lstatSync(destination, { throwIfNoEntry: false })).toBeUndefined();
+    }
+
     expect(read(f.source, "ms-view/SKILL.md")).toContain("First version.");
     expect(read(f.repo, ".claude/skills/personal/SKILL.md")).toContain("Personal instructions.");
     expect(read(f.repo, ".git/info/exclude")).toContain("# User exclusions\nlocal-notes\n");

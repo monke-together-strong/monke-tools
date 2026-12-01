@@ -426,6 +426,6 @@ describe("retro-sweep citation verifier", () => {
 
     expect(missingMeta.exitCode).toBe(1);
     expect(missingMeta.stderr).toContain("Cannot infer environment ID");
-    expect(missingMeta.stderr).not.toContain("at registerDbMapping");
+    expect(missingMeta.stderr).not.toMatch(/^\s*at\s+/mu);
   });
 });
