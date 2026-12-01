@@ -28,6 +28,13 @@
         "vite-plus": "1.7.0",
       },
     },
+    "packages/kit": {
+      "name": "@monke-together-strong/kit",
+      "version": "0.1.0",
+      "bin": {
+        "mts-test-run": "./dist/cli/test-run.mjs",
+      },
+    },
     "packages/oxc-config": {
       "name": "@monke-together-strong/oxc-config",
       "version": "0.4.3",
@@ -118,6 +125,8 @@
     "@jridgewell/sourcemap-codec": ["@jridgewell/sourcemap-codec@1.5.5", "", {}, "sha512-cYQ9310grqxueWbl+WuIUIaiUaDcj7WOq5fVhEljNVgRfOUhY9fy2zTvfoqWsnebh8Sl70VScFbICvJnLKB0Og=="],
 
     "@jridgewell/trace-mapping": ["@jridgewell/trace-mapping@0.3.31", "", { "dependencies": { "@jridgewell/resolve-uri": "^3.1.0", "@jridgewell/sourcemap-codec": "^1.4.14" } }, "sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw=="],
+
+    "@monke-together-strong/kit": ["@monke-together-strong/kit@workspace:packages/kit"],
 
     "@monke-together-strong/oxc-config": ["@monke-together-strong/oxc-config@workspace:packages/oxc-config"],
 

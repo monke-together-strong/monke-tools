@@ -1,8 +1,7 @@
 import { ok } from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import path from "node:path";
 
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 
 import {
   collectCleanupEvidence,
@@ -18,7 +17,7 @@ import {
 } from "../src/session-cleanup-report.ts";
 import type { Runtime } from "../src/types.ts";
 import { preflightWorktreeRemoval } from "../src/worktree-safety.ts";
-import { ageWorktree, createRepo, git, write } from "./helpers.ts";
+import { ageWorktree, createRepo, git, makeTempDir, write } from "./helpers.ts";
 import { createTestRuntime } from "./runtime-fixture.ts";
 
 const ONE_DAY_MS = 24 * 60 * 60 * 1000;
@@ -26,7 +25,6 @@ const HEAD = "a".repeat(40);
 const OTHER_HEAD = "b".repeat(40);
 const BRANCH = "feature/finished";
 const REPOSITORY = "owner/repo";
-const sandboxes: string[] = [];
 
 function mergedPr() {
   return {
@@ -209,12 +207,6 @@ describe("cleanup committed-work policy", () => {
 });
 
 describe("cleanup evidence from real Git worktrees", () => {
-  afterEach(() => {
-    for (const sandbox of sandboxes.splice(0)) {
-      rmSync(sandbox, { force: true, recursive: true });
-    }
-  });
-
   it("proves a squash-merged PR head that default history does not contain", async () => {
     const fixture = createFixture();
     const { sourceRoot, worktreePath } = fixture.candidate;
@@ -1220,10 +1212,11 @@ function createCommitPrFixture(commits = 1) {
 }
 
 function createFixture() {
-  const tempRoot = path.resolve("tmp");
-  mkdirSync(tempRoot, { recursive: true });
-  const sandbox = mkdtempSync(path.join(tempRoot, "cleanup-eligibility-test-"));
-  sandboxes.push(sandbox);
+  const sandbox = makeTempDir("cleanup-eligibility-test", {
+    parentDir: path.resolve("tmp"),
+    realpath: false
+  });
+
   const sourceRoot = createRepo(path.join(sandbox, "source"), { "tracked.txt": "original\n" });
   const worktreePath = path.join(sandbox, "session-with-a-different-name");
   git(sourceRoot, ["remote", "add", "origin", `git@github.com:${REPOSITORY}.git`]);

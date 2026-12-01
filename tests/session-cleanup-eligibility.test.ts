@@ -1,16 +1,8 @@
 import { ok } from "node:assert/strict";
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeFileSync
-} from "node:fs";
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 import { stringify } from "yaml";
 
 import { getExpectedWorktreePath } from "../src/git.ts";
@@ -22,15 +14,15 @@ import {
 import { getSessionStateFilePath, saveSessionState } from "../src/session-state-store.ts";
 import type { Runtime, SessionState } from "../src/types.ts";
 import { preflightWorktreeRemoval } from "../src/worktree-safety.ts";
-import { ageWorktree, createRepo, git, write } from "./helpers.ts";
+import { ageWorktree, createRepo, git, makeTempDir, write } from "./helpers.ts";
 import { createTestRuntime } from "./runtime-fixture.ts";
 
-const sandboxes: string[] = [];
-
 function fixture() {
-  mkdirSync("tmp", { recursive: true });
-  const sandbox = mkdtempSync(path.resolve("tmp/session-cleanup-"));
-  sandboxes.push(sandbox);
+  const sandbox = makeTempDir("session-cleanup", {
+    parentDir: path.resolve("tmp"),
+    realpath: false
+  });
+
   const home = path.join(sandbox, "home");
   const root = createRepo(path.join(sandbox, "root"), { "tracked.txt": "root\n" });
 
@@ -146,12 +138,6 @@ async function decisionFor(f: ReturnType<typeof fixture>) {
 }
 
 describe("whole-Session read-only eligibility", () => {
-  afterEach(() => {
-    for (const sandbox of sandboxes.splice(0)) {
-      rmSync(sandbox, { force: true, recursive: true });
-    }
-  });
-
   it("accepts a Root outside default history on exact PR proof and its unchanged dependency without effects", async () => {
     const f = fixture();
     write(f.root, "tracked.txt", "rewritten default\n");

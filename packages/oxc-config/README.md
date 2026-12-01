@@ -90,6 +90,18 @@ When a function returns a value on some paths but not at its end, finish it with
 
 The preset disables `promise/prefer-catch`. `.then(ok, err)` and `.then(ok).catch(err)` are not equivalent. The `.catch` also receives failures thrown by `ok`. Oxlint offers no fix for the two-handler form for that reason.
 
+### Test cleanup rules
+
+The preset bundles a first-party `mts` Oxlint plugin. Tests that fail halfway must not leave temporary directories or child processes behind, so these rules apply to `testFiles` and `playwright*.config.*`:
+
+- `mts/no-raw-temp-dir` rejects `mkdtemp` and `mkdtempSync` from `fs` or `fs/promises`, and Effect's non-scoped `makeTempDirectory`. Use `createTempDir` or `createTempDirSync` from `@monke-together-strong/kit/temp`, `fs.mkdtempDisposable*`, or Effect's `makeTempDirectoryScoped`.
+- `mts/require-disposable-using` checks `createTempDir`, `createTempDirSync`, and `spawnManagedProcess` from `@monke-together-strong/kit`, and `mkdtempDisposable` and `mkdtempDisposableSync` from `fs`. Bind temp directories with `using` or `await using` and `spawnManagedProcess` with `await using`, return them from a wrapper, or pass them to `use` or `adopt` on a `DisposableStack` or `AsyncDisposableStack`. A `spawnManagedProcess` or `mkdtempDisposable` handle disposes asynchronously, so it needs an `AsyncDisposableStack`. Same-named functions from other modules are ignored. Name project helpers with `["error", { functions: ["makeFixture"] }]`. Listed helpers match by name wherever they come from.
+- `mts/no-raw-detached-spawn` rejects `detached` options other than `false` on `spawn`, `fork`, and `execFile` from `child_process`, on `cross-spawn`, and on `Bun.spawn` and `Bun.spawnSync`. Use `spawnManagedProcess` from `@monke-together-strong/kit/process`, which stops the whole process group on disposal.
+
+Every file also gets `mts/require-suppression-reason` and `unicorn/no-abusive-eslint-disable`. Every `eslint-disable*` and `oxlint-disable*` directive must state a reason after `--`, and `unicorn/no-abusive-eslint-disable` rejects blanket disables that would hide that check.
+
+`using` requires `"ESNext.Disposable"` in `compilerOptions.lib` unless `lib` includes `ESNext` or the program loads `@types/node`. No `ES20xx` lib declares `Disposable`.
+
 ### Framework presets
 
 `frameworks` enables Ultracite's React, TanStack, and shadcn presets and React Doctor's rules in the listed directories, relative to the config. `"."` covers the whole repository.

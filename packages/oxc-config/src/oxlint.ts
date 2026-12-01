@@ -1,4 +1,5 @@
 import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
 
 import type { OxlintConfig, OxlintOverride } from "oxlint";
 import antiSlop from "ultracite/oxlint/anti-slop";
@@ -22,6 +23,14 @@ const perfectionistPlugin = {
   specifier: localRequire.resolve("eslint-plugin-perfectionist")
 } as const;
 
+// The in-repo preset runs from TypeScript source; the published preset runs from `dist/`.
+const mtsPluginFile = import.meta.url.endsWith(".ts") ? "./mts-plugin.ts" : "./mts-plugin.mjs";
+
+const mtsPlugin = {
+  name: "mts",
+  specifier: fileURLToPath(new URL(mtsPluginFile, import.meta.url))
+} as const;
+
 const defaultTestFiles = [
   "**/*.{test,spec}.{ts,tsx,js,jsx,mts,cts,mjs,cjs}",
   "**/__tests__/**/*.{ts,tsx,js,jsx,mts,cts,mjs,cjs}",
@@ -30,6 +39,9 @@ const defaultTestFiles = [
 ];
 
 const executableTestFiles = ["**/*.{test,spec}.{ts,tsx,js,jsx,mts,cts,mjs,cjs}"];
+
+// Playwright configs can start servers or create temp dirs at load time, so they get the test cleanup rules.
+const playwrightConfigFiles = ["**/playwright*.config.{ts,js,mts,cts,mjs,cjs}"];
 
 const generatedFileIgnorePatterns = [
   // TanStack Router owns this file and explicitly requires linters and formatters to ignore it.
@@ -102,7 +114,7 @@ export function createOxlintConfig(options: CreateOxlintConfigOptions = {}): Oxl
       ...generatedFileIgnorePatterns,
       ...ignorePatterns
     ],
-    jsPlugins: [jsdocPlugin, perfectionistPlugin, ...(jsPlugins ?? [])],
+    jsPlugins: [jsdocPlugin, perfectionistPlugin, mtsPlugin, ...(jsPlugins ?? [])],
     options: {
       typeAware: true,
       typeCheck: true,
@@ -135,6 +147,15 @@ export function createOxlintConfig(options: CreateOxlintConfigOptions = {}): Oxl
         }
       },
       {
+        files: [...testFiles, ...playwrightConfigFiles],
+        rules: {
+          // Tests must tie temp dirs and child processes to a disposable scope so failures cannot leak them.
+          "mts/no-raw-detached-spawn": "error",
+          "mts/no-raw-temp-dir": "error",
+          "mts/require-disposable-using": "error"
+        }
+      },
+      {
         files: ["**/skills/**"],
         rules: {
           "node/no-process-env": "off"
@@ -153,6 +174,8 @@ export function createOxlintConfig(options: CreateOxlintConfigOptions = {}): Oxl
       "func-style": "off",
       "jsdoc-js/no-undefined-types": "error",
       "max-classes-per-file": "off",
+      // Every suppression states why; blanket disables would also hide the reason check.
+      "mts/require-suppression-reason": "error",
       "no-console": "error",
       "no-eq-null": "off",
       // Negated branches are often clearest for guard clauses and explicit definedness checks.
@@ -206,6 +229,7 @@ export function createOxlintConfig(options: CreateOxlintConfigOptions = {}): Oxl
       ],
       // Match anti-slop's unknown error-parameter convention so rejection callbacks satisfy both rules.
       "unicorn/catch-error-name": ["error", { name: "cause" }],
+      "unicorn/no-abusive-eslint-disable": "error",
       // Reduce is often the clearest expression for immutable aggregation and collection folding.
       "unicorn/no-array-reduce": "off",
       "unicorn/no-negated-condition": "off",

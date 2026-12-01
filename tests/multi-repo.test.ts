@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, rmSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -36,9 +36,8 @@ const SIBLING_START_BARRIER_DELAY_SECONDS = 0.01;
 
 function makeRepoTempDir(prefix: string) {
   const testTempRoot = path.join(projectRoot, "tmp", "tests");
-  mkdirSync(testTempRoot, { recursive: true });
 
-  return realpathSync.native(mkdtempSync(path.join(testTempRoot, `${prefix}-`)));
+  return makeTempDir(prefix, { parentDir: testTempRoot });
 }
 
 // The real allocator skips occupied host ports, so propagation checks use persisted assignments.

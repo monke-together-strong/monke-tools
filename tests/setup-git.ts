@@ -1,10 +1,13 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { devNull, tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
+import { devNull } from "node:os";
 import path from "node:path";
 
 import { afterAll } from "vite-plus/test";
 
-const configDirectory = mkdtempSync(path.join(tmpdir(), "monke-test-git-"));
+import { createTempDirSync } from "../packages/kit/src/temp.ts";
+
+const fileResources = new DisposableStack();
+const configDirectory = fileResources.use(createTempDirSync("monke-test-git")).path;
 const globalConfigPath = path.join(configDirectory, "config");
 
 writeFileSync(
@@ -13,7 +16,7 @@ writeFileSync(
 );
 
 afterAll(() => {
-  rmSync(configDirectory, { force: true, recursive: true });
+  fileResources.dispose();
 });
 
 /** Give every test and child process a Git baseline independent of the invoking shell. */

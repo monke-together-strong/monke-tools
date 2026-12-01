@@ -21,7 +21,7 @@
     "skills:check-links": "bun run scripts/check-skill-links.ts",
     "skills:review": "bun run scripts/review-skills.ts",
     "tegami": "bun run scripts/tegami.mts",
-    "test": "bun --bun vp test run",
+    "test": "bun packages/kit/src/cli/test-run.ts -- bun --bun vp test run",
     "prepare": "vp config"
   },
   "dependencies": {

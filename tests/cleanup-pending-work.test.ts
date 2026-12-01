@@ -1,8 +1,8 @@
 import { ok, strictEqual } from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { chmodSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import path from "node:path";
 
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 
 import { readOnlyCleanupRuntime } from "../src/cleanup-eligibility.ts";
 import {
@@ -11,10 +11,8 @@ import {
   provePendingWork
 } from "../src/cleanup-pending-work.ts";
 import { isPnpmBootstrapDeletion } from "../src/cleanup-pnpm-bootstrap.ts";
-import { createRepo, git, write } from "./helpers.ts";
+import { createRepo, git, makeTempDir, write } from "./helpers.ts";
 import { createTestRuntime } from "./runtime-fixture.ts";
-
-const sandboxes: string[] = [];
 
 // Raw text fixtures preserve the exact pnpm bytes required by this recognizer.
 const before = readFileSync(
@@ -30,9 +28,11 @@ const after = readFileSync(
 const manifest = { packageManager: "pnpm@12.1.0" };
 
 function fixture(files: Record<string, string> = { "a.txt": "old a\n", "b.txt": "old b\n" }) {
-  mkdirSync("tmp", { recursive: true });
-  const sandbox = mkdtempSync(path.resolve("tmp/cleanup-pending-"));
-  sandboxes.push(sandbox);
+  const sandbox = makeTempDir("cleanup-pending", {
+    parentDir: path.resolve("tmp"),
+    realpath: false
+  });
+
   const source = createRepo(path.join(sandbox, "source"), files);
   const head = git(source, ["rev-parse", "HEAD"]);
   const root = path.join(sandbox, "member");
@@ -64,12 +64,6 @@ function fixture(files: Record<string, string> = { "a.txt": "old a\n", "b.txt": 
 }
 
 describe("cleanup preservation proofs", () => {
-  afterEach(() => {
-    for (const sandbox of sandboxes.splice(0)) {
-      rmSync(sandbox, { force: true, recursive: true });
-    }
-  });
-
   describe("pending work preservation", () => {
     it("finds one forward commit preserving the complete bundle, including deleted directories, renames, modes and symlinks", () => {
       const f = fixture({

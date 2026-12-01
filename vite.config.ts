@@ -1,12 +1,7 @@
-import { createRequire } from "node:module";
-import path from "node:path";
-
 import { defineConfig } from "vite-plus";
 
 import { createOxfmtConfig } from "./packages/oxc-config/src/oxfmt.ts";
 import { createOxlintConfig } from "./packages/oxc-config/src/oxlint.ts";
-
-const workspaceRoot = import.meta.dirname;
 
 const mtsFmt = createOxfmtConfig({
   ignorePatterns: [".tegami/publish-lock.yaml", "**/imported/**"]
@@ -19,33 +14,24 @@ const mtsLint = createOxlintConfig({
       name: "vite-plus",
       specifier: "vite-plus/oxlint-plugin"
     }
+  ],
+  overrides: [
+    {
+      files: ["tests/**"],
+      rules: {
+        // Tests import the kit from source rather than the package name, so name its factories.
+        "mts/require-disposable-using": [
+          "error",
+          { functions: ["createTempDir", "createTempDirSync", "spawnManagedProcess"] }
+        ]
+      }
+    }
   ]
 });
 
 export default defineConfig({
   fmt: mtsFmt,
   lint: mtsLint,
-  pack: {
-    deps: {
-      neverBundle: true
-    },
-    dts: {
-      generator: "tsgo",
-      tsgo: {
-        path: path.resolve(
-          path.dirname(createRequire(import.meta.url).resolve("@typescript/native/package.json")),
-          "bin/tsc"
-        )
-      }
-    },
-    entry: [
-      path.resolve(workspaceRoot, "packages/oxc-config/src/oxfmt.ts"),
-      path.resolve(workspaceRoot, "packages/oxc-config/src/oxlint.ts")
-    ],
-    format: ["esm"],
-    outDir: path.resolve(workspaceRoot, "packages/oxc-config/dist"),
-    tsconfig: path.resolve(workspaceRoot, "packages/oxc-config/tsconfig.build.json")
-  },
   staged: {
     "*": "vp check --fix"
   },

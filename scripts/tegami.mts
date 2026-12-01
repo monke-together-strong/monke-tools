@@ -12,6 +12,7 @@ const releaseConfig = tegami({
     updateLockFile: true
   },
   packages: {
+    "@monke-together-strong/kit": {},
     "@monke-together-strong/oxc-config": {}
   },
   plugins: [

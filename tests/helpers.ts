@@ -5,12 +5,9 @@ import {
   readFileSync,
   readdirSync,
   realpathSync,
-  rmSync,
   utimesSync,
-  writeFileSync,
-  mkdtempSync
+  writeFileSync
 } from "node:fs";
-import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -18,11 +15,12 @@ import { afterEach } from "vite-plus/test";
 import { parse } from "yaml";
 import type * as z from "zod";
 
+import { createTempDirSync } from "../packages/kit/src/temp.ts";
 import { runCliAsync } from "../src/index.ts";
 import type { SelectPrompt, SessionRepoState, SessionState } from "../src/types.ts";
 import { createTestRuntime } from "./runtime-fixture.ts";
 
-const tempDirectories: string[] = [];
+let tempDirectories = new DisposableStack();
 const runMonkeWorkerPath = fileURLToPath(new URL("run-monke-worker.ts", import.meta.url));
 
 const NEUTRALIZED_WORKER_ENV = {
@@ -46,13 +44,9 @@ const WORKTREE_ADD_BARRIER_DELAY_SECONDS = 0.01;
 const WORKTREE_ADD_BARRIER_TIMEOUT_EXIT_CODE = 92;
 
 afterEach(() => {
-  while (tempDirectories.length > 0) {
-    const directory = tempDirectories.pop();
-
-    if (directory) {
-      rmSync(directory, { force: true, recursive: true });
-    }
-  }
+  const finished = tempDirectories;
+  tempDirectories = new DisposableStack();
+  finished.dispose();
 });
 
 /** Start `mt` in a separate process so interruption tests can terminate it mid-command. */
@@ -75,11 +69,15 @@ export function spawnMonkeWorker(options: {
   });
 }
 
-export function makeTempDir(prefix: string) {
-  const directory = realpathSync.native(mkdtempSync(path.join(tmpdir(), `${prefix}-`)));
-  tempDirectories.push(directory);
-
-  return directory;
+/**
+ * Create a temporary directory that is removed after the current test, even when the test fails.
+ * Pass `parentDir` to place it somewhere other than `os.tmpdir()`, such as the repo's `tmp/`.
+ */
+export function makeTempDir(
+  prefix: string,
+  options: { parentDir?: string; realpath?: boolean } = {}
+) {
+  return tempDirectories.use(createTempDirSync({ ...options, prefix })).path;
 }
 
 export function materializedRepoState(
