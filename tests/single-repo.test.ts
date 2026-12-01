@@ -1408,8 +1408,7 @@ apps: {}
     runMonke({ args: ["spawn", "same-session", "--no-dirty"], cwd: repoRoot, monkeHome: home });
 
     const state = loadSessionState(home, repoRoot, "same-session");
-    expect(state.copyDirty).toBeFalsy();
-    expect(state.generation.status).toBe("complete");
+    expect(state).toMatchObject({ copyDirty: false, generation: { status: "complete" } });
   });
 
   it("preserves --no-dirty on plain spawn retry and reports the exact retry command", () => {

@@ -37,7 +37,7 @@ describe("skill frontmatter tolerance", () => {
       ].join("\r\n")
     );
 
-    setSkillMetadata(skillDirectory, { disableModelInvocation: true });
+    setSkillMetadata(skillDirectory, { disableModelInvocation: false });
 
     const written = read(skillDirectory, "SKILL.md");
     const document = skillDocument.exec(written)?.groups;
@@ -45,7 +45,7 @@ describe("skill frontmatter tolerance", () => {
     expect(parse(document?.yaml ?? "")).toStrictEqual({
       "argument-hint": "format: mp4: 60fps",
       description,
-      "disable-model-invocation": true,
+      "disable-model-invocation": false,
       license: "MIT",
       metadata: { summary: "Note: nested value" },
       name: "emil-package-my-work",
@@ -55,7 +55,7 @@ describe("skill frontmatter tolerance", () => {
     expect(written).toContain("# Keep this comment");
     expect(document?.body).toBe("\r\nBody instructions.\r\n");
     expect(parse(read(skillDirectory, "agents/openai.yaml"))).toStrictEqual({
-      policy: { allow_implicit_invocation: false }
+      policy: { allow_implicit_invocation: true }
     });
   });
 

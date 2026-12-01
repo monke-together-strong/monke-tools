@@ -1,44 +1,13 @@
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 
-import { describe, expect, it } from "vite-plus/test";
+import { tegami } from "tegami";
+import { NpmPackage } from "tegami/providers/npm";
+import { beforeAll, describe, expect, it } from "vite-plus/test";
 import { parse } from "yaml";
 import * as z from "zod";
 
 const repositoryRoot = path.resolve(import.meta.dirname, "..");
-
-const PackageManifestSchema = z.object({
-  name: z.string(),
-  private: z.boolean().optional(),
-  version: z.string().optional()
-});
-
-/** Tegami's npm provider publishes versioned, non-private workspace packages. */
-function tegamiPackages() {
-  const root: unknown = JSON.parse(
-    readFileSync(path.join(repositoryRoot, "package.json"), "utf-8")
-  );
-
-  const { workspaces } = z.object({ workspaces: z.array(z.string()) }).parse(root);
-  const manifests = new Set(["package.json"]);
-
-  for (const workspace of workspaces) {
-    for (const manifest of new Bun.Glob(`${workspace}/package.json`).scanSync(repositoryRoot)) {
-      manifests.add(manifest);
-    }
-  }
-
-  return new Set(
-    [...manifests]
-      .map((manifest) =>
-        PackageManifestSchema.parse(
-          JSON.parse(readFileSync(path.join(repositoryRoot, manifest), "utf-8"))
-        )
-      )
-      .filter((manifest) => manifest.version !== undefined && manifest.private !== true)
-      .map((manifest) => manifest.name)
-  );
-}
 
 const FrontmatterSchema = z.object({
   packages: z
@@ -47,7 +16,25 @@ const FrontmatterSchema = z.object({
 });
 
 describe("Tegami release entries", () => {
-  const published = tegamiPackages();
+  const published = new Set<string>();
+
+  beforeAll(async () => {
+    await tegami({
+      cwd: repositoryRoot,
+      npm: { client: "bun" },
+      packages(pkg) {
+        if (
+          pkg instanceof NpmPackage &&
+          pkg.version !== undefined &&
+          pkg.manifest.private !== true
+        ) {
+          published.add(pkg.name);
+        }
+
+        return {};
+      }
+    }).draft();
+  });
 
   const entries = readdirSync(path.join(repositoryRoot, ".tegami")).filter((name) =>
     name.endsWith(".md")
