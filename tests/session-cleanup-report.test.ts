@@ -185,6 +185,10 @@ describe("Session cleanup explanations", () => {
       };
       dependency.evidence.committedWorkAttempted = attempted;
       const report = reportFor(snapshot);
+      expect(report).toMatchObject({ inspectionFailed: true });
+      expect(report.members[0]?.checks.committedWork.message).toContain(
+        attempted ? "inspection was attempted" : "does not establish whether"
+      );
       expect(report.members[0]?.checks.committedWork.status).toBe("unknown");
     }
   );

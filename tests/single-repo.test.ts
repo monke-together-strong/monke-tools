@@ -524,6 +524,9 @@ describe("single-repo sessions", () => {
     expect(existsSync(path.join(target, "deleted.txt"))).toBeFalsy();
     expect(read(target, "notes/nested.txt")).toBe("carry me\n");
     expect(existsSync(path.join(target, "ignored.txt"))).toBeFalsy();
+
+    write(target, "notes/nested.txt", "Session edit\n");
+    expect(read(repoRoot, "notes/nested.txt")).toBe("carry me\n");
   });
 
   it("preserves untracked symlinks on spawn without copying linked contents", () => {
