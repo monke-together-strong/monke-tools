@@ -1517,29 +1517,32 @@ apps: {}
     ).toThrow(/completed Session.*current HEAD.*use a new Session/u);
   });
 
-  it("rejects v2 Session state in Spawn through the production loader", () => {
-    const sandbox = makeTempDir("single-repo-v2-session-state");
-    const home = path.join(sandbox, "home");
+  it.each([2, 4])(
+    "reports the version and path of unsupported Session state in Spawn and named Chop (v%i)",
+    (version) => {
+      const sandbox = makeTempDir("single-repo-unsupported-session-state");
+      const home = path.join(sandbox, "home");
+      const root = createRepo(path.join(sandbox, "root"), { "monke.yml": "apps: {}\n" });
 
-    const repoRoot = createRepo(path.join(sandbox, "root"), {
-      "monke.yml": "apps: {}\n"
-    });
+      const invoke = (command: string) =>
+        runMonke({ args: [command, "legacy"], cwd: root, monkeHome: home });
 
-    const statePath = getSessionStateFilePath(home, repoRoot, "legacy");
-    write(
-      home,
-      path.relative(home, statePath),
-      `version: 2
-rootSourceRoot: ${repoRoot}
-session: legacy
-repos: []
-`
-    );
+      invoke("spawn");
+      const supported = loadSessionState(home, root, "legacy");
+      const statePath = getSessionStateFilePath(home, root, "legacy");
 
-    expect(() => runMonke({ args: ["spawn", "legacy"], cwd: repoRoot, monkeHome: home })).toThrow(
-      /Unsupported Session state version 2.*cannot migrate it/su
-    );
-  });
+      const diagnostic = new RegExp(
+        `Unsupported Session state version ${version}.*${RegExp.escape(statePath)}.*cannot migrate it`,
+        "su"
+      );
+
+      for (const state of [supported, { repos: [], rootSourceRoot: root, session: "legacy" }]) {
+        write(home, path.relative(home, statePath), JSON.stringify({ ...state, version }));
+        expect(() => invoke("spawn")).toThrow(diagnostic);
+        expect(() => invoke("chop")).toThrow(diagnostic);
+      }
+    }
+  );
 
   it("does not resume an incomplete current-head Session for spawn -m", () => {
     const sandbox = makeTempDir("single-repo-main-current-head-state");

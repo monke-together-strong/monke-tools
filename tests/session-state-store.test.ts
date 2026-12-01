@@ -62,6 +62,7 @@ describe("Session state store", () => {
     expect(store.get("/repo", "atomic")).toStrictEqual(updated);
 
     updated.copyDirty = true;
+    updated.repos.pop();
     const borrowed = store.get("/repo", "atomic");
 
     if (!borrowed) {
@@ -69,7 +70,12 @@ describe("Session state store", () => {
     }
 
     borrowed.copyDirty = true;
-    expect(store.get("/repo", "atomic")?.copyDirty).toBeFalsy();
+    expect(borrowed.repos).toHaveLength(1);
+    borrowed.repos.pop();
+    const [listed] = store.list();
+    expect(listed?.repos).toHaveLength(1);
+    listed?.repos.pop();
+    expect(store.get("/repo", "atomic")).toStrictEqual(loadSessionState(home, "/repo", "atomic"));
   });
 
   it("accepts strict v3 repo lifecycle state without an optional Diff base in loadSessionState", () => {
@@ -763,26 +769,6 @@ typo: true
     // Pin the named invariant: several of these states also trip a second, incidental rule,
     // so matching only /Invalid/ would not prove the intended one fired.
     expect(() => loadSessionState(home, state.rootSourceRoot, state.session)).toThrow(expected);
-  });
-
-  it.each([2, 4])("rejects unsupported version %i in loadSessionState", (version) => {
-    const sandbox = makeTempDir("session-state-store-future-session-version");
-    const home = path.join(sandbox, "home");
-    const sourceRoot = path.join(sandbox, "root");
-    const statePath = getSessionStateFilePath(home, sourceRoot, "banana");
-    write(
-      home,
-      path.relative(home, statePath),
-      `version: ${version}
-rootSourceRoot: ${sourceRoot}
-session: banana
-repos: []
-`
-    );
-
-    expect(() => loadSessionState(home, sourceRoot, "banana")).toThrow(
-      new RegExp(`Unsupported Session state version ${version}.*${RegExp.escape(statePath)}`, "u")
-    );
   });
 
   it("recognizes escaped worktree paths in corrupt YAML during targeted state checks", () => {
