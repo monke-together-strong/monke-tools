@@ -11,8 +11,6 @@ export interface Runtime {
    */
   exec: (command: string, args?: string[], options?: ExecOptions) => ExecResult;
   execAsync: (command: string, args?: string[], options?: ExecOptions) => Promise<ExecResult>;
-  /** Optional injected activation boundary used to prove atomic failure behavior. */
-  readonly installationActivationBoundary?: (phase: InstallationActivationPhase) => void;
   multiSelect: (prompt: MultiSelectPrompt) => Promise<string[]>;
   readonly platform: NodeJS.Platform;
   readLine: (prompt: string) => string;
@@ -28,8 +26,6 @@ export interface Runtime {
   writeStderr: (text: string) => void;
   writeStdout: (text: string) => void;
 }
-
-export type InstallationActivationPhase = "final-rename" | "pointer-replacement";
 
 export type SessionMaterializationCheckpoint =
   | "cleanup-obligation"

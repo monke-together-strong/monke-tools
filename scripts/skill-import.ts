@@ -43,7 +43,7 @@ export interface ResolveSkillSelectorSlugMappingsOptions {
   source: string;
 }
 
-export function extractSecurityRiskAssessment(output: string) {
+function extractSecurityRiskAssessment(output: string) {
   const assessment = parseSecurityRiskAssessment(output);
 
   if (!assessment) {

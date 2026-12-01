@@ -5,8 +5,7 @@ import path from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
 import { getExpectedWorktreePath } from "../src/git.ts";
-import { SHELL_DIRECTORY_DIRECTIVE_ENV } from "../src/shell.ts";
-import { createRepo, makeTempDir, read, runMonke } from "./helpers.ts";
+import { createRepo, makeTempDir, read, runMonke, write, writeExecutable } from "./helpers.ts";
 
 type SupportedShell = "bash" | "zsh";
 
@@ -14,47 +13,57 @@ function isShellAvailable(shell: SupportedShell) {
   return spawnSync(shell, ["-c", "exit 0"], { stdio: "ignore" }).error === undefined;
 }
 
-function runGeneratedAdapter(shell: SupportedShell, mtStatus: number, targetExists: boolean) {
+function runInstalledAdapter(shell: SupportedShell, mtStatus: number, targetExists: boolean) {
   const sandbox = makeTempDir(`shell-adapter-${shell}-${mtStatus}-${targetExists}`);
   const targetPath = path.join(sandbox, targetExists ? "target" : "missing");
-  const binaryPath = path.join(sandbox, "fake-mt");
+  const binaryPath = path.join(sandbox, "custom bin", "mt");
+  const shellHome = path.join(sandbox, "home");
+  const startupFile = path.join(shellHome, shell === "bash" ? ".bashrc" : ".zshrc");
 
   if (targetExists) {
     mkdirSync(targetPath);
   }
 
-  writeFileSync(
+  writeExecutable(
     binaryPath,
     `#!/bin/sh
+if [ "$1" != adapter-probe ]; then
+  exec "$MONKE_TEST_BUN" "$MONKE_TEST_CLI" "$@"
+fi
 printf '%s' "$MONKE_TEST_TARGET" > "$MONKE_SHELL_DIR_DIRECTIVE"
 exit ${mtStatus}
-`,
-    "utf-8"
+`
   );
-  chmodSync(binaryPath, 0o755);
 
-  const adapter = runMonke({
-    args: ["shell", "init", shell, "--binary", binaryPath],
+  runMonke({
+    args: ["shell", "install", "--binary", binaryPath],
     cwd: sandbox,
+    extraEnv: { HOME: shellHome, SHELL: `/bin/${shell}`, ZDOTDIR: shellHome },
     monkeHome: path.join(sandbox, "monke-home")
-  }).stdout;
+  });
 
   const result = spawnSync(
     shell,
     [
       "-c",
-      `${adapter}
-monke 2>/dev/null
+      `. "$1"
+monke adapter-probe 2>/dev/null
 mt_status=$?
 printf '%s\\n%s\\n' "$PWD" "$mt_status"
-`
+`,
+      "shell-test",
+      startupFile
     ],
     {
       cwd: sandbox,
       encoding: "utf-8",
       env: {
-        ...process.env,
-        MONKE_TEST_TARGET: targetPath
+        HOME: shellHome,
+        MONKE_TEST_BUN: process.execPath,
+        MONKE_TEST_CLI: path.resolve(import.meta.dirname, "../src/index.ts"),
+        MONKE_TEST_TARGET: targetPath,
+        PATH: "/usr/bin:/bin",
+        ZDOTDIR: shellHome
       }
     }
   );
@@ -90,7 +99,7 @@ describe("shell navigation", () => {
       args: ["spawn", "banana"],
       cwd: repoRoot,
       extraEnv: {
-        [SHELL_DIRECTORY_DIRECTIVE_ENV]: directivePath
+        MONKE_SHELL_DIR_DIRECTIVE: directivePath
       },
       monkeHome: home
     });
@@ -204,7 +213,7 @@ apps:
       args: ["materialize"],
       cwd: worktreeRoot,
       extraEnv: {
-        [SHELL_DIRECTORY_DIRECTIVE_ENV]: directivePath
+        MONKE_SHELL_DIR_DIRECTIVE: directivePath
       },
       monkeHome: home
     });
@@ -219,7 +228,7 @@ apps:
     it.skipIf(!available)(
       `honors a directory request and preserves a nonzero mt status${availability}`,
       () => {
-        const result = runGeneratedAdapter(shell, 23, true);
+        const result = runInstalledAdapter(shell, 23, true);
 
         expect(result.processStatus).toBe(0);
         expect(result.reportedPath).toBe(result.targetPath);
@@ -230,7 +239,7 @@ apps:
     it.skipIf(!available)(
       `handles a failed directory request after mt status 0${availability}`,
       () => {
-        const result = runGeneratedAdapter(shell, 0, false);
+        const result = runInstalledAdapter(shell, 0, false);
 
         expect(result.processStatus).toBe(0);
         expect(result.reportedPath).toBe(result.sandbox);
@@ -241,7 +250,7 @@ apps:
     it.skipIf(!available)(
       `handles a failed directory request after mt status 23${availability}`,
       () => {
-        const result = runGeneratedAdapter(shell, 23, false);
+        const result = runInstalledAdapter(shell, 23, false);
 
         expect(result.processStatus).toBe(0);
         expect(result.reportedPath).toBe(result.sandbox);
@@ -259,34 +268,64 @@ apps:
       const sandbox = makeTempDir(`shell-install-${shell}`);
       const monkeHome = path.join(sandbox, "monke-home");
       const shellHome = path.join(sandbox, "shell-home");
-      const stableBinary = path.join(shellHome, ".local", "bin", "mt");
-      const results = [];
+      const stableBinary = path.join(shellHome, "custom bin", "mt");
+      const oldBinary = path.join(shellHome, "old-mt");
+      const before = "# user settings before Monke\n";
+      const after = "# user settings after Monke\n";
+      write(shellHome, startupFile, before);
 
-      for (const _attempt of [1, 2]) {
-        results.push(
-          runMonke({
-            args: ["shell", "install", "--binary", stableBinary],
-            cwd: sandbox,
-            extraEnv: {
-              HOME: shellHome,
-              SHELL: `/bin/${shell}`
-            },
-            monkeHome
-          })
-        );
-      }
+      function install(binary: string) {
+        const result = runMonke({
+          args: ["shell", "install", "--binary", binary],
+          cwd: sandbox,
+          extraEnv: { HOME: shellHome, SHELL: `/bin/${shell}` },
+          monkeHome
+        });
 
-      const contents = read(shellHome, startupFile);
-      expect(contents.match(/monke-tools shell integration/gu)).toHaveLength(2);
-      expect(contents).toContain(`'${stableBinary}' shell init`);
-      expect(existsSync(path.join(shellHome, otherStartupFile))).toBeFalsy();
-
-      for (const result of results) {
         expect(result.stderr).toContain(
           `Installed shell integration in ${path.join(shellHome, startupFile)}`
         );
         expect(result.stderr).toContain("Restart your shell");
+
+        return read(shellHome, startupFile);
       }
+
+      const first = install(oldBinary);
+      expect(first.startsWith(before)).toBeTruthy();
+      write(shellHome, startupFile, first + after);
+      const refreshed = install(stableBinary);
+      expect(refreshed).not.toBe(first + after);
+      expect(refreshed.startsWith(before)).toBeTruthy();
+      expect(refreshed.endsWith(after)).toBeTruthy();
+      expect(install(stableBinary)).toBe(refreshed);
+      expect(existsSync(path.join(shellHome, otherStartupFile))).toBeFalsy();
+
+      if (!isShellAvailable(shell)) {
+        return;
+      }
+
+      writeExecutable(stableBinary, '#!/bin/sh\nexec "$MONKE_TEST_BUN" "$MONKE_TEST_CLI" "$@"\n');
+
+      const result = spawnSync(
+        shell,
+        ["-c", '. "$1" && monke home', "shell-test", path.join(shellHome, startupFile)],
+        {
+          cwd: shellHome,
+          encoding: "utf-8",
+          env: {
+            HOME: shellHome,
+            MONKE_HOME: monkeHome,
+            MONKE_TEST_BUN: process.execPath,
+            MONKE_TEST_CLI: path.resolve(import.meta.dirname, "../src/index.ts"),
+            PATH: "/usr/bin:/bin",
+            ZDOTDIR: shellHome
+          }
+        }
+      );
+
+      expect(result.status).toBe(0);
+      expect(result.stderr).toBe("");
+      expect(result.stdout).toBe(`${monkeHome}\n`);
     }
   );
 

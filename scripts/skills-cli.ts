@@ -3,32 +3,14 @@ import path from "node:path";
 
 import { MonkeError } from "../src/errors.ts";
 import { createRuntime } from "../src/runtime.ts";
-import type { Runtime } from "../src/types.ts";
 
 export const SKILLS_CLI_VERSION = "1.7.0";
 const NPX_COMMAND = process.platform === "win32" ? "npx.cmd" : "npx";
 
-export interface BuildSkillsInstallArgsOptions {
-  importerVersion?: string;
-  selectors: readonly string[];
-  source: string;
-}
-
-export function buildSkillsListArgs(source: string) {
+export function buildSkillsInstallArgs(options: { selectors: readonly string[]; source: string }) {
   return [
     "--yes",
     `skills@${SKILLS_CLI_VERSION}`,
-    "add",
-    source,
-
-    "-l"
-  ];
-}
-
-export function buildSkillsInstallArgs(options: BuildSkillsInstallArgsOptions) {
-  return [
-    "--yes",
-    `skills@${options.importerVersion ?? SKILLS_CLI_VERSION}`,
     "add",
     options.source,
 
@@ -67,18 +49,6 @@ export function listStagedSkillSlugs(stagingDirectory: string) {
   return stagedSkillNames;
 }
 
-export function runSkillsCaptured(
-  args: string[],
-  cwd: string,
-  runtime: Runtime = createRuntime({ cwd })
-) {
-  return runtime.exec(NPX_COMMAND, args, { cwd });
-}
-
-export function runSkillsCapturedAsync(
-  args: string[],
-  cwd: string,
-  runtime: Runtime = createRuntime({ cwd })
-) {
-  return runtime.execAsync(NPX_COMMAND, args, { cwd });
+export function runSkillsCaptured(args: string[], cwd: string) {
+  return createRuntime({ cwd }).exec(NPX_COMMAND, args);
 }

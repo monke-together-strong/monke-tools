@@ -5,7 +5,7 @@ import { configureCliParser, reportCliFailure } from "../src/cli-errors.ts";
 import { ThrownValueSchema } from "../src/errors.ts";
 import { clearSkillReviews, reviewSkillRevisions } from "./skill-review.ts";
 
-export async function runReviewSkills(argv = process.argv.slice(2)) {
+async function runReviewSkills() {
   const program = new Command().name("bun run skills:review");
   program
     .command("clear")
@@ -21,7 +21,7 @@ export async function runReviewSkills(argv = process.argv.slice(2)) {
       await reviewSkillRevisions(base, head, options);
     });
   configureCliParser(program);
-  await program.parseAsync(argv, { from: "user" });
+  await program.parseAsync();
 }
 
 if (import.meta.main) {

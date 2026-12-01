@@ -1,3 +1,4 @@
+import { ok } from "node:assert/strict";
 import {
   existsSync,
   mkdirSync,
@@ -14,7 +15,10 @@ import { stringify } from "yaml";
 
 import { getExpectedWorktreePath } from "../src/git.ts";
 import { inspectSessionCleanup } from "../src/session-cleanup-eligibility.ts";
-import { createSessionCleanupReport } from "../src/session-cleanup-report.ts";
+import {
+  createSessionCleanupReport,
+  formatSessionCleanupReport
+} from "../src/session-cleanup-report.ts";
 import { getSessionStateFilePath, saveSessionState } from "../src/session-state-store.ts";
 import type { Runtime, SessionState } from "../src/types.ts";
 import { preflightWorktreeRemoval } from "../src/worktree-safety.ts";
@@ -148,8 +152,10 @@ describe("whole-Session read-only eligibility", () => {
     }
   });
 
-  it("requires Root PR proof and accepts its unchanged dependency, without effects", async () => {
+  it("accepts a Root outside default history on exact PR proof and its unchanged dependency without effects", async () => {
     const f = fixture();
+    write(f.root, "tracked.txt", "rewritten default\n");
+    git(f.root, ["commit", "--amend", "-am", "rewrite Root default history"]);
     const statePath = getSessionStateFilePath(f.home, f.root, f.state.session);
     const before = readFileSync(statePath, "utf-8");
     const result = await decisionFor(f);
@@ -160,25 +166,26 @@ describe("whole-Session read-only eligibility", () => {
     expect(existsSync(path.join(f.home, "lock"))).toBeFalsy();
   });
 
-  it.each(["dirty", "unique-commit", "locked"])(
-    "blocks the entire Session on a %s dependency",
-    async (kind) => {
-      const f = fixture();
+  it.each([
+    ["dirty", "dirty-worktree"],
+    ["unique-commit", "no-merged-pr"],
+    ["locked", "identity-unverified"]
+  ])("blocks the entire Session on a %s dependency", async (kind, code) => {
+    const f = fixture();
 
-      if (kind === "dirty" || kind === "unique-commit") {
-        write(f.dependencyPath, "tracked.txt", "unfinished\n");
+    if (kind === "dirty" || kind === "unique-commit") {
+      write(f.dependencyPath, "tracked.txt", "unfinished\n");
 
-        if (kind === "unique-commit") {
-          git(f.dependencyPath, ["commit", "-am", "unfinished"]);
-        }
-      } else {
-        git(f.dependency, ["worktree", "lock", f.dependencyPath]);
+      if (kind === "unique-commit") {
+        git(f.dependencyPath, ["commit", "-am", "unfinished"]);
       }
-
-      const result = await decisionFor(f);
-      expect(result.decision.eligible).toBeFalsy();
+    } else {
+      git(f.dependency, ["worktree", "lock", f.dependencyPath]);
     }
-  );
+
+    const result = await decisionFor(f);
+    expect(result.decision).toMatchObject({ eligible: false, reasons: [code] });
+  });
 
   it("passes a detached dependency already in default history within its retained Session", async () => {
     const f = fixture();
@@ -232,6 +239,7 @@ describe("whole-Session read-only eligibility", () => {
       throw new Error("Missing fixture dependency");
     }
 
+    saveSessionState(f.home, { ...f.state, cleanupHold: true });
     saveSessionState(f.home, { ...f.state, repos: [dependencyRepo], rootSourceRoot: f.dependency });
     const report = await inspectSessionCleanup(f.runtime, f.home);
     expect(report.sessions).toHaveLength(2);
@@ -243,12 +251,19 @@ describe("whole-Session read-only eligibility", () => {
 
     // Same Session name on both records: the message must name the other Root to be useful.
     const rootRow = report.sessions.find((row) => row.snapshot.rootSourceRoot === f.root);
-    expect(rootRow?.snapshot.problems?.[0]?.message).toContain(
-      `also recorded by Session ${f.state.session} at ${f.dependency}`
-    );
+    ok(rootRow, "Missing Root inspection");
+    const explanation = createSessionCleanupReport(rootRow);
+    expect(explanation.outcome).toBe("skipped");
+    expect(explanation.reasons.map((reason) => reason.code).toSorted()).toStrictEqual([
+      "held",
+      "ownership-conflict"
+    ]);
+    const conflict = `also recorded by Session ${f.state.session} at ${f.dependency}`;
+    expect(rootRow.snapshot.problems?.[0]?.message).toContain(conflict);
+    expect(formatSessionCleanupReport(explanation)).toContain(conflict);
   });
 
-  it("lists each Source's worktrees once per collection pass and still rereads before deciding", async () => {
+  it("bounds worktree listings per Source and rejects a dependency locked during provider lookup", async () => {
     const f = fixture();
     const listings: string[] = [];
     const original = f.runtime.exec;
@@ -260,13 +275,25 @@ describe("whole-Session read-only eligibility", () => {
       return original(command, args, options);
     };
 
-    const result = await decisionFor(f);
-    expect(result.decision.eligible).toBeTruthy();
+    const provider = f.runtime.execAsync;
+    f.runtime.execAsync = async (command, args, options) => {
+      if (args?.[1]?.includes("owner/root/pulls?")) {
+        git(f.dependency, ["worktree", "lock", f.dependencyPath]);
+      }
 
-    // One collection pass, one post-provider recheck pass, and one unowned-worktree discovery.
+      return await provider(command, args, options);
+    };
+
+    const result = await decisionFor(f);
+
     for (const source of [f.root, f.dependency]) {
-      expect(listings.filter((cwd) => cwd === source)).toHaveLength(3);
+      expect(listings.filter((cwd) => cwd === source).length).toBeLessThanOrEqual(3);
     }
+
+    expect(result.decision).toMatchObject({
+      eligible: false,
+      reasons: ["member-changed-during-inspection"]
+    });
   });
 
   it.each([false, true])(
@@ -308,36 +335,45 @@ describe("whole-Session read-only eligibility", () => {
     expect(result.decision.reasons).toContain("invalid-state-overlap");
   });
 
-  it.each(["hold", "operation-lock", "state-change", "member-change"])(
-    "blocks a finished Session on %s",
-    async (kind) => {
-      const f = fixture();
+  it.each([
+    ["hold", "held"],
+    ["operation-lock", "operation-lock-present"],
+    ["state-change", "state-changed-during-inspection"],
+    [
+      "member-change",
+      expect.toBeOneOf([
+        "dirty-worktree",
+        "changed-during-inspection",
+        "member-changed-during-inspection"
+      ])
+    ]
+  ])("blocks a finished Session on %s", async (kind, reason) => {
+    const f = fixture();
 
-      if (kind === "hold") {
-        saveSessionState(f.home, { ...f.state, cleanupHold: true });
-      } else if (kind === "operation-lock") {
-        writeFileSync(path.join(f.home, "lock"), "unverified lock");
-      } else {
-        const original = f.runtime.execAsync;
-        f.runtime.execAsync = async (command, args, options) => {
-          const result = await original(command, args, options);
+    if (kind === "hold") {
+      saveSessionState(f.home, { ...f.state, cleanupHold: true });
+    } else if (kind === "operation-lock") {
+      writeFileSync(path.join(f.home, "lock"), "unverified lock");
+    } else {
+      const original = f.runtime.execAsync;
+      f.runtime.execAsync = async (command, args, options) => {
+        const result = await original(command, args, options);
 
-          if (args?.[1]?.includes("owner/root/pulls?")) {
-            if (kind === "state-change") {
-              saveSessionState(f.home, { ...f.state, cleanupHold: true });
-            } else {
-              write(f.dependencyPath, "late.txt", "work arrived during Root lookup\n");
-            }
+        if (args?.[1]?.includes("owner/root/pulls?")) {
+          if (kind === "state-change") {
+            saveSessionState(f.home, { ...f.state, cleanupHold: true });
+          } else {
+            write(f.dependencyPath, "late.txt", "work arrived during Root lookup\n");
           }
+        }
 
-          return result;
-        };
-      }
-
-      const result = await decisionFor(f);
-      expect(result.decision.eligible).toBeFalsy();
+        return result;
+      };
     }
-  );
+
+    const result = await decisionFor(f);
+    expect(result.decision).toMatchObject({ eligible: false, reasons: [reason] });
+  });
 
   it("rechecks an earlier dependency after the Root finishes its provider reads", async () => {
     const f = fixture();
@@ -380,7 +416,13 @@ describe("whole-Session read-only eligibility", () => {
       const target = missing === "root" ? f.rootPath : f.dependencyPath;
       git(source, ["worktree", "remove", target]);
       const result = await decisionFor(f);
-      expect(result.decision).toMatchObject({ eligible: true, kind: "recovery" });
+      const report = createSessionCleanupReport(result);
+      expect(report.outcome).toBe("eligible");
+      expect(report.eligibility).toMatchObject({ eligible: true, kind: "recovery" });
+      expect(
+        report.members.find((member) => member.worktreePath === target)?.checks.committedWork.status
+      ).toBe("not-needed");
+      expect(formatSessionCleanupReport(report)).toContain("Eligible (not attempted)");
       const remaining = missing === "root" ? f.dependencyPath : f.rootPath;
       write(remaining, "untracked.txt", "unfinished work\n");
       const dirty = await decisionFor(f);
@@ -418,6 +460,7 @@ describe("whole-Session read-only eligibility", () => {
     };
 
     const result = await decisionFor(f);
+    expect(result.decision.eligible).toBeFalsy();
     expect(result.decision.reasons).toContain("member-changed-during-inspection");
     const report = createSessionCleanupReport(result);
     expect(report.members[0]?.checks.local.status).toBe("unknown");

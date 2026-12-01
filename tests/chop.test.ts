@@ -9,7 +9,6 @@ import {
   loadSessionState,
   saveSessionState
 } from "../src/session-state-store.ts";
-import { SHELL_DIRECTORY_DIRECTIVE_ENV } from "../src/shell.ts";
 import {
   completeSessionState,
   createConfiguredRepo as createRepo,
@@ -173,7 +172,6 @@ function createFailingCleanupSessionFixture(prefix: string) {
 
   return {
     home,
-    root,
     sandbox,
     statePath: getSessionStateFilePath(home, root, "retry"),
     worktree
@@ -422,7 +420,7 @@ apps: {}
       binDirectory: fixture.binDirectory,
       cwd: fixture.depWorktree,
       extraEnv: {
-        [SHELL_DIRECTORY_DIRECTIVE_ENV]: directivePath
+        MONKE_SHELL_DIR_DIRECTIVE: directivePath
       },
       monkeHome: fixture.home
     });
@@ -1149,7 +1147,7 @@ external:
         args: ["chop"],
         cwd: fixture.worktree,
         extraEnv: {
-          [SHELL_DIRECTORY_DIRECTIVE_ENV]: directivePath
+          MONKE_SHELL_DIR_DIRECTIVE: directivePath
         },
         monkeHome: fixture.home
       });
@@ -2024,7 +2022,7 @@ apps: {}
       args: ["chop"],
       cwd: fixture.worktreePath,
       extraEnv: {
-        [SHELL_DIRECTORY_DIRECTIVE_ENV]: directivePath
+        MONKE_SHELL_DIR_DIRECTIVE: directivePath
       },
       monkeHome: fixture.home
     });
@@ -2037,7 +2035,7 @@ apps: {}
   it("does not run Cleanup commands or mutate Session state for Ordinary Chop", () => {
     const fixture = createOrdinaryFixture("chop-no-session-state", {
       files: {
-        "monke.yml": "cleanupCommand: 'touch cleanup-ran'\n",
+        "monke.yml": "cleanupCommand: 'touch ../cleanup-ran'\n",
         "README.md": "source\n"
       }
     });
@@ -2052,6 +2050,6 @@ apps: {}
     });
 
     expect(readFileSync(statePath, "utf-8")).toBe("untouched\n");
-    expect(existsSync(path.join(fixture.sourceRoot, "cleanup-ran"))).toBeFalsy();
+    expect(existsSync(path.join(fixture.sandbox, "cleanup-ran"))).toBeFalsy();
   });
 });

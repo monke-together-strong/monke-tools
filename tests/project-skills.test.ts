@@ -334,7 +334,11 @@ describe("project skill installation", () => {
     const namespace = path.join(f.repo, ".agents/skills/monke-tools");
     rmSync(path.join(namespace, ".monke-tools-namespace.json"));
     await runCliAsync(["skills", "update", "--project"], f.runtime);
-    expect(existsSync(path.join(namespace, ".monke-tools-namespace.json"))).toBeTruthy();
+    expect(JSON.parse(read(namespace, ".monke-tools-namespace.json"))).toMatchObject({
+      links: [{ name: "imported", sourcePath: path.join(f.registry, "skills/imported") }],
+      managedBy: "monke-tools",
+      version: 1
+    });
   });
 
   it("rediscovers added and removed folders on project update", async () => {

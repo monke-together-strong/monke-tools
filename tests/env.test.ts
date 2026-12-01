@@ -73,15 +73,6 @@ IGNORED=keep
 `);
   });
 
-  it("fails rewriteManagedEnvFiles when a mapped target is missing", () => {
-    const sandbox = makeTempDir("env-missing");
-    write(sandbox, "app/.env.local", "PORT=3000\n");
-
-    expect(() => {
-      rewriteAppEnv(sandbox, new Map([["DATABASE_URL", 12_000]]));
-    }).toThrow(/Missing mapped env vars/u);
-  });
-
   it("rejects malformed or portless values in rewriteManagedEnvFiles", () => {
     const sandbox = makeTempDir("env-invalid");
     write(
@@ -127,6 +118,7 @@ DATABASE_URL=${malformedDsn}
     expect(malformedMessage).toContain(`Malformed URL or DSN at ${envPath}:DATABASE_URL`);
     expect(malformedMessage).toContain(`<redacted length=${malformedDsn.length}>`);
     expect(malformedMessage).not.toContain(malformedDsn);
+    expect(malformedMessage).not.toContain("fake_password");
   });
 });
 

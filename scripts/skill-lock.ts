@@ -576,7 +576,7 @@ export async function stageGitSkillSource(options: {
 
   if (declared.recipes.length > 0) {
     // Never follow imports declared by an imported source itself.
-    await restoreLockedImports(checkout, false, runtime, declared);
+    await restoreLockedImports(checkout, runtime, declared);
 
     for (const item of imported) {
       if (!publisherGuidanceSelected(item, selected)) {
@@ -1297,23 +1297,14 @@ export async function withSkillImportMutation<T>(
   );
 }
 
-export async function restoreSkillImports(
-  repoRoot: string,
-  includeDeclaredImports = true,
-  runtime?: Runtime,
-  store?: Pick<SkillImportRecipeStore, "recipes">
-) {
-  await withSkillImportMutation(
-    repoRoot,
-    () => restoreLockedImports(repoRoot, includeDeclaredImports, runtime, store),
-    runtime
-  );
+export async function restoreSkillImports(repoRoot: string) {
+  await withSkillImportMutation(repoRoot, () => restoreLockedImports(repoRoot));
 }
 
 /** Restore source-checkout declarations, reading YAML while holding the mutation lock. */
 export async function restoreRepoSkillImports(repoRoot: string) {
   await withSkillImportMutation(repoRoot, () =>
-    restoreLockedImports(repoRoot, false, undefined, readRepoImportRecipeStore(repoRoot))
+    restoreLockedImports(repoRoot, undefined, readRepoImportRecipeStore(repoRoot))
   );
 }
 
@@ -1358,7 +1349,6 @@ export async function restoreLockedRecipe(
 
 export async function restoreLockedImports(
   repoRoot: string,
-  includeDeclaredImports: boolean,
   runtime?: Runtime,
   store?: Pick<SkillImportRecipeStore, "recipes">,
   commitState?: () => void
@@ -1396,13 +1386,7 @@ export async function restoreLockedImports(
 
             stagingDirectories.push(stagingDirectory);
             mkdirSync(stagingDirectory, { recursive: true });
-            await stageLockedRecipe(
-              recipe,
-              stagingDirectory,
-              repoRoot,
-              includeDeclaredImports,
-              runtime
-            );
+            await stageLockedRecipe(recipe, stagingDirectory, repoRoot, false, runtime);
 
             const guidance = recipe.skills.map((item) => ({
               ...item,

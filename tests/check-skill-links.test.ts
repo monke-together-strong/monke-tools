@@ -1,9 +1,8 @@
-import { mkdirSync } from "node:fs";
+import { cpSync, mkdirSync, symlinkSync } from "node:fs";
 import path from "node:path";
 
 import { describe, expect, it } from "vite-plus/test";
 
-import { checkSkillLinks } from "../scripts/check-skill-links.ts";
 import { BUNDLED_GUIDANCE_FOLDERS } from "../src/release-guidance.ts";
 import { makeTempDir, write } from "./helpers.ts";
 
@@ -16,11 +15,30 @@ function guidanceFixture() {
 
   write(root, "instructions/GLOBAL.md", "Global instructions.\n");
 
+  cpSync(new URL("../scripts", import.meta.url), path.join(root, "scripts"), { recursive: true });
+
+  for (const directory of ["src", "node_modules"]) {
+    symlinkSync(
+      path.resolve(import.meta.dirname, "..", directory),
+      path.join(root, directory),
+      "dir"
+    );
+  }
+
   return root;
 }
 
+function checkLinks(root: string) {
+  const result = Bun.spawnSync([process.execPath, "scripts/check-skill-links.ts"], { cwd: root });
+
+  return {
+    diagnostics: result.stderr.toString().trimEnd().split("\n").filter(Boolean),
+    exitCode: result.exitCode
+  };
+}
+
 describe("Packaged skill links", () => {
-  it("rejects checkout-only links even when their document and heading exist", async () => {
+  it("rejects checkout-only links even when their document and heading exist", () => {
     const root = guidanceFixture();
     write(root, "docs/reference/session-lifecycle.md", "# Ownership and execution\n");
     write(
@@ -29,12 +47,15 @@ describe("Packaged skill links", () => {
       "[Recovery](../../../docs/reference/session-lifecycle.md#ownership-and-execution)\n"
     );
 
-    await expect(checkSkillLinks(root)).resolves.toStrictEqual([
-      "skills/internal/core/SKILL.md:1: missing packaged link target: ../../../docs/reference/session-lifecycle.md#ownership-and-execution"
-    ]);
+    expect(checkLinks(root)).toStrictEqual({
+      diagnostics: [
+        "skills/internal/core/SKILL.md:1: missing packaged link target: ../../../docs/reference/session-lifecycle.md#ownership-and-execution"
+      ],
+      exitCode: 1
+    });
   });
 
-  it("checks support documents, imported guidance, images, and reference-style links", async () => {
+  it("checks support documents, imported guidance, images, and reference-style links", () => {
     const root = guidanceFixture();
     write(root, "skills/internal/core/references/details.md", "![Diagram](missing.png)\n");
     write(
@@ -44,14 +65,17 @@ describe("Packaged skill links", () => {
     );
     write(root, "skills/imported/example/SKILL.md", "[Support](missing.md)\n");
 
-    await expect(checkSkillLinks(root)).resolves.toStrictEqual([
-      "skills/imported/example/SKILL.md:1: missing packaged link target: missing.md",
-      "skills/internal/core/references/details.md:1: missing packaged link target: missing.png",
-      "skills/references/internal/shared.md:3: missing packaged link target: absent.md"
-    ]);
+    expect(checkLinks(root)).toStrictEqual({
+      diagnostics: [
+        "skills/imported/example/SKILL.md:1: missing packaged link target: missing.md",
+        "skills/internal/core/references/details.md:1: missing packaged link target: missing.png",
+        "skills/references/internal/shared.md:3: missing packaged link target: absent.md"
+      ],
+      exitCode: 1
+    });
   });
 
-  it("resolves shared references and encoded paths while ignoring example code and nonrelative links", async () => {
+  it("resolves shared references and encoded paths while ignoring example code and nonrelative links", () => {
     const root = guidanceFixture();
     write(root, "skills/references/internal/Shared reference.md", "# Recovery\n");
     write(root, "skills/internal/core/100%.md", "Percent filename.\n");
@@ -60,6 +84,7 @@ describe("Packaged skill links", () => {
       "skills/internal/core/SKILL.md",
       [
         '[Shared](../../references/internal/Shared%20reference.md#recovery "Recovery")',
+        "[Missing](missing%20guide.md)",
         "[Directory](../../references/internal/)",
         "[Percent](100%.md)",
         "[Heading](#heading)",
@@ -72,6 +97,13 @@ describe("Packaged skill links", () => {
       ].join("\n\n")
     );
 
-    await expect(checkSkillLinks(root)).resolves.toStrictEqual([]);
+    expect(checkLinks(root)).toStrictEqual({
+      diagnostics: [
+        "skills/internal/core/SKILL.md:3: missing packaged link target: missing%20guide.md"
+      ],
+      exitCode: 1
+    });
+    write(root, "skills/internal/core/missing guide.md", "Now packaged.\n");
+    expect(checkLinks(root)).toStrictEqual({ diagnostics: [], exitCode: 0 });
   });
 });

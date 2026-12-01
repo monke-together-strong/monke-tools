@@ -53,9 +53,11 @@ function historyFixture() {
   };
 
   const openedComparison = () => {
-    const [flag, commit, repository] = read(bin, path.basename(reviewLog)).trim().split("\n");
+    const [flag, commit, repository, ...extra] = read(bin, path.basename(reviewLog))
+      .trim()
+      .split("\n");
 
-    if (flag !== "--commit" || !commit || !repository) {
+    if (flag !== "--commit" || !commit || !repository || extra.length > 0) {
       throw new Error("Expected one complete comparison delivered to Codiff");
     }
 
@@ -205,9 +207,9 @@ cp -R "$4/skills/"* .agents/skills/
     const result = await fixture.run(base);
     expect(result).toMatchObject({ exitCode: 0, stderr: "" });
     const { commit, repository } = fixture.openedComparison();
-    expect(git(repository, ["diff", "--name-status", `${commit}^`, commit])).toContain(
-      `D\t${skillPath}`
-    );
+    const changes = git(repository, ["diff", "--name-status", `${commit}^`, commit]).split("\n");
+    expect(changes).toContain(`D\t${skillPath}`);
+    expect(changes).toContain("D\tskills/references/imported/guide/MAIN.md");
   });
 
   it("refuses modern unpinned declarations even when imported bytes are committed", async () => {

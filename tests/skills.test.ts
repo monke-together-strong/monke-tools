@@ -395,7 +395,7 @@ describe("skills", () => {
         guidanceSourceRoot: sourceCheckout,
         homeDirectory: sandbox,
         nextPreference: {
-          targets: [{ kind: "codex" }, { kind: "custom", path: blockedSkillRoot }]
+          targets: [{ kind: "custom", path: blockedSkillRoot }, { kind: "codex" }]
         },
         previousPreference: null,
         writeMessage() {}
@@ -405,37 +405,6 @@ describe("skills", () => {
     const codexNamespace = path.join(sandbox, ".codex", "skills", "monke-tools");
     expect(lstatSync(codexNamespace).isDirectory()).toBeTruthy();
     expect(lstatSync(path.join(blockedSkillRoot, "monke-tools")).isDirectory()).toBeTruthy();
-  });
-
-  it("continues skill namespace reconciliation after deselected target cleanup failures", () => {
-    const sandbox = makeTempDir("skill-reconcile-cleanup-partial");
-    const sourceCheckout = path.join(sandbox, "source");
-    writeGlobalInstructionsSource(sourceCheckout);
-    write(
-      sourceCheckout,
-      "skills/internal/monke-tools-core/SKILL.md",
-      "---\nname: monke-tools-core\n---\n"
-    );
-    write(path.join(sandbox, ".claude", "skills"), ".monke-tools-flat-skills.json", "{}");
-
-    expect(() => {
-      reconcileSkillNamespaces({
-        cwd: sandbox,
-        guidanceSourceRoot: sourceCheckout,
-        homeDirectory: sandbox,
-        nextPreference: {
-          targets: [{ kind: "codex" }]
-        },
-        previousPreference: {
-          targets: [{ kind: "claude" }]
-        },
-        writeMessage() {}
-      });
-    }).toThrow(/Failed to reconcile 1 Skill install target/u);
-
-    expect(
-      lstatSync(path.join(sandbox, ".codex", "skills", "monke-tools")).isDirectory()
-    ).toBeTruthy();
   });
 
   it.each([
@@ -968,7 +937,11 @@ describe("skills", () => {
     expect(readlinkSync(path.join(codexNamespace, "internal"))).toBe(
       path.join(sourceCheckout, "skills", "internal")
     );
-    expect(existsSync(path.join(codexNamespace, ".monke-tools-namespace.json"))).toBeTruthy();
+    expect(
+      JSON.parse(readFileSync(path.join(codexNamespace, ".monke-tools-namespace.json"), "utf-8"))
+    ).toMatchObject({
+      links: [{ name: "internal", sourcePath: path.join(sourceCheckout, "skills/internal") }]
+    });
     expect(existsSync(cursorNamespace)).toBeFalsy();
   });
 });

@@ -10,14 +10,14 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
 
 import { describe, expect, it } from "vite-plus/test";
-import { object, string } from "zod";
+import { array, object, string } from "zod";
 
 import { createFiles, createRepo, git, makeTempDir, writeExecutable } from "./helpers.ts";
 
 const projectRoot = fileURLToPath(new URL("..", import.meta.url));
-const INSTALL_ID_ARGUMENT_PATTERN = /--install-id (?<identity>\S+)/u;
 const installScript = readFileSync(path.join(projectRoot, "scripts", "install-local.sh"), "utf-8");
 
 function prepareInstallFixture(checkout: string, binDirectory: string, dirty: boolean) {
@@ -28,7 +28,6 @@ function prepareInstallFixture(checkout: string, binDirectory: string, dirty: bo
 set -eu
 case "$*" in
   *"rev-parse HEAD") printf '%s\n' 0123456789abcdef0123456789abcdef01234567 ;;
-  *"rev-parse --short=7 HEAD") printf '%s\n' 0123456 ;;
   *"status --porcelain --untracked-files=normal") ${dirty ? "printf '%s\\n' ' M src/index.ts'" : ":"} ;;
   *"diff "*|*"ls-files "*) : ;;
   *) exit 2 ;;
@@ -57,15 +56,32 @@ done
 [ -n "$outfile" ]
 /bin/mkdir -p "$(/usr/bin/dirname "$outfile")"
 /bin/cat > "$outfile" <<'EOF'
-#!/bin/sh
-set -eu
-[ -f "$MONKE_HOME/locks/installation.lock" ]
-printf '%s\n' "$*" >> "$MONKE_TOOLS_LOG"
+#!${process.execPath}
+import { appendFileSync, existsSync } from "node:fs";
+if (!existsSync(process.env.MONKE_HOME + "/locks/installation.lock")) process.exit(1);
+appendFileSync(process.env.MONKE_TOOLS_LOG, JSON.stringify(process.argv.slice(2)) + "\\n");
 EOF
 /bin/chmod +x "$outfile"
 ${changedFile === undefined ? "" : `printf 'after\\n' > ${JSON.stringify(changedFile)}`}
 `
   );
+}
+
+function parseActivation(line: string) {
+  return parseArgs({
+    allowPositionals: true,
+    args: array(string()).parse(JSON.parse(line)),
+    options: {
+      "created-at": { type: "string" },
+      "custom-target": { type: "string" },
+      dirty: { type: "boolean" },
+      "install-id": { type: "string" },
+      "installation-lock-held": { type: "boolean" },
+      platform: { type: "string" },
+      "source-commit": { type: "string" },
+      targets: { type: "string" }
+    }
+  });
 }
 
 describe("Local install refresh script", () => {
@@ -99,17 +115,24 @@ describe("Local install refresh script", () => {
 
   it("builds a unique versioned Local install and delegates activation with provenance", () => {
     const sandbox = makeTempDir("install-local-script");
-    const checkout = path.join(sandbox, "checkout");
+    const checkout = path.join(sandbox, "source checkout");
     const binDirectory = path.join(sandbox, "bin");
     const home = path.join(sandbox, "home");
-    const monkeHome = path.join(sandbox, "monke-home");
+    const monkeHome = path.join(sandbox, "monke home");
+    const customTarget = path.join(home, "custom skills");
     const bunLog = path.join(sandbox, "bun.log");
     const monkeToolsLog = path.join(sandbox, "monke-tools.log");
     prepareInstallFixture(checkout, binDirectory, true);
 
     const result = spawnSync(
       "sh",
-      [path.join(checkout, "scripts", "install-local.sh"), "--targets", "codex"],
+      [
+        path.join(checkout, "scripts", "install-local.sh"),
+        "--targets",
+        "codex",
+        "--custom-target",
+        customTarget
+      ],
       {
         cwd: checkout,
         encoding: "utf-8",
@@ -129,9 +152,8 @@ describe("Local install refresh script", () => {
     expect(build).toContain(
       '--define process.env.MONKE_TOOLS_BUILD_IDENTITY="local+0123456-dirty"'
     );
-    const activation = readFileSync(monkeToolsLog, "utf-8").trim();
-    const [command, stagedInstall, sourceCheckout] = activation.split(" ");
-    expect(command).toBe("activate-local-install");
+    const { positionals, values } = parseActivation(readFileSync(monkeToolsLog, "utf-8").trimEnd());
+    const [, stagedInstall] = positionals;
 
     if (stagedInstall === undefined) {
       throw new Error("activation did not include a staged install path");
@@ -139,10 +161,15 @@ describe("Local install refresh script", () => {
 
     expect(path.dirname(stagedInstall)).toBe(path.join(monkeHome, "install-staging"));
     expect(path.basename(stagedInstall)).toMatch(/^local-0123456-/u);
-    expect(sourceCheckout).toBe(checkout);
-    expect(activation).toContain(`--install-id ${path.basename(stagedInstall)}`);
-    expect(activation).toContain("--source-commit 0123456789abcdef0123456789abcdef01234567");
-    expect(activation).toContain("--dirty --installation-lock-held --targets codex");
+    expect(positionals).toStrictEqual(["activate-local-install", stagedInstall, checkout]);
+    expect(values).toMatchObject({
+      "custom-target": customTarget,
+      dirty: true,
+      "install-id": path.basename(stagedInstall),
+      "installation-lock-held": true,
+      "source-commit": "0123456789abcdef0123456789abcdef01234567",
+      targets: "codex"
+    });
     expect(existsSync(path.join(monkeHome, "locks", "installation.lock"))).toBeFalsy();
   });
 
@@ -176,10 +203,14 @@ describe("Local install refresh script", () => {
     }
 
     const installIdentities = readFileSync(monkeToolsLog, "utf-8")
-      .trim()
+      .trimEnd()
       .split("\n")
-      .map((line) => INSTALL_ID_ARGUMENT_PATTERN.exec(line)?.groups?.identity);
+      .map((line) => parseActivation(line).values["install-id"]);
 
+    expect(installIdentities).toStrictEqual([
+      expect.stringMatching(/^local-0123456-.+$/u),
+      expect.stringMatching(/^local-0123456-.+$/u)
+    ]);
     expect(new Set(installIdentities).size).toBe(2);
   });
 

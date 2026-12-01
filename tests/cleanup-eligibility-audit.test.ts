@@ -1,11 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
 import * as z from "zod";
 
-import {
-  CleanupCodeSchema,
-  CleanupRepositoryEvidenceSchema,
-  decideCleanupEligibility
-} from "../src/cleanup-eligibility.ts";
+import { decideCleanupEligibility } from "../src/cleanup-eligibility.ts";
+import { AuditEvidenceSchema } from "./cleanup-audit-fixtures.ts";
 import auditCases from "./fixtures/cleanup-eligibility-audit.json";
 
 // These anonymized cases come from an independent Git and GitHub audit.
@@ -13,26 +10,7 @@ import auditCases from "./fixtures/cleanup-eligibility-audit.json";
 const AuditCaseSchema = z.object({
   expected: z.boolean(),
   id: z.string(),
-  snapshot: z.object({
-    ancestorOfDefault: z.boolean().nullable(),
-    branch: z.string().nullable(),
-    candidate: z.object({
-      role: z.enum(["root", "dependency"]),
-      sourceRoot: z.string(),
-      worktreePath: z.string()
-    }),
-    head: z.string().nullable(),
-    localBlock: z
-      .object({
-        code: CleanupCodeSchema,
-        eligible: z.boolean(),
-        evidence: z.array(z.string()),
-        status: z.enum(["eligible", "ineligible", "unknown"])
-      })
-      .nullable(),
-    repository: CleanupRepositoryEvidenceSchema.nullable(),
-    worktreeAgeMs: z.number().nullable().optional()
-  })
+  snapshot: AuditEvidenceSchema
 });
 
 describe("independently labeled local worktree inventory, 2026-09-06", () => {

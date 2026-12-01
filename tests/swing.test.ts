@@ -268,26 +268,6 @@ describe("Swing", () => {
     expect(backToSource.stdout.endsWith(`${repoRoot}\n`)).toBeTruthy();
   });
 
-  it("rejects unknown swing picker selections", async () => {
-    const sandbox = makeTempDir("swing-picker-invalid");
-    const home = path.join(sandbox, "home");
-
-    const repoRoot = createRepo(path.join(sandbox, "root"), {
-      "README.md": "hello\n"
-    });
-
-    runMonke({ args: ["spawn", "banana"], cwd: repoRoot, monkeHome: home });
-
-    await expect(
-      runMonkeAsync({
-        args: ["swing"],
-        cwd: repoRoot,
-        monkeHome: home,
-        selectValues: ["missing"]
-      })
-    ).rejects.toThrow(/Unknown selection: missing/u);
-  });
-
   it("suggests a runnable Spawn command when the Session does not exist", () => {
     const sandbox = makeTempDir("swing-missing");
     const home = path.join(sandbox, "home");

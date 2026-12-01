@@ -183,7 +183,7 @@ async function runRepoSkillsRegistry(
             );
           }
         } else if (request.action === "restore") {
-          await restoreLockedImports(root, false, runtime, store);
+          await restoreLockedImports(root, runtime, store);
         } else if (request.action === "add") {
           if (!request.source || request.command || request.link || request.cwd || request.name) {
             throw new MonkeError(
@@ -206,7 +206,7 @@ async function runRepoSkillsRegistry(
             assertSkillRestoreMarker(root);
           }
 
-          await restoreLockedImports(root, false, runtime, { ...store, recipes }, () => {
+          await restoreLockedImports(root, runtime, { ...store, recipes }, () => {
             writeRepoImportRecipeStore(root, { ...store, recipes });
           });
         } else {

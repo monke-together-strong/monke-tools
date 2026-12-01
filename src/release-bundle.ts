@@ -82,7 +82,7 @@ interface BuildReleaseBundleOptions {
   version: string;
 }
 
-export function isReleaseOwnedPath(filePath: string) {
+function isReleaseOwnedPath(filePath: string) {
   const normalized = filePath.replaceAll("\\", "/");
 
   return RELEASE_INPUTS.some((input) =>
@@ -90,7 +90,9 @@ export function isReleaseOwnedPath(filePath: string) {
   );
 }
 
-export function hasReleaseOwnedChanges(filePaths: string[]) {
+export function hasReleaseOwnedChangesBetween(before: string, after: string) {
+  const filePaths = changedPaths(before, after);
+
   if (filePaths.some(isReleaseOwnedPath)) {
     return true;
   }
@@ -353,10 +355,6 @@ function changedPaths(before: string, after: string) {
     .trim()
     .split("\n")
     .filter(Boolean);
-}
-
-export function hasReleaseOwnedChangesBetween(before: string, after: string) {
-  return hasReleaseOwnedChanges(changedPaths(before, after));
 }
 
 export function listReleaseTags() {

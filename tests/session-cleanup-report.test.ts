@@ -184,35 +184,6 @@ describe("Session cleanup explanations", () => {
     }
   );
 
-  it("retains multiple reasons and identifies conflicting ownership", () => {
-    const snapshot = fixture();
-    snapshot.blockers = ["ownership-conflict"];
-    snapshot.problems = [
-      {
-        code: "ownership-conflict",
-        message: "Worktree /worktrees/dependency is also recorded by Session other"
-      }
-    ];
-    const report = reportFor(snapshot);
-    expect(report.outcome).toBe("skipped");
-    expect(formatSessionCleanupReport(report)).toContain("also recorded by Session other");
-  });
-
-  it("does not leave a passing local check in the explanation after failed member revalidation", () => {
-    const snapshot = fixture();
-    snapshot.blockers = ["member-changed-during-inspection"];
-    snapshot.problems = [
-      {
-        code: "member-changed-during-inspection",
-        message: "Registration changed",
-        worktreePath: "/worktrees/dependency"
-      }
-    ];
-    const report = reportFor(snapshot);
-    expect(report.members[0]?.checks.local.status).toBe("unknown");
-    expect(report.members[0]?.checks.committedWork.status).toBe("unknown");
-  });
-
   it("keeps unknown check coverage for older evidence with a member problem", () => {
     const snapshot = fixture();
     const [member] = snapshot.members;
@@ -229,19 +200,6 @@ describe("Session cleanup explanations", () => {
     const report = reportFor(snapshot);
     expect(report.members[0]?.checks.committedWork.status).toBe("unknown");
     expect(formatSessionCleanupReport(report)).not.toContain("Committed work [not-checked]");
-  });
-
-  it("requires no PR check for verified absent members while the remaining member must still pass", () => {
-    const snapshot = fixture();
-    const [dependency] = snapshot.members;
-    ok(dependency, "Missing fixture member");
-    dependency.mode = "gone";
-    dependency.evidence = null;
-    const report = reportFor(snapshot);
-    expect(report.outcome).toBe("eligible");
-    expect(report.eligibility.kind).toBe("recovery");
-    expect(report.members[0]?.checks.committedWork.status).toBe("not-needed");
-    expect(formatSessionCleanupReport(report)).toContain("Eligible (not attempted)");
   });
 
   it("reports a failed Session removal's step and repo without claiming the whole Session was retained", () => {

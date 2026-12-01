@@ -385,15 +385,15 @@ export async function saveSkillComparison(
 
 export async function openSkillComparison(
   comparison: { commit: string; repository: string },
-  options: { adapter?: string; runtime?: Runtime; writeMessage?: (message: string) => void } = {}
+  runtime: Runtime,
+  adapter?: string
 ) {
-  const runtime = options.runtime ?? createRuntime({ writeStdout: options.writeMessage });
-  const reopen = `mt diff --commit ${shellQuote(comparison.commit)} --path ${shellQuote(comparison.repository)}${options.adapter ? ` --adapter ${shellQuote(options.adapter)}` : ""}`;
-  (options.writeMessage ?? runtime.writeStdout)(`Complete skill review: ${reopen}\n`);
+  const reopen = `mt diff --commit ${shellQuote(comparison.commit)} --path ${shellQuote(comparison.repository)}${adapter ? ` --adapter ${shellQuote(adapter)}` : ""}`;
+  runtime.writeStdout(`Complete skill review: ${reopen}\n`);
 
   try {
     await runDiffInteractive(runtime, {
-      adapter: options.adapter,
+      adapter,
       commit: comparison.commit,
       path: comparison.repository
     });
@@ -404,7 +404,8 @@ export async function openSkillComparison(
   }
 }
 
-export async function clearSkillReviews(runtime = createRuntime()) {
+export async function clearSkillReviews() {
+  const runtime = createRuntime();
   await withScopedLockAsync(getMonkeHome(runtime), "skill-review-cache", () => {
     rmSync(reviewPaths(runtime).root, { force: true, recursive: true });
   });
@@ -450,7 +451,7 @@ export async function reviewSkillRevisions(
               "skills"
             ))
         ) {
-          await restoreSkillImports(checkout, false);
+          await restoreSkillImports(checkout);
         }
 
         const snapshot = path.join(temporaryRoot, `snapshot-${index}`);
@@ -471,7 +472,7 @@ export async function reviewSkillRevisions(
     const comparison = await saveSkillComparison(endpoints[0] ?? "", endpoints[1] ?? "", runtime);
 
     if (comparison) {
-      await openSkillComparison(comparison, options);
+      await openSkillComparison(comparison, runtime, options.adapter);
     } else {
       runtime.writeStdout("No skill changes.\n");
     }

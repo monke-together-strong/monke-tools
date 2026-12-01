@@ -1,5 +1,5 @@
 import { hash } from "node:crypto";
-import {
+import fs, {
   cpSync,
   existsSync,
   mkdirSync,
@@ -13,7 +13,7 @@ import {
 } from "node:fs";
 import path from "node:path";
 
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 
 import { saveGlobalMonkeConfig } from "../src/global-config.ts";
 import { runCliAsync } from "../src/index.ts";
@@ -32,58 +32,74 @@ import {
   SOURCE_COMMIT
 } from "./update-fixtures.ts";
 
+vi.mock(import("node:fs"), async (importOriginal) => {
+  const actual = await importOriginal();
+
+  return { ...actual, renameSync: vi.fn<typeof renameSync>(actual.renameSync) };
+});
+
 function releaseAssetResponse(contents: Uint8Array) {
   return new Response(contents);
 }
 
 describe("Release update", () => {
-  it("uses the runtime for archive verification and preserves the active install on failure", async () => {
-    const sandbox = makeTempDir("release-update-verification-runtime");
-    const monkeHome = path.join(sandbox, "monke-home");
-    const installRoot = prepareActiveRelease(monkeHome, "1.2.3");
-    const previousCurrent = readlinkSync(path.join(monkeHome, "current"));
-    const candidate = prepareReleaseAsset(sandbox, "1.2.4");
+  it.each(["archive listing", "archive extraction", "mt", "install.sh"])(
+    "preserves the active install when runtime verification fails at %s",
+    async (stage) => {
+      const sandbox = makeTempDir("release-update-verification-runtime");
+      const monkeHome = path.join(sandbox, "monke-home");
+      const installRoot = prepareActiveRelease(monkeHome, "1.2.3");
+      const previousCurrent = readlinkSync(path.join(monkeHome, "current"));
+      const candidate = prepareReleaseAsset(sandbox, "1.2.4");
 
-    const runtime = createTestRuntime({
-      architecture: "x64",
-      cwd: sandbox,
-      env: { HOME: path.join(sandbox, "home"), MONKE_HOME: monkeHome },
-      onStderr() {},
-      onStdout() {},
-      platform: "linux",
-      releaseDistribution: {
-        async downloadReleaseAsset(url) {
-          return releaseAssetResponse(
-            url.endsWith(candidate.archiveName) ? candidate.archive : candidate.checksums
-          );
+      const runtime = createTestRuntime({
+        architecture: "x64",
+        cwd: sandbox,
+        env: { HOME: path.join(sandbox, "home"), MONKE_HOME: monkeHome },
+        onStderr() {},
+        onStdout() {},
+        platform: "linux",
+        releaseDistribution: {
+          async downloadReleaseAsset(url) {
+            return releaseAssetResponse(
+              url.endsWith(candidate.archiveName) ? candidate.archive : candidate.checksums
+            );
+          },
+          async listReleases(page) {
+            return page === 1 ? [candidate.metadata] : [];
+          }
         },
-        async listReleases(page) {
-          return page === 1 ? [candidate.metadata] : [];
+        toolBuildIdentity: "1.2.3",
+        toolInstallRoot: installRoot
+      });
+
+      const execute = runtime.exec;
+      const failure = `injected ${stage} failure`;
+      runtime.exec = (command, args, options) => {
+        if (path.basename(command) === stage) {
+          return { exitCode: 7, stderr: failure, stdout: "" };
         }
-      },
-      toolBuildIdentity: "1.2.3",
-      toolInstallRoot: installRoot
-    });
 
-    const execute = runtime.exec;
-    const commands: string[] = [];
-    runtime.exec = (command, args, options) => {
-      commands.push(`${path.basename(command)} ${args?.[0]}`);
+        const result = execute(command, args, options);
 
-      if (path.basename(command) === "install.sh" && args?.[0] === "--verify") {
-        return { exitCode: 7, stderr: "injected installer verification failure", stdout: "" };
-      }
+        if (path.basename(command) === "tar") {
+          const operation = result.stdout.trim() ? "archive listing" : "archive extraction";
 
-      return execute(command, args, options);
-    };
+          if (operation === stage) {
+            throw new Error(failure);
+          }
+        }
 
-    await expect(runCliAsync(["update"], runtime)).rejects.toThrow(
-      "injected installer verification failure"
-    );
-    expect(commands).toStrictEqual(["tar -tzf", "tar -xzf", "mt --version", "install.sh --verify"]);
-    expect(readlinkSync(path.join(monkeHome, "current"))).toBe(previousCurrent);
-    expect(existsSync(installRoot)).toBeTruthy();
-  });
+        return result;
+      };
+
+      await expect(runCliAsync(["update"], runtime)).rejects.toThrow(
+        new RegExp(`Release archive verification failed: .*${failure}`, "u")
+      );
+      expect(readlinkSync(path.join(monkeHome, "current"))).toBe(previousCurrent);
+      expect(existsSync(installRoot)).toBeTruthy();
+    }
+  );
 
   it("ignores stray backups and absent retained roots during install recovery", () => {
     const sandbox = makeTempDir("release-update-recovery-strays");
@@ -269,11 +285,11 @@ describe("Release update", () => {
                 { ...release("99.0.0"), tag_name: "@monke/other@99.0.0" },
                 release("9.0.0", { draft: true }),
                 release("2.0.0", { prerelease: true }),
-                release("1.2.4")
+                release("1.2.8")
               ];
             }
 
-            return [];
+            return page === 2 ? [release("1.2.10"), release("1.2.9")] : [];
           }
         },
         toolBuildIdentity: "1.2.3",
@@ -281,7 +297,7 @@ describe("Release update", () => {
       })
     );
 
-    expect(stderr).toContain("Release update available: 1.2.3 -> 1.2.4");
+    expect(stderr).toContain("Release update available: 1.2.3 -> 1.2.10");
     expect(stderr).not.toContain("Checking the stable");
     expect(stderr).not.toContain("\u001B[");
     expect(readlinkSync(path.join(monkeHome, "current"))).toBe(
@@ -341,6 +357,41 @@ describe("Release update", () => {
       minimumCodiffVersion: "2.0.0"
     });
 
+    const catalog = "https://api.github.com/repos/monke-together-strong/monke-tools/releases";
+
+    const assets =
+      "https://github.com/monke-together-strong/monke-tools/releases/download/monke-tools-v1.2.4";
+
+    const responses = new Map<string, string | Uint8Array>([
+      [`${catalog}?page=1&per_page=100`, JSON.stringify([candidate.metadata])],
+      [`${catalog}?page=2&per_page=100`, "[]"],
+      [`${assets}/${candidate.archiveName}`, candidate.archive],
+      [`${assets}/${candidate.checksumsName}`, candidate.checksums]
+    ]);
+
+    const fetchRelease = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const headers = new Headers(
+        init?.headers ?? (input instanceof Request ? input.headers : undefined)
+      );
+
+      const method = init?.method ?? (input instanceof Request ? input.method : "GET");
+      expect(method.toUpperCase()).toBe("GET");
+      expect(headers.get("Authorization")).toBe("Bearer fallback-token");
+      expect(init?.signal ?? (input instanceof Request ? input.signal : undefined)).toBeInstanceOf(
+        AbortSignal
+      );
+      const url = new URL(input instanceof Request ? input.url : input);
+      url.searchParams.sort();
+
+      const body = responses.get(url.href);
+
+      return body === undefined ? new Response(null, { status: 404 }) : new Response(body);
+    });
+
+    onTestFinished(() => {
+      fetchRelease.mockRestore();
+    });
+
     const stagingRoot = path.join(monkeHome, "install-staging");
     mkdirSync(path.join(stagingRoot, "update-interrupted"), { recursive: true });
     mkdirSync(path.join(stagingRoot, "release-interrupted"), { recursive: true });
@@ -361,28 +412,19 @@ describe("Release update", () => {
       createTestRuntime({
         architecture: "x64",
         cwd: sandbox,
-        env: { HOME: home, MONKE_HOME: monkeHome, PATH: "/usr/bin:/bin", SHELL: "/bin/zsh" },
+        env: {
+          GH_TOKEN: "",
+          GITHUB_TOKEN: "fallback-token",
+          HOME: home,
+          MONKE_HOME: monkeHome,
+          PATH: "/usr/bin:/bin",
+          SHELL: "/bin/zsh"
+        },
         onStderr(text) {
           stderr += text;
         },
         onStdout() {},
         platform: "linux",
-        releaseDistribution: {
-          async downloadReleaseAsset(url) {
-            if (url.endsWith(candidate.archiveName)) {
-              return releaseAssetResponse(candidate.archive);
-            }
-
-            if (url.endsWith(candidate.checksumsName)) {
-              return releaseAssetResponse(candidate.checksums);
-            }
-
-            throw new Error(`Unexpected Release asset URL: ${url}`);
-          },
-          async listReleases(page) {
-            return page === 1 ? [candidate.metadata] : [];
-          }
-        },
         toolBuildIdentity: "1.2.3",
         toolInstallRoot: predecessor
       })
@@ -798,7 +840,10 @@ describe("Release update", () => {
     ["catalog lookup", /injected catalog failure/u],
     ["GitHub digest", /digest does not match GitHub metadata/u],
     ["published checksum", /checksum mismatch/u],
-    ["archive structure", /Command failed: tar -tzf/u],
+    [
+      "archive structure",
+      /Release archive verification failed: [\s\S]*(?:archive format|gzip format|tar archive)/iu
+    ],
     ["manifest provenance", /source commit does not match/u],
     ["manifest platform", /platform does not match linux-x64/u]
   ])(
@@ -907,7 +952,25 @@ describe("Release update", () => {
         cpSync(sameReleasePredecessor, strandedBackup, { recursive: true });
       }
 
+      write(strandedBackup, "instructions/GLOBAL.md", "Retained backup guidance.\n");
       writeCollisionRecovery(strandedBackup, predecessor);
+
+      const current = path.join(monkeHome, "current");
+      const staging = path.join(monkeHome, "install-staging");
+      vi.mocked(renameSync).mockImplementation((from, to) => {
+        if (
+          phase === "pointer-replacement"
+            ? to === current
+            : to === sameReleasePredecessor && path.dirname(String(from)) === staging
+        ) {
+          throw new Error(`injected ${phase} failure`);
+        }
+
+        fs.renameSync(from, to);
+      });
+      onTestFinished(() => {
+        vi.mocked(renameSync).mockReset();
+      });
       const candidate = prepareReleaseAsset(sandbox, "1.2.4");
 
       const update = runCliAsync(
@@ -916,11 +979,6 @@ describe("Release update", () => {
           architecture: "x64",
           cwd: sandbox,
           env: { HOME: home, MONKE_HOME: monkeHome, PATH: "/usr/bin:/bin", SHELL: "/bin/zsh" },
-          installationActivationBoundary(currentPhase) {
-            if (currentPhase === phase) {
-              throw new Error(`injected ${phase} failure`);
-            }
-          },
           onStderr() {},
           onStdout() {},
           platform: "linux",
@@ -945,8 +1003,15 @@ describe("Release update", () => {
       );
       expect(existsSync(predecessor)).toBeTruthy();
       expect(existsSync(olderInstall)).toBeTruthy();
-      expect(existsSync(sameReleasePredecessor)).toBeTruthy();
+      expect(
+        readFileSync(path.join(sameReleasePredecessor, "instructions/GLOBAL.md"), "utf-8")
+      ).toBe("Retained backup guidance.\n");
       expect(existsSync(path.join(monkeHome, "install-backups"))).toBeFalsy();
+      expect(
+        readdirSync(monkeHome, { withFileTypes: true })
+          .filter((entry) => entry.isSymbolicLink())
+          .map((entry) => entry.name)
+      ).toStrictEqual(["current"]);
       const stagingRoot = path.join(monkeHome, "install-staging");
       expect(existsSync(stagingRoot) ? readdirSync(stagingRoot) : []).toStrictEqual([]);
     }

@@ -68,7 +68,7 @@ describe("single-repo sessions", () => {
       monkeHome: home
     });
 
-    const worktreeRoot = getExpectedWorktreePath(home, repoRoot, "banana");
+    const worktreeRoot = path.join(home, "worktrees", "root", "banana");
     expect(result.stdout).toBe(`${worktreeRoot}\n`);
     expect(result.stderr).toBe(
       `Spawned or updated Session banana\nSwitch to ${worktreeRoot}\nRun mt shell install to enable automatic switching.\n`
@@ -499,76 +499,31 @@ describe("single-repo sessions", () => {
     expect(git(repoRoot, ["rev-parse", "banana"])).toBe(branchTip);
   });
 
-  it("carries staged and unstaged edits to the same file on spawn", () => {
-    const sandbox = makeTempDir("single-repo-dirty-layered");
-    const binDirectory = path.join(sandbox, "bin");
+  it("carries tracked edits, deletions, and untracked files while excluding ignored files on spawn", () => {
+    const sandbox = makeTempDir("single-repo-dirty-carry");
     const home = path.join(sandbox, "home");
 
     const repoRoot = createRepo(path.join(sandbox, "root"), {
+      ".gitignore": "ignored.txt\n",
+      "deleted.txt": "remove me\n",
       "monke.yml": "apps: {}\n",
-      "README.md": "a\n"
+      "README.md": "committed\n"
     });
 
-    write(repoRoot, "README.md", "b\n");
+    write(repoRoot, "README.md", "staged\n");
     git(repoRoot, ["add", "README.md"]);
-    write(repoRoot, "README.md", "c\n");
-
-    runMonke({
-      args: ["spawn", "dirty-layered"],
-      binDirectory,
-      cwd: repoRoot,
-      monkeHome: home
-    });
-
-    expect(read(getExpectedWorktreePath(home, repoRoot, "dirty-layered"), "README.md")).toBe("c\n");
-  });
-
-  it("carries tracked deletions on spawn by default", () => {
-    const sandbox = makeTempDir("single-repo-dirty-delete");
-    const binDirectory = path.join(sandbox, "bin");
-    const home = path.join(sandbox, "home");
-
-    const repoRoot = createRepo(path.join(sandbox, "root"), {
-      "monke.yml": "apps: {}\n",
-      "README.md": "clean\n"
-    });
-
-    rmSync(path.join(repoRoot, "README.md"));
-
-    runMonke({
-      args: ["spawn", "dirty-delete"],
-      binDirectory,
-      cwd: repoRoot,
-      monkeHome: home
-    });
-
-    expect(
-      existsSync(path.join(getExpectedWorktreePath(home, repoRoot, "dirty-delete"), "README.md"))
-    ).toBeFalsy();
-  });
-
-  it("carries untracked non-ignored files on spawn by default", () => {
-    const sandbox = makeTempDir("single-repo-dirty-untracked");
-    const binDirectory = path.join(sandbox, "bin");
-    const home = path.join(sandbox, "home");
-
-    const repoRoot = createRepo(path.join(sandbox, "root"), {
-      "monke.yml": "apps: {}\n",
-      "README.md": "clean\n"
-    });
-
+    write(repoRoot, "README.md", "unstaged\n");
+    rmSync(path.join(repoRoot, "deleted.txt"));
     write(repoRoot, "notes/nested.txt", "carry me\n");
+    write(repoRoot, "ignored.txt", "leave behind\n");
 
-    runMonke({
-      args: ["spawn", "dirty-untracked"],
-      binDirectory,
-      cwd: repoRoot,
-      monkeHome: home
-    });
+    runMonke({ args: ["spawn", "dirty"], cwd: repoRoot, monkeHome: home });
 
-    expect(
-      read(getExpectedWorktreePath(home, repoRoot, "dirty-untracked"), "notes/nested.txt")
-    ).toBe("carry me\n");
+    const target = getExpectedWorktreePath(home, repoRoot, "dirty");
+    expect(read(target, "README.md")).toBe("unstaged\n");
+    expect(existsSync(path.join(target, "deleted.txt"))).toBeFalsy();
+    expect(read(target, "notes/nested.txt")).toBe("carry me\n");
+    expect(existsSync(path.join(target, "ignored.txt"))).toBeFalsy();
   });
 
   it("preserves untracked symlinks on spawn without copying linked contents", () => {
@@ -600,31 +555,6 @@ describe("single-repo sessions", () => {
     expect(lstatSync(copiedLink).isSymbolicLink()).toBeTruthy();
     expect(readlinkSync(copiedLink)).toBe(outsideFile);
     expect(readFileSync(copiedLink, "utf-8")).toBe("do not copy\n");
-  });
-
-  it("does not carry ignored files on spawn", () => {
-    const sandbox = makeTempDir("single-repo-dirty-ignored");
-    const binDirectory = path.join(sandbox, "bin");
-    const home = path.join(sandbox, "home");
-
-    const repoRoot = createRepo(path.join(sandbox, "root"), {
-      ".gitignore": "ignored.txt\n",
-      "monke.yml": "apps: {}\n",
-      "README.md": "clean\n"
-    });
-
-    write(repoRoot, "ignored.txt", "leave behind\n");
-
-    runMonke({
-      args: ["spawn", "dirty-ignored"],
-      binDirectory,
-      cwd: repoRoot,
-      monkeHome: home
-    });
-
-    expect(
-      existsSync(path.join(getExpectedWorktreePath(home, repoRoot, "dirty-ignored"), "ignored.txt"))
-    ).toBeFalsy();
   });
 
   it("rejects dirty source checkouts for spawn --no-dirty", () => {
@@ -812,10 +742,12 @@ describe("single-repo sessions", () => {
     const home = path.join(sandbox, "home");
 
     const repoRoot = createRepo(path.join(sandbox, "root"), {
+      ".gitignore": "local-settings.txt\n",
       "apps/api/.env.local": "PORT=3000\n",
       "local-only.txt": "default seed\n",
       "monke.yml": `seedPaths:
   - local-only.txt
+  - local-settings.txt
 apps:
   api:
     path: apps/api
@@ -827,6 +759,8 @@ apps:
     });
 
     git(repoRoot, ["switch", "-c", "feature"]);
+    write(repoRoot, "monke.yml", "apps: {}\n");
+    write(repoRoot, "local-settings.txt", "checkout settings\n");
     write(repoRoot, "local-only.txt", "dirty source only\n");
 
     runMonke({
@@ -837,6 +771,7 @@ apps:
     });
 
     const worktreeRoot = getExpectedWorktreePath(home, repoRoot, "fresh");
+    expect(read(worktreeRoot, "local-settings.txt")).toBe("checkout settings\n");
     expect(read(worktreeRoot, "local-only.txt")).toBe("default seed\n");
   });
 
@@ -1582,29 +1517,32 @@ apps: {}
     ).toThrow(/completed Session.*current HEAD.*use a new Session/u);
   });
 
-  it("rejects v2 Session state in Spawn through the production loader", () => {
-    const sandbox = makeTempDir("single-repo-v2-session-state");
-    const home = path.join(sandbox, "home");
+  it.each([2, 4])(
+    "reports the version and path of unsupported Session state in Spawn and named Chop (v%i)",
+    (version) => {
+      const sandbox = makeTempDir("single-repo-unsupported-session-state");
+      const home = path.join(sandbox, "home");
+      const root = createRepo(path.join(sandbox, "root"), { "monke.yml": "apps: {}\n" });
 
-    const repoRoot = createRepo(path.join(sandbox, "root"), {
-      "monke.yml": "apps: {}\n"
-    });
+      const invoke = (command: string) =>
+        runMonke({ args: [command, "legacy"], cwd: root, monkeHome: home });
 
-    const statePath = getSessionStateFilePath(home, repoRoot, "legacy");
-    write(
-      home,
-      path.relative(home, statePath),
-      `version: 2
-rootSourceRoot: ${repoRoot}
-session: legacy
-repos: []
-`
-    );
+      invoke("spawn");
+      const supported = loadSessionState(home, root, "legacy");
+      const statePath = getSessionStateFilePath(home, root, "legacy");
 
-    expect(() => runMonke({ args: ["spawn", "legacy"], cwd: repoRoot, monkeHome: home })).toThrow(
-      /Unsupported Session state version 2.*cannot migrate it/su
-    );
-  });
+      const diagnostic = new RegExp(
+        `Unsupported Session state version ${version}.*${RegExp.escape(statePath)}.*cannot migrate it`,
+        "su"
+      );
+
+      for (const state of [supported, { repos: [], rootSourceRoot: root, session: "legacy" }]) {
+        write(home, path.relative(home, statePath), JSON.stringify({ ...state, version }));
+        expect(() => invoke("spawn")).toThrow(diagnostic);
+        expect(() => invoke("chop")).toThrow(diagnostic);
+      }
+    }
+  );
 
   it("does not resume an incomplete current-head Session for spawn -m", () => {
     const sandbox = makeTempDir("single-repo-main-current-head-state");
@@ -2020,6 +1958,7 @@ apps:
     const home = path.join(sandbox, "home");
 
     const repoRoot = createRepo(path.join(sandbox, "root"), {
+      ".gitignore": "apps/frostbite-crawler/data/sessions/\nscripts/bootstrap.sh\n",
       "apps/api/.env.local": "PORT=3000\n",
       "apps/frostbite-crawler/data/sessions/hoangbn/Cookies": "cookie-jar\n",
       "apps/frostbite-crawler/data/sessions/hoangbn/Preferences": '{ "theme": "dark" }\n',
@@ -2342,7 +2281,7 @@ apps:
     expect(result.stderr).toContain("Spawned or updated Session banana");
   });
 
-  it("creates the Source checkout root .env with direct external path env defaults on setup", () => {
+  it("creates and refreshes direct external paths in the Source checkout root .env on setup", () => {
     const sandbox = makeTempDir("setup-root-env");
     const home = path.join(sandbox, "home");
     createRepo(path.join(sandbox, "dep"), {
@@ -2375,55 +2314,17 @@ external:
 `
     });
 
-    runMonke({
-      args: ["setup"],
-      cwd: root,
-      monkeHome: home
-    });
+    const setup = () =>
+      runMonke({
+        args: ["setup"],
+        cwd: root,
+        monkeHome: home
+      });
 
+    setup();
     expect(read(root, ".env")).toBe("DEP_DIR=../dep\n");
-  });
-
-  it("overwrites stale external path env values on setup and preserves unrelated Source checkout root env entries", () => {
-    const sandbox = makeTempDir("setup-root-env-refresh");
-    const home = path.join(sandbox, "home");
-    createRepo(path.join(sandbox, "dep"), {
-      "monke.yml": `apps:
-  db:
-    path: services/db
-    envFile: .env.local
-    mappings:
-      - port: DEP_POSTGRES_PORT
-        env: PORT
-`,
-      "services/db/.env.local": "PORT=5432\n"
-    });
-
-    const root = createRepo(path.join(sandbox, "root"), {
-      ".env": "KEEP_ME=1\nDEP_DIR=../old-location\n",
-      "apps/api/.env.local": "DATABASE_URL=postgres://localhost:5432/app\n",
-      "monke.yml": `apps:
-  api:
-    path: apps/api
-    envFile: .env.local
-    mappings: []
-external:
-  dep:
-    path: ../dep
-    pathEnv: DEP_DIR
-    mappings:
-      - port: DEP_POSTGRES_PORT
-        app: api
-        env: DATABASE_URL
-`
-    });
-
-    runMonke({
-      args: ["setup"],
-      cwd: root,
-      monkeHome: home
-    });
-
+    write(root, ".env", "KEEP_ME=1\nDEP_DIR=../old-location\n");
+    setup();
     expect(read(root, ".env")).toBe("KEEP_ME=1\nDEP_DIR=../dep\n");
   });
 

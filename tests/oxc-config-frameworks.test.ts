@@ -69,18 +69,26 @@ describe("oxc-config frameworks", () => {
     expect(core).toContain("eslint(no-var)");
   });
 
-  it("applies React Doctor's TanStack rules only where both scopes overlap", () => {
-    const config = createOxlintConfig({
-      frameworks: { "react-doctor": ["."], tanstack: ["apps/web"] },
-      root: makeTempDir("oxc-frameworks")
-    });
+  it.each([
+    { doctor: ["."], tanstack: ["apps/web"] },
+    { doctor: ["apps"], tanstack: ["apps/web", "packages/core"] }
+  ])(
+    "applies React Doctor's TanStack rules only where both scopes overlap ($doctor, $tanstack)",
+    ({ doctor, tanstack }) => {
+      const config = createOxlintConfig({
+        frameworks: { "react-doctor": doctor, tanstack },
+        root: makeTempDir("oxc-frameworks")
+      });
 
-    const reactDoctorOverrides = (config.overrides ?? []).filter((override) =>
-      Object.keys(override.rules ?? {}).some((rule) => rule.startsWith("react-doctor/"))
-    );
+      const reactDoctorOverrides = (config.overrides ?? []).filter(
+        (override) => override.rules?.["react-doctor/tanstack-start-no-anchor-element"] === "error"
+      );
 
-    expect(reactDoctorOverrides.map((override) => override.files)).toStrictEqual([["apps/web/**"]]);
-  });
+      expect(reactDoctorOverrides.map((override) => override.files)).toStrictEqual([
+        ["apps/web/**"]
+      ]);
+    }
+  );
 
   it("rejects a workspace framework dependency until a scope covers or declines it", () => {
     const root = makeTempDir("oxc-frameworks");

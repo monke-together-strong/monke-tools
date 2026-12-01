@@ -35,14 +35,14 @@ describe("mt models get", () => {
       `version: 1
 models:
   reviewer:
-    - { provider: codex, model: gpt-6.2-sol, effort: xhigh }
-    - { provider: claudeAgent, model: claude-opus-5-5, effort: high }
+    - { provider: codex, model: gpt-review-override, effort: xhigh }
+    - { provider: claudeAgent, model: claude-review-override, effort: medium }
     - { provider: antigravity, model: gemini-4-neon, effort: medium }
 `
     );
 
     await expect(modelsGet(monkeHome, "reviewer")).resolves.toBe(
-      "gpt-6.2-sol xhigh, fallback claude-opus-5-5 high, then gemini-4-neon medium\n"
+      "gpt-review-override xhigh, fallback claude-review-override medium, then gemini-4-neon medium\n"
     );
   });
 

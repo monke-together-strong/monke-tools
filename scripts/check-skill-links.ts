@@ -50,7 +50,7 @@ export function relativeMarkdownLinks(source: string) {
 }
 
 /** Check file and directory targets against the packaged inventory. Ignore heading fragments. */
-export async function checkSkillLinks(root: string) {
+async function checkSkillLinks(root: string) {
   const files = Object.keys(hashReleaseGuidance(root));
   const targets = new Set(files);
 

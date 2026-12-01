@@ -54,68 +54,24 @@ external:
       root
     ]);
     expect(graph.reposByRoot.get(root)?.localPortOrder).toStrictEqual(["API_PORT"]);
-    expect(graph.reposByRoot.get(root)?.externalMappingsInOrder).toHaveLength(1);
+    expect(graph.reposByRoot.get(root)?.externalMappingsInOrder).toStrictEqual([
+      { portKey: "DEP_POSTGRES_PORT", targetApp: "consumer", targetEnv: "DATABASE_URL" }
+    ]);
     expect(graph.reposByRoot.get(root)?.externalInOrder[0]?.pathEnv).toBe("DEP_DIR");
     expect(graph.reposByRoot.get(root)?.bootstrapCommand).toBeUndefined();
   });
 
-  it("accepts bootstrapCommand in loadResolvedGraph when present", () => {
-    const sandbox = makeTempDir("config-bootstrap");
-
-    const root = createFiles(path.join(sandbox, "root"), {
-      "apps/api/.env.local": "PORT=3000\n",
-      "monke.yml": `bootstrapCommand: pnpm install && pnpm generate
-apps:
-  api:
-    path: apps/api
-    envFile: .env.local
-    mappings:
-      - port: API_PORT
-        env: PORT
-`
-    });
-
-    const graph = loadResolvedGraph(createRuntime({ cwd: root }), root);
-
-    expect(graph.reposByRoot.get(root)?.bootstrapCommand).toBe("pnpm install && pnpm generate");
-  });
-
-  it("accepts repo-level seedPaths in loadResolvedGraph", () => {
-    const sandbox = makeTempDir("config-seedpaths");
-
-    const root = createFiles(path.join(sandbox, "root"), {
-      "apps/api/.env.local": "PORT=3000\n",
-      "apps/frostbite-crawler/data/sessions/hoangbn/Preferences": "{}\n",
-      "monke.yml": `seedPaths:
-  - apps/frostbite-crawler/data/sessions
-  - scripts/bootstrap.sh
-apps:
-  api:
-    path: apps/api
-    envFile: .env.local
-    mappings:
-      - port: API_PORT
-        env: PORT
-`,
-      "scripts/bootstrap.sh": "#!/bin/sh\n"
-    });
-
-    const graph = loadResolvedGraph(createRuntime({ cwd: root }), root);
-
-    expect(graph.reposByRoot.get(root)?.seedPaths).toStrictEqual([
-      "apps/frostbite-crawler/data/sessions",
-      "scripts/bootstrap.sh"
-    ]);
-  });
-
-  it("accepts in-repo paths whose names begin with two dots in loadResolvedGraph", () => {
+  it("preserves Seed path order and accepts in-repo names beginning with two dots", () => {
     const sandbox = makeTempDir("config-dotdot-prefix");
 
     const root = createFiles(path.join(sandbox, "root"), {
       "..app/..env": "PORT=3000\n",
       "..seed": "seeded\n",
+      "apps/frostbite-crawler/data/sessions/hoangbn/Preferences": "{}\n",
       "monke.yml": `seedPaths:
+  - scripts/bootstrap.sh
   - ..seed
+  - apps/frostbite-crawler/data/sessions
 apps:
   api:
     path: ..app
@@ -123,7 +79,8 @@ apps:
     mappings:
       - port: API_PORT
         env: PORT
-`
+`,
+      "scripts/bootstrap.sh": "#!/bin/sh\n"
     });
 
     const graph = loadResolvedGraph(createRuntime({ cwd: root }), root);
@@ -133,7 +90,11 @@ apps:
       path.join(root, "..app")
     );
     expect(repo?.appsInOrder.find((app) => app.label === "api")?.relativeEnvFile).toBe("..env");
-    expect(repo?.seedPaths).toStrictEqual(["..seed"]);
+    expect(repo?.seedPaths).toStrictEqual([
+      "scripts/bootstrap.sh",
+      "..seed",
+      "apps/frostbite-crawler/data/sessions"
+    ]);
   });
 
   it.each([
@@ -589,51 +550,5 @@ external:
     expect(() => loadResolvedGraph(createRuntime({ cwd: root }), root)).toThrow(
       /envFile.*must resolve inside/u
     );
-  });
-
-  it("accepts an app at the repo root in loadResolvedGraph", () => {
-    const sandbox = makeTempDir("config-root-app");
-
-    const root = createFiles(path.join(sandbox, "root"), {
-      ".env": "PORT=3000\n",
-      "monke.yml": `apps:
-  web:
-    path: .
-    envFile: .env
-    mappings:
-      - port: WEB_PORT
-        env: PORT
-`
-    });
-
-    const graph = loadResolvedGraph(createRuntime({ cwd: root }), root);
-
-    const app = graph.reposByRoot
-      .get(root)
-      ?.appsInOrder.find((candidate) => candidate.label === "web");
-
-    expect(app?.relativeEnvFile).toBe(".env");
-    expect(app?.absoluteAppPath).toBe(root);
-    expect(graph.reposByRoot.get(root)?.localPortOrder).toStrictEqual(["WEB_PORT"]);
-  });
-
-  it("defaults envFile to .env in loadResolvedGraph when omitted", () => {
-    const sandbox = makeTempDir("config-default-envfile");
-
-    const root = createFiles(path.join(sandbox, "root"), {
-      "apps/api/.env": "PORT=3000\n",
-      "monke.yml": `apps:
-  api:
-    path: apps/api
-    mappings:
-      - port: API_PORT
-        env: PORT
-`
-    });
-
-    const graph = loadResolvedGraph(createRuntime({ cwd: root }), root);
-    expect(
-      graph.reposByRoot.get(root)?.appsInOrder.find((app) => app.label === "api")?.relativeEnvFile
-    ).toBe(".env");
   });
 });

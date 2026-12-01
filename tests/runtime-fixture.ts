@@ -1,27 +1,34 @@
 import { MonkeError } from "../src/errors.ts";
 import { createRuntime } from "../src/runtime.ts";
-import type { RuntimeOptions } from "../src/runtime.ts";
 import type { MultiSelectPrompt, Runtime, SelectPrompt } from "../src/types.ts";
 
-export interface TestRuntimeOptions extends RuntimeOptions {
+export interface TestRuntimeOptions {
+  architecture?: string;
   cancelSelect?: boolean;
+  cwd?: string;
+  env?: Runtime["env"];
   multiSelectValues?: string[][];
   onMultiSelect?: (prompt: MultiSelectPrompt) => void;
   onSelect?: (prompt: SelectPrompt) => void;
   onStderr?: (text: string) => void;
   onStdout?: (text: string) => void;
+  platform?: NodeJS.Platform;
+  releaseDistribution?: Runtime["releaseDistribution"];
   selectValues?: string[];
+  stderrIsTTY?: boolean;
   stdinText?: string;
+  toolBuildIdentity?: string;
+  toolInstallRoot?: string;
 }
 
-/** Add scripted interaction to the real process adapter for command behavior tests. */
+/** Wrap the real process runtime with scripted interaction and test overrides. */
 export function createTestRuntime(options: TestRuntimeOptions = {}): Runtime {
   const runtime = createRuntime({
-    ...options,
-    writeStderr: options.onStderr ?? options.writeStderr,
-    writeStdout: options.onStdout ?? options.writeStdout
+    cwd: options.cwd,
+    env: options.env
   });
 
+  const writeStdout = options.onStdout ?? runtime.writeStdout;
   const input = options.stdinText?.split(/\r?\n/u);
   const selectValues = options.selectValues === undefined ? undefined : [...options.selectValues];
 
@@ -30,6 +37,7 @@ export function createTestRuntime(options: TestRuntimeOptions = {}): Runtime {
 
   return {
     ...runtime,
+    architecture: options.architecture ?? runtime.architecture,
     async multiSelect(prompt) {
       options.onMultiSelect?.(prompt);
 
@@ -55,15 +63,13 @@ export function createTestRuntime(options: TestRuntimeOptions = {}): Runtime {
 
       return selected;
     },
+    platform: options.platform ?? runtime.platform,
     readLine(prompt) {
-      if (input === undefined) {
-        return runtime.readLine(prompt);
-      }
+      writeStdout(prompt);
 
-      runtime.writeStdout(prompt);
-
-      return input.shift() ?? "";
+      return input === undefined ? runtime.readLine("") : (input.shift() ?? "");
     },
+    releaseDistribution: options.releaseDistribution ?? runtime.releaseDistribution,
     async select(prompt) {
       options.onSelect?.(prompt);
 
@@ -86,6 +92,11 @@ export function createTestRuntime(options: TestRuntimeOptions = {}): Runtime {
       }
 
       return selected;
-    }
+    },
+    stderrIsTTY: options.stderrIsTTY ?? runtime.stderrIsTTY,
+    toolBuildIdentity: options.toolBuildIdentity ?? runtime.toolBuildIdentity,
+    toolInstallRoot: options.toolInstallRoot ?? runtime.toolInstallRoot,
+    writeStderr: options.onStderr ?? runtime.writeStderr,
+    writeStdout
   };
 }

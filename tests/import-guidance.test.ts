@@ -1,10 +1,17 @@
-import * as fs from "node:fs";
+import { ok, throws } from "node:assert/strict";
+import fs, { renameSync } from "node:fs";
 import path from "node:path";
 
-import { describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { copyStagedGuidanceToManagedRoots } from "../scripts/import-guidance.ts";
 import { makeTempDir, read, write } from "./helpers.ts";
+
+vi.mock(import("node:fs"), async (importOriginal) => {
+  const actual = await importOriginal();
+
+  return { ...actual, renameSync: vi.fn<typeof renameSync>(actual.renameSync) };
+});
 
 function guidanceFixture() {
   const repoRoot = makeTempDir("guidance-recovery-");
@@ -57,6 +64,7 @@ describe("reference conversion", () => {
 
     convert();
 
+    expect(fs.existsSync(path.join(reference, "SKILL.md"))).toBeFalsy();
     expect(read(reference, "MAIN.md")).toBe("\nSee [UI](UI.md).\n");
     expect(read(reference, "UI.md")).toBe(
       'The [SKILL](MAIN.md "SKILL.md") and [rules](MAIN.md#rules) mention SKILL.md.\n\n[entry]: MAIN.md\n'
@@ -76,6 +84,10 @@ describe("reference conversion", () => {
 });
 
 describe("guidance transaction recovery", () => {
+  afterEach(() => {
+    vi.mocked(renameSync).mockReset();
+  });
+
   it("preserves a published skill after a case-only slug rename", () => {
     const repoRoot = makeTempDir("guidance-case-rename-");
     const stagingDirectory = path.join(repoRoot, "staging");
@@ -95,21 +107,19 @@ describe("guidance transaction recovery", () => {
     const fixture = guidanceFixture();
     const reference = path.join(fixture.repoRoot, "skills/references/imported/alpha/MAIN.md");
     let convertedBytes: string | undefined;
-    copyStagedGuidanceToManagedRoots(
-      {
-        ...fixture,
-        guidance: [{ kind: "reference", selector: "alpha", slug: "alpha" }],
-        obsoleteGuidance: [{ kind: "skill", slug: "alpha" }],
-        stagedGuidancePath: () => fixture.target("alpha")
-      },
-      (from, to) => {
-        if (from === fixture.target("alpha")) {
-          convertedBytes = fs.readFileSync(reference, "utf-8");
-        }
-
-        fs.renameSync(from, to);
+    vi.mocked(renameSync).mockImplementation((from, to) => {
+      if (from === fixture.target("alpha")) {
+        convertedBytes = fs.readFileSync(reference, "utf-8");
       }
-    );
+
+      fs.renameSync(from, to);
+    });
+    copyStagedGuidanceToManagedRoots({
+      ...fixture,
+      guidance: [{ kind: "reference", selector: "alpha", slug: "alpha" }],
+      obsoleteGuidance: [{ kind: "skill", slug: "alpha" }],
+      stagedGuidancePath: () => fixture.target("alpha")
+    });
     expect(convertedBytes).toBe("original alpha");
     expect(fs.readFileSync(reference, "utf-8")).toBe("original alpha");
     expect(fs.existsSync(fixture.target("alpha"))).toBeFalsy();
@@ -196,16 +206,16 @@ describe("guidance transaction recovery", () => {
   it("keeps the original ineligible for deletion after a failed backup move", () => {
     const fixture = guidanceFixture();
 
-    const move = (from: string, to: string) => {
+    vi.mocked(renameSync).mockImplementation((from, to) => {
       if (from === fixture.target("beta")) {
         throw new Error("backup move failed");
       }
 
       fs.renameSync(from, to);
-    };
+    });
 
     expect(() => {
-      copyStagedGuidanceToManagedRoots(fixture, move);
+      copyStagedGuidanceToManagedRoots(fixture);
     }).toThrow("backup move failed");
     expect(read(fixture.target("alpha"), "SKILL.md")).toBe("original alpha");
     expect(read(fixture.target("beta"), "SKILL.md")).toBe("original beta");
@@ -214,38 +224,35 @@ describe("guidance transaction recovery", () => {
   it("retains a failed restore's recovery copy and still restores other targets", () => {
     const fixture = guidanceFixture();
 
-    const move = (from: string, to: string) => {
+    vi.mocked(renameSync).mockImplementation((from, to) => {
       if (to === fixture.target("alpha")) {
         throw new Error("restore move failed");
       }
 
       fs.renameSync(from, to);
+    });
+
+    const publish = () => {
+      copyStagedGuidanceToManagedRoots({
+        ...fixture,
+        commitState() {
+          throw new Error("recipe commit failed");
+        }
+      });
     };
 
-    expect(() => {
-      copyStagedGuidanceToManagedRoots(
-        {
-          ...fixture,
-          commitState() {
-            throw new Error("recipe commit failed");
-          }
-        },
-        move
-      );
-    }).toThrow(/recipe commit failed[\s\S]*restore move failed[\s\S]*Recovery copies retained at/u);
+    throws(publish, (error: Error) => {
+      const recovery =
+        /recipe commit failed[\s\S]*restore move failed[\s\S]*Recovery copies retained at (?<directory>.+)$/u.exec(
+          error.message
+        )?.groups?.directory;
+
+      ok(recovery, error.message);
+      expect(read(recovery, "originals/skill/alpha/SKILL.md")).toBe("original alpha");
+
+      return true;
+    });
     expect(read(fixture.target("beta"), "SKILL.md")).toBe("original beta");
     expect(fs.existsSync(fixture.target("new"))).toBeFalsy();
-
-    const recovery = fs
-      .readdirSync(fixture.repoRoot)
-      .find((name) => name.startsWith(".monke-guidance-backup-"));
-
-    expect(recovery).toBeDefined();
-    expect(
-      read(
-        fixture.repoRoot,
-        path.join(recovery ?? "missing-recovery", "originals/skill/alpha/SKILL.md")
-      )
-    ).toBe("original alpha");
   });
 });

@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, symlinkSync } from "node:fs";
 import path from "node:path";
 
 import { write, writeExecutable } from "./helpers.ts";
+import { writeReleaseExecutables } from "./installation-fixtures.ts";
 
 export const SOURCE_COMMIT = "0123456789abcdef0123456789abcdef01234567";
 
@@ -144,9 +145,7 @@ export function prepareReleaseAsset(
     write(bundleRoot, filePath, contents);
   }
 
-  writeExecutable(path.join(bundleRoot, "install.sh"), "#!/bin/sh\nexit 0\n");
-  const executableContents = `#!/bin/sh\nprintf '%s\\n' '${version}'\n`;
-  writeExecutable(path.join(bundleRoot, "mt"), executableContents);
+  const executableContents = writeReleaseExecutables(bundleRoot, version);
 
   const manifest = {
     artifactDigest: hash("sha256", executableContents, "hex"),

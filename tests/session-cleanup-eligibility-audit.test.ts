@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
 import * as z from "zod";
 
-import { CleanupCodeSchema, CleanupRepositoryEvidenceSchema } from "../src/cleanup-eligibility.ts";
 import { decideSessionCleanupEligibility } from "../src/session-cleanup-eligibility.ts";
 import type { SessionCleanupEvidence } from "../src/session-cleanup-eligibility.ts";
+import { AuditEvidenceSchema } from "./cleanup-audit-fixtures.ts";
 import cases from "./fixtures/session-cleanup-eligibility-audit.json";
 
 const SnapshotSchema = z.object({
@@ -23,28 +23,9 @@ const SnapshotSchema = z.object({
   filePath: z.string(),
   members: z.array(
     z.object({
-      evidence: z
-        .object({
-          ancestorOfDefault: z.boolean().nullable(),
-          branch: z.string().nullable(),
-          candidate: z.object({
-            role: z.enum(["root", "dependency"]).optional(),
-            sourceRoot: z.string(),
-            worktreePath: z.string()
-          }),
-          head: z.string().nullable(),
-          localBlock: z
-            .object({
-              code: CleanupCodeSchema,
-              eligible: z.boolean(),
-              evidence: z.array(z.string()),
-              status: z.enum(["eligible", "ineligible", "unknown"])
-            })
-            .nullable(),
-          repository: CleanupRepositoryEvidenceSchema.nullable(),
-          worktreeAgeMs: z.number().nullable().optional()
-        })
-        .nullable(),
+      evidence: AuditEvidenceSchema.extend({
+        candidate: AuditEvidenceSchema.shape.candidate.partial({ role: true })
+      }).nullable(),
       mode: z.enum(["live", "gone", "stale", "unverified"]),
       sourceRoot: z.string(),
       worktreePath: z.string()

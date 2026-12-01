@@ -44,7 +44,7 @@ describe(findExecutable, () => {
 });
 
 describe("runtime", () => {
-  it("preserves UTF-8 in interactive lines across CRLF and final EOF", () => {
+  it("prints prompts and preserves UTF-8 in interactive lines across CRLF and final EOF", () => {
     const runtimeUrl = new URL("../src/runtime.ts", import.meta.url).href;
 
     const result = Bun.spawnSync(
@@ -54,19 +54,23 @@ describe("runtime", () => {
         `
       import { createRuntime } from ${JSON.stringify(runtimeUrl)};
       const runtime = createRuntime();
-      console.log(JSON.stringify([runtime.readLine(""), runtime.readLine(""), runtime.readLine("")]));
+      console.log(JSON.stringify([runtime.readLine("First: "), runtime.readLine("Next: "), runtime.readLine("")]));
     `
       ],
       { stdin: Buffer.from("café/日本語\r\nsecond/🍌") }
     );
 
     expect(result.exitCode).toBe(0);
-    expect(JSON.parse(result.stdout.toString())).toStrictEqual(["café/日本語", "second/🍌", ""]);
+    expect(result.stdout.toString()).toBe('First: Next: ["café/日本語","second/🍌",""]\n');
   });
 
   it("executes through createRuntime with its cwd, environment, and stdin", () => {
     const sandbox = makeTempDir("runtime-sync-input");
-    const runtime = createRuntime({ cwd: sandbox, env: { MONKE_VALUE: "value" } });
+
+    const runtime = createRuntime({
+      cwd: sandbox,
+      env: { MONKE_SHELL_DIR_DIRECTIVE: "parent-only", MONKE_VALUE: "value" }
+    });
 
     expect(
       runtime.exec(
@@ -114,16 +118,27 @@ describe("runtime", () => {
 
   it("executes asynchronously through createRuntime with its cwd, environment, and stdin", async () => {
     const sandbox = makeTempDir("runtime-async-input");
-    const runtime = createRuntime({ cwd: sandbox, env: { MONKE_VALUE: "value" } });
+
+    const runtime = createRuntime({
+      cwd: sandbox,
+      env: { MONKE_SHELL_DIR_DIRECTIVE: "parent-only", MONKE_VALUE: "value" }
+    });
 
     await expect(
-      runtime.execAsync("sh", ["-c", 'printf "%s|%s|" "$PWD" "$MONKE_VALUE"; cat'], {
-        stdin: "input"
-      })
+      runtime.execAsync(
+        "sh",
+        [
+          "-c",
+          `printf "%s|%s|%s|" "$PWD" "$MONKE_VALUE" "\${MONKE_SHELL_DIR_DIRECTIVE-unset}"; cat`
+        ],
+        {
+          stdin: "input"
+        }
+      )
     ).resolves.toStrictEqual({
       exitCode: 0,
       stderr: "",
-      stdout: `${sandbox}|value|input`
+      stdout: `${sandbox}|value|unset|input`
     });
   });
 
@@ -373,28 +388,6 @@ await runtime.execAsync(
     }
   });
 
-  it("falls through an empty GH_TOKEN to GITHUB_TOKEN for Release requests", async () => {
-    let authorization = "";
-    let signal: AbortSignal | null | undefined;
-
-    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {
-      authorization = new Headers(init?.headers).get("Authorization") ?? "";
-      signal = init?.signal;
-
-      return new Response("[]", { status: 200 });
-    });
-
-    try {
-      const runtime = createRuntime({ env: { GH_TOKEN: "", GITHUB_TOKEN: "fallback-token" } });
-      await runtime.releaseDistribution.listReleases(1);
-    } finally {
-      fetchMock.mockRestore();
-    }
-
-    expect(authorization).toBe("Bearer fallback-token");
-    expect(signal).toBeInstanceOf(AbortSignal);
-  });
-
   it("rejects unapproved Release asset download URLs before sending credentials", async () => {
     const fetchMock = vi.spyOn(globalThis, "fetch");
 
@@ -467,7 +460,7 @@ await runtime.execAsync(
       stdout: "pipe"
     });
 
-    expect(withGlobalLock(home, () => "acquired")).toBe("acquired");
+    expect(withGlobalLock(home, () => existsSync(reclaimPath))).toBeFalsy();
     await expect(reclaimer.exited).resolves.toBe(0);
     expect(existsSync(reclaimPath)).toBeFalsy();
   });

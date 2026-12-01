@@ -13,6 +13,7 @@ const SOURCE_COMMIT = "0123456789abcdef0123456789abcdef01234567";
 function prepareBootstrapFixture(
   options: {
     catalogTag?: string;
+    corruptCatalogDigest?: "archive" | "checksums";
     corruptChecksum?: boolean;
     failDownload?: boolean;
     failLookup?: boolean;
@@ -72,12 +73,24 @@ printf '%s\n' "$@" > "$MONKE_BOOTSTRAP_TEST_INSTALL_LOG"
     checksumName,
     `${options.corruptChecksum ? "0".repeat(64) : archiveHash}  ${archiveName}\n`
   );
-  const assetDigest = options.missingAsset ? "-" : `sha256:${archiveHash}`;
-  const checksumsDigest = hash("sha256", readFileSync(checksumPath), "hex");
+
+  const catalogArchiveHash =
+    options.corruptCatalogDigest === "archive" ? "0".repeat(64) : archiveHash;
+
+  const assetDigest = options.missingAsset ? "-" : `sha256:${catalogArchiveHash}`;
+  const otherPlatformDigest = `sha256:${"0".repeat(64)}`;
+  const macosDigest = platform === "macos-arm64" ? assetDigest : otherPlatformDigest;
+  const linuxDigest = platform === "linux-x64" ? assetDigest : otherPlatformDigest;
+
+  const checksumsDigest =
+    options.corruptCatalogDigest === "checksums"
+      ? "0".repeat(64)
+      : hash("sha256", readFileSync(checksumPath), "hex");
+
   write(
     responses,
     "stable.tsv",
-    `1\t${selectedVersion}\t${options.catalogTag ?? selectedTag}\t${options.sourceCommit ?? SOURCE_COMMIT}\t${assetDigest}\t${assetDigest}\tsha256:${checksumsDigest}\n`
+    `1\t${selectedVersion}\t${options.catalogTag ?? selectedTag}\t${options.sourceCommit ?? SOURCE_COMMIT}\t${macosDigest}\t${linuxDigest}\tsha256:${checksumsDigest}\n`
   );
   writeExecutable(
     path.join(bin, "uname"),
@@ -109,9 +122,9 @@ printf '%s\n' "$arguments" >> ${JSON.stringify(curlLog)}
 ${options.failLookup ? 'case "$url" in *stable.tsv) exit 88 ;; esac' : ""}
 ${options.failDownload ? `case "$url" in *${archiveName}) exit 89 ;; esac` : ""}
 case "$url" in
-  */monke-tools-release-catalog/stable.tsv) source=${JSON.stringify(path.join(responses, "stable.tsv"))} ;;
-  *${archiveName}) source=${JSON.stringify(archivePath)} ;;
-  *${checksumName}) source=${JSON.stringify(checksumPath)} ;;
+  https://raw.githubusercontent.com/monke-together-strong/monke-tools/monke-tools-release-catalog/stable.tsv) source=${JSON.stringify(path.join(responses, "stable.tsv"))} ;;
+  https://github.com/monke-together-strong/monke-tools/releases/download/${selectedTag}/${archiveName}) source=${JSON.stringify(archivePath)} ;;
+  https://github.com/monke-together-strong/monke-tools/releases/download/${selectedTag}/${checksumName}) source=${JSON.stringify(checksumPath)} ;;
   *) printf 'unexpected URL: %s\n' "$url" >&2; exit 91 ;;
 esac
 if [ -n "$output" ]; then cp "$source" "$output"; else cat "$source"; fi
@@ -154,41 +167,44 @@ function runBootstrap(
 }
 
 describe("public Release bootstrap", () => {
-  it("uses the published stable catalog and verifies its Release", () => {
-    const fixture = prepareBootstrapFixture();
-    const secret = "github-token-must-not-be-logged";
+  it.each(["GH_TOKEN", "GITHUB_TOKEN"])(
+    "uses %s to fetch the published stable catalog and verify its Release",
+    (token) => {
+      const fixture = prepareBootstrapFixture();
+      const secret = "github-token-must-not-be-logged";
 
-    const result = runBootstrap(fixture, {
-      args: ["--targets", "codex"],
-      env: { GH_TOKEN: secret }
-    });
+      const result = runBootstrap(fixture, {
+        args: ["--targets", "codex"],
+        env: { [token]: secret }
+      });
 
-    expect(result.exitCode).toBe(0);
-    expect(readFileSync(fixture.installLog, "utf-8").split("\n").filter(Boolean)).toStrictEqual([
-      "--targets",
-      "codex"
-    ]);
-    const curlLog = readFileSync(fixture.curlLog, "utf-8");
-    expect(curlLog).toContain("/monke-tools-release-catalog/stable.tsv");
-    expect(curlLog).toContain("monke-tools-v1.2.3-linux-x64.tar.gz");
-    expect(curlLog).not.toContain("api.github.com");
-    expect(curlLog).not.toContain(secret);
-    expect(readFileSync(fixture.curlConfigLog, "utf-8")).toContain(`Bearer ${secret}`);
-    expect(readFileSync(fixture.bootstrapOwnerLog, "utf-8")).toMatch(/^\d+\n$/u);
-    expect(readFileSync(fixture.releaseIdentityLog, "utf-8").trim().split("\n")).toStrictEqual([
-      "1.2.3",
-      "monke-tools-v1.2.3",
-      "monke-tools-v1.2.3-linux-x64.tar.gz",
-      SOURCE_COMMIT
-    ]);
-    const monkeHome = path.join(fixture.sandbox, "monke-home");
-    expect(
-      readFileSync(fixture.bundlePathLog, "utf-8")
-        .trim()
-        .startsWith(path.join(monkeHome, "install-staging", "public-bootstrap-"))
-    ).toBeTruthy();
-    expect(readdirSync(path.join(monkeHome, "install-staging"))).toStrictEqual([]);
-  });
+      expect(result.exitCode).toBe(0);
+      expect(readFileSync(fixture.installLog, "utf-8").split("\n").slice(0, -1)).toStrictEqual([
+        "--targets",
+        "codex"
+      ]);
+      const curlLog = readFileSync(fixture.curlLog, "utf-8");
+      expect(curlLog).toContain("/monke-tools-release-catalog/stable.tsv");
+      expect(curlLog).toContain("monke-tools-v1.2.3-linux-x64.tar.gz");
+      expect(curlLog).not.toContain("api.github.com");
+      expect(curlLog).not.toContain(secret);
+      expect(readFileSync(fixture.curlConfigLog, "utf-8")).toContain(`Bearer ${secret}`);
+      expect(readFileSync(fixture.bootstrapOwnerLog, "utf-8")).toBe(`${result.pid}\n`);
+      expect(readFileSync(fixture.releaseIdentityLog, "utf-8").trim().split("\n")).toStrictEqual([
+        "1.2.3",
+        "monke-tools-v1.2.3",
+        "monke-tools-v1.2.3-linux-x64.tar.gz",
+        SOURCE_COMMIT
+      ]);
+      const monkeHome = path.join(fixture.sandbox, "monke-home");
+      expect(
+        readFileSync(fixture.bundlePathLog, "utf-8")
+          .trim()
+          .startsWith(path.join(monkeHome, "install-staging", "public-bootstrap-"))
+      ).toBeTruthy();
+      expect(readdirSync(path.join(monkeHome, "install-staging"))).toStrictEqual([]);
+    }
+  );
 
   it("maps Apple Silicon Macs to the macOS Release asset", () => {
     const fixture = prepareBootstrapFixture({ machine: "arm64", system: "Darwin" });
@@ -209,16 +225,6 @@ describe("public Release bootstrap", () => {
     );
   });
 
-  it("uses GITHUB_TOKEN without exposing it in command logs", () => {
-    const fixture = prepareBootstrapFixture();
-    const secret = "fallback-github-token-must-not-be-logged";
-    const result = runBootstrap(fixture, { env: { GITHUB_TOKEN: secret } });
-
-    expect(result.exitCode).toBe(0);
-    expect(readFileSync(fixture.curlLog, "utf-8")).not.toContain(secret);
-    expect(readFileSync(fixture.curlConfigLog, "utf-8")).toContain(`Bearer ${secret}`);
-  });
-
   it("fails on unsupported platforms before network access or installation changes", () => {
     const fixture = prepareBootstrapFixture({ machine: "x86_64", system: "Darwin" });
     const result = runBootstrap(fixture);
@@ -226,42 +232,32 @@ describe("public Release bootstrap", () => {
     expect(result.exitCode).not.toBe(0);
     expect(result.stderr.toString()).toContain("macOS arm64, Linux x64");
     expect(existsSync(fixture.curlLog)).toBeFalsy();
-    expect(existsSync(fixture.installLog)).toBeFalsy();
-  });
-
-  it("prevents bundle-owned installer delegation on checksum failure", () => {
-    const fixture = prepareBootstrapFixture({ corruptChecksum: true });
-    const result = runBootstrap(fixture);
-
-    expect(result.exitCode).not.toBe(0);
-    expect(result.stderr.toString()).toContain("checksum");
-    expect(existsSync(fixture.installLog)).toBeFalsy();
-  });
-
-  it("prevents bundle-owned installer delegation on invalid selected commit metadata", () => {
-    const fixture = prepareBootstrapFixture({ sourceCommit: "main" });
-    const result = runBootstrap(fixture);
-
-    expect(result.exitCode).not.toBe(0);
-    expect(result.stderr.toString()).toContain("commit metadata is invalid");
-    expect(existsSync(fixture.installLog)).toBeFalsy();
-  });
-
-  it("prevents bundle-owned installer delegation on a mismatched catalog tag", () => {
-    const fixture = prepareBootstrapFixture({ catalogTag: "monke-tools-v9.9.9" });
-    const result = runBootstrap(fixture);
-
-    expect(result.exitCode).not.toBe(0);
-    expect(result.stderr.toString()).toContain("catalog identity is invalid");
+    expect(existsSync(path.join(fixture.sandbox, "monke-home"))).toBeFalsy();
     expect(existsSync(fixture.installLog)).toBeFalsy();
   });
 
   it.each([
+    {
+      expected: "Release archive checksum does not match the published checksums",
+      options: { corruptChecksum: true }
+    },
+    {
+      expected: "Release checksums do not match stable catalog digest metadata",
+      options: { corruptCatalogDigest: "checksums" as const }
+    },
+    {
+      expected: "Release archive checksum does not match stable catalog digest metadata",
+      options: { corruptCatalogDigest: "archive" as const }
+    },
+    { expected: "commit metadata is invalid", options: { sourceCommit: "main" } },
+    { expected: "commit metadata is invalid", options: { sourceCommit: "abc" } },
+    { expected: "commit metadata is invalid", options: { sourceCommit: "g".repeat(40) } },
+    { expected: "catalog identity is invalid", options: { catalogTag: "monke-tools-v9.9.9" } },
     { expected: "Stable Release catalog lookup failed", options: { failLookup: true } },
     { expected: "archive download failed", options: { failDownload: true } },
     { expected: "missing valid platform asset digest", options: { missingAsset: true } },
     { expected: "archive extraction failed", options: { invalidArchive: true } }
-  ])("prevents installer delegation when $expected", ({ expected, options }) => {
+  ])("prevents installer delegation when $expected ($options)", ({ expected, options }) => {
     const fixture = prepareBootstrapFixture(options);
     const monkeHome = path.join(fixture.sandbox, "monke-home");
     const result = runBootstrap(fixture);

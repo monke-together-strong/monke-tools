@@ -60,36 +60,33 @@ export interface CleanupCandidate {
   worktreePath: string;
 }
 
-export const CleanupCodeSchema = z.enum([
-  "source-checkout",
-  "missing-worktree",
-  "identity-unverified",
-  "detached-head",
-  "dirty-worktree",
-  "local-evidence-unavailable",
-  "hidden-index-entries",
-  "repository-unavailable",
-  "default-branch",
-  "open-pr",
-  "closed-unmerged-pr",
-  "ambiguous-pr",
-  "head-mismatch",
-  "no-merged-pr",
-  "commit-pr-unavailable",
-  "recent-worktree",
-  "ancestry-unavailable",
-  "changed-during-inspection",
-  "repository-changed-during-inspection",
-  "exact-merged-pr",
-  "merged-pr-head",
-  "merged-pr-ancestor",
-  "matching-merged-diff",
-  "diff-unavailable",
-  "matching-default-tree",
-  "unchanged-branch"
-]);
-
-export type CleanupCode = z.output<typeof CleanupCodeSchema>;
+export type CleanupCode =
+  | "source-checkout"
+  | "missing-worktree"
+  | "identity-unverified"
+  | "detached-head"
+  | "dirty-worktree"
+  | "local-evidence-unavailable"
+  | "hidden-index-entries"
+  | "repository-unavailable"
+  | "default-branch"
+  | "open-pr"
+  | "closed-unmerged-pr"
+  | "ambiguous-pr"
+  | "head-mismatch"
+  | "no-merged-pr"
+  | "commit-pr-unavailable"
+  | "recent-worktree"
+  | "ancestry-unavailable"
+  | "changed-during-inspection"
+  | "repository-changed-during-inspection"
+  | "exact-merged-pr"
+  | "merged-pr-head"
+  | "merged-pr-ancestor"
+  | "matching-merged-diff"
+  | "diff-unavailable"
+  | "matching-default-tree"
+  | "unchanged-branch";
 
 export interface CleanupDecision {
   code: CleanupCode;
@@ -131,14 +128,12 @@ export interface CommitPullRequestEvidence {
   pullRequest: z.output<typeof CommitPullRequestSchema>;
 }
 
-export const CleanupRepositoryEvidenceSchema = z.object({
-  defaultBranch: z.string(),
-  defaultHead: OidSchema,
-  name: z.string(),
-  pullRequests: z.array(PullRequestSchema)
-});
-
-export type CleanupRepositoryEvidence = z.output<typeof CleanupRepositoryEvidenceSchema>;
+export interface CleanupRepositoryEvidence {
+  defaultBranch: string;
+  defaultHead: string;
+  name: string;
+  pullRequests: z.output<typeof PullRequestSchema>[];
+}
 
 interface GitHubFailure {
   httpStatus?: number;

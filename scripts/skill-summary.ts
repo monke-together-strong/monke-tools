@@ -11,8 +11,6 @@ import type { SkillImportRecipeSkill } from "./skill-import-recipes.ts";
 import { readImportRecipeStore } from "./skill-import-recipes.ts";
 import { guidanceDigest } from "./skill-lock.ts";
 
-export const SKILL_SUMMARY_FILE = "SKILL_UPDATE_SUMMARY.md";
-
 interface SkillChange {
   after?: string;
   before?: string;
@@ -25,22 +23,21 @@ interface SkillChange {
 export async function summarizeSkillChanges(options: {
   after: string;
   before: string;
-  collections?: string[];
+  collections: string[];
   runtime: Runtime;
-  writeMessage: (message: string) => void;
 }) {
-  const { after, before, runtime, writeMessage } = options;
-  const output = path.join(after, SKILL_SUMMARY_FILE);
+  const { after, before, runtime } = options;
+  const output = path.join(after, "SKILL_UPDATE_SUMMARY.md");
   const responses = mkdtempSync(path.join(tmpdir(), "monke-skill-summary-"));
 
   try {
-    const changes = changedGuidance(before, after, options.collections ?? []);
+    const changes = changedGuidance(before, after, options.collections);
 
     if (changes.length === 0) {
       return;
     }
 
-    writeMessage("Generating skill update summaries with Codex.\n");
+    runtime.writeStdout("Generating skill update summaries with Codex.\n");
     const limit = pLimit(8);
 
     // Summarize each change separately so one failure or timeout keeps the other summaries.
@@ -74,10 +71,10 @@ export async function summarizeSkillChanges(options: {
 
     const summary = `# Skill update summary\n\n${sections.join("\n\n")}\n`;
     await Bun.write(output, summary);
-    writeMessage(summary);
+    runtime.writeStdout(summary);
   } catch (cause) {
     rmSync(output, { force: true });
-    writeMessage(
+    runtime.writeStdout(
       `Skill update summary unavailable: ${errorMessage(ThrownValueSchema.parse(cause))}\n`
     );
   } finally {

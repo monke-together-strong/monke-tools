@@ -314,7 +314,7 @@ async function updateSkillCollections(
       }
 
       try {
-        await summarizeSkillChanges({ after, before, collections, runtime, writeMessage });
+        await summarizeSkillChanges({ after, before, collections, runtime });
         comparison = await saveSkillComparison(before, after, runtime);
 
         // A failed save must leave prior baselines available for the next review.
@@ -332,7 +332,7 @@ async function updateSkillCollections(
 
     try {
       if (comparison) {
-        await openSkillComparison(comparison, { adapter: options.adapter, runtime, writeMessage });
+        await openSkillComparison(comparison, runtime, options.adapter);
       } else if (failures.length === 0) {
         writeMessage("No skill changes.\n");
       }

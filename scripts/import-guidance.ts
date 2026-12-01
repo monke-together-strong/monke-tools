@@ -47,25 +47,22 @@ export function assertManagedGuidanceRoots(repoRoot: string) {
 }
 
 /** Roll back affected files on failure. Retain recovery copies if rollback fails. */
-export function copyStagedGuidanceToManagedRoots(
-  options: {
-    commitState?: () => void;
-    /** Source roots mapped to their locations in the proposed collection. */
-    consumerRoots?: ReadonlyMap<string, string>;
-    defaultDisableModelInvocation?: boolean;
-    guidance: readonly SkillImportRecipeSkill[];
-    ignoredConsumerRoots?: readonly string[];
-    linkedSkills?: ReadonlyMap<string, string>;
-    obsoleteGuidance?: readonly Pick<SkillImportRecipeSkill, "kind" | "slug">[];
-    repoRoot: string;
-    /** Original collection for aliases when validating a copied proposal. */
-    retainedRoot?: string;
-    stagedGuidancePath?: (guidance: SkillImportRecipeSkill) => string;
-    stagingDirectory: string;
-    validatePrepared?: (preparedRoot: string) => void;
-  },
-  move: (source: string, destination: string) => void = renameSync
-) {
+export function copyStagedGuidanceToManagedRoots(options: {
+  commitState?: () => void;
+  /** Source roots mapped to their locations in the proposed collection. */
+  consumerRoots?: ReadonlyMap<string, string>;
+  defaultDisableModelInvocation?: boolean;
+  guidance: readonly SkillImportRecipeSkill[];
+  ignoredConsumerRoots?: readonly string[];
+  linkedSkills?: ReadonlyMap<string, string>;
+  obsoleteGuidance?: readonly Pick<SkillImportRecipeSkill, "kind" | "slug">[];
+  repoRoot: string;
+  /** Original collection for aliases when validating a copied proposal. */
+  retainedRoot?: string;
+  stagedGuidancePath?: (guidance: SkillImportRecipeSkill) => string;
+  stagingDirectory: string;
+  validatePrepared?: (preparedRoot: string) => void;
+}) {
   assertManagedGuidanceRoots(options.repoRoot);
   const obsoleteGuidance = options.obsoleteGuidance ?? [];
 
@@ -100,7 +97,7 @@ export function copyStagedGuidanceToManagedRoots(
 
     if (lstatSync(targetPath, { throwIfNoEntry: false })) {
       mkdirSync(path.dirname(backupPath), { recursive: true });
-      move(targetPath, backupPath);
+      renameSync(targetPath, backupPath);
       affectedPaths.set(targetPath, backupPath);
     } else {
       affectedPaths.set(targetPath, null);
@@ -186,7 +183,7 @@ export function copyStagedGuidanceToManagedRoots(
 
         if (backupPath !== null) {
           mkdirSync(path.dirname(targetPath), { recursive: true });
-          move(backupPath, targetPath);
+          renameSync(backupPath, targetPath);
         }
       } catch (recoveryCause) {
         failures.push(`${targetPath}: ${errorMessage(ThrownValueSchema.parse(recoveryCause))}`);

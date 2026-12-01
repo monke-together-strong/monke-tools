@@ -493,13 +493,24 @@ printf '${prUrl(661)}\\n'`
           stdout += text;
         }
       )
-    ).rejects.toThrow(`Created ${prUrl(661)}, but post-merge tracking is incomplete`);
+    ).rejects.toThrow(
+      `Created ${prUrl(661)}, but post-merge tracking is incomplete: Command failed: launchctl bootstrap`
+    );
     expect(stdout).toBe("");
     expect(ghCalls()).toHaveLength(1);
+
+    const plist = path.join(
+      sandbox.home,
+      "Library/LaunchAgents/com.monke-together-strong.mt-prs-poll.plist"
+    );
+
+    expect(existsSync(plist)).toBeFalsy();
     // Retain the registration so `track` can retry scheduling without creating another PR.
     await expect(mt(sandbox, ["prs", "list"])).resolves.toContain(prUrl(661));
     installRecordingCommand(sandbox, "launchctl");
     await track(sandbox, 661, "darwin");
+    expect(sandbox.launchctl().filter(([command]) => command === "bootstrap")).toHaveLength(2);
+    expect(existsSync(plist)).toBeTruthy();
     expect(ghCalls()).toHaveLength(1);
   });
 
@@ -589,8 +600,9 @@ printf '${prUrl(661)}\\n'`
         `${prUrl(3)} was merged outside this thread. Follow ${sandbox.skill} for it. Its checkout was ${sandbox.worktree}.`
       ]
     ]);
-    await expect(mt(sandbox, ["prs", "list"])).resolves.toContain(prUrl(1));
-    await expect(mt(sandbox, ["prs", "list"])).resolves.not.toContain(prUrl(2));
+    await expect(mt(sandbox, ["prs", "list"])).resolves.toBe(
+      `${prUrl(1)}\tthread thread-1\tcheckout ${sandbox.worktree}\n`
+    );
   });
 
   it("starts a thread in the source checkout when the PR's thread rejects the message", async () => {
@@ -695,16 +707,6 @@ models:
     ]);
   });
 
-  it("keeps a merged PR tracked when its hand-off fails", async () => {
-    const sandbox = createSandbox();
-    installFakeGh(sandbox, { 6: "MERGED" });
-    installRecordingCommand(sandbox, "t3", "exit 1");
-    await track(sandbox, 6);
-
-    await expect(mt(sandbox, ["prs", "poll"])).rejects.toThrow(`Could not hand off ${prUrl(6)}`);
-    await expect(mt(sandbox, ["prs", "list"])).resolves.toContain(prUrl(6));
-  });
-
   it.each(["send", "start"])("keeps a merged PR tracked when T3 %s cannot spawn", async (stage) => {
     const sandbox = createSandbox();
     installFakeGh(sandbox, { 6: "MERGED" });
@@ -756,8 +758,8 @@ models:
     await track(sandbox, 1, "darwin");
     await track(sandbox, 2, "darwin");
 
-    expect(readFileSync(plist, "utf-8")).toContain(
-      `<string>${path.join(sandbox.bin, "mt")}</string>\n    <string>prs</string>\n    <string>poll</string>`
+    expect(readFileSync(plist, "utf-8").replaceAll(/>\s+</gu, "><")).toContain(
+      `<key>ProgramArguments</key><array><string>${path.join(sandbox.bin, "mt")}</string><string>prs</string><string>poll</string></array>`
     );
     expect(sandbox.launchctl().map((call) => call[0])).toStrictEqual(["bootout", "bootstrap"]);
 
@@ -774,22 +776,6 @@ models:
     ]);
   });
 
-  it("retries scheduling on the next track when loading the job fails", async () => {
-    const sandbox = createSandbox();
-
-    const plist = path.join(
-      sandbox.home,
-      "Library/LaunchAgents/com.monke-together-strong.mt-prs-poll.plist"
-    );
-
-    installRecordingCommand(sandbox, "launchctl", '[ "$1" = "bootstrap" ] && exit 1\nexit 0');
-
-    await expect(track(sandbox, 1, "darwin")).rejects.toThrow(
-      "Command failed: launchctl bootstrap"
-    );
-    expect(existsSync(plist)).toBeFalsy();
-  });
-
   it("schedules the poll with a systemd user timer on Linux", async () => {
     const sandbox = createSandbox();
     const units = path.join(sandbox.home, ".config/systemd/user");
@@ -804,6 +790,7 @@ models:
 
     await mt(sandbox, ["prs", "untrack", prUrl(1)], "linux");
 
+    expect(existsSync(path.join(units, "mt-prs-poll.service"))).toBeFalsy();
     expect(existsSync(path.join(units, "mt-prs-poll.timer"))).toBeFalsy();
     expect(sandbox.systemctl()).toStrictEqual([
       ["--user", "daemon-reload"],

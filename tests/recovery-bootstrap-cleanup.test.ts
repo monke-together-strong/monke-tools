@@ -266,6 +266,9 @@ apps:
       monkeHome: home
     });
 
+    const reservations = path.join(home, "repo-reservations");
+    const reserved = readSingleYamlFile(reservations, RepoReservationSchema);
+    expect(reserved.sourceRoot).toBe(root);
     const worktree = getExpectedWorktreePath(home, root, "clean-me");
     git(root, ["worktree", "remove", worktree, "--force"]);
 
@@ -280,12 +283,7 @@ apps:
       /Expected exactly one yaml file.*found 0/u
     );
 
-    const reservationState = readSingleYamlFile(
-      path.join(home, "repo-reservations"),
-      RepoReservationSchema
-    );
-
-    expect(reservationState.sourceRoot).toBe(root);
+    expect(readSingleYamlFile(reservations, RepoReservationSchema)).toStrictEqual(reserved);
   });
 
   it("requires explicit source recovery for missing worktree cleanup", () => {
@@ -484,7 +482,7 @@ apps:
     const root = createRepo(path.join(sandbox, "root"), {
       "apps/api/.env.local": "PORT=3000\n",
       "monke.yml": `bootstrapCommand: ':'
-cleanupCommand: 'printf "%s\\n" "$DISCORD_CHANNEL" > cleanup-failure.log; echo cleanup failed >&2; exit 9'
+cleanupCommand: 'printf "%s\\n" "$DISCORD_CHANNEL" >> cleanup-failure.log; if ! test -f allow-retry; then echo cleanup failed >&2; exit 9; fi'
 resources:
   values:
     DISCORD_CHANNEL: mt-\${session}
@@ -523,5 +521,14 @@ apps:
         resourceOwner(root, getExpectedWorktreePath(home, root, "retry-me"))
       ).resourceValues
     ).toStrictEqual([{ env: "DISCORD_CHANNEL", value: "mt-retry-me" }]);
+    write(root, "allow-retry", "");
+    runMonke({
+      args: ["chop", "retry-me", "--cleanup-from-source"],
+      binDirectory,
+      cwd: root,
+      monkeHome: home
+    });
+    expect(read(root, "cleanup-failure.log")).toBe("mt-retry-me\nmt-retry-me\n");
+    expect(existsSync(getSessionStateFilePath(home, root, "retry-me"))).toBeFalsy();
   });
 });

@@ -130,7 +130,7 @@ function listChangedPaths(repoRoot: string, before: string, after: string) {
   return stdout.split("\0").filter(Boolean);
 }
 
-export function renderCodeRabbitConfig(options: output<typeof RenderOptionsSchema>) {
+function renderCodeRabbitConfig(options: output<typeof RenderOptionsSchema>) {
   const documents = [
     ...readLinkedDocuments(options.repoRoot),
     ...readConfiguredExcerpts(options.repoRoot)
@@ -343,12 +343,7 @@ function isTraversableMarkdownLink(url: string) {
   return pathname.toLowerCase().endsWith(".md");
 }
 
-export async function runCodeRabbitConfigGenerator(
-  argv = process.argv.slice(2),
-  writeMessage = (message: string) => {
-    process.stdout.write(message);
-  }
-) {
+async function runCodeRabbitConfigGenerator() {
   const program = new Command()
     .name("generate-coderabbit-config")
     .description("Render and publish-gate the organization CodeRabbit configuration");
@@ -366,7 +361,7 @@ export async function runCodeRabbitConfigGenerator(
 
       mkdirSync(path.dirname(options.output), { recursive: true });
       writeFileSync(options.output, rendered.yaml, "utf-8");
-      writeMessage(`${rendered.sources.join("\n")}\n`);
+      process.stdout.write(`${rendered.sources.join("\n")}\n`);
     });
 
   program
@@ -387,11 +382,11 @@ export async function runCodeRabbitConfigGenerator(
         sources: rendered.sources
       });
 
-      writeMessage(`${String(relevant)}\n`);
+      process.stdout.write(`${String(relevant)}\n`);
     });
 
   configureCliParser(program);
-  await program.parseAsync(argv, { from: "user" });
+  await program.parseAsync(process.argv.slice(2), { from: "user" });
 }
 
 if (import.meta.main) {

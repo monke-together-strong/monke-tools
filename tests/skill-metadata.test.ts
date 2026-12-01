@@ -7,6 +7,8 @@ import { stagedSkillGuidance } from "../scripts/skill-lock.ts";
 import { parseSkillFrontmatterDocument, setSkillMetadata } from "../src/skill-metadata.ts";
 import { makeTempDir, read, write } from "./helpers.ts";
 
+const skillDocument = /^---\r?\n(?<yaml>[\s\S]*?)\r?\n---\r?\n(?<body>[\s\S]*)$/u;
+
 describe("skill frontmatter tolerance", () => {
   it("tolerates unquoted colons in single-line frontmatter values while preserving other fields and comments", () => {
     const skillDirectory = makeTempDir("skill-metadata-colons-");
@@ -38,9 +40,9 @@ describe("skill frontmatter tolerance", () => {
     setSkillMetadata(skillDirectory, { disableModelInvocation: true });
 
     const written = read(skillDirectory, "SKILL.md");
-    const frontmatter = /^---\n(?<yaml>[\s\S]*?)\n---\n/u.exec(written)?.groups?.yaml ?? "";
+    const document = skillDocument.exec(written)?.groups;
 
-    expect(parse(frontmatter)).toStrictEqual({
+    expect(parse(document?.yaml ?? "")).toStrictEqual({
       "argument-hint": "format: mp4: 60fps",
       description,
       "disable-model-invocation": true,
@@ -51,7 +53,7 @@ describe("skill frontmatter tolerance", () => {
       trailing: "Triggers on:"
     });
     expect(written).toContain("# Keep this comment");
-    expect(written.endsWith("\r\nBody instructions.\r\n")).toBeTruthy();
+    expect(document?.body).toBe("\r\nBody instructions.\r\n");
     expect(parse(read(skillDirectory, "agents/openai.yaml"))).toStrictEqual({
       policy: { allow_implicit_invocation: false }
     });
@@ -72,14 +74,14 @@ describe("skill frontmatter tolerance", () => {
     });
 
     const written = read(skillDirectory, "SKILL.md");
-    const frontmatter = /^---\n(?<yaml>[\s\S]*?)\n---\n/u.exec(written)?.groups?.yaml ?? "";
+    const document = skillDocument.exec(written)?.groups;
 
-    expect(parse(frontmatter)).toStrictEqual({
+    expect(parse(document?.yaml ?? "")).toStrictEqual({
       description: "Custom trigger: explicit only.",
       "disable-model-invocation": true,
       name: "pkg"
     });
-    expect(written.endsWith("\nKeep body.\n")).toBeTruthy();
+    expect(document?.body).toBe("\nKeep body.\n");
   });
 
   it("reads staged Git Skill selectors when description contains unquoted colons", () => {

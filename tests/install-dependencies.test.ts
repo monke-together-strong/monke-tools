@@ -7,14 +7,17 @@ import { runCliAsync } from "../src/index.ts";
 import { makeTempDir, writeExecutable } from "./helpers.ts";
 import { createTestRuntime } from "./runtime-fixture.ts";
 
-function installCodiff(binDirectory: string, versionFile: string) {
-  writeExecutable(
-    path.join(binDirectory, "codiff"),
-    `#!/bin/sh
+function codiffVersionScript(versionFile: string) {
+  return `#!/bin/sh
 set -eu
-/bin/cat '${versionFile}'
-`
-  );
+case "$*" in
+  --version|-v) exec /bin/cat '${versionFile}' ;;
+  *) exit 2 ;;
+esac`;
+}
+
+function installCodiff(binDirectory: string, versionFile: string) {
+  writeExecutable(path.join(binDirectory, "codiff"), codiffVersionScript(versionFile));
 }
 
 function installBrew(options: {
@@ -45,9 +48,7 @@ if [ "\${1:-}" = "install" ] || [ "\${1:-}" = "upgrade" ]; then
   [ ${String(options.commandExit ?? 0)} -eq 0 ] || exit ${String(options.commandExit ?? 0)}
   printf '%s\n' 'codiff v${options.afterVersion ?? "1.14.0"}' > '${options.versionFile}'
   /bin/cat > '${codiffPath}' <<'EOF'
-#!/bin/sh
-set -eu
-/bin/cat '${options.versionFile}'
+${codiffVersionScript(options.versionFile)}
 EOF
   /bin/chmod +x '${codiffPath}'
   exit 0
@@ -108,23 +109,29 @@ describe("dependency installation", () => {
     expect(readFileSync(versionFile, "utf-8")).toBe("codiff v1.14.0\n");
   });
 
-  it("resolves Codiff outside PATH from the prefix after a successful Homebrew install", async () => {
+  it("verifies the Codiff installed outside PATH against the required minimum", async () => {
     const sandbox = makeTempDir("install-dependencies-prefix-fallback");
     const binDirectory = path.join(sandbox, "shim-bin");
     const homebrewBinDirectory = path.join(sandbox, "homebrew", "bin");
     const versionFile = path.join(sandbox, "codiff-version");
-    const brewLog = path.join(sandbox, "brew.log");
-    installBrew({
-      binDirectory,
-      homebrewBinDirectory,
-      logPath: brewLog,
-      versionFile
-    });
 
-    await runCliAsync(["install-dependencies"], dependencyRuntime({ binDirectory }));
+    function installWithVersion(afterVersion: string) {
+      installBrew({
+        afterVersion,
+        binDirectory,
+        homebrewBinDirectory,
+        logPath: path.join(sandbox, "brew.log"),
+        versionFile
+      });
 
+      return runCliAsync(["install-dependencies"], dependencyRuntime({ binDirectory }));
+    }
+
+    await expect(installWithVersion("1.13.9")).rejects.toThrow(
+      "could not verify Codiff 1.14.0 or newer"
+    );
+    await installWithVersion("1.14.0");
     expect(existsSync(path.join(binDirectory, "codiff"))).toBeFalsy();
-    expect(readFileSync(path.join(homebrewBinDirectory, "codiff"), "utf-8")).toContain(versionFile);
   });
 
   it("upgrades below-minimum Homebrew-owned Codiff", async () => {
@@ -267,8 +274,12 @@ describe("dependency installation", () => {
     expect(existsSync(path.join(binDirectory, "codiff"))).toBeFalsy();
   });
 
-  it("never invokes Homebrew on non-macOS platforms", async () => {
-    const sandbox = makeTempDir("install-dependencies-linux");
+  it.each([
+    ["linux", "x64"],
+    ["linux", "arm64"],
+    ["darwin", "x64"]
+  ] as const)("skips Homebrew on %s/%s", async (platform, architecture) => {
+    const sandbox = makeTempDir("install-dependencies-platform");
     const binDirectory = path.join(sandbox, "bin");
     const versionFile = path.join(sandbox, "codiff-version");
     const brewLog = path.join(sandbox, "brew.log");
@@ -276,7 +287,7 @@ describe("dependency installation", () => {
 
     await runCliAsync(
       ["install-dependencies"],
-      dependencyRuntime({ architecture: "x64", binDirectory, platform: "linux" })
+      dependencyRuntime({ architecture, binDirectory, platform })
     );
 
     expect(existsSync(brewLog)).toBeFalsy();

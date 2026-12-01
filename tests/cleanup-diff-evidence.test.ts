@@ -9,9 +9,10 @@ import { readOnlyCleanupRuntime } from "../src/cleanup-eligibility.ts";
 import { createRepo, git, write } from "./helpers.ts";
 import { createTestRuntime } from "./runtime-fixture.ts";
 
+const MISMATCH = false;
 const sandboxes: string[] = [];
 
-function fixture() {
+function fixture(text = "new text\n") {
   mkdirSync("tmp", { recursive: true });
   const sandbox = mkdtempSync(path.resolve("tmp/cleanup-diff-"));
   sandboxes.push(sandbox);
@@ -26,7 +27,7 @@ function fixture() {
   const base = git(source, ["rev-parse", "HEAD"]);
 
   const applyChange = () => {
-    write(source, "file.txt", "new text\n");
+    write(source, "file.txt", text);
     writeFileSync(path.join(source, "binary.bin"), Buffer.from([0, 255, 1, 0]));
     write(source, "odd\npath.txt", "unusual path\n");
     write(source, "new-name.txt", "rename me\n");
@@ -68,6 +69,18 @@ describe("complete merged change evidence", () => {
     const diff = inspectMatchingMergeDiff(f.runtime, f.source, f.head, f.merge, f.merge);
     ok(diff !== undefined && diff !== null && diff !== false, "Expected a matching complete diff");
     expect(diff.changeHash).toMatch(/^[\da-f]{64}$/u);
+    const other = fixture("different landed bytes\n");
+
+    const distinct = inspectMatchingMergeDiff(
+      other.runtime,
+      other.source,
+      other.head,
+      other.merge,
+      other.merge
+    );
+
+    ok(distinct !== null && distinct !== false);
+    expect(distinct.changeHash).not.toBe(diff.changeHash);
     expect(diff).toMatchObject({
       mergeBase: f.base,
       mergeParent: git(f.source, ["rev-parse", `${f.merge}^1`])
@@ -113,7 +126,7 @@ describe("complete merged change evidence", () => {
       git(f.source, ["add", "."]);
       git(f.source, ["commit", "--amend", "--no-edit"]);
       const merge = git(f.source, ["rev-parse", "HEAD"]);
-      expect(inspectMatchingMergeDiff(f.runtime, f.source, f.head, merge, merge)).toBeFalsy();
+      expect(inspectMatchingMergeDiff(f.runtime, f.source, f.head, merge, merge)).toBe(MISMATCH);
     }
   );
 
@@ -141,7 +154,7 @@ describe("complete merged change evidence", () => {
 
     const merge = addPath(f.merge, 255);
     const head = addPath(f.head, 254);
-    expect(inspectMatchingMergeDiff(f.runtime, f.source, head, merge, merge)).toBeFalsy();
+    expect(inspectMatchingMergeDiff(f.runtime, f.source, head, merge, merge)).toBe(MISMATCH);
   });
 
   it("rejects a divergent merge even when its net change matches the landed change", () => {
@@ -153,7 +166,7 @@ describe("complete merged change evidence", () => {
     git(f.source, ["switch", "original"]);
     git(f.source, ["merge", "--no-ff", "-s", "ours", "side", "-m", "divergent merge"]);
     const head = git(f.source, ["rev-parse", "HEAD"]);
-    expect(inspectMatchingMergeDiff(f.runtime, f.source, head, f.merge, f.merge)).toBeFalsy();
+    expect(inspectMatchingMergeDiff(f.runtime, f.source, head, f.merge, f.merge)).toBe(MISMATCH);
   });
 
   it("does not accept two empty changes as completion proof", () => {
@@ -164,7 +177,7 @@ describe("complete merged change evidence", () => {
     git(f.source, ["switch", "main"]);
     git(f.source, ["commit", "--allow-empty", "-m", "empty merge"]);
     const merge = git(f.source, ["rev-parse", "HEAD"]);
-    expect(inspectMatchingMergeDiff(f.runtime, f.source, head, merge, merge)).toBeFalsy();
+    expect(inspectMatchingMergeDiff(f.runtime, f.source, head, merge, merge)).toBe(MISMATCH);
   });
 
   it("remains unavailable for missing objects and shallow history", () => {
@@ -182,6 +195,6 @@ describe("complete merged change evidence", () => {
     git(f.source, ["update-index", "--add", "--cacheinfo", `160000,${f.base},dependency`]);
     git(f.source, ["commit", "--amend", "--no-edit"]);
     const merge = git(f.source, ["rev-parse", "HEAD"]);
-    expect(inspectMatchingMergeDiff(f.runtime, f.source, f.head, merge, merge)).toBeFalsy();
+    expect(inspectMatchingMergeDiff(f.runtime, f.source, f.head, merge, merge)).toBe(MISMATCH);
   });
 });

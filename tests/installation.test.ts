@@ -112,8 +112,8 @@ describe("versioned installation lifecycle", () => {
     );
     expect(readFileSync(path.join(installRoot, "skills.lock.json"), "utf-8")).toBe(legacyLock);
     expect(
-      readFileSync(path.join(monkeHome, "skill-registry", "skills.lock.json"), "utf-8")
-    ).toContain('"version": 4');
+      JSON.parse(readFileSync(path.join(monkeHome, "skill-registry", "skills.lock.json"), "utf-8"))
+    ).toMatchObject({ version: 4 });
     expect(
       readFileSync(path.join(home, ".codex/skills/monke-tools/imported/legacy/SKILL.md"), "utf-8")
     ).toBe(importedSkill);
@@ -611,6 +611,9 @@ describe("versioned installation lifecycle", () => {
         chmodSync(claudeDirectory, 0o555);
       }
 
+      const protectedPath = instructionState === "unmanaged" ? instructionsPath : claudeDirectory;
+      const originalMode = lstatSync(protectedPath).mode;
+
       try {
         await activateRelease({
           args: ["--targets", "cursor"],
@@ -619,11 +622,12 @@ describe("versioned installation lifecycle", () => {
           monkeHome,
           sandbox
         });
+        expect(
+          existsSync(instructionsPath) ? readFileSync(instructionsPath, "utf-8") : undefined
+        ).toBe(instructionState === "unmanaged" ? "User instructions.\n" : undefined);
+        expect(lstatSync(protectedPath).mode).toBe(originalMode);
       } finally {
-        chmodSync(
-          instructionState === "unmanaged" ? instructionsPath : claudeDirectory,
-          instructionState === "unmanaged" ? 0o644 : 0o755
-        );
+        chmodSync(protectedPath, instructionState === "unmanaged" ? 0o644 : 0o755);
       }
 
       expect(readlinkSync(path.join(monkeHome, "current"))).toBe(
@@ -1213,7 +1217,11 @@ skillInstallPreference:
       expect(
         recipes.filter((recipe) => recipe.source !== "https://example.com/bundled")
       ).toStrictEqual(accepted.recipes);
-      expect(recipes).toHaveLength(accepted.recipes.length + Number(succeeds));
+      expect(
+        recipes.filter((recipe) => recipe.source === "https://example.com/bundled")
+      ).toStrictEqual(
+        succeeds ? [{ commit: "0".repeat(40), skills, source: "https://example.com/bundled" }] : []
+      );
       expect(readlinkSync(path.join(monkeHome, "current"))).toBe(
         succeeds ? "installs/local-second" : "installs/local-first"
       );
