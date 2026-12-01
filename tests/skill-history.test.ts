@@ -207,9 +207,9 @@ cp -R "$4/skills/"* .agents/skills/
     const result = await fixture.run(base);
     expect(result).toMatchObject({ exitCode: 0, stderr: "" });
     const { commit, repository } = fixture.openedComparison();
-    expect(git(repository, ["diff", "--name-status", `${commit}^`, commit])).toContain(
-      `D\t${skillPath}`
-    );
+    const changes = git(repository, ["diff", "--name-status", `${commit}^`, commit]).split("\n");
+    expect(changes).toContain(`D\t${skillPath}`);
+    expect(changes).toContain("D\tskills/references/imported/guide/MAIN.md");
   });
 
   it("refuses modern unpinned declarations even when imported bytes are committed", async () => {

@@ -42,14 +42,16 @@ describe("CLI", () => {
   });
 
   it("resolves a relative MONKE_HOME against the current directory for mt home", () => {
-    const result = spawnSync("bun", ["run", "src/index.ts", "home"], {
-      cwd: projectRoot,
+    const cwd = makeTempDir("cli-relative-home");
+
+    const result = spawnSync("bun", ["run", path.join(projectRoot, "src/index.ts"), "home"], {
+      cwd,
       encoding: "utf-8",
       env: { ...process.env, MONKE_HOME: ".custom-monke-home" }
     });
 
     expect(result.status).toBe(0);
-    expect(result.stdout).toBe(`${path.join(projectRoot, ".custom-monke-home")}\n`);
+    expect(result.stdout).toBe(`${path.join(cwd, ".custom-monke-home")}\n`);
     expect(result.stderr).toBe("");
   });
 
