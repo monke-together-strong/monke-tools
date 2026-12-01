@@ -89,6 +89,8 @@ mkdtempSync("not-fs");
 import { createTempDir, createTempDirSync } from "@monke-together-strong/kit/temp";
 import { spawnManagedProcess } from "@monke-together-strong/kit/process";
 
+declare function track(value: unknown): void;
+
 await using owned = await createTempDir("a");
 using ownedSync = createTempDirSync("b");
 using proc = spawnManagedProcess("sleep", ["1"]);
@@ -103,11 +105,12 @@ const leakedAsync = await createTempDir("e");
 const leakedSync = createTempDirSync("f");
 const leakedProc = spawnManagedProcess("sleep", ["1"]);
 const leakedNative = mkdtempDisposableSync("/tmp/g-");
+track(createTempDirSync("h"));
 export { leakedAsync, leakedNative, leakedProc, leakedSync, owned, ownedSync, proc };
 `
     );
 
-    expect(countOf(codes, "mts(require-disposable-using)")).toBe(4);
+    expect(countOf(codes, "mts(require-disposable-using)")).toBe(5);
   });
 
   it("ignores same-named functions from other modules unless the functions option names them", () => {
@@ -164,6 +167,7 @@ fork("worker.js", [], { detached: true });
 childProcess.execFile("sleep", ["1"], { detached: true });
 crossSpawn("sleep", ["1"], { detached: true });
 Bun.spawn(["sleep", "1"], { detached: true });
+spawn("sleep", ["1"], { detached: process.platform !== "win32" });
 
 spawn("sleep", ["1"], { detached: false });
 spawn("sleep", ["1"], { stdio: "ignore" });
@@ -171,7 +175,7 @@ fixture({ detached: true });
 `
     );
 
-    expect(countOf(codes, "mts(no-raw-detached-spawn)")).toBe(5);
+    expect(countOf(codes, "mts(no-raw-detached-spawn)")).toBe(6);
 
     const productionCodes = lintCodes(
       "src/server.ts",
@@ -195,7 +199,7 @@ fixture({ detached: true });
       "src/suppressions.ts",
       `// oxlint-disable-next-line no-console
 console.log("a");
-// eslint-disable-next-line no-console
+/* eslint-disable no-console */
 console.log("b");
 console.log("c"); // oxlint-disable-line no-console
 // oxlint-disable-next-line no-console -- CLI entry point prints usage.

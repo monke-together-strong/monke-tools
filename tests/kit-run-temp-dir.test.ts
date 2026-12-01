@@ -2,12 +2,12 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import * as z from "zod";
 
+import { spawnManagedProcess } from "../packages/kit/src/process.ts";
 import { createTempDir } from "../packages/kit/src/temp.ts";
 import {
-  findProcessesForRunDir,
   LeakedTestProcessesError,
   MONKE_TEST_RUN_DIR_ENV,
   MONKE_TEST_RUN_TOKEN_ENV,
@@ -16,9 +16,19 @@ import {
 } from "../packages/kit/src/testing/run-temp-dir.ts";
 
 const CLI_TS_PATH = path.resolve(import.meta.dirname, "../packages/kit/src/cli/test-run.ts");
-const CLI_DIST_PATH = path.resolve(import.meta.dirname, "../packages/kit/dist/cli/test-run.mjs");
+
+const RUN_TEMP_DIR_MODULE_PATH = path.resolve(
+  import.meta.dirname,
+  "../packages/kit/src/testing/run-temp-dir.ts"
+);
+
 const NODE_EXECUTABLE = Bun.which("node");
 const BUN_EXECUTABLE = process.execPath;
+
+const CLI_RUNTIMES = [
+  { cli: CLI_TS_PATH, label: "Bun", runtime: BUN_EXECUTABLE },
+  ...(NODE_EXECUTABLE ? [{ cli: CLI_TS_PATH, label: "Node", runtime: NODE_EXECUTABLE }] : [])
+];
 
 const sunLenResultSchema = z.object({
   baseDir: z.string(),
@@ -82,9 +92,15 @@ async function waitForPidExit(pid: number, timeoutMs = 5000): Promise<boolean> {
 describe("@monke-together-strong/kit/testing/run-temp-dir", () => {
   it("provisions an isolated run dir, keeps nested calls non-owning, and restores env on cleanup", async () => {
     await using base = await createTempDir("kit-run-base");
+
+    // Start with the run markers unset and TMPDIR set, so cleanup must delete the markers and restore
+    // TMPDIR.
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
+    vi.stubEnv(MONKE_TEST_RUN_DIR_ENV, undefined);
+    vi.stubEnv(MONKE_TEST_RUN_TOKEN_ENV, undefined);
     const originalTmpdir = process.env.TMPDIR;
-    const originalRunDir = process.env[MONKE_TEST_RUN_DIR_ENV];
-    const originalRunToken = process.env[MONKE_TEST_RUN_TOKEN_ENV];
 
     let provisionedDir = "";
 
@@ -117,8 +133,8 @@ describe("@monke-together-strong/kit/testing/run-temp-dir", () => {
 
     expect(existsSync(provisionedDir)).toBeFalsy();
     expect(process.env.TMPDIR).toBe(originalTmpdir);
-    expect(process.env[MONKE_TEST_RUN_DIR_ENV]).toBe(originalRunDir);
-    expect(process.env[MONKE_TEST_RUN_TOKEN_ENV]).toBe(originalRunToken);
+    expect(process.env[MONKE_TEST_RUN_DIR_ENV]).toBeUndefined();
+    expect(process.env[MONKE_TEST_RUN_TOKEN_ENV]).toBeUndefined();
   });
 
   it("sweeps abandoned dead-owner run dirs and reaps their survivors without touching active or initializing runs", async () => {
@@ -171,19 +187,28 @@ describe("@monke-together-strong/kit/testing/run-temp-dir", () => {
     const survivorPid = Number(await waitForFileContent(survivorPidFile));
     expect(isPidAlive(survivorPid)).toBeTruthy();
 
-    // 3. Create an active concurrent run owned by this process and a brand-new uninitialized dir.
+    // 3. Create active runs owned by this process and by another live process, and a brand-new
+    // uninitialized dir.
     await using liveRun = provisionRunTempDir({ baseDir: base.path, sweepAbandoned: false });
+    const otherRunFile = path.join(base.path, "other-run.txt");
+
+    await using otherRunner = spawnManagedProcess(
+      BUN_EXECUTABLE,
+      [
+        "-e",
+        `import { writeFileSync } from "node:fs";
+import { provisionRunTempDir } from ${JSON.stringify(RUN_TEMP_DIR_MODULE_PATH)};
+const run = provisionRunTempDir({ baseDir: ${JSON.stringify(base.path)}, sweepAbandoned: false });
+writeFileSync(${JSON.stringify(otherRunFile)}, run.dir);
+setInterval(() => {}, 60_000);`
+      ],
+      { stdio: "ignore" }
+    );
+
+    const otherRunDir = await waitForFileContent(otherRunFile);
+    expect(isPidAlive(Number(otherRunner.pid))).toBeTruthy();
     const freshUninitializedDir = path.join(base.path, "999999-12345678");
     mkdirSync(freshUninitializedDir, { recursive: true });
-
-    // Verify findProcessesForRunDir discovers the survivor and redacts env secrets from `command`.
-    const discovered = findProcessesForRunDir(abandonedDir, { token: abandonedToken });
-    expect(discovered.some((proc) => proc.pid === survivorPid)).toBeTruthy();
-
-    for (const proc of discovered) {
-      expect(proc.command).not.toContain("do-not-leak-this-secret");
-      expect(proc.command).not.toContain("SUPER_SECRET_API_KEY");
-    }
 
     const sweep = await sweepAbandonedRunDirs(base.path, {
       excludeRunDir: liveRun.dir,
@@ -192,9 +217,17 @@ describe("@monke-together-strong/kit/testing/run-temp-dir", () => {
 
     expect(sweep.removedDirs).toContain(abandonedDir);
     expect(sweep.reapedProcesses.some((proc) => proc.pid === survivorPid)).toBeTruthy();
+
+    // Reported commands never carry the process environment, where secrets live.
+    for (const proc of sweep.reapedProcesses) {
+      expect(proc.command).not.toContain("do-not-leak-this-secret");
+      expect(proc.command).not.toContain("SUPER_SECRET_API_KEY");
+    }
+
     await expect(waitForPidExit(survivorPid, 3000)).resolves.toBeTruthy();
     expect(existsSync(abandonedDir)).toBeFalsy();
     expect(existsSync(liveRun.dir)).toBeTruthy();
+    expect(existsSync(otherRunDir)).toBeTruthy();
     expect(existsSync(freshUninitializedDir)).toBeTruthy();
   });
 
@@ -256,7 +289,7 @@ describe("@monke-together-strong/kit/testing/run-temp-dir", () => {
         BUN_EXECUTABLE,
         [
           "-e",
-          `import { provisionRunTempDir } from ${JSON.stringify(path.resolve(import.meta.dirname, "../packages/kit/src/testing/run-temp-dir.ts"))};
+          `import { provisionRunTempDir } from ${JSON.stringify(RUN_TEMP_DIR_MODULE_PATH)};
 await using run = provisionRunTempDir({ sweepAbandoned: false });
 process.stdout.write(JSON.stringify({ baseDir: run.baseDir, dir: run.dir }));`
         ],
@@ -325,12 +358,7 @@ writeFileSync(${JSON.stringify(markerFile)}, JSON.stringify({
     ).toStrictEqual([]);
   });
 
-  it.each([
-    { cli: CLI_TS_PATH, label: "Bun source CLI", runtime: BUN_EXECUTABLE },
-    ...(NODE_EXECUTABLE && existsSync(CLI_DIST_PATH)
-      ? [{ cli: CLI_DIST_PATH, label: "Node packed CLI", runtime: NODE_EXECUTABLE }]
-      : [])
-  ])(
+  it.each(CLI_RUNTIMES)(
     "mts-test-run reaps leaked detached children and exits 1 unless --allow-leaked-processes is set ($label)",
     async ({ cli, runtime }) => {
       await using base = await createTempDir("kit-cli-leak");
@@ -407,12 +435,7 @@ process.exit(0);`;
     }
   );
 
-  it.each([
-    { cli: CLI_TS_PATH, label: "Bun source CLI", runtime: BUN_EXECUTABLE },
-    ...(NODE_EXECUTABLE && existsSync(CLI_DIST_PATH)
-      ? [{ cli: CLI_DIST_PATH, label: "Node packed CLI", runtime: NODE_EXECUTABLE }]
-      : [])
-  ])(
+  it.each(CLI_RUNTIMES)(
     "mts-test-run reaps a leaked system binary whose environment ps cannot read ($label)",
     async ({ cli, runtime }) => {
       await using base = await createTempDir("kit-cli-system-leak");

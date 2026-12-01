@@ -52,11 +52,6 @@ export interface DiscoveredProcess {
   readonly ppid: number;
 }
 
-export interface FindProcessesForRunDirOptions {
-  readonly excludePids?: ReadonlySet<number>;
-  readonly token?: string;
-}
-
 export interface ProvisionRunTempDirOptions {
   /** Override the parent directory holding per-run temp dirs. */
   readonly baseDir?: string;
@@ -478,8 +473,7 @@ function collectRunDirVariants(runDir: string): string[] {
 }
 
 function collectProtectedPidsAndPgids(
-  entries: readonly ProcessIdentityEntry[],
-  extraExcludePids?: ReadonlySet<number>
+  entries: readonly ProcessIdentityEntry[]
 ): ProtectedProcessScope {
   const ppidByPid = new Map<number, number>();
   const pgidByPid = new Map<number, number>();
@@ -493,12 +487,6 @@ function collectProtectedPidsAndPgids(
 
   if (process.ppid > 1) {
     excludedPids.add(process.ppid);
-  }
-
-  if (extraExcludePids) {
-    for (const pid of extraExcludePids) {
-      excludedPids.add(pid);
-    }
   }
 
   const seeds = [...excludedPids];
@@ -574,8 +562,7 @@ function fetchSafeDarwinArgs(pids: readonly number[]): Map<number, string> {
 
 function scanDarwinProcesses(
   runDirVariants: readonly string[],
-  token: string | undefined,
-  extraExcludePids?: ReadonlySet<number>
+  token: string | undefined
 ): ProcessScanResult {
   const uid = getCurrentUid();
 
@@ -620,7 +607,7 @@ function scanDarwinProcesses(
     }
   }
 
-  const { excludedPids, protectedPgids } = collectProtectedPidsAndPgids(entries, extraExcludePids);
+  const { excludedPids, protectedPgids } = collectProtectedPidsAndPgids(entries);
 
   const matchers: RegExp[] = runDirVariants.map(
     (dir) =>
@@ -745,8 +732,7 @@ function readLinuxCmdline(pid: number): string {
 
 function scanLinuxProcesses(
   runDirVariants: readonly string[],
-  token: string | undefined,
-  extraExcludePids?: ReadonlySet<number>
+  token: string | undefined
 ): ProcessScanResult {
   const uid = getCurrentUid();
   let procEntries: string[];
@@ -769,10 +755,7 @@ function scanLinuxProcesses(
 
   const normalizedTargets = new Set(runDirVariants);
 
-  const { excludedPids, protectedPgids } = collectProtectedPidsAndPgids(
-    candidates,
-    extraExcludePids
-  );
+  const { excludedPids, protectedPgids } = collectProtectedPidsAndPgids(candidates);
 
   const matched = candidates
     .filter(
@@ -790,32 +773,22 @@ function scanLinuxProcesses(
   return { matched, protectedPgids };
 }
 
-function scanProcessesForRunDir(
-  runDir: string,
-  options: FindProcessesForRunDirOptions = {}
-): ProcessScanResult {
+/**
+ * Find live processes owned by the current user whose environment points at `runDir` or `token`,
+ * excluding the calling process and its ancestors.
+ */
+function scanProcessesForRunDir(runDir: string, token: string | undefined): ProcessScanResult {
   const variants = collectRunDirVariants(runDir);
 
   if (process.platform === "darwin") {
-    return scanDarwinProcesses(variants, options.token, options.excludePids);
+    return scanDarwinProcesses(variants, token);
   }
 
   if (process.platform === "linux") {
-    return scanLinuxProcesses(variants, options.token, options.excludePids);
+    return scanLinuxProcesses(variants, token);
   }
 
   return { matched: [], protectedPgids: new Set() };
-}
-
-/**
- * Find live processes owned by the current user whose environment points at `runDir` or `token`.
- * Excludes the calling process and all of its ancestor processes.
- */
-export function findProcessesForRunDir(
-  runDir: string,
-  options: FindProcessesForRunDirOptions = {}
-): DiscoveredProcess[] {
-  return scanProcessesForRunDir(runDir, options).matched;
 }
 
 function isPidAlive(pid: number): boolean {
@@ -871,7 +844,7 @@ async function reapRunProcessesPass(
     return;
   }
 
-  const { matched, protectedPgids } = scanProcessesForRunDir(runDir, { token });
+  const { matched, protectedPgids } = scanProcessesForRunDir(runDir, token);
 
   if (matched.length === 0) {
     return;
@@ -925,7 +898,7 @@ function reapRunProcessesSync(
   const reapedByPid = new Map<number, DiscoveredProcess>();
 
   for (let pass = 0; pass < MAX_REAP_PASSES; pass += 1) {
-    const { matched, protectedPgids } = scanProcessesForRunDir(runDir, { token });
+    const { matched, protectedPgids } = scanProcessesForRunDir(runDir, token);
 
     if (matched.length === 0) {
       break;

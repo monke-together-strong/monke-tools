@@ -17,7 +17,6 @@ export {
 export type { CreateTempDirOptions, TempDir } from "./temp.ts";
 
 export {
-  findProcessesForRunDir,
   LeakedTestProcessesError,
   MONKE_TEST_RUN_DIR_ENV,
   MONKE_TEST_RUN_TOKEN_ENV,
@@ -28,7 +27,6 @@ export {
 
 export type {
   DiscoveredProcess,
-  FindProcessesForRunDirOptions,
   ProvisionRunTempDirOptions,
   RunTempDirCleanupResult,
   RunTempDirHandle,

@@ -239,10 +239,22 @@ setTimeout(() => process.stdout.write("ok"), 200);
         "utf-8"
       );
 
-      const result = spawnSync(runtime, [childScriptPath], { encoding: "utf-8" });
+      // Descendants of an owner-pipe child can inherit the marker without the pipe.
+      const result = spawnSync(runtime, [childScriptPath], {
+        encoding: "utf-8",
+        env: { ...process.env, MONKE_OWNER_PIPE_FD: "3" }
+      });
 
       expect(result.status).toBe(0);
       expect(result.stdout).toBe("ok");
+
+      // A socket on FD 3 that no owner marked is not read either, even once it closes.
+      await using unmarked = spawnManagedProcess(runtime, [childScriptPath], {
+        stdio: ["ignore", "ignore", "ignore", "pipe"]
+      });
+
+      unmarked.child.stdio[3]?.destroy();
+      await expect(unmarked.exited).resolves.toMatchObject({ code: 0 });
     }
   );
 });
