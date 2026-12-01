@@ -38,7 +38,6 @@ function createAdoptionFixture(prefix: string) {
 apps:
   api:
     path: api
-    envFile: .env
     mappings:
       - port: API_PORT
         env: PORT

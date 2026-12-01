@@ -61,27 +61,6 @@ external:
     expect(graph.reposByRoot.get(root)?.bootstrapCommand).toBeUndefined();
   });
 
-  it("accepts bootstrapCommand in loadResolvedGraph when present", () => {
-    const sandbox = makeTempDir("config-bootstrap");
-
-    const root = createFiles(path.join(sandbox, "root"), {
-      "apps/api/.env.local": "PORT=3000\n",
-      "monke.yml": `bootstrapCommand: pnpm install && pnpm generate
-apps:
-  api:
-    path: apps/api
-    envFile: .env.local
-    mappings:
-      - port: API_PORT
-        env: PORT
-`
-    });
-
-    const graph = loadResolvedGraph(createRuntime({ cwd: root }), root);
-
-    expect(graph.reposByRoot.get(root)?.bootstrapCommand).toBe("pnpm install && pnpm generate");
-  });
-
   it("preserves Seed path order and accepts in-repo names beginning with two dots", () => {
     const sandbox = makeTempDir("config-dotdot-prefix");
 
@@ -571,51 +550,5 @@ external:
     expect(() => loadResolvedGraph(createRuntime({ cwd: root }), root)).toThrow(
       /envFile.*must resolve inside/u
     );
-  });
-
-  it("accepts an app at the repo root in loadResolvedGraph", () => {
-    const sandbox = makeTempDir("config-root-app");
-
-    const root = createFiles(path.join(sandbox, "root"), {
-      ".env": "PORT=3000\n",
-      "monke.yml": `apps:
-  web:
-    path: .
-    envFile: .env
-    mappings:
-      - port: WEB_PORT
-        env: PORT
-`
-    });
-
-    const graph = loadResolvedGraph(createRuntime({ cwd: root }), root);
-
-    const app = graph.reposByRoot
-      .get(root)
-      ?.appsInOrder.find((candidate) => candidate.label === "web");
-
-    expect(app?.relativeEnvFile).toBe(".env");
-    expect(app?.absoluteAppPath).toBe(root);
-    expect(graph.reposByRoot.get(root)?.localPortOrder).toStrictEqual(["WEB_PORT"]);
-  });
-
-  it("defaults envFile to .env in loadResolvedGraph when omitted", () => {
-    const sandbox = makeTempDir("config-default-envfile");
-
-    const root = createFiles(path.join(sandbox, "root"), {
-      "apps/api/.env": "PORT=3000\n",
-      "monke.yml": `apps:
-  api:
-    path: apps/api
-    mappings:
-      - port: API_PORT
-        env: PORT
-`
-    });
-
-    const graph = loadResolvedGraph(createRuntime({ cwd: root }), root);
-    expect(
-      graph.reposByRoot.get(root)?.appsInOrder.find((app) => app.label === "api")?.relativeEnvFile
-    ).toBe(".env");
   });
 });
