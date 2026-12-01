@@ -1,21 +1,18 @@
 import { ok } from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 
 import { inspectMatchingMergeDiff } from "../src/cleanup-diff-evidence.ts";
 import { readOnlyCleanupRuntime } from "../src/cleanup-eligibility.ts";
-import { createRepo, git, write } from "./helpers.ts";
+import { createRepo, git, makeTempDir, write } from "./helpers.ts";
 import { createTestRuntime } from "./runtime-fixture.ts";
 
 const MISMATCH = false;
-const sandboxes: string[] = [];
 
 function fixture(text = "new text\n") {
-  mkdirSync("tmp", { recursive: true });
-  const sandbox = mkdtempSync(path.resolve("tmp/cleanup-diff-"));
-  sandboxes.push(sandbox);
+  const sandbox = makeTempDir("cleanup-diff", { parentDir: path.resolve("tmp"), realpath: false });
 
   const source = createRepo(path.join(sandbox, "source"), {
     "delete.txt": "delete me\n",
@@ -54,12 +51,6 @@ function fixture(text = "new text\n") {
 }
 
 describe("complete merged change evidence", () => {
-  afterEach(() => {
-    for (const sandbox of sandboxes.splice(0)) {
-      rmSync(sandbox, { force: true, recursive: true });
-    }
-  });
-
   it("matches complete path/object/mode changes despite unrelated base advancement and diff configuration", () => {
     const f = fixture();
     git(f.source, ["config", "diff.renames", "copies"]);

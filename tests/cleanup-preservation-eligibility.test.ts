@@ -1,7 +1,6 @@
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import path from "node:path";
 
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 
 import {
   collectCleanupEvidence,
@@ -10,27 +9,20 @@ import {
 } from "../src/cleanup-eligibility.ts";
 import type { CleanupCandidate, CleanupRepositoryEvidence } from "../src/cleanup-eligibility.ts";
 import type { Runtime } from "../src/types.ts";
-import { ageWorktree, createRepo, git, write } from "./helpers.ts";
+import { ageWorktree, createRepo, git, makeTempDir, write } from "./helpers.ts";
 import { createTestRuntime } from "./runtime-fixture.ts";
 
 const REPOSITORY = "owner/preservation";
 const BRANCH = "feature/preserved";
-const sandboxes: string[] = [];
 
 type PullRequest = CleanupRepositoryEvidence["pullRequests"][number];
 
 describe("cleanup preservation collection", () => {
-  afterEach(() => {
-    for (const sandbox of sandboxes.splice(0)) {
-      rmSync(sandbox, { force: true, recursive: true });
-    }
-  });
-
   function fixture(options: { detached?: boolean; ordinary?: boolean; recent?: boolean } = {}) {
-    const tempRoot = path.resolve("tmp");
-    mkdirSync(tempRoot, { recursive: true });
-    const sandbox = mkdtempSync(path.join(tempRoot, "cleanup-preservation-"));
-    sandboxes.push(sandbox);
+    const sandbox = makeTempDir("cleanup-preservation", {
+      parentDir: path.resolve("tmp"),
+      realpath: false
+    });
 
     const sourceRoot = createRepo(path.join(sandbox, "source"), {
       "other.txt": "unchanged\n",

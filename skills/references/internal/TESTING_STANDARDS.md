@@ -11,6 +11,16 @@
 - No test-only production code: exports, `if (isTest)` branches, injection parameters, env vars, or routes that exist only for tests. If deleting the tests would leave that code with no caller, test through the real entry point instead.
 - Skip a test rather than write a weak one. Weak tests check mocks, freeze implementation details, depend on timing, or need heavy setup to cover a small fix.
 
+## Cleanup
+
+A test that fails halfway must still remove what it created. Leaked temp directories and orphaned servers pile up across runs.
+
+- Bind temp directories and child processes with `using` or `await using`: `createTempDir`, `createTempDirSync`, and `spawnManagedProcess` from `@monke-together-strong/kit`, or Node's `fs.mkdtempDisposable*`. For resources that outlive one block, hand them to a `DisposableStack` disposed in `afterEach` or `afterAll`.
+- Never spawn `detached` children in tests without owning their process group. `spawnManagedProcess` kills the whole group on disposal. Helpers that must survive a parent `SIGKILL` call `watchOwnerPipe()` and are spawned with `ownerPipe: true`.
+- Run suites through `mts-test-run -- <test command>`. It gives the run its own `TMPDIR`, reaps processes still pointing at it, deletes it, and exits non-zero when it had to reap anything.
+- Start test servers and fixtures from Playwright `globalSetup` or `webServer`, not at config load time.
+- `@monke-together-strong/oxc-config` enforces these rules in test files and Playwright configs. Every `eslint-disable` or `oxlint-disable` directive also needs a reason after ` -- `.
+
 ## Junk patterns
 
 Reject new matches unless the [retention bar](#retention-bar) identifies an independent contract. Audit existing matches:

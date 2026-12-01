@@ -1,0 +1,52 @@
+{
+  "name": "@monke-together-strong/kit",
+  "version": "0.1.0",
+  "description": "Shared zero-dependency runtime and testing utilities for temporary directories, managed child processes, and per-run test cleanup.",
+  "homepage": "https://github.com/monke-together-strong/monke-tools/tree/main/packages/kit#readme",
+  "bugs": {
+    "url": "https://github.com/monke-together-strong/monke-tools/issues"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/monke-together-strong/monke-tools.git",
+    "directory": "packages/kit"
+  },
+  "bin": {
+    "mts-test-run": "./dist/cli/test-run.mjs"
+  },
+  "files": [
+    "dist",
+    "LICENSE",
+    "README.md"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.mts",
+      "import": "./dist/index.mjs"
+    },
+    "./temp": {
+      "types": "./dist/temp.d.mts",
+      "import": "./dist/temp.mjs"
+    },
+    "./process": {
+      "types": "./dist/process.d.mts",
+      "import": "./dist/process.mjs"
+    },
+    "./testing/run-temp-dir": {
+      "types": "./dist/testing/run-temp-dir.d.mts",
+      "import": "./dist/testing/run-temp-dir.mjs"
+    }
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "prepack": "vp pack"
+  },
+  "engines": {
+    "node": ">=20.19.0"
+  }
+}

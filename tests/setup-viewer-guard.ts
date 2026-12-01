@@ -1,12 +1,14 @@
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { afterAll } from "vite-plus/test";
 
+import { createTempDirSync } from "../packages/kit/src/temp.ts";
+
 // A timed-out test can outlive its fixture's viewer shims. Block PATH lookup from reaching the
 // developer's real Codiff or Monke See after the fixture directory is removed.
-const guardDirectory = mkdtempSync(path.join(tmpdir(), "monke-test-viewer-guard-"));
+const fileResources = new DisposableStack();
+const guardDirectory = fileResources.use(createTempDirSync("monke-test-viewer-guard")).path;
 
 for (const viewer of ["codiff", "ms"]) {
   const executable = path.join(guardDirectory, viewer);
@@ -20,5 +22,5 @@ for (const viewer of ["codiff", "ms"]) {
 process.env.PATH = [guardDirectory, process.env.PATH].filter(Boolean).join(path.delimiter);
 
 afterAll(() => {
-  rmSync(guardDirectory, { force: true, recursive: true });
+  fileResources.dispose();
 });

@@ -1,14 +1,6 @@
 import { ok } from "node:assert/strict";
 import { spawn } from "node:child_process";
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  rmSync,
-  readFileSync,
-  readdirSync,
-  lstatSync
-} from "node:fs";
+import { existsSync, mkdirSync, rmSync, readFileSync, readdirSync, lstatSync } from "node:fs";
 import path from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
@@ -19,7 +11,7 @@ import { getExpectedWorktreePath } from "../src/git.ts";
 import { runCliAsync } from "../src/index.ts";
 import { saveSessionState, getSessionStateFilePath } from "../src/session-state-store.ts";
 import type { Runtime, SessionState } from "../src/types.ts";
-import { ageWorktree, createRepo, git, runMonke, write } from "./helpers.ts";
+import { ageWorktree, createRepo, git, makeTempDir, runMonke, write } from "./helpers.ts";
 import { createTestRuntime } from "./runtime-fixture.ts";
 
 const ActionSchema = z.object({
@@ -82,16 +74,11 @@ const ReportSchema = z.object({
   unownedWorktrees: z.array(z.unknown())
 });
 
-const sandboxes: string[] = [];
 const children: number[] = [];
 const host = createTestRuntime();
 
 function sandbox() {
-  mkdirSync("tmp", { recursive: true });
-  const directory = mkdtempSync(path.resolve("tmp/global-cleanup-"));
-  sandboxes.push(directory);
-
-  return directory;
+  return makeTempDir("global-cleanup", { parentDir: path.resolve("tmp"), realpath: false });
 }
 
 describe("global Session cleanup", () => {
@@ -103,10 +90,6 @@ describe("global Session cleanup", () => {
       } catch {
         /* already gone */
       }
-    }
-
-    for (const directory of sandboxes.splice(0)) {
-      rmSync(directory, { force: true, recursive: true });
     }
   });
 
@@ -1347,6 +1330,7 @@ export function release({owner, outputs}) {
     attached: boolean,
     command = "trap '' TERM; sleep 60 & wait"
   ) {
+    // oxlint-disable-next-line mts/no-raw-detached-spawn -- Cleanup must discover an unmanaged worktree process; afterEach kills its group.
     const child = spawn("sh", ["-c", command, ...(attached ? [worktreePath] : [])], {
       cwd: worktreePath,
       detached: true,

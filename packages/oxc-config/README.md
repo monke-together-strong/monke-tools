@@ -90,6 +90,18 @@ When a function returns a value on some paths but not at its end, finish it with
 
 The preset disables `promise/prefer-catch`. `.then(ok, err)` and `.then(ok).catch(err)` are not equivalent. The `.catch` also receives failures thrown by `ok`. Oxlint offers no fix for the two-handler form for that reason.
 
+### Test cleanup rules
+
+The preset bundles a first-party `mts` Oxlint plugin. Tests that fail halfway must not leave temporary directories or child processes behind, so these rules apply to `testFiles` and `playwright*.config.*`:
+
+- `mts/no-raw-temp-dir` rejects `mkdtemp` and `mkdtempSync` from `fs` or `fs/promises`, and Effect's non-scoped `makeTempDirectory`. Use `createTempDir` or `createTempDirSync` from `@monke-together-strong/kit/temp`, `fs.mkdtempDisposable*`, or Effect's `makeTempDirectoryScoped`.
+- `mts/require-disposable-using` requires the results of `createTempDir`, `createTempDirSync`, and `spawnManagedProcess` from `@monke-together-strong/kit`, and of `mkdtempDisposable` and `mkdtempDisposableSync` from `fs`, to be bound with `using` or `await using`, returned from a wrapper, or passed to `DisposableStack#use` or `#adopt`. Same-named functions from other modules are ignored. Name project helpers with `["error", { functions: ["makeFixture"] }]`; those match by name wherever they come from.
+- `mts/no-raw-detached-spawn` rejects `detached` options on `spawn`, `fork`, and `execFile` from `child_process`, `cross-spawn`, and `Bun.spawn`. Use `spawnManagedProcess` from `@monke-together-strong/kit/process`, which kills the whole process group on disposal.
+
+Every file also gets `mts/require-suppression-reason`, which requires `eslint-disable*` and `oxlint-disable*` directives to explain themselves after `--`, and `unicorn/no-abusive-eslint-disable`, which rejects blanket disables that would hide that check.
+
+`using` needs `ESNext.Disposable` in `compilerOptions.lib` when `target` is older than `ES2025`.
+
 ### Framework presets
 
 `frameworks` enables Ultracite's React, TanStack, and shadcn presets and React Doctor's rules in the listed directories, relative to the config. `"."` covers the whole repository.

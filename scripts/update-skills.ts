@@ -300,7 +300,7 @@ async function updateSkillCollections(
       for (const updated of updatedCollections) {
         try {
           // Each capture takes the collection's mutation lock before reading its published files.
-          // oxlint-disable-next-line no-await-in-loop
+          // oxlint-disable-next-line no-await-in-loop -- Captures run in order so each takes its collection lock.
           await updated.snapshotAfter();
           capturedCollections += 1;
         } catch (cause) {
