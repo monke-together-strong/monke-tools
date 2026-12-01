@@ -1,8 +1,9 @@
 import { execFileSync, spawn } from "node:child_process";
 import type { ChildProcess, IOType, SpawnOptions, StdioOptions } from "node:child_process";
-import { createReadStream, fstatSync } from "node:fs";
+import { fstatSync } from "node:fs";
 import { Socket } from "node:net";
 import type { Readable, Writable } from "node:stream";
+import { Worker } from "node:worker_threads";
 
 import { getErrnoCode, sleepAsync, sleepSync, waitUntil } from "./internal.ts";
 
@@ -13,6 +14,31 @@ const SYNC_GRACEFUL_TIMEOUT_MS = 100;
 const SYNC_KILL_WAIT_MS = 50;
 const KILL_WAIT_MS = 500;
 const OWNER_PIPE_FD = 3;
+const OWNER_PIPE_RETRY_MS = 100;
+
+/** Reads the owner pipe until end of file, then reports it. Runs in a worker under Bun. */
+const OWNER_PIPE_READER_SOURCE = `
+const { readSync } = require("node:fs");
+const { parentPort, workerData } = require("node:worker_threads");
+const buffer = Buffer.alloc(256);
+const pause = new Int32Array(new SharedArrayBuffer(4));
+for (;;) {
+  let bytesRead;
+  try {
+    bytesRead = readSync(workerData.fd, buffer, 0, buffer.length, null);
+  } catch (cause) {
+    if (cause && cause.code === "EAGAIN") {
+      Atomics.wait(pause, 0, 0, workerData.retryMs);
+      continue;
+    }
+    bytesRead = 0;
+  }
+  if (bytesRead === 0) {
+    break;
+  }
+}
+parentPort.postMessage("closed");
+`;
 
 const activeProcessGroups = new Set<number>();
 const activeWindowsPids = new Set<number>();
@@ -52,7 +78,11 @@ export interface SpawnManagedProcessOptions extends Omit<SpawnOptions, "detached
 export interface WatchOwnerPipeOptions {
   /** Exit code used when the child is not a process group leader. Defaults to `1`. */
   readonly exitCode?: number;
-  /** File descriptor number to watch. Defaults to `3`. */
+  /**
+   * File descriptor to watch, such as `0` to exit when the parent closes stdin. Defaults to the
+   * owner pipe from `spawnManagedProcess({ ownerPipe: true })`; without one, the default watches
+   * nothing.
+   */
   readonly fd?: number;
   /** Optional cleanup hook run before termination when the owner pipe closes. */
   readonly onOwnerExit?: () => Promise<void> | void;
@@ -267,11 +297,18 @@ export function spawnManagedProcess(
 
   const isPosix = process.platform !== "win32";
   const resolvedStdio = ownerPipe ? buildStdioWithOwnerPipe(stdio) : stdio;
+  const childEnv: NodeJS.ProcessEnv = { ...(env ?? readProcessEnv()) };
+
+  if (ownerPipe) {
+    childEnv.MONKE_OWNER_PIPE_FD = String(OWNER_PIPE_FD);
+  } else {
+    delete childEnv.MONKE_OWNER_PIPE_FD;
+  }
 
   const child = spawn(command, [...args], {
     ...restOptions,
     detached: isPosix,
-    env: env ?? readProcessEnv(),
+    env: childEnv,
     stdio: resolvedStdio
   });
 
@@ -437,36 +474,95 @@ export function spawnManagedProcess(
   };
 }
 
+function noop(): void {
+  // Nothing to stop.
+}
+
 /**
- * Watch an inherited owner pipe (FD 3 by default) and terminate this process when the pipe closes.
- * Safe to call unconditionally: when the FD is absent or not a pipe/socket, returns a no-op stop
- * function.
+ * Read and remove `MONKE_OWNER_PIPE_FD`, which `spawnManagedProcess({ ownerPipe: true })` sets so
+ * FD 3 is only read when an owner put a pipe there. Without one, FD 3 can be the runtime's own
+ * descriptor, such as libuv's kqueue on macOS, and reading it aborts the process. Removing it keeps
+ * descendants that do not inherit FD 3 from seeing it.
+ */
+function claimOwnerPipeFd(): number | undefined {
+  // oxlint-disable-next-line node/no-process-env -- The marker must leave this process's environment so its children do not inherit it.
+  const { env } = process;
+  const value = env.MONKE_OWNER_PIPE_FD;
+  delete env.MONKE_OWNER_PIPE_FD;
+
+  return value === String(OWNER_PIPE_FD) ? OWNER_PIPE_FD : undefined;
+}
+
+/** Call `onClosed` once `fd` reaches end of file or fails, without keeping the process alive. */
+function readUntilClosed(fd: number, onClosed: () => void): () => void {
+  if (process.versions.bun === undefined) {
+    const socket = new Socket({ fd, readable: true, writable: false });
+    socket.unref();
+    socket.on("data", noop);
+    socket.once("end", onClosed);
+    socket.once("close", onClosed);
+    socket.once("error", onClosed);
+
+    return () => {
+      socket.destroy();
+    };
+  }
+
+  // Bun's net.Socket never reports an inherited descriptor closing, and its fs streams keep the
+  // process alive. An unref'd worker can block on the read instead.
+  const worker = new Worker(OWNER_PIPE_READER_SOURCE, {
+    eval: true,
+    workerData: { fd, retryMs: OWNER_PIPE_RETRY_MS }
+  });
+
+  worker.once("message", onClosed);
+  worker.on("error", noop);
+  worker.unref();
+
+  return () => {
+    void worker.terminate();
+  };
+}
+
+/**
+ * Terminate this process, with its process group when it leads one, when its owner closes the owner
+ * pipe or dies. Watches the pipe from `spawnManagedProcess({ ownerPipe: true })`, or `options.fd`.
+ * Safe to call unconditionally: without an owner pipe it returns a no-op stop function. The watch
+ * never keeps the process alive.
  */
 export function watchOwnerPipe(options: WatchOwnerPipeOptions = {}): () => void {
   const {
     exitCode = 1,
-    fd = OWNER_PIPE_FD,
+    fd: explicitFd,
     onOwnerExit,
     timeoutMs = DEFAULT_OWNER_EXIT_TIMEOUT_MS
   } = options;
+
+  const ownerFd = claimOwnerPipeFd();
+  const fd = explicitFd ?? ownerFd;
+
+  if (fd === undefined) {
+    return noop;
+  }
 
   let stats;
 
   try {
     stats = fstatSync(fd);
   } catch {
-    return () => {
-      // No owner pipe attached (for example during manual execution).
-    };
+    return noop;
   }
 
-  if (!stats.isFIFO() && !stats.isSocket()) {
-    return () => {
-      // FD is not an owner pipe or socketpair.
-    };
+  // spawnManagedProcess gives POSIX children a socket. macOS reports libuv's kqueue descriptor as a
+  // FIFO, so an inherited marker alone never makes a FIFO on FD 3 an owner pipe.
+  const isOwnerPipe =
+    stats.isSocket() ||
+    (stats.isFIFO() && (explicitFd !== undefined || process.platform === "win32"));
+
+  if (!isOwnerPipe) {
+    return noop;
   }
 
-  const stream = createReadStream("", { autoClose: true, fd });
   let stopped = false;
   let triggered = false;
 
@@ -515,15 +611,10 @@ export function watchOwnerPipe(options: WatchOwnerPipeOptions = {}): () => void 
       });
   };
 
-  stream.on("data", () => {
-    // Drain bytes so the stream emits `end` immediately when the parent closes its write end.
-  });
-  stream.once("end", handleOwnerClosed);
-  stream.once("close", handleOwnerClosed);
-  stream.once("error", handleOwnerClosed);
+  const stopReading = readUntilClosed(fd, handleOwnerClosed);
 
   return () => {
     stopped = true;
-    stream.destroy();
+    stopReading();
   };
 }

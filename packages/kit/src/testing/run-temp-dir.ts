@@ -309,16 +309,23 @@ function tryPrepareBaseDir(candidate: string): string | undefined {
   }
 }
 
+function fitsBaseDirLimit(dirPath: string): boolean {
+  return (
+    process.platform !== "darwin" ||
+    Buffer.byteLength(dirPath, "utf-8") <= DARWIN_MAX_BASE_DIR_BYTES
+  );
+}
+
 function resolveDefaultBaseDir(): string {
   const cacheRoot = getXdgCacheHome() || path.join(homedir(), ".cache");
   const preferredCandidate = path.join(cacheRoot, DEFAULT_BASE_SUBDIR);
-  const preparedPreferred = tryPrepareBaseDir(preferredCandidate);
 
-  if (
-    preparedPreferred !== undefined &&
-    (process.platform !== "darwin" ||
-      Buffer.byteLength(preparedPreferred, "utf-8") <= DARWIN_MAX_BASE_DIR_BYTES)
-  ) {
+  // Skip a preferred path that is already too long, so falling back leaves nothing behind in it.
+  const preparedPreferred = fitsBaseDirLimit(preferredCandidate)
+    ? tryPrepareBaseDir(preferredCandidate)
+    : undefined;
+
+  if (preparedPreferred !== undefined && fitsBaseDirLimit(preparedPreferred)) {
     return preparedPreferred;
   }
 

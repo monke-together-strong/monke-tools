@@ -1,7 +1,10 @@
 #!/usr/bin/env node
 import { spawn } from "node:child_process";
 import { constants as osConstants } from "node:os";
+import { isatty } from "node:tty";
 
+import { reapProcessGroup } from "../process-group.ts";
+import type { ProcessGroupMember } from "../process-group.ts";
 import { provisionRunTempDir, sweepAbandonedRunDirs } from "../testing/run-temp-dir.ts";
 
 interface ParsedCliArgs {
@@ -18,7 +21,9 @@ const DEFAULT_GRACEFUL_TIMEOUT_MS = 2000;
 const HELP_TEXT = `Usage: mts-test-run [options] [--] <command> [args...]
 
 Run a test command with an isolated per-run TMPDIR, reap lingering child
-processes on exit, and remove the run directory deterministically.
+processes on exit, and remove the run directory deterministically. When stdin
+is not a terminal, the command also runs in its own process group, and anything
+left in that group after it exits is reaped too.
 
 Options:
   --allow-leaked-processes     Warn instead of exiting 1 when leaked processes are reaped
@@ -153,6 +158,7 @@ async function run(): Promise<number> {
   });
 
   let exitCode = 1;
+  let groupLeaks: ProcessGroupMember[] = [];
 
   try {
     if (runTempDir.owned) {
@@ -162,25 +168,44 @@ async function run(): Promise<number> {
       });
     }
 
+    // Its own process group lets the run find leaked processes whose environment `ps` cannot read.
+    // An interactive run stays in the terminal's foreground group so watch modes can read keys.
+    const ownGroup = process.platform !== "win32" && !isatty(0);
+
     const child = spawn(parsed.command, [...parsed.commandArgs], {
+      detached: ownGroup,
       env: { ...readProcessEnv(), ...runTempDir.env },
       stdio: "inherit"
     });
+
+    const signalChild = (signal: NodeJS.Signals): void => {
+      if (ownGroup && child.pid !== undefined) {
+        try {
+          process.kill(-child.pid, signal);
+
+          return;
+        } catch {
+          // The group is gone; signal the child directly.
+        }
+      }
+
+      child.kill(signal);
+    };
 
     let forwardedSignal: NodeJS.Signals | undefined;
     let escalationTimer: ReturnType<typeof setTimeout> | undefined;
 
     const handleSignal = (signal: NodeJS.Signals): void => {
       if (forwardedSignal !== undefined) {
-        child.kill("SIGKILL");
+        signalChild("SIGKILL");
 
         return;
       }
 
       forwardedSignal = signal;
-      child.kill(signal);
+      signalChild(signal);
       escalationTimer = setTimeout(() => {
-        child.kill("SIGKILL");
+        signalChild("SIGKILL");
       }, parsed.gracefulTimeoutMs);
       escalationTimer.unref();
     };
@@ -229,16 +254,29 @@ async function run(): Promise<number> {
       process.off("SIGINT", onSigint);
       process.off("SIGTERM", onSigterm);
     }
+
+    if (ownGroup && child.pid !== undefined) {
+      groupLeaks = await reapProcessGroup(child.pid, parsed.gracefulTimeoutMs);
+    }
   } finally {
     const cleanupResult = await runTempDir.cleanup();
+    const leakedByPid = new Map<number, ProcessGroupMember>();
 
-    if (cleanupResult.leakedProcesses.length > 0) {
-      const lines = cleanupResult.leakedProcesses
+    for (const proc of [...groupLeaks, ...cleanupResult.leakedProcesses]) {
+      if (!leakedByPid.has(proc.pid)) {
+        leakedByPid.set(proc.pid, proc);
+      }
+    }
+
+    const leakedProcesses = [...leakedByPid.values()];
+
+    if (leakedProcesses.length > 0) {
+      const lines = leakedProcesses
         .map((proc) => `  - PID ${String(proc.pid)} (PGID ${String(proc.pgid)}): ${proc.command}`)
         .join("\n");
 
       process.stderr.write(
-        `mts-test-run: reaped ${String(cleanupResult.leakedProcesses.length)} leaked process(es) targeting ${runTempDir.dir}:\n${lines}\n`
+        `mts-test-run: reaped ${String(leakedProcesses.length)} leaked process(es) from ${runTempDir.dir}:\n${lines}\n`
       );
 
       if (!parsed.allowLeakedProcesses && exitCode === 0) {

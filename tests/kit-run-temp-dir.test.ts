@@ -243,8 +243,15 @@ describe("@monke-together-strong/kit/testing/run-temp-dir", () => {
   });
 
   it.skipIf(process.platform !== "darwin")(
-    "falls back to a short base dir on macOS when XDG_CACHE_HOME would risk the 104-byte socket cap",
-    () => {
+    "falls back to a short base dir on macOS when XDG_CACHE_HOME would risk the 104-byte socket cap, leaving nothing in the long path",
+    async () => {
+      await using cacheRoot = await createTempDir("kit-long-cache");
+
+      const longCacheHome = path.join(
+        cacheRoot.path,
+        "very-long-xdg-cache-home-directory-exceeding-darwin-sun-len-budget"
+      );
+
       const result = spawnSync(
         BUN_EXECUTABLE,
         [
@@ -259,8 +266,7 @@ process.stdout.write(JSON.stringify({ baseDir: run.baseDir, dir: run.dir }));`
             ...process.env,
             [MONKE_TEST_RUN_DIR_ENV]: undefined,
             [MONKE_TEST_RUN_TOKEN_ENV]: undefined,
-            XDG_CACHE_HOME:
-              "/tmp/very-long-xdg-cache-home-directory-exceeding-darwin-sun-len-budget"
+            XDG_CACHE_HOME: longCacheHome
           }
         }
       );
@@ -270,6 +276,7 @@ process.stdout.write(JSON.stringify({ baseDir: run.baseDir, dir: run.dir }));`
       expect(Buffer.byteLength(parsed.dir, "utf-8")).toBeLessThanOrEqual(63);
       expect(parsed.baseDir).toMatch(/^\/private\/tmp\/mts-tr-/u);
       expect(existsSync(parsed.dir)).toBeFalsy();
+      expect(existsSync(path.join(longCacheHome, "mts-tr"))).toBeFalsy();
     }
   );
 
@@ -397,6 +404,47 @@ process.exit(0);`;
       expect(allowResult.status).toBe(0);
       expect(allowResult.stderr).toContain("reaped 1 leaked process");
       await expect(waitForPidExit(allowedLeakedPid, 3000)).resolves.toBeTruthy();
+    }
+  );
+
+  it.each([
+    { cli: CLI_TS_PATH, label: "Bun source CLI", runtime: BUN_EXECUTABLE },
+    ...(NODE_EXECUTABLE && existsSync(CLI_DIST_PATH)
+      ? [{ cli: CLI_DIST_PATH, label: "Node packed CLI", runtime: NODE_EXECUTABLE }]
+      : [])
+  ])(
+    "mts-test-run reaps a leaked system binary whose environment ps cannot read ($label)",
+    async ({ cli, runtime }) => {
+      await using base = await createTempDir("kit-cli-system-leak");
+      const pidFile = path.join(base.path, "sleep.pid");
+
+      const result = spawnSync(
+        runtime,
+        [
+          cli,
+          "--base-dir",
+          base.path,
+          "--graceful-timeout-ms=300",
+          "--",
+          "/bin/sh",
+          "-c",
+          `sleep 300 >/dev/null 2>&1 & echo $! > ${JSON.stringify(pidFile)}; exit 0`
+        ],
+        {
+          encoding: "utf-8",
+          env: {
+            ...process.env,
+            [MONKE_TEST_RUN_DIR_ENV]: undefined,
+            [MONKE_TEST_RUN_TOKEN_ENV]: undefined
+          }
+        }
+      );
+
+      const sleepPid = Number(readFileSync(pidFile, "utf-8").trim());
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain("reaped 1 leaked process");
+      expect(result.stderr).toContain("sleep 300");
+      await expect(waitForPidExit(sleepPid, 3000)).resolves.toBeTruthy();
     }
   );
 });

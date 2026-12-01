@@ -100,7 +100,7 @@ The preset bundles a first-party `mts` Oxlint plugin. Tests that fail halfway mu
 
 Every file also gets `mts/require-suppression-reason`, which requires `eslint-disable*` and `oxlint-disable*` directives to explain themselves after `--`, and `unicorn/no-abusive-eslint-disable`, which rejects blanket disables that would hide that check.
 
-`using` needs `ESNext.Disposable` in `compilerOptions.lib` when `target` is older than `ES2025`.
+`using` needs `ESNext.Disposable` in `compilerOptions.lib` unless it already includes `ESNext` or the program loads `@types/node`; no `ES20xx` lib declares `Disposable` yet.
 
 ### Framework presets
 

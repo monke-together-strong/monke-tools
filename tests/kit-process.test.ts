@@ -11,6 +11,11 @@ const PROCESS_MODULE_PATH = path.resolve(import.meta.dirname, "../packages/kit/s
 const NODE_EXECUTABLE = Bun.which("node");
 const BUN_EXECUTABLE = process.execPath;
 
+const RUNTIMES = [
+  { label: "Bun", runtime: BUN_EXECUTABLE },
+  ...(NODE_EXECUTABLE ? [{ label: "Node", runtime: NODE_EXECUTABLE }] : [])
+];
+
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => {
     setTimeout(resolve, ms);
@@ -136,10 +141,7 @@ describe("@monke-together-strong/kit/process", () => {
     await expect(waitForPidExit(childPid, 3000)).resolves.toBeTruthy();
   });
 
-  it.each([
-    { label: "Bun", runtime: BUN_EXECUTABLE },
-    ...(NODE_EXECUTABLE ? [{ label: "Node", runtime: NODE_EXECUTABLE }] : [])
-  ])(
+  it.each(RUNTIMES)(
     "exits a watchOwnerPipe child immediately when the parent dies via SIGKILL ($label)",
     async ({ runtime }) => {
       await using dir = await createTempDir("kit-owner-pipe");
@@ -189,20 +191,58 @@ setInterval(() => {
     }
   );
 
-  it("treats watchOwnerPipe as a safe no-op when no FD 3 owner pipe is attached", () => {
-    const result = spawnSync(
-      BUN_EXECUTABLE,
-      [
-        "-e",
-        `import { watchOwnerPipe } from ${JSON.stringify(PROCESS_MODULE_PATH)};
-const stop = watchOwnerPipe();
-stop();
-process.stdout.write("ok");`
-      ],
-      { encoding: "utf-8" }
-    );
+  it.each(RUNTIMES)(
+    "lets a watchOwnerPipe child exit on its own once its work is done ($label)",
+    async ({ runtime }) => {
+      await using dir = await createTempDir("kit-owner-pipe-idle");
+      const childScriptPath = path.join(dir.path, "child.mjs");
 
-    expect(result.status).toBe(0);
-    expect(result.stdout).toBe("ok");
-  });
+      writeFileSync(
+        childScriptPath,
+        `import { watchOwnerPipe } from ${JSON.stringify(PROCESS_MODULE_PATH)};
+
+watchOwnerPipe();
+setTimeout(() => {}, 100);
+`,
+        "utf-8"
+      );
+
+      await using child = spawnManagedProcess(runtime, [childScriptPath], {
+        ownerPipe: true,
+        stdio: "ignore"
+      });
+
+      const outcome = await Promise.race([
+        child.exited.then((exit) => exit.code),
+        delay(3000).then(() => "still running")
+      ]);
+
+      expect(outcome).toBe(0);
+    }
+  );
+
+  it.each(RUNTIMES)(
+    "leaves FD 3 alone when no owner pipe was attached ($label)",
+    async ({ runtime }) => {
+      await using dir = await createTempDir("kit-owner-pipe-none");
+      const childScriptPath = path.join(dir.path, "child.mjs");
+
+      // Without an owner pipe, FD 3 can be the runtime's own descriptor, such as libuv's kqueue on
+      // macOS. Reading it aborts the process.
+      writeFileSync(
+        childScriptPath,
+        `import { watchOwnerPipe } from ${JSON.stringify(PROCESS_MODULE_PATH)};
+
+watchOwnerPipe();
+setTimeout(() => process.stdout.write("ok"), 200);
+`,
+        "utf-8"
+      );
+
+      const result = spawnSync(runtime, [childScriptPath], { encoding: "utf-8" });
+
+      expect(result.status).toBe(0);
+      expect(result.stdout).toBe("ok");
+    }
+  );
 });
