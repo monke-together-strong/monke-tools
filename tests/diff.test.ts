@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { describe, expect, it } from "vite-plus/test";
@@ -1214,15 +1214,8 @@ touch "${discoveryReached}"`
     const racyWorktree = path.join(sandbox, "ordinary-worktrees", "racy");
     git(repoRoot, ["branch", "racy"]);
     git(repoRoot, ["worktree", "add", racyWorktree, "racy"]);
-    installFakeCodiff(binDirectory);
-    installGitShim(binDirectory, {
-      afterCommand: {
-        args: "rev-parse --path-format=absolute --show-toplevel",
-        cwd: racyWorktree,
-        script: `"$MONKE_TEST_REAL_GIT" -C "${repoRoot}" worktree remove --force "${racyWorktree}"
-mv "${replacementRepo}" "${racyWorktree}"`
-      }
-    });
+    const codiffLog = installFakeCodiff(binDirectory);
+    git(replacementRepo, ["switch", "-c", "racy"]);
     const prompts: SelectPrompt[] = [];
 
     const result = await runMonkeAsync({
@@ -1232,11 +1225,17 @@ mv "${replacementRepo}" "${racyWorktree}"`
       monkeHome: home,
       onSelect(prompt) {
         prompts.push(prompt);
+
+        if (prompts.length === 1) {
+          renameSync(racyWorktree, path.join(sandbox, "displaced"));
+          renameSync(replacementRepo, racyWorktree);
+        }
       },
       selectValues: [`worktree:${racyWorktree}`, "local"]
     });
 
     expect(prompts).toHaveLength(2);
+    expect(existsSync(codiffLog)).toBeFalsy();
     expect(result.stderr).toContain(
       "Selected Diff base racy (committed branch base) is no longer valid; choose another Diff base."
     );
@@ -1383,6 +1382,9 @@ mv "${replacementRepo}" "${racyWorktree}"`
       "README.md": "dependency\n"
     });
 
+    const sibling = createRepo(path.join(sandbox, "sibling"), { "README.md": "sibling\n" });
+    const siblingWorktree = getExpectedWorktreePath(home, sibling, "session");
+    git(sibling, ["worktree", "add", "-b", "session", siblingWorktree]);
     const rootWorktree = getExpectedWorktreePath(home, root, "session");
     const dependencyWorktree = getExpectedWorktreePath(home, dependency, "session");
     git(dependency, ["branch", "dependency-base"]);
@@ -1393,6 +1395,11 @@ mv "${replacementRepo}" "${racyWorktree}"`
       home,
       completeSessionState({
         repos: [
+          materializedRepoState({
+            diffBaseRef: "refs/heads/main",
+            sourceRoot: sibling,
+            worktreePath: siblingWorktree
+          }),
           materializedRepoState({
             diffBaseRef: "refs/heads/dependency-base",
             sourceRoot: dependency,

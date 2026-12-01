@@ -221,7 +221,7 @@ Follow the [shared rules](../imported/shared.md).
     write(
       repoRoot,
       "skills/references/internal/CODING_STANDARDS.md",
-      "Read [shared].\n\n[shared]: ../imported/shared.md\n"
+      "Read [shared].\n\n[shared]: ../imported/shared.md\n[unused]: ../imported/missing.md\n"
     );
     write(
       repoRoot,

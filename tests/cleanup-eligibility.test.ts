@@ -99,7 +99,13 @@ describe("cleanup committed-work policy", () => {
   it("lets a new open PR on a reused branch block an older exact merged match", () => {
     const snapshot = withPrs([
       mergedPr(),
-      { ...mergedPr(), merged_at: null, number: 2, state: "open" }
+      {
+        ...mergedPr(),
+        head: { ...mergedPr().head, sha: OTHER_HEAD },
+        merged_at: null,
+        number: 2,
+        state: "open"
+      }
     ]);
 
     expect(decideCleanupEligibility(snapshot).code).toBe("open-pr");

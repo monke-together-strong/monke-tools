@@ -78,6 +78,8 @@ describe("adopting an Ordinary worktree", () => {
     });
 
     expect(adopted.stderr).toContain("mt chop now removes this worktree with its Session");
+    expect(adopted.stderr).toContain("default mt cleanup removes it once its work is preserved");
+    expect(adopted.stderr).toMatch(/stops process trees.*more than a day old/u);
 
     const state = loadSessionState(home, root, SESSION);
     const depWorktree = path.join(home, "worktrees", "dep", SESSION);
