@@ -21,9 +21,9 @@ const DEFAULT_GRACEFUL_TIMEOUT_MS = 2000;
 const HELP_TEXT = `Usage: mts-test-run [options] [--] <command> [args...]
 
 Run a test command with an isolated per-run TMPDIR, reap lingering child
-processes on exit, and remove the run directory deterministically. When stdin
-is not a terminal, the command also runs in its own process group, and anything
-left in that group after it exits is reaped too.
+processes on exit, and remove the run directory. When stdin is not a terminal,
+the command also runs in its own process group, and anything left in that group
+after it exits is reaped too.
 
 Options:
   --allow-leaked-processes     Warn instead of exiting 1 when leaked processes are reaped

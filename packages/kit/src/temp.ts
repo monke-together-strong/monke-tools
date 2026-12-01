@@ -21,12 +21,11 @@ export interface CreateTempDirOptions {
   readonly parentDir?: string;
   /** Prefix prepended to the randomized directory name. Defaults to `"mts-"`. */
   readonly prefix?: string;
-  /** Resolve symlinks (for example `/var` -> `/private/var` on macOS). Defaults to `true`. */
+  /** Resolve symlinks, such as `/var` to `/private/var` on macOS. Defaults to `true`. */
   readonly realpath?: boolean;
 }
 
 export interface TempDir extends AsyncDisposable, Disposable {
-  /** Absolute path to the temporary directory. */
   readonly path: string;
   readonly [Symbol.asyncDispose]: () => Promise<void>;
   readonly [Symbol.dispose]: () => void;
@@ -252,8 +251,8 @@ function createTempDirHandle(resolvedPath: string): TempDir {
 }
 
 /**
- * Create a disposable temporary directory backed by `AsyncDisposable` and `Disposable`. Bind the
- * return value with `await using` or `using` so cleanup runs even on thrown errors.
+ * Create a disposable temporary directory. Bind the returned handle with `await using` or `using`
+ * so cleanup runs even if the block throws.
  */
 export async function createTempDir(
   prefixOrOptions?: string | CreateTempDirOptions
@@ -267,9 +266,8 @@ export async function createTempDir(
 }
 
 /**
- * Synchronously create a disposable temporary directory backed by `Disposable` and
- * `AsyncDisposable`. Bind the return value with `using` or `await using` so cleanup runs even on
- * thrown errors.
+ * Synchronously create a disposable temporary directory. Bind the returned handle with `using` or
+ * `await using` so cleanup runs even if the block throws.
  */
 export function createTempDirSync(prefixOrOptions?: string | CreateTempDirOptions): TempDir {
   const { parentDir, prefix, resolveRealpath } = normalizeOptions(prefixOrOptions);

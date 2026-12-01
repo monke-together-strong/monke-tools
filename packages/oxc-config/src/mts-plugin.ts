@@ -1,6 +1,5 @@
 /**
- * First-party Oxlint JavaScript plugin that keeps tests from leaking temporary directories,
- * orphaned child processes, and unexplained lint suppressions.
+ * First-party Oxlint JavaScript plugin that enforces test cleanup and suppression reasons.
  *
  * Oxlint loads this file directly. Keep it free of runtime dependencies and of TypeScript syntax
  * that Node's type stripping cannot erase.
@@ -189,7 +188,6 @@ function isArrowFunctionExpression(
   return node?.type === "ArrowFunctionExpression";
 }
 
-/** Static name of an identifier, string literal, or non-computed member property. */
 function staticName(node: AstNode | null | undefined): string | undefined {
   if (isIdentifier(node)) {
     return node.name;
@@ -295,7 +293,7 @@ const noRawTempDir: Rule = {
 
         if (name !== undefined && RAW_TEMP_DIR_FUNCTIONS.has(name)) {
           context.report({
-            message: `Raw \`${name}\` leaks its directory when a test fails. Use \`createTempDir\`/\`createTempDirSync\` from @monke-together-strong/kit/temp (or \`fs.mkdtempDisposable*\`) bound with \`await using\`/\`using\`.`,
+            message: `Raw \`${name}\` leaks its directory when a test fails. Use \`createTempDir\` or \`createTempDirSync\` from \`@monke-together-strong/kit/temp\`, or \`fs.mkdtempDisposable*\`, bound with \`await using\` or \`using\`.`,
             node
           });
         }
@@ -344,7 +342,6 @@ interface DisposableBindings {
   readonly kit: ModuleBindings;
 }
 
-/** Name of the disposable factory a call targets, or `undefined` when it is not one. */
 function resolveDisposableCall(callee: AstNode, bindings: DisposableBindings): string | undefined {
   const kitName = resolveImportedCallee(callee, bindings.kit);
 
@@ -363,7 +360,6 @@ function resolveDisposableCall(callee: AstNode, bindings: DisposableBindings): s
   return name !== undefined && bindings.extra.has(name) ? name : undefined;
 }
 
-/** Whether a disposable call result flows into `using`, a wrapper's return, or a DisposableStack. */
 function isOwnedDisposable(call: CallExpression): boolean {
   let node: AstNode = call;
   let { parent } = call;
@@ -420,7 +416,7 @@ const requireDisposableUsing: Rule = {
         }
 
         context.report({
-          message: `Bind \`${name}(...)\` with \`using\`/\`await using\` (or return it, or pass it to \`DisposableStack.use\`) so cleanup runs when the test throws.`,
+          message: `Bind \`${name}(...)\` with \`using\` or \`await using\`, return it from a helper, or pass it to \`DisposableStack.use\` so cleanup runs when the test throws.`,
           node
         });
       },
@@ -522,7 +518,7 @@ const noRawDetachedSpawn: Rule = {
           // Report the call, not the property, so a suppression above a multi-line call applies.
           context.report({
             message:
-              "Detached children escape test teardown and outlive the run. Use `spawnManagedProcess` from @monke-together-strong/kit/process bound with `await using`.",
+              "Detached children escape test teardown and outlive the run. Use `spawnManagedProcess` from `@monke-together-strong/kit/process` bound with `await using`.",
             node
           });
         }

@@ -4,7 +4,7 @@
 - Prefer designs that make a case impossible over code that handles it.
 - Propose broad or unconventional changes when they clearly improve maintainability or outcomes.
 - Write focused behavioral tests. Skip repetitive smoke tests and regression tests for deleted features.
-- Tests must remove their temp directories and stop their child processes even when they fail. Follow the Cleanup section of `references/internal/TESTING_STANDARDS.md` from your Monke guidance installation.
+- Tests must remove their temp directories and stop their child processes even on failure. Follow the Cleanup section of `references/internal/TESTING_STANDARDS.md` from your Monke guidance installation.
 
 ## General preferences
 

@@ -18,7 +18,10 @@ const oxlintEnv = Object.fromEntries(
   Object.entries(process.env).filter(([key]) => key !== "VP_VERSION")
 );
 
-/** Lint `source` as `relativePath` and return the diagnostic codes Oxlint reports for it. */
+/**
+ * Lint `source` as `relativePath` and return its `mts` and `no-abusive-eslint-disable` diagnostic
+ * codes.
+ */
 function lintCodes(relativePath: string, source: string) {
   const root = makeTempDir("oxc-cleanup-rules");
   write(root, relativePath, source);

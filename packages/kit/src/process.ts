@@ -69,22 +69,25 @@ export interface SpawnManagedProcessOptions extends Omit<SpawnOptions, "detached
   /** Graceful POSIX termination signal sent to the child process group. Defaults to `"SIGTERM"`. */
   readonly killSignal?: NodeJS.Signals;
   /**
-   * Allocate FD 3 as an owner-death pipe. Child processes that call `watchOwnerPipe()` exit
-   * immediately when the pipe closes, even if the parent dies via `SIGKILL`. Defaults to `false`.
+   * Attach an owner-death pipe on FD 3. Child processes that call `watchOwnerPipe()` exit when the
+   * pipe closes, even if the parent dies from `SIGKILL`. Defaults to `false`.
    */
   readonly ownerPipe?: boolean;
 }
 
 export interface WatchOwnerPipeOptions {
-  /** Exit code used when the child is not a process group leader. Defaults to `1`. */
+  /**
+   * Exit code used on Windows, or on POSIX when the child does not lead its process group. Defaults
+   * to `1`.
+   */
   readonly exitCode?: number;
   /**
    * File descriptor to watch, such as `0` to exit when the parent closes stdin. Defaults to the
-   * owner pipe from `spawnManagedProcess({ ownerPipe: true })`; without one, the default watches
-   * nothing.
+   * owner pipe from `spawnManagedProcess({ ownerPipe: true })`. Without an owner pipe, the default
+   * watches nothing.
    */
   readonly fd?: number;
-  /** Optional cleanup hook run before termination when the owner pipe closes. */
+  /** Cleanup hook run before termination when the owner pipe closes. */
   readonly onOwnerExit?: () => Promise<void> | void;
   /** Maximum milliseconds to wait for `onOwnerExit` before forcing termination. Defaults to `2000`. */
   readonly timeoutMs?: number;
@@ -480,9 +483,9 @@ function noop(): void {
 
 /**
  * Read and remove `MONKE_OWNER_PIPE_FD`, which `spawnManagedProcess({ ownerPipe: true })` sets so
- * FD 3 is only read when an owner put a pipe there. Without one, FD 3 can be the runtime's own
- * descriptor, such as libuv's kqueue on macOS, and reading it aborts the process. Removing it keeps
- * descendants that do not inherit FD 3 from seeing it.
+ * FD 3 is read only when an owner put a pipe there. Without one, FD 3 can be the runtime's own
+ * descriptor, such as libuv's kqueue on macOS, and reading it aborts the process. Removing the
+ * variable keeps descendants that do not inherit FD 3 from seeing it.
  */
 function claimOwnerPipeFd(): number | undefined {
   // oxlint-disable-next-line node/no-process-env -- The marker must leave this process's environment so its children do not inherit it.
@@ -525,10 +528,10 @@ function readUntilClosed(fd: number, onClosed: () => void): () => void {
 }
 
 /**
- * Terminate this process, with its process group when it leads one, when its owner closes the owner
- * pipe or dies. Watches the pipe from `spawnManagedProcess({ ownerPipe: true })`, or `options.fd`.
- * Safe to call unconditionally: without an owner pipe it returns a no-op stop function. The watch
- * never keeps the process alive.
+ * Terminate this process, along with its POSIX process group when it leads one, when its owner
+ * closes the owner pipe or dies. Watches the pipe from `spawnManagedProcess({ ownerPipe: true })`,
+ * or `options.fd`. Without an owner pipe, this returns a no-op stop function. The watch never keeps
+ * the process alive.
  */
 export function watchOwnerPipe(options: WatchOwnerPipeOptions = {}): () => void {
   const {

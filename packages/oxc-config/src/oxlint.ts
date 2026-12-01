@@ -40,7 +40,7 @@ const defaultTestFiles = [
 
 const executableTestFiles = ["**/*.{test,spec}.{ts,tsx,js,jsx,mts,cts,mjs,cjs}"];
 
-// Playwright configs start web servers and fixtures at load time, so they get the test cleanup rules.
+// Playwright configs can start servers or create temp dirs at load time, so they get the test cleanup rules.
 const playwrightConfigFiles = ["**/playwright*.config.{ts,js,mts,cts,mjs,cjs}"];
 
 const generatedFileIgnorePatterns = [

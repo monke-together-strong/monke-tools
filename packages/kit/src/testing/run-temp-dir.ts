@@ -32,8 +32,8 @@ const PS_MAX_BUFFER_BYTES = 32 * 1024 * 1024;
 const ARGS_MAX_BUFFER_BYTES = 4 * 1024 * 1024;
 const MAX_REAP_PASSES = 3;
 
-// macOS `sockaddr_un.sun_path` caps Unix domain socket paths at 104 bytes (103 usable + NUL).
-// Reserve 18 bytes for `/<pid>-<8hex>` and 40 bytes for nested sockets (e.g. Convex/Playwright IPC).
+// macOS `sockaddr_un.sun_path` caps Unix domain socket paths at 104 bytes (103 usable plus NUL).
+// Reserve 18 bytes for `/<pid>-<8hex>` and 40 bytes for nested sockets, such as Convex or Playwright IPC.
 const DARWIN_MAX_BASE_DIR_BYTES = 45;
 
 const RUN_DIR_NAME_PATTERN = /^\d+-[0-9a-f]{8,}$/u;
@@ -56,8 +56,8 @@ export interface ProvisionRunTempDirOptions {
   /** Override the parent directory holding per-run temp dirs. */
   readonly baseDir?: string;
   /**
-   * Throw `LeakedTestProcessesError` from `cleanup()` if leaked processes were reaped. Defaults to
-   * `true`.
+   * Throw `LeakedTestProcessesError` from `cleanup()` and `cleanupSync()` if leaked processes were
+   * reaped. Defaults to `true`.
    */
   readonly failOnLeakedProcesses?: boolean;
   /**
@@ -1083,8 +1083,9 @@ function buildRunEnv(dir: string, token: string): RunTempDirEnv {
  * Provision an isolated per-run temporary directory for tests and set `TMPDIR`,
  * `MONKE_TEST_RUN_DIR`, and `MONKE_TEST_RUN_TOKEN`.
  *
- * When `MONKE_TEST_RUN_DIR` is already inherited from a parent runner (such as `mts-test-run`),
- * returns a non-owning no-op handle so worker processes never delete the shared run directory.
+ * When `baseDir` is omitted and `MONKE_TEST_RUN_DIR` is already inherited from a parent runner,
+ * such as `mts-test-run`, returns a non-owning handle whose cleanup is a no-op so worker processes
+ * never delete the shared run directory.
  */
 export function provisionRunTempDir(options: ProvisionRunTempDirOptions = {}): RunTempDirHandle {
   const inherited = readInheritedRunEnv();
