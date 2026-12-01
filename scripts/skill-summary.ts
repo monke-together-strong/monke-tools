@@ -23,7 +23,7 @@ interface SkillChange {
 export async function summarizeSkillChanges(options: {
   after: string;
   before: string;
-  collections?: string[];
+  collections: string[];
   runtime: Runtime;
 }) {
   const { after, before, runtime } = options;
@@ -31,7 +31,7 @@ export async function summarizeSkillChanges(options: {
   const responses = mkdtempSync(path.join(tmpdir(), "monke-skill-summary-"));
 
   try {
-    const changes = changedGuidance(before, after, options.collections ?? []);
+    const changes = changedGuidance(before, after, options.collections);
 
     if (changes.length === 0) {
       return;

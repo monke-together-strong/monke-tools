@@ -61,7 +61,7 @@ describe("skill update summaries", () => {
     );
 
     runtime.execAsync = exec;
-    await summarizeSkillChanges({ after, before, runtime });
+    await summarizeSkillChanges({ after, before, collections: [], runtime });
     expect(exec).toHaveBeenCalledTimes(3);
 
     const prompts = exec.mock.calls.map(([command, args, options]) => {
@@ -145,7 +145,7 @@ describe("skill update summaries", () => {
         ? { exitCode: 1, stderr: "", stdout: "", timedOut: true }
         : respond(args, "- Added fast guidance.");
 
-    await summarizeSkillChanges({ after, before, runtime });
+    await summarizeSkillChanges({ after, before, collections: [], runtime });
     expect(read(after, "SKILL_UPDATE_SUMMARY.md")).toBe(
       "# Skill update summary\n\n## fast\n\n- Added fast guidance.\n\n## slow\n\nSummary unavailable: Codex timed out\n"
     );
@@ -177,7 +177,7 @@ describe("skill update summaries", () => {
       return { exitCode: 1, stderr: "Unavailable", stdout: "" };
     };
 
-    await summarizeSkillChanges({ after, before, runtime });
+    await summarizeSkillChanges({ after, before, collections: [], runtime });
     expect(stdout).toContain("Skill update summary unavailable: Unavailable");
     expect(existsSync(partial)).toBeFalsy();
     expect(existsSync(path.join(after, "SKILL_UPDATE_SUMMARY.md"))).toBeFalsy();
@@ -194,7 +194,7 @@ describe("skill update summaries", () => {
     const previous = readdirSync(after).toSorted();
     const exec = vi.fn<typeof runtime.execAsync>();
     runtime.execAsync = exec;
-    await summarizeSkillChanges({ after, before, runtime });
+    await summarizeSkillChanges({ after, before, collections: [], runtime });
     expect(exec).not.toHaveBeenCalled();
     expect(readdirSync(after).toSorted()).toStrictEqual(previous);
   });
