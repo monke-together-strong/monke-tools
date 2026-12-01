@@ -528,7 +528,11 @@ process.exit(0);`;
         }
       );
 
-      const sleepPid = Number(readFileSync(pidFile, "utf-8").trim());
+      const sleepPid = z
+        .int32()
+        .positive()
+        .parse(Number(readFileSync(pidFile, "utf-8").trim()));
+
       onTestFinished(() => {
         if (isPidAlive(sleepPid)) {
           process.kill(sleepPid, "SIGKILL");

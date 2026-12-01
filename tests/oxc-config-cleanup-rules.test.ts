@@ -67,22 +67,22 @@ function reportedLines(diagnostics: ReturnType<typeof lintDiagnostics>, code: st
 
 describe("oxc-config test cleanup rules", () => {
   it.each([
-    ["named fs import", `import { mkdtempSync } from "node:fs";\nmkdtempSync("/tmp/x-");\n`],
-    ["promises import", `import { mkdtemp } from "fs/promises";\nawait mkdtemp("/tmp/x-");\n`],
-    ["default fs import", `import fs from "node:fs";\nfs.mkdtempSync("/tmp/x-");\n`],
-    ["namespace fs import", `import * as fs from "fs";\nfs.mkdtemp("/tmp/x-", () => {});\n`],
-    ["fs.promises member", `import fs from "node:fs";\nawait fs.promises.mkdtemp("/tmp/x-");\n`],
-    ["Effect non-scoped temp dir", `declare const fs: any;\nfs.makeTempDirectory();\n`]
-  ])("reports raw temp dirs in tests: %s", (_label, source) => {
-    expect(
-      reportedLines(lintDiagnostics("tests/input.test.ts", source), "mts(no-raw-temp-dir)")
-    ).toHaveLength(1);
+    ["named fs import", 'import { mkdtempSync } from "node:fs";', 'mkdtempSync("/tmp/x-");'],
+    ["promises import", 'import { mkdtemp } from "fs/promises";', 'await mkdtemp("/tmp/x-");'],
+    ["default fs import", 'import fs from "node:fs";', 'fs.mkdtempSync("/tmp/x-");'],
+    ["namespace fs import", 'import * as fs from "fs";', 'fs.mkdtemp("/tmp/x-", () => {});'],
+    ["fs.promises member", 'import fs from "node:fs";', 'await fs.promises.mkdtemp("/tmp/x-");'],
+    ["Effect non-scoped temp dir", "declare const fs: any;", "fs.makeTempDirectory();"]
+  ])("reports raw temp dirs in tests: %s", (_label, setup, call) => {
+    const diagnostics = lintDiagnostics("tests/input.test.ts", `${setup}\n${call}\n`);
+    expect(reportedLines(diagnostics, "mts(no-raw-temp-dir)")).toStrictEqual([call]);
   });
 
   it("accepts scoped and disposable temp dirs and ignores production code", () => {
     const testCodes = lintDiagnostics(
       "tests/input.test.ts",
-      `import { mkdtempDisposableSync } from "node:fs";
+      `import { mkdtempDisposableSync, mkdtempSync as rawTempDir } from "node:fs";
+export { rawTempDir };
 declare const fs: any;
 fs.makeTempDirectoryScoped();
 using dir = mkdtempDisposableSync("/tmp/x-");
@@ -202,7 +202,9 @@ fixture({ detached: true });
       `import { mkdtempSync } from "node:fs";\nexport const dir = mkdtempSync("/tmp/pw-");\n`
     );
 
-    expect(reportedLines(codes, "mts(no-raw-temp-dir)")).toHaveLength(1);
+    expect(reportedLines(codes, "mts(no-raw-temp-dir)")).toStrictEqual([
+      'export const dir = mkdtempSync("/tmp/pw-");'
+    ]);
   });
 
   it("requires a reason on eslint and oxlint suppressions anywhere", () => {

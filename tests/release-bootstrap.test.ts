@@ -41,6 +41,8 @@ function prepareBootstrapFixture(
   const bootstrapOwnerLog = path.join(sandbox, "bootstrap-owner.log");
   const releaseIdentityLog = path.join(sandbox, "release-identity.log");
   const curlLog = path.join(sandbox, "curl.log");
+  const expectedToken = "github-token-must-not-be-logged";
+  const curlConfigLog = path.join(sandbox, "curl-config.log");
   mkdirSync(responses, { recursive: true });
   writeExecutable(
     path.join(bundleRoot, "install.sh"),
@@ -116,9 +118,8 @@ while [ "$#" -gt 0 ]; do
     *) shift ;;
   esac
 done
-if [ -n "\${MONKE_BOOTSTRAP_TEST_TOKEN:-}" ]; then
-  [ "$read_config" = true ] && grep -Fq "Authorization: Bearer $MONKE_BOOTSTRAP_TEST_TOKEN" || exit 22
-fi
+printf '\\0' >> ${JSON.stringify(curlConfigLog)}
+[ "$read_config" = false ] || cat >> ${JSON.stringify(curlConfigLog)}
 printf '%s\n' "$arguments" >> ${JSON.stringify(curlLog)}
 ${options.failLookup ? 'case "$url" in *stable.tsv) exit 88 ;; esac' : ""}
 ${options.failDownload ? `case "$url" in *${archiveName}) exit 89 ;; esac` : ""}
@@ -137,7 +138,9 @@ if [ -n "$output" ]; then cp "$source" "$output"; else cat "$source"; fi
     bin,
     bootstrapOwnerLog,
     bundlePathLog,
+    curlConfigLog,
     curlLog,
+    expectedToken,
     installLog,
     releaseIdentityLog,
     sandbox
@@ -171,11 +174,10 @@ describe("public Release bootstrap", () => {
     "uses %s to fetch the published stable catalog and verify its Release",
     (token) => {
       const fixture = prepareBootstrapFixture();
-      const secret = "github-token-must-not-be-logged";
 
       const result = runBootstrap(fixture, {
         args: ["--targets", "codex"],
-        env: { MONKE_BOOTSTRAP_TEST_TOKEN: secret, [token]: secret }
+        env: { [token]: fixture.expectedToken }
       });
 
       expect(result.exitCode).toBe(0);
@@ -187,7 +189,21 @@ describe("public Release bootstrap", () => {
       expect(curlLog).toContain("/monke-tools-release-catalog/stable.tsv");
       expect(curlLog).toContain("monke-tools-v1.2.3-linux-x64.tar.gz");
       expect(curlLog).not.toContain("api.github.com");
-      expect(curlLog).not.toContain(secret);
+      expect(curlLog).not.toContain(fixture.expectedToken);
+      const requestConfigs = readFileSync(fixture.curlConfigLog, "utf-8").split("\0").slice(1);
+      expect(requestConfigs.length).toBeGreaterThan(0);
+
+      for (const config of requestConfigs) {
+        const headers = Array.from(
+          config.matchAll(
+            /^[\t ]*header(?:[\t ]*[=:][\t ]*|[\t ]+)"(?<header>[^"\r\n]+)"[\t ]*$/gmu
+          ),
+          (match) => match.groups?.header
+        );
+
+        expect(headers).toContain(`Authorization: Bearer ${fixture.expectedToken}`);
+      }
+
       expect(readFileSync(fixture.bootstrapOwnerLog, "utf-8")).toBe(`${result.pid}\n`);
       expect(readFileSync(fixture.releaseIdentityLog, "utf-8").trim().split("\n")).toStrictEqual([
         "1.2.3",
