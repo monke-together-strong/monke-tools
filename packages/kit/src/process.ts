@@ -5,14 +5,12 @@ import { Socket } from "node:net";
 import type { Readable, Writable } from "node:stream";
 import { Worker } from "node:worker_threads";
 
-import { getErrnoCode, sleepAsync, sleepSync, waitUntil } from "./internal.ts";
+import { getErrnoCode, sleepAsync, waitUntil } from "./internal.ts";
 import { isProcessGroupRunning } from "./process-group.ts";
 
 const DEFAULT_GRACEFUL_TIMEOUT_MS = 3000;
 const DEFAULT_OWNER_EXIT_TIMEOUT_MS = 2000;
 const DEFAULT_POLL_INTERVAL_MS = 25;
-const SYNC_GRACEFUL_TIMEOUT_MS = 100;
-const SYNC_KILL_WAIT_MS = 50;
 const KILL_WAIT_MS = 500;
 const OWNER_PIPE_FD = 3;
 const OWNER_PIPE_RETRY_MS = 100;
@@ -42,7 +40,6 @@ parentPort.postMessage("closed");
 `;
 
 const activeProcessGroups = new Set<number>();
-const activeWindowsPids = new Set<number>();
 let exitFallbackRegistered = false;
 
 export interface ManagedProcessExit {
@@ -51,14 +48,12 @@ export interface ManagedProcessExit {
   readonly signal: NodeJS.Signals | null;
 }
 
-export interface ManagedProcess extends AsyncDisposable, Disposable {
+export interface ManagedProcess extends AsyncDisposable {
   readonly child: ChildProcess;
   readonly exited: Promise<ManagedProcessExit>;
   readonly pid: number | undefined;
   readonly [Symbol.asyncDispose]: () => Promise<void>;
-  readonly [Symbol.dispose]: () => void;
   readonly stop: (timeoutMs?: number) => Promise<void>;
-  readonly stopSync: () => void;
 }
 
 export interface SpawnManagedProcessOptions extends Omit<SpawnOptions, "detached"> {
@@ -67,7 +62,7 @@ export interface SpawnManagedProcessOptions extends Omit<SpawnOptions, "detached
    * `3000`.
    */
   readonly gracefulTimeoutMs?: number;
-  /** Graceful POSIX termination signal sent to the child process group. Defaults to `"SIGTERM"`. */
+  /** Graceful termination signal sent to the child process group. Defaults to `"SIGTERM"`. */
   readonly killSignal?: NodeJS.Signals;
   /**
    * Attach an owner-death pipe on FD 3. Child processes that call `watchOwnerPipe()` exit when the
@@ -77,10 +72,7 @@ export interface SpawnManagedProcessOptions extends Omit<SpawnOptions, "detached
 }
 
 export interface WatchOwnerPipeOptions {
-  /**
-   * Exit code used on Windows, or on POSIX when the child does not lead its process group. Defaults
-   * to `1`.
-   */
+  /** Exit code used when this process does not lead its process group. Defaults to `1`. */
   readonly exitCode?: number;
   /**
    * File descriptor to watch, such as `0` to exit when the parent closes stdin. Defaults to the
@@ -92,16 +84,6 @@ export interface WatchOwnerPipeOptions {
   readonly onOwnerExit?: () => Promise<void> | void;
   /** Maximum milliseconds to wait for `onOwnerExit` before forcing termination. Defaults to `2000`. */
   readonly timeoutMs?: number;
-}
-
-function isPidAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-
-    return true;
-  } catch (cause) {
-    return getErrnoCode(cause) !== "ESRCH";
-  }
 }
 
 function signalProcessGroup(pgid: number, signal: NodeJS.Signals): boolean {
@@ -120,34 +102,7 @@ function signalProcessGroup(pgid: number, signal: NodeJS.Signals): boolean {
   }
 }
 
-function killWindowsTreeSync(pid: number): void {
-  try {
-    execFileSync("taskkill", ["/PID", String(pid), "/T", "/F"], {
-      stdio: "ignore",
-      timeout: 5000
-    });
-  } catch {
-    try {
-      process.kill(pid, "SIGKILL");
-    } catch {
-      // Process already exited.
-    }
-  }
-}
-
 function cleanupActiveProcessesOnExit(): void {
-  if (process.platform === "win32") {
-    for (const pid of activeWindowsPids) {
-      if (isPidAlive(pid)) {
-        killWindowsTreeSync(pid);
-      }
-    }
-
-    activeWindowsPids.clear();
-
-    return;
-  }
-
   for (const pgid of activeProcessGroups) {
     if (isProcessGroupRunning(pgid)) {
       try {
@@ -162,11 +117,7 @@ function cleanupActiveProcessesOnExit(): void {
 }
 
 function registerActiveProcess(pid: number): void {
-  if (process.platform === "win32") {
-    activeWindowsPids.add(pid);
-  } else {
-    activeProcessGroups.add(pid);
-  }
+  activeProcessGroups.add(pid);
 
   if (!exitFallbackRegistered) {
     exitFallbackRegistered = true;
@@ -175,14 +126,6 @@ function registerActiveProcess(pid: number): void {
 }
 
 function untrackIfDead(pid: number): void {
-  if (process.platform === "win32") {
-    if (!isPidAlive(pid)) {
-      activeWindowsPids.delete(pid);
-    }
-
-    return;
-  }
-
   if (!isProcessGroupRunning(pid)) {
     activeProcessGroups.delete(pid);
   }
@@ -244,10 +187,6 @@ function readProcessEnv(): NodeJS.ProcessEnv {
 }
 
 function getProcessGroupId(pid: number): number | undefined {
-  if (process.platform === "win32") {
-    return undefined;
-  }
-
   try {
     const output = execFileSync("ps", ["-o", "pgid=", "-p", String(pid)], {
       encoding: "utf-8",
@@ -269,8 +208,8 @@ function getProcessGroupId(pid: number): number | undefined {
 }
 
 /**
- * Spawn a child process with process-group isolation on POSIX and deterministic teardown. Bind the
- * returned handle with `await using` or `using` so child trees are terminated even on errors.
+ * Spawn a child process in its own process group, with deterministic teardown. Bind the returned
+ * handle with `await using` so the whole child tree is terminated even on errors. POSIX only.
  */
 export function spawnManagedProcess(
   command: string,
@@ -286,7 +225,6 @@ export function spawnManagedProcess(
     ...restOptions
   } = options;
 
-  const isPosix = process.platform !== "win32";
   const resolvedStdio = ownerPipe ? buildStdioWithOwnerPipe(stdio) : stdio;
   const childEnv: NodeJS.ProcessEnv = { ...(env ?? readProcessEnv()) };
 
@@ -298,7 +236,7 @@ export function spawnManagedProcess(
 
   const child = spawn(command, [...args], {
     ...restOptions,
-    detached: isPosix,
+    detached: true,
     env: childEnv,
     stdio: resolvedStdio
   });
@@ -347,34 +285,11 @@ export function spawnManagedProcess(
     });
   });
 
-  const isGroupOrChildAlive = (): boolean => {
-    if (pid === undefined) {
-      return false;
-    }
-
-    if (isPosix) {
-      return isProcessGroupRunning(pid);
-    }
-
-    return !settled && isPidAlive(pid);
-  };
-
   const stop = (timeoutMs = gracefulTimeoutMs): Promise<void> => {
     stopPromise ??= (async (): Promise<void> => {
       closeOwnerStream();
 
       if (pid === undefined) {
-        return;
-      }
-
-      if (!isPosix) {
-        if (isGroupOrChildAlive()) {
-          killWindowsTreeSync(pid);
-        }
-
-        await Promise.race([exited, sleepAsync(KILL_WAIT_MS)]);
-        untrackIfDead(pid);
-
         return;
       }
 
@@ -414,58 +329,12 @@ export function spawnManagedProcess(
     return stopPromise;
   };
 
-  const stopSync = (): void => {
-    closeOwnerStream();
-
-    if (pid === undefined) {
-      return;
-    }
-
-    if (!isPosix) {
-      if (isGroupOrChildAlive()) {
-        killWindowsTreeSync(pid);
-      }
-
-      untrackIfDead(pid);
-
-      return;
-    }
-
-    if (!isProcessGroupRunning(pid)) {
-      activeProcessGroups.delete(pid);
-
-      return;
-    }
-
-    signalProcessGroup(pid, killSignal);
-
-    const gracefulDeadline = Date.now() + SYNC_GRACEFUL_TIMEOUT_MS;
-
-    while (Date.now() < gracefulDeadline && isProcessGroupRunning(pid)) {
-      sleepSync(10);
-    }
-
-    if (isProcessGroupRunning(pid)) {
-      signalProcessGroup(pid, "SIGKILL");
-
-      const killDeadline = Date.now() + SYNC_KILL_WAIT_MS;
-
-      while (Date.now() < killDeadline && isProcessGroupRunning(pid)) {
-        sleepSync(10);
-      }
-    }
-
-    untrackIfDead(pid);
-  };
-
   return {
     child,
     exited,
     pid,
     stop,
-    stopSync,
-    [Symbol.asyncDispose]: () => stop(),
-    [Symbol.dispose]: stopSync
+    [Symbol.asyncDispose]: () => stop()
   };
 }
 
@@ -520,9 +389,9 @@ function readUntilClosed(fd: number, onClosed: () => void): () => void {
 }
 
 /**
- * Terminate this process, along with its POSIX process group when it leads one, when its owner
- * closes the owner pipe or dies. Watches the pipe from `spawnManagedProcess({ ownerPipe: true })`,
- * or `options.fd`. Without an owner pipe, this returns a no-op stop function. The watch never keeps
+ * Terminate this process, along with its process group when it leads one, when its owner closes the
+ * owner pipe or dies. Watches the pipe from `spawnManagedProcess({ ownerPipe: true })`, or
+ * `options.fd`. Without an owner pipe, this returns a no-op stop function. The watch never keeps
  * the process alive.
  */
 export function watchOwnerPipe(options: WatchOwnerPipeOptions = {}): () => void {
@@ -550,9 +419,7 @@ export function watchOwnerPipe(options: WatchOwnerPipeOptions = {}): () => void 
 
   // spawnManagedProcess gives POSIX children a socket. macOS reports libuv's kqueue descriptor as a
   // FIFO, so an inherited marker alone never makes a FIFO on FD 3 an owner pipe.
-  const isOwnerPipe =
-    stats.isSocket() ||
-    (stats.isFIFO() && (explicitFd !== undefined || process.platform === "win32"));
+  const isOwnerPipe = stats.isSocket() || (stats.isFIFO() && explicitFd !== undefined);
 
   if (!isOwnerPipe) {
     return noop;
@@ -562,17 +429,13 @@ export function watchOwnerPipe(options: WatchOwnerPipeOptions = {}): () => void 
   let triggered = false;
 
   const terminateNow = (): void => {
-    if (process.platform !== "win32") {
-      const pgid = getProcessGroupId(process.pid);
+    if (getProcessGroupId(process.pid) === process.pid) {
+      try {
+        process.kill(-process.pid, "SIGKILL");
 
-      if (pgid === process.pid) {
-        try {
-          process.kill(-process.pid, "SIGKILL");
-
-          return;
-        } catch {
-          // Fall back to direct exit below.
-        }
+        return;
+      } catch {
+        // Fall back to direct exit below.
       }
     }
 

@@ -16,20 +16,11 @@ export {
 
 export type { CreateTempDirOptions, TempDir } from "./temp.ts";
 
-export {
-  LeakedTestProcessesError,
-  MONKE_TEST_RUN_DIR_ENV,
-  MONKE_TEST_RUN_TOKEN_ENV,
-  provisionRunTempDir,
-  sweepAbandonedRunDirs,
-  sweepAbandonedRunDirsSync
-} from "./testing/run-temp-dir.ts";
+export { MONKE_TEST_RUN_DIR_ENV, provisionRunTempDir } from "./testing/run-temp-dir.ts";
 
 export type {
   DiscoveredProcess,
   ProvisionRunTempDirOptions,
-  RunTempDirCleanupResult,
-  RunTempDirHandle,
-  SweepAbandonedRunDirsOptions,
-  SweepAbandonedRunDirsResult
+  RunTempDir,
+  RunTempDirCleanupResult
 } from "./testing/run-temp-dir.ts";

@@ -144,26 +144,6 @@ describe("@monke-together-strong/kit/process", () => {
     expect(isPidAlive(proc.pid ?? 0)).toBeTruthy();
   });
 
-  it("supports synchronous disposal via using", async () => {
-    await using dir = await createTempDir("kit-sync-proc");
-    const readyFile = path.join(dir.path, "ready");
-    let childPid = 0;
-
-    {
-      using proc = spawnManagedProcess(
-        "/bin/sh",
-        ["-c", `echo ready > "${readyFile}"; exec sleep 60`],
-        { stdio: "ignore" }
-      );
-
-      childPid = proc.pid ?? 0;
-      await waitForFileContent(readyFile);
-      expect(isPidAlive(childPid)).toBeTruthy();
-    }
-
-    await expect(waitForPidExit(childPid, 3000)).resolves.toBeTruthy();
-  });
-
   it.each(RUNTIMES)(
     "exits a watchOwnerPipe child immediately when the parent dies via SIGKILL ($label)",
     async ({ runtime }) => {

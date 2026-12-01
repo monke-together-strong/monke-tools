@@ -20,6 +20,10 @@
     "LICENSE",
     "README.md"
   ],
+  "os": [
+    "darwin",
+    "linux"
+  ],
   "type": "module",
   "sideEffects": false,
   "exports": {

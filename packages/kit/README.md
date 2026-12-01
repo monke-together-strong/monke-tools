@@ -1,6 +1,6 @@
 # `@monke-together-strong/kit`
 
-Zero-dependency, tree-shakeable ESM utilities for disposable temporary directories, managed child process trees, and per-run test cleanup.
+Zero-dependency, tree-shakeable ESM utilities for disposable temporary directories, managed child process trees, and per-run test cleanup. The package supports macOS and Linux only.
 
 ## Install
 
@@ -29,7 +29,7 @@ using syncDir = createTempDirSync("my-sync-fixture");
 
 ### `@monke-together-strong/kit/process`
 
-Spawns a child process in its own process group on POSIX and stops the whole group on disposal, escalating from `SIGTERM` to `SIGKILL`. Passing `ownerPipe: true` attaches an owner-death pipe on FD 3 and sets `MONKE_OWNER_PIPE_FD`, so `watchOwnerPipe()` reads FD 3 only when an owner attached a pipe.
+Spawns a child process in its own process group and stops the whole group on disposal, escalating from `SIGTERM` to `SIGKILL`. Stopping is asynchronous, so bind the handle with `await using`. Passing `ownerPipe: true` attaches an owner-death pipe on FD 3 and sets `MONKE_OWNER_PIPE_FD`, so `watchOwnerPipe()` reads FD 3 only when an owner attached a pipe.
 
 ```ts
 import { spawnManagedProcess } from "@monke-together-strong/kit/process";
@@ -51,7 +51,7 @@ The watch never keeps the process alive, so the helper still exits on its own wh
 
 ### `@monke-together-strong/kit/testing/run-temp-dir` and `mts-test-run`
 
-Wrap test commands with `mts-test-run` so `TMPDIR`, `MONKE_TEST_RUN_DIR`, and `MONKE_TEST_RUN_TOKEN` are set before the test runner starts. Bun requires this because `Bun.spawn` without `env` ignores later changes to `process.env.TMPDIR`.
+Wrap test commands with `mts-test-run` so `TMPDIR` and `MONKE_TEST_RUN_DIR` point at a per-run directory before the test runner starts. Bun requires this because `Bun.spawn` without `env` ignores later changes to `process.env.TMPDIR`.
 
 ```json
 {
@@ -61,14 +61,18 @@ Wrap test commands with `mts-test-run` so `TMPDIR`, `MONKE_TEST_RUN_DIR`, and `M
 }
 ```
 
-Put `mts-test-run` inside each package's task script instead of around `turbo run`. Turbo's strict environment mode drops `TMPDIR` and `MONKE_TEST_RUN_*` from the tasks it starts.
+Put `mts-test-run` inside each package's task script instead of around `turbo run`. Turbo's strict environment mode drops `TMPDIR` and `MONKE_TEST_RUN_DIR` from the tasks it starts.
 
-When a test command finishes, or when `mts-test-run` receives `SIGINT` or `SIGTERM`, `mts-test-run` performs three steps:
+A process belongs to a run when its environment points at the run directory, or when it is left in the command's process group. When the command finishes, `mts-test-run` cleans up the run:
 
-1. Scans for surviving processes whose environment points at the run directory or token, and reaps anything left in the command's process group on non-interactive runs.
-2. Terminates leaked processes, escalating from `SIGTERM` to `SIGKILL`, and deletes the run directory.
-3. Exits with status `1` if the command exited `0` but leaked processes had to be reaped. Pass `--allow-leaked-processes` to warn instead.
+1. It stops every process that still belongs to the run, escalating from `SIGTERM` to `SIGKILL`.
+2. It deletes the run directory.
+3. It exits with status `1` if the command exited `0` but a process had to be stopped. Pass `--allow-leaked-processes` to warn instead.
 
-When stdin is not a terminal, `mts-test-run` runs the command in its own process group so it can also reap processes whose environment `ps` cannot read, such as Apple system binaries. Interactive runs stay in the terminal's foreground group so watch modes can read keys. On macOS, `mts-test-run` still cannot see an Apple system binary, such as `sleep`, that was spawned `detached` into a process group of its own. `@monke-together-strong/oxc-config` rejects detached spawns in tests.
+The same cleanup runs when `mts-test-run` itself dies, including from `SIGKILL`. A small `sh` process started with the run holds a pipe from `mts-test-run`. When the pipe closes before `mts-test-run` reports that it cleaned up, that process waits for `mts-test-run` to exit and then cleans up in its place.
 
-For programmatic setup, such as Playwright `globalSetup`, call `provisionRunTempDir()`. When `baseDir` is omitted and `MONKE_TEST_RUN_DIR` is already inherited from `mts-test-run`, `provisionRunTempDir()` returns a non-owning handle whose cleanup is a no-op so worker processes never delete the shared run directory.
+On startup, `mts-test-run` also cleans up run directories under the same parent whose owner is no longer running. This covers a run whose `sh` process died with it, such as after a reboot.
+
+When stdin is not a terminal, `mts-test-run` runs the command in its own process group. This lets it stop processes whose environment `ps` cannot read, such as Apple system binaries. Interactive runs stay in the terminal's foreground group so watch modes can read keys. On macOS, `mts-test-run` still cannot see an Apple system binary, such as `sleep`, that was spawned `detached` into a process group of its own. `@monke-together-strong/oxc-config` rejects detached spawns in tests.
+
+For setup outside `mts-test-run`, such as Playwright `globalSetup` or a Vitest config, call `provisionRunTempDir()`. Inside a run that `mts-test-run` provisioned, it adopts that run's directory and its `cleanup()` does nothing, so worker processes never delete the shared directory. Otherwise it creates a run this process owns. An owned run is cleaned up by `cleanup()`, or when the process exits for any reason.

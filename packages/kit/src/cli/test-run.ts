@@ -4,8 +4,16 @@ import { constants as osConstants } from "node:os";
 import { isatty } from "node:tty";
 
 import { reapProcessGroup } from "../process-group.ts";
-import type { ProcessGroupMember } from "../process-group.ts";
-import { provisionRunTempDir, sweepAbandonedRunDirs } from "../testing/run-temp-dir.ts";
+import {
+  cleanupRun,
+  DEFAULT_GRACEFUL_TIMEOUT_MS,
+  isRunDirPath,
+  MONKE_TEST_RUN_DIR_ENV,
+  readInheritedRunDir,
+  startRun,
+  sweepAbandonedRuns
+} from "../testing/run.ts";
+import type { DiscoveredProcess } from "../testing/run.ts";
 
 interface ParsedCliArgs {
   readonly allowLeakedProcesses: boolean;
@@ -16,14 +24,15 @@ interface ParsedCliArgs {
   readonly help: boolean;
 }
 
-const DEFAULT_GRACEFUL_TIMEOUT_MS = 2000;
+const REAP_FLAG = "--reap";
 
 const HELP_TEXT = `Usage: mts-test-run [options] [--] <command> [args...]
 
-Run a test command with an isolated per-run TMPDIR, reap lingering child
-processes on exit, and remove the run directory. When stdin is not a terminal,
-the command also runs in its own process group, and anything left in that group
-after it exits is reaped too.
+Run a test command with an isolated per-run TMPDIR. When the command exits,
+stop every process still tied to the run and remove the run directory. The same
+cleanup runs if mts-test-run itself is killed. When stdin is not a terminal, the
+command also runs in its own process group, and anything left in that group
+after it exits is stopped too. POSIX only.
 
 Options:
   --allow-leaked-processes     Warn instead of exiting 1 when leaked processes are reaped
@@ -134,8 +143,43 @@ function readProcessEnv(): NodeJS.ProcessEnv {
   return process.env;
 }
 
+function writeToStderr(text: string): Promise<void> {
+  // A piped stderr is written asynchronously, so exiting right after `write` can cut the text short.
+  return new Promise((resolve) => {
+    process.stderr.write(text, () => {
+      resolve();
+    });
+  });
+}
+
+/**
+ * Clean up a run whose owner died. The reaper started by `startRun` invokes this as `--reap <run
+ * directory> <graceful timeout> [process group]`.
+ */
+async function reap(args: readonly string[]): Promise<number> {
+  const [runDir, gracefulTimeout, processGroup] = args;
+
+  if (runDir === undefined || !isRunDirPath(runDir)) {
+    return 2;
+  }
+
+  await cleanupRun(
+    runDir,
+    parseTimeoutMs(gracefulTimeout),
+    processGroup === undefined ? undefined : Number(processGroup)
+  );
+
+  return 0;
+}
+
 async function run(): Promise<number> {
-  const parsed = parseArgs(process.argv.slice(2));
+  const argv = process.argv.slice(2);
+
+  if (argv[0] === REAP_FLAG) {
+    return await reap(argv.slice(1));
+  }
+
+  const parsed = parseArgs(argv);
 
   if (parsed.help) {
     process.stdout.write(HELP_TEXT);
@@ -150,38 +194,47 @@ async function run(): Promise<number> {
     return 2;
   }
 
-  const runTempDir = provisionRunTempDir({
-    baseDir: parsed.baseDir,
-    failOnLeakedProcesses: false,
-    gracefulTimeoutMs: parsed.gracefulTimeoutMs,
-    sweepAbandoned: false
-  });
+  // Inside a run an outer mts-test-run provisioned, share its directory and leave cleanup to it.
+  const inheritedDir = parsed.baseDir === undefined ? readInheritedRunDir() : undefined;
 
+  const ownRun =
+    inheritedDir === undefined
+      ? startRun({
+          baseDir: parsed.baseDir,
+          gracefulTimeoutMs: parsed.gracefulTimeoutMs,
+          reapEntry: import.meta.filename
+        })
+      : undefined;
+
+  const runDir = ownRun?.dir ?? inheritedDir ?? "";
   let exitCode = 1;
-  let groupLeaks: ProcessGroupMember[] = [];
+  let leakedProcesses: DiscoveredProcess[] = [];
 
   try {
-    if (runTempDir.owned) {
-      await sweepAbandonedRunDirs(runTempDir.baseDir, {
-        excludeRunDir: runTempDir.dir,
-        gracefulTimeoutMs: parsed.gracefulTimeoutMs
-      });
+    if (ownRun !== undefined) {
+      await sweepAbandonedRuns(ownRun.baseDir, parsed.gracefulTimeoutMs);
     }
 
     // Its own process group lets the run find leaked processes whose environment `ps` cannot read.
     // An interactive run stays in the terminal's foreground group so watch modes can read keys.
-    const ownGroup = process.platform !== "win32" && !isatty(0);
+    const ownGroup = !isatty(0);
 
     const child = spawn(parsed.command, [...parsed.commandArgs], {
       detached: ownGroup,
-      env: { ...readProcessEnv(), ...runTempDir.env },
+      env: { ...readProcessEnv(), [MONKE_TEST_RUN_DIR_ENV]: runDir, TMPDIR: runDir },
       stdio: "inherit"
     });
 
+    const commandGroup = ownGroup ? child.pid : undefined;
+
+    if (commandGroup !== undefined) {
+      ownRun?.setProcessGroup(commandGroup);
+    }
+
     const signalChild = (signal: NodeJS.Signals): void => {
-      if (ownGroup && child.pid !== undefined) {
+      if (commandGroup !== undefined) {
         try {
-          process.kill(-child.pid, signal);
+          process.kill(-commandGroup, signal);
 
           return;
         } catch {
@@ -210,16 +263,14 @@ async function run(): Promise<number> {
       escalationTimer.unref();
     };
 
-    const onSigint = (): void => {
+    // The signal handlers stay installed. A signal during teardown is forwarded to whatever is left
+    // of the group, and this process still finishes the cleanup before exiting.
+    process.on("SIGINT", () => {
       handleSignal("SIGINT");
-    };
-
-    const onSigterm = (): void => {
+    });
+    process.on("SIGTERM", () => {
       handleSignal("SIGTERM");
-    };
-
-    process.on("SIGINT", onSigint);
-    process.on("SIGTERM", onSigterm);
+    });
 
     try {
       exitCode = await new Promise<number>((resolve) => {
@@ -252,31 +303,21 @@ async function run(): Promise<number> {
       }
     }
 
-    // The signal handlers stay installed. A signal during teardown is forwarded to whatever is left
-    // of the group, and this process still reaps it and removes the run directory before exiting.
-
-    if (ownGroup && child.pid !== undefined) {
-      groupLeaks = await reapProcessGroup(child.pid, parsed.gracefulTimeoutMs);
+    if (ownRun === undefined && commandGroup !== undefined) {
+      leakedProcesses = await reapProcessGroup(commandGroup, parsed.gracefulTimeoutMs);
     }
   } finally {
-    const cleanupResult = await runTempDir.cleanup();
-    const leakedByPid = new Map<number, ProcessGroupMember>();
-
-    for (const proc of [...groupLeaks, ...cleanupResult.leakedProcesses]) {
-      if (!leakedByPid.has(proc.pid)) {
-        leakedByPid.set(proc.pid, proc);
-      }
+    if (ownRun !== undefined) {
+      leakedProcesses = await ownRun.finish();
     }
-
-    const leakedProcesses = [...leakedByPid.values()];
 
     if (leakedProcesses.length > 0) {
       const lines = leakedProcesses
         .map((proc) => `  - PID ${String(proc.pid)} (PGID ${String(proc.pgid)}): ${proc.command}`)
         .join("\n");
 
-      process.stderr.write(
-        `mts-test-run: reaped ${String(leakedProcesses.length)} leaked process(es) from ${runTempDir.dir}:\n${lines}\n`
+      await writeToStderr(
+        `mts-test-run: reaped ${String(leakedProcesses.length)} leaked process(es) from ${runDir}:\n${lines}\n`
       );
 
       if (!parsed.allowLeakedProcesses && exitCode === 0) {
