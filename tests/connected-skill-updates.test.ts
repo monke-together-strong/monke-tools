@@ -144,7 +144,6 @@ done
     caller,
     checkout,
     home,
-    install,
     monkeHome,
     output: () => output,
     reviewLog,

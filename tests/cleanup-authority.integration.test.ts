@@ -243,7 +243,6 @@ export default function () {
     cleanupLog,
     home,
     repoRoot,
-    sandbox,
     worktreeRoot: getExpectedWorktreePath(home, repoRoot, "retained")
   };
 }

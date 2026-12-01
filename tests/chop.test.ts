@@ -172,7 +172,6 @@ function createFailingCleanupSessionFixture(prefix: string) {
 
   return {
     home,
-    root,
     sandbox,
     statePath: getSessionStateFilePath(home, root, "retry"),
     worktree
