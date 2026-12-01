@@ -535,14 +535,15 @@ export default function ({ previous }) {
 
   it("establishes a new retained input namespace for resource command renames", () => {
     const scenario = createResourceCommandScenario({
-      module: `export default function () {
-  return { E2E_FLOW1_SYMBOL: "SOL/USDT:USDT" };
+      module: `export default function ({ previous }) {
+  return { E2E_FLOW1_SYMBOL: previous.E2E_FLOW1_SYMBOL.length ? "LINK/USDT:USDT" : "SOL/USDT:USDT" };
 }
 `,
       name: "single-repo-resource-command-rename"
     });
 
     scenario.spawn("banana");
+    scenario.spawn("other");
     scenario.writeRoot(
       "monke.yml",
       singleCommandMonkeYml({
@@ -590,11 +591,11 @@ export default function () {
       },
       monkeYml: withDefaultApp(`resources:
   commands:
-    first-symbols:
+    z-first:
       run: ./scripts/first-symbols.ts
       outputs:
         - FIRST_SYMBOL
-    second-symbols:
+    a-second:
       run: ./scripts/second-symbols.ts
       outputs:
         - SECOND_SYMBOL`),
@@ -900,16 +901,6 @@ export default function () {
       name: "default export not a function"
     },
     {
-      expected: /kind: nonzero exit 1[\s\S]*stderr before failure[\s\S]*Resource command boom/u,
-      module: `export default function () {
-  console.log("stdout before failure");
-  console.error("stderr before failure");
-  throw new Error("Resource command boom");
-}
-`,
-      name: "thrown error"
-    },
-    {
       expected: /kind: nonzero exit 1[\s\S]*async Resource command boom/u,
       module: `export default async function () {
   throw new Error("async Resource command boom");
@@ -942,7 +933,7 @@ export default function () {
       module: `export default function () {
   console.log(process.env.SECRET_STDOUT);
   console.error("Resource command stderr");
-  throw new Error("Resource command failed");
+  throw new Error("Allocation failed");
 }
 `,
       name: "single-repo-resource-command-throw"
@@ -957,7 +948,7 @@ export default function () {
     }
 
     expect(message).toMatch(
-      /Resource command e2e-symbols failed[\s\S]*kind: nonzero exit 1[\s\S]*Resource command stderr/u
+      /Resource command e2e-symbols failed[\s\S]*kind: nonzero exit 1[\s\S]*Resource command stderr[\s\S]*Allocation failed/u
     );
     expect(message).not.toContain("stdout:");
     expect(message).not.toContain("secret stdout");

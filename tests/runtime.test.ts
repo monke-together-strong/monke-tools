@@ -97,7 +97,7 @@ describe("runtime", () => {
       })
     ).toStrictEqual({ exitCode: 7, stderr: "error", stdout: "output" });
     expect(() => runtime.exec("sh", ["-c", "printf output; printf error >&2; exit 7"])).toThrow(
-      /Command failed:.*error/u
+      /^Command failed:.*\nerror$/u
     );
   });
 
@@ -152,7 +152,7 @@ describe("runtime", () => {
     ).resolves.toStrictEqual({ exitCode: 7, stderr: "error", stdout: "output" });
     await expect(
       runtime.execAsync("sh", ["-c", "printf output; printf error >&2; exit 7"])
-    ).rejects.toThrow(/Command failed:.*error/u);
+    ).rejects.toThrow(/^Command failed:.*\nerror$/u);
   });
 
   it("reports asynchronous createRuntime commands that cannot be started", async () => {
@@ -388,14 +388,18 @@ await runtime.execAsync(
     }
   });
 
-  it("rejects unapproved Release asset download URLs before sending credentials", async () => {
-    const fetchMock = vi.spyOn(globalThis, "fetch");
+  it.each([
+    "http://github.com/monke-together-strong/monke-tools/releases/download/v1/asset",
+    "https://example.com/monke-together-strong/monke-tools/releases/download/v1/asset",
+    "https://github.com/other/repository/releases/download/v1/asset"
+  ])("rejects unapproved Release asset download URL %s before sending credentials", async (url) => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
 
     try {
       const runtime = createRuntime({ env: { GITHUB_TOKEN: "secret-token" } });
-      await expect(
-        runtime.releaseDistribution.downloadReleaseAsset("https://example.com/release.tar.gz")
-      ).rejects.toThrow(/not an approved repository download/u);
+      await expect(runtime.releaseDistribution.downloadReleaseAsset(url)).rejects.toThrow(
+        /not an approved repository download/u
+      );
       expect(fetchMock).not.toHaveBeenCalled();
     } finally {
       fetchMock.mockRestore();

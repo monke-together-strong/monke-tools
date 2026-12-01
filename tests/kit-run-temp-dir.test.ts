@@ -502,7 +502,7 @@ process.exit(0);`;
   );
 
   it.each(CLI_RUNTIMES)(
-    "mts-test-run reaps a leaked system binary whose environment ps cannot read ($label)",
+    "mts-test-run reaps a leaked system binary without the run environment marker ($label)",
     async ({ cli, runtime }) => {
       await using base = await createTempDir("kit-cli-system-leak");
       const pidFile = path.join(base.path, "sleep.pid");
@@ -517,7 +517,7 @@ process.exit(0);`;
           "--",
           "/bin/sh",
           "-c",
-          `sleep 300 >/dev/null 2>&1 & echo $! > ${JSON.stringify(pidFile)}; exit 0`
+          `env -i /bin/sleep 300 >/dev/null 2>&1 & echo $! > ${JSON.stringify(pidFile)}; exit 0`
         ],
         {
           encoding: "utf-8",
@@ -529,6 +529,12 @@ process.exit(0);`;
       );
 
       const sleepPid = Number(readFileSync(pidFile, "utf-8").trim());
+      onTestFinished(() => {
+        if (isPidAlive(sleepPid)) {
+          process.kill(sleepPid, "SIGKILL");
+        }
+      });
+
       expect(result.status).toBe(1);
       expect(result.stderr).toContain("reaped 1 leaked process");
       expect(result.stderr).toContain("sleep 300");

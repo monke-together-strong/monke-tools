@@ -123,6 +123,16 @@ describe("Local install refresh script", () => {
     const bunLog = path.join(sandbox, "bun.log");
     const monkeToolsLog = path.join(sandbox, "monke-tools.log");
     prepareInstallFixture(checkout, binDirectory, true);
+    writeExecutable(
+      path.join(binDirectory, "uname"),
+      `#!/bin/sh
+case "$1" in
+  -s) echo Linux ;;
+  -m) echo aarch64 ;;
+  *) exit 1 ;;
+esac
+`
+    );
 
     const result = spawnSync(
       "sh",
@@ -167,6 +177,7 @@ describe("Local install refresh script", () => {
       dirty: true,
       "install-id": path.basename(stagedInstall),
       "installation-lock-held": true,
+      platform: "linux-arm64",
       "source-commit": "0123456789abcdef0123456789abcdef01234567",
       targets: "codex"
     });

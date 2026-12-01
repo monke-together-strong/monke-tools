@@ -404,6 +404,7 @@ done
       const updated = read(repo, "monke.yml");
       const beforeEndMarker = original.replace(/\.\.\.\n$/u, "");
       expect(updated.startsWith(beforeEndMarker)).toBeTruthy();
+      expect(updated.endsWith("...\n")).toBe(original.endsWith("...\n"));
       expect(parseDocument(updated).getIn(["skills", 0, "source"])).toBe(upstream);
     }
   );

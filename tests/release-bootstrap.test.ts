@@ -41,7 +41,6 @@ function prepareBootstrapFixture(
   const bootstrapOwnerLog = path.join(sandbox, "bootstrap-owner.log");
   const releaseIdentityLog = path.join(sandbox, "release-identity.log");
   const curlLog = path.join(sandbox, "curl.log");
-  const curlConfigLog = path.join(sandbox, "curl-config.log");
   mkdirSync(responses, { recursive: true });
   writeExecutable(
     path.join(bundleRoot, "install.sh"),
@@ -117,7 +116,9 @@ while [ "$#" -gt 0 ]; do
     *) shift ;;
   esac
 done
-[ "$read_config" = false ] || cat >> ${JSON.stringify(curlConfigLog)}
+if [ -n "\${MONKE_BOOTSTRAP_TEST_TOKEN:-}" ]; then
+  [ "$read_config" = true ] && grep -Fq "Authorization: Bearer $MONKE_BOOTSTRAP_TEST_TOKEN" || exit 22
+fi
 printf '%s\n' "$arguments" >> ${JSON.stringify(curlLog)}
 ${options.failLookup ? 'case "$url" in *stable.tsv) exit 88 ;; esac' : ""}
 ${options.failDownload ? `case "$url" in *${archiveName}) exit 89 ;; esac` : ""}
@@ -136,7 +137,6 @@ if [ -n "$output" ]; then cp "$source" "$output"; else cat "$source"; fi
     bin,
     bootstrapOwnerLog,
     bundlePathLog,
-    curlConfigLog,
     curlLog,
     installLog,
     releaseIdentityLog,
@@ -175,7 +175,7 @@ describe("public Release bootstrap", () => {
 
       const result = runBootstrap(fixture, {
         args: ["--targets", "codex"],
-        env: { [token]: secret }
+        env: { MONKE_BOOTSTRAP_TEST_TOKEN: secret, [token]: secret }
       });
 
       expect(result.exitCode).toBe(0);
@@ -188,7 +188,6 @@ describe("public Release bootstrap", () => {
       expect(curlLog).toContain("monke-tools-v1.2.3-linux-x64.tar.gz");
       expect(curlLog).not.toContain("api.github.com");
       expect(curlLog).not.toContain(secret);
-      expect(readFileSync(fixture.curlConfigLog, "utf-8")).toContain(`Bearer ${secret}`);
       expect(readFileSync(fixture.bootstrapOwnerLog, "utf-8")).toBe(`${result.pid}\n`);
       expect(readFileSync(fixture.releaseIdentityLog, "utf-8").trim().split("\n")).toStrictEqual([
         "1.2.3",
