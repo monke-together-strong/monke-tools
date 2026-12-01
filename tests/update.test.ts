@@ -1009,6 +1009,18 @@ describe("Release update", () => {
       /missing required asset/u
     ],
     [
+      "checksums linked to the archive",
+      (candidate: ReturnType<typeof release>) => {
+        for (const asset of candidate.assets) {
+          asset.browser_download_url = asset.browser_download_url.replace(
+            "-checksums.txt",
+            "-linux-x64.tar.gz"
+          );
+        }
+      },
+      /unexpected download URL: .*?-checksums\.txt/u
+    ],
+    [
       "invalid source provenance",
       (candidate: ReturnType<typeof release>) => {
         candidate.target_commitish = "main";

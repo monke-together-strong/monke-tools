@@ -9,6 +9,8 @@ describe("boundary validation", () => {
     const error = new MonkeError("failed", { cause: new Error("original") });
     expect(ThrownValueSchema.parse(error)).toBe(error);
     expect(errorMessage(ThrownValueSchema.parse(error))).toBe("failed");
+    const typeError = new TypeError("invalid argument");
+    expect(ThrownValueSchema.parse(typeError)).toBe(typeError);
     expect(errorMessage(ThrownValueSchema.parse(null))).toBe("null");
     expect(errorMessage(ThrownValueSchema.parse({ reason: "failed" }))).toBe("[object Object]");
   });

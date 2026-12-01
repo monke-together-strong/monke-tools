@@ -170,6 +170,19 @@ describe("mt prs wait-for-gate on a Railway service", () => {
     },
     {
       expected: {
+        detail: `${context}: Railway reported success without deploying. Check the deployment and required checks: ${deployUrl("d1")}`,
+        status: "failed"
+      },
+      name: "rejects pending evidence from another context with the same deployment URL",
+      responses: [
+        [
+          status("success", "Success - crypto-trading-demo.up.railway.app"),
+          { ...status("pending", "Deploying"), context: "preview" }
+        ]
+      ]
+    },
+    {
+      expected: {
         detail: `${context}: No deployment needed - watched paths not modified: ${deployUrl("d1")}`,
         status: "skipped"
       },
