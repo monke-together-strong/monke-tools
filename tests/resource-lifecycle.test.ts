@@ -170,6 +170,16 @@ describe("checkout resources", () => {
     run("resources", "acquire");
     write(cwd, "monke.yml", config("SLOT"));
     run("resources", "acquire");
+
+    const executed = runMonke({
+      args: ["resources", "exec", "--", "sh", "-c", 'printf "%s:%s" "$SLOT" "$AUX"'],
+      cwd,
+      extraEnv: { AUX: "inherited-aux", SLOT: "inherited-slot" },
+      monkeHome: home
+    });
+
+    expect(executed.stdout).toBe("one:inherited-aux");
+
     write(cwd, "monke.yml", config("SLOT, NEW"));
     expect(() => run("resources", "acquire")).toThrow(/release/u);
     rmSync(path.join(cwd, "monke.yml"));

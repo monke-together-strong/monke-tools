@@ -8,6 +8,9 @@ describe(runReleaseCommand, () => {
     expect(() => runReleaseCommand("sh", ["-c", "printf failure >&2; exit 7"])).toThrow(
       "sh -c printf failure >&2; exit 7 failed: failure"
     );
+    expect(() =>
+      runReleaseCommand("sh", ["-c", "echo progress; echo archive-failed >&2; exit 7"])
+    ).toThrow(/failed: archive-failed$/u);
   });
 
   it("reports when an executable cannot be started", () => {

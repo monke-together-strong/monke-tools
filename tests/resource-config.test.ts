@@ -196,6 +196,16 @@ apps:
         - E2E_FLOW1_SYMBOL`
     },
     {
+      expected: /timeoutSeconds.*positive integer/u,
+      name: "fractional timeout",
+      resources: `commands:
+    e2e-symbols:
+      run: ./scripts/e2e-symbols.ts
+      timeoutSeconds: 0.5
+      outputs:
+        - E2E_FLOW1_SYMBOL`
+    },
+    {
       expected: /outputs.*must be a non-empty array/u,
       name: "empty outputs",
       resources: `commands:
