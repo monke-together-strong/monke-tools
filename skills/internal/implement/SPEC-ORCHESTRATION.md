@@ -21,10 +21,13 @@ concurrency.
 
 One worker may use the current checkout and branch; give every additional
 concurrent worker its own worktree and branch, starting from a commit on the
-integration branch that includes its completed dependencies. Only that worker
-may change its checkout while implementing and reviewing. The coordinator merges
-completed work into the integration branch only while no worker is using that
-checkout.
+integration branch that includes its completed dependencies. In repos with
+`monke.yml`, when a worker runs in an isolated T3 worktree and needs
+bootstrapping, dependencies, ports, or Compose services, it runs
+`mt materialize` inside that worktree first instead of copying Source `.env` or
+starting ad-hoc containers. Only that worker may change its checkout while
+implementing and reviewing. The coordinator merges completed work into the
+integration branch only while no worker is using that checkout.
 
 ## Process
 
@@ -49,8 +52,9 @@ checkout.
    worker using that checkout to finish first.
    Work already on that branch needs no merge. Check that the combined changes
    work before treating a ticket as integrated.
-   After verified integration, run `mt chop <worker-session>` from the Source
-   checkout to remove each separate worker Session.
+   After verified integration, run `mt chop <worker-session-or-worktree-path>`
+   from the Source checkout to remove each separate worker Session or Ordinary
+   worktree. Do not materialize an Ordinary worktree solely to delete it.
 6. If integration changes the frontier, launch implementer subagents for the
    newly ready tickets immediately, while unrelated tickets continue. A blocked
    ticket pauses only its dependents. Record newly discovered dependencies

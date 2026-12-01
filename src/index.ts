@@ -151,12 +151,10 @@ function createProgram(runtime: Runtime) {
 
   program
     .command("materialize")
-    .description("Materialize the current Session worktree and its Dependency repos")
-    .option(
-      "--adopt",
-      `Adopt this Ordinary worktree as the Root repo's Session worktree for its current branch. ${ADOPTION_CONSEQUENCES}`
+    .description(
+      `Materialize the current Session worktree and its Dependency repos. Inside an Ordinary worktree, adopts it into the Session for its branch. ${ADOPTION_CONSEQUENCES}`
     )
-    .action((options) => runMaterialize(runtime, { adopt: options.adopt === true }));
+    .action(() => runMaterialize(runtime));
 
   program.enablePositionalOptions();
 

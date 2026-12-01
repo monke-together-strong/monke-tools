@@ -24,6 +24,7 @@ import {
 import { getSessionStateFilePath, SessionStateStore } from "./session-state-store.ts";
 import { requestShellDirectoryAfterRemoval } from "./shell.ts";
 import type { Runtime, SessionRepoState, SessionState } from "./types.ts";
+import { inspectWorktreeContainers, removeWorktreeContainers } from "./worktree-containers.ts";
 import { assertCanonicalSourceCheckout, preflightWorktreeRemoval } from "./worktree-safety.ts";
 
 const CLEANUP_COMMAND_TIMEOUT_SECONDS = 60;
@@ -40,6 +41,7 @@ export interface SessionAction {
     | "file-archive"
     | "head-preservation"
     | "process-stop"
+    | "container-cleanup"
     | "worktree-removal"
     | "resource-release"
     | "cleanup-command"
@@ -422,8 +424,34 @@ function removeLocked(
     effect(action, run);
   });
 
-  // Process stops and Cleanup commands can modify any sibling. Recheck the whole Session
-  // before removing its first worktree, then recheck each member at removal.
+  for (const repo of state.repos.toReversed()) {
+    const inspection = inspectWorktreeContainers(runtime, repo.worktreePath);
+
+    if (!inspection || inspection.matched.length === 0) {
+      continue;
+    }
+
+    if (inspection.stale) {
+      removeWorktreeContainers(runtime, repo.worktreePath, inspection);
+      continue;
+    }
+
+    revalidateAll();
+    effect(
+      {
+        command: `docker stop/rm ${inspection.matched.map((container) => container.id).join(" ")}`,
+        sourceRoot: repo.sourceRoot,
+        step: "container-cleanup",
+        worktreePath: repo.worktreePath
+      },
+      () => {
+        removeWorktreeContainers(runtime, repo.worktreePath, inspection);
+      }
+    );
+  }
+
+  // Process stops, Cleanup commands, and container stops can modify any sibling. Recheck the whole
+  // Session before removing its first worktree, then recheck each member at removal.
   revalidateAll();
 
   for (const member of ordered) {

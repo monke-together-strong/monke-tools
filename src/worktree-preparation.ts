@@ -180,7 +180,8 @@ export async function prepareWorktree(
         )
       : await ensureSessionWorktree(runtime, home, sourceRoot, session, recordedPath, {
           checkoutSource: plan.checkout,
-          skipCleanCheck: source.mode === "current-head" && source.copyDirty
+          skipCleanCheck: source.mode === "current-head" && source.copyDirty,
+          sourceMode: source.mode
         });
 
   if (snapshot) {
@@ -259,6 +260,32 @@ function ensureCleanCheckout(runtime: Runtime, sourceRoot: string, label = "Sour
   }
 }
 
+function warnUncarriedDirtySource(
+  runtime: Runtime,
+  sourceRoot: string,
+  session: string,
+  currentBranch: string
+) {
+  const status = runGit(runtime, sourceRoot, [
+    "status",
+    "--porcelain",
+    "--untracked-files=normal"
+  ]).trim();
+
+  if (!status) {
+    return;
+  }
+
+  const dirtyCount = status.split("\n").filter((line) => line.length > 0).length;
+  const headSha = runGit(runtime, sourceRoot, ["rev-parse", "--short", "HEAD"]).trim();
+  const branchLabel = currentBranch === "HEAD" ? "detached" : currentBranch;
+  const pathWord = dirtyCount === 1 ? "path" : "paths";
+
+  runtime.writeStderr(
+    `Warning: ${path.basename(sourceRoot)}: Session branch ${session} starts at Source HEAD ${branchLabel}@${headSha}; ${dirtyCount} uncommitted ${pathWord} in ${sourceRoot} were not carried.\n`
+  );
+}
+
 /**
  * Reuse the recorded Session worktree, or create it at that path from the Session branch or the
  * checkout's HEAD.
@@ -269,7 +296,11 @@ async function ensureSessionWorktree(
   sourceRoot: string,
   session: string,
   expectedPath: string,
-  options: { checkoutSource?: CheckoutSource; skipCleanCheck: boolean }
+  options: {
+    checkoutSource?: CheckoutSource;
+    skipCleanCheck: boolean;
+    sourceMode: WorktreeSource["mode"];
+  }
 ) {
   validateSessionBranchName(runtime, sourceRoot, session);
   const worktrees = listWorktreesForSessionPreparation(runtime, sourceRoot, session, expectedPath);
@@ -316,7 +347,9 @@ async function ensureSessionWorktree(
   }
 
   if (!branchExists(runtime, sourceRoot, session)) {
-    if (!options.skipCleanCheck) {
+    if (options.sourceMode === "session-branch") {
+      warnUncarriedDirtySource(runtime, sourceRoot, session, sourceContext.currentBranch);
+    } else if (!options.skipCleanCheck) {
       ensureCleanCheckout(runtime, options.checkoutSource?.checkoutRoot ?? sourceRoot);
     }
 

@@ -71,7 +71,7 @@ Historical decisions live in [docs/adr](docs/adr).
 
 **Setup**: Reconciliation of a checkout's project skill links and, where configured, its dependency paths and deterministic resource values. _Avoid_: Materialize, bootstrap
 
-**Chop**: The explicit operation that removes one **Chop target** while preserving local branches. A Session target performs **Session removal**. An Ordinary-worktree target removes only that worktree. _Avoid_: Cleanup, delete branch, prune
+**Chop**: The explicit operation that removes one **Chop target** while preserving local branches. A Session target performs **Session removal**. An Ordinary-worktree target removes that worktree and any Compose-labeled containers created from a live path. _Avoid_: Cleanup, delete branch, prune
 
 **Cleanup**: The operation that inspects retained Sessions across all Root repos and removes **Cleanup-eligible Sessions** through **Session removal**. _Avoid_: Delete session, prune repos
 

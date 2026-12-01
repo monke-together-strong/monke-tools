@@ -16,7 +16,7 @@ Part of the [domain glossary](../../GLOSSARY.md).
 
 **Blocked repo materialization**: Materialization that cannot begin because a direct dependency's preparation or materialization failed, or because the dependency is itself blocked. _Avoid_: Failed materialization, cancelled materialization
 
-**Worktree adoption**: **Materialize** that records an existing **Ordinary worktree**, at its current path, as the **Root repo**'s **Session worktree** for the Session named after its branch. The adopted worktree then follows the full Session lifecycle, including removal. _Avoid_: Import, borrowed worktree
+**Worktree adoption**: **Materialize** invoked inside an existing **Ordinary worktree**, automatically recording it at its current path as the **Root repo**'s **Session worktree** for the Session named after its branch. Missing Dependency branches start from their Source checkout's committed `HEAD` without carrying dirty files. The adopted worktree then follows the full Session lifecycle, including removal. _Avoid_: Import, borrowed worktree
 
 **Materialization generation**: One retained attempt to materialize every repo in a **Session** dependency graph. _Avoid_: Command invocation, retry run
 

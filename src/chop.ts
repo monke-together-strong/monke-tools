@@ -16,6 +16,7 @@ import {
 } from "./session-state-store.ts";
 import { requestShellDirectoryAfterRemoval } from "./shell.ts";
 import type { Runtime, SessionState } from "./types.ts";
+import { removeWorktreeContainers } from "./worktree-containers.ts";
 import {
   assertCanonicalSourceCheckout,
   assertWorktreeUnlocked,
@@ -84,6 +85,8 @@ export function runChop(runtime: Runtime, target: string | undefined, options: C
         `Ordinary worktree HEAD changed from ${preflight.worktree.branch ?? "detached"} to ${current.worktree.branch ?? "detached"} at ${current.worktree.path}. Retry mt chop once the worktree settles.`
       );
     }
+
+    removeWorktreeContainers(runtime, current.worktree.path);
 
     removeWorktree(runtime, invocation.sourceRoot, current.worktree.path, {
       force: current.mode === "stale" || current.forceGitRemoval
