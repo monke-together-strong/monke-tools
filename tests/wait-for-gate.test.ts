@@ -6,7 +6,7 @@ import { runCliAsync } from "../src/index.ts";
 import { makeTempDir, write, writeExecutable } from "./helpers.ts";
 import { createTestRuntime } from "./runtime-fixture.ts";
 
-type Endpoint = "jobs" | "runs" | "status" | "statusPage2";
+type Endpoint = "jobs" | "runs" | "status";
 
 // The exit codes `mt prs wait-for-gate --help` documents for each gate status.
 const exitCodes = { failed: 1, passed: 0, skipped: 2, timed_out: 3 };
@@ -23,41 +23,44 @@ interface Expected {
 async function waitForGate(
   args: string[],
   script: Partial<Record<Endpoint, unknown[]>>,
-  timing = ["--interval", "15s", "--timeout", "10m"]
+  timing = ["--interval", "15s", "--timeout", "1m"]
 ) {
   const bin = makeTempDir("wait-for-gate");
 
-  for (const [endpoint, responses] of Object.entries(script)) {
-    for (const [index, response] of responses.entries()) {
-      write(bin, `${endpoint}.${index}.json`, JSON.stringify(response));
-    }
-  }
+  write(bin, "responses.json", JSON.stringify(script));
 
   const repo = args[args.indexOf("--repo") + 1];
   const sha = args[args.indexOf("--sha") + 1];
   writeExecutable(
     path.join(bin, "gh"),
-    `#!/bin/sh
-[ "$1" = api ] || exit 1
-case "$2" in
-  repos/${repo}/actions/runs/7/jobs\\?*) key=jobs ;;
-  repos/${repo}/actions/runs\\?*)
-    case "&\${2#*\\?}&" in
-      *"&head_sha=${sha}&"*) key=runs ;;
-      *) exit 1 ;;
-    esac ;;
-  repos/${repo}/commits/${sha}/statuses\\?*)
-    case "&\${2#*\\?}&" in
-      *"&page=2&"*) key=statusPage2 ;;
-      *) key=status ;;
-    esac ;;
-  *) echo "unexpected gh $*" >&2; exit 1 ;;
-esac
-dir=$(dirname "$0")
-n=$(cat "$dir/$key.next" 2>/dev/null || echo 0)
-[ -f "$dir/$key.$n.json" ] || { echo "unexpected gh $*" >&2; exit 1; }
-cat "$dir/$key.$n.json"
-[ ! -f "$dir/$key.$((n + 1)).json" ] || echo $((n + 1)) > "$dir/$key.next"
+    `#!/usr/bin/env bun
+const [command, endpoint] = process.argv.slice(2);
+if (command !== "api") throw new Error("unexpected gh command: " + command);
+const { origin, pathname, searchParams } = new URL(endpoint, "https://api.github.com");
+if (origin !== "https://api.github.com") throw new Error("unexpected gh api origin: " + origin);
+let key;
+if (pathname === "/repos/${repo}/actions/runs/7/jobs") {
+  key = "jobs";
+} else if (pathname === "/repos/${repo}/actions/runs" && searchParams.get("head_sha") === "${sha}") {
+  key = "runs";
+} else if (pathname === "/repos/${repo}/commits/${sha}/statuses") {
+  key = "status";
+} else {
+  throw new Error("unexpected gh api endpoint: " + endpoint);
+}
+const responses = (await Bun.file(import.meta.dir + "/responses.json").json())[key];
+const cursor = Bun.file(import.meta.dir + "/" + key + ".next");
+const index = await cursor.exists() ? Number(await cursor.text()) : 0;
+let response = responses[index];
+let finished = true;
+if (key === "status") {
+  const size = Number(searchParams.get("per_page") ?? 30);
+  const page = Number(searchParams.get("page") ?? 1);
+  response = response.slice((page - 1) * size, page * size);
+  finished = response.length < size;
+}
+console.log(JSON.stringify(response));
+if (finished && index + 1 < responses.length) await Bun.write(cursor, String(index + 1));
 `
   );
 
@@ -202,17 +205,23 @@ describe("mt prs wait-for-gate on a Railway service", () => {
   });
 
   it("passes when the deployment's pending status is on a later page", async () => {
-    const others = Array.from({ length: 99 }, () => ({
+    const other = {
       context: "ci",
       description: null,
       state: "success",
       target_url: null
-    }));
+    };
 
     await expect(
       waitForGate(gate, {
-        status: [[status("success", "Success - crypto-trading-demo.up.railway.app"), ...others]],
-        statusPage2: [[status("pending", "Railway is deploying the service")]]
+        status: [
+          [
+            other,
+            status("success", "Success - crypto-trading-demo.up.railway.app"),
+            ...Array.from({ length: 98 }, () => other),
+            status("pending", "Railway is deploying the service")
+          ]
+        ]
       })
     ).resolves.toMatchObject(
       result({

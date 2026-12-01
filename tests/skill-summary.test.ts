@@ -108,13 +108,15 @@ describe("skill update summaries", () => {
     let running = 0;
     let overlapped = false;
 
-    const exec = vi.fn<typeof runtime.execAsync>(async (_command, args) => {
+    const exec = vi.fn<typeof runtime.execAsync>(async (_command, args, options) => {
       running += 1;
       overlapped ||= running > 1;
       await Bun.sleep(20);
       running -= 1;
 
-      return respond(args, "- Changed.");
+      const publisher = options?.stdin?.includes(path.join(after, "repositories/publisher"));
+
+      return respond(args, publisher ? "- Publisher change." : "- Changed.");
     });
 
     runtime.execAsync = exec;
@@ -128,7 +130,7 @@ describe("skill update summaries", () => {
     expect(exec).toHaveBeenCalledTimes(3);
     expect(overlapped).toBeTruthy();
     expect(read(after, "SKILL_UPDATE_SUMMARY.md")).toBe(
-      "# Skill update summary\n\n## own\n\n- Changed.\n\n## shared\n\n- Changed.\n\n## own in publisher\n\n- Changed.\n"
+      "# Skill update summary\n\n## own\n\n- Changed.\n\n## shared\n\n- Changed.\n\n## own in publisher\n\n- Publisher change.\n"
     );
   });
 
@@ -141,7 +143,7 @@ describe("skill update summaries", () => {
     const runtime = createTestRuntime({ cwd: root, onStdout() {} });
 
     runtime.execAsync = async (_command, args, options) =>
-      options?.stdin?.includes("skill slow.")
+      options?.stdin?.includes("skill slow.") && options.timeoutSeconds !== undefined
         ? { exitCode: 1, stderr: "", stdout: "", timedOut: true }
         : respond(args, "- Added fast guidance.");
 

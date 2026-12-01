@@ -17,11 +17,7 @@ import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 
 import { saveGlobalMonkeConfig } from "../src/global-config.ts";
 import { runCliAsync } from "../src/index.ts";
-import {
-  cleanupInactiveToolInstalls,
-  reconcilePendingInstallBackups,
-  writeCollisionRecovery
-} from "../src/install-recovery.ts";
+import { writeCollisionRecovery } from "../src/install-recovery.ts";
 import { makeTempDir, write } from "./helpers.ts";
 import { createTestRuntime } from "./runtime-fixture.ts";
 import {
@@ -100,71 +96,6 @@ describe("Release update", () => {
       expect(existsSync(installRoot)).toBeTruthy();
     }
   );
-
-  it("ignores stray backups and absent retained roots during install recovery", () => {
-    const sandbox = makeTempDir("release-update-recovery-strays");
-    const monkeHome = path.join(sandbox, "monke-home");
-    const active = prepareActiveRelease(monkeHome, "1.2.3");
-    const inactive = prepareActiveRelease(monkeHome, "1.2.2", false);
-    const strayBackup = path.join(monkeHome, "install-backups", ".DS_Store");
-    write(monkeHome, "install-backups/.DS_Store", "metadata\n");
-
-    expect(() => {
-      reconcilePendingInstallBackups(monkeHome);
-    }).not.toThrow();
-    cleanupInactiveToolInstalls(
-      monkeHome,
-      new Set([active, path.join(monkeHome, "installs", "missing-predecessor")])
-    );
-
-    expect(existsSync(strayBackup)).toBeTruthy();
-    expect(existsSync(active)).toBeTruthy();
-    expect(existsSync(inactive)).toBeFalsy();
-  });
-
-  it("resolves an Active tool install through a symlinked Monke home during check", async () => {
-    const sandbox = makeTempDir("release-update-symlinked-home");
-    const physicalRoot = path.join(sandbox, "physical-root");
-    const aliasedRoot = path.join(sandbox, "aliased-root");
-    mkdirSync(physicalRoot);
-    symlinkSync(physicalRoot, aliasedRoot, "dir");
-    const monkeHome = path.join(aliasedRoot, "monke-home");
-    prepareActiveRelease(monkeHome, "1.2.3");
-    let stderr = "";
-
-    await runCliAsync(
-      ["update", "--check"],
-      createTestRuntime({
-        architecture: "x64",
-        cwd: sandbox,
-        env: { HOME: path.join(sandbox, "home"), MONKE_HOME: monkeHome },
-        onStderr(text) {
-          stderr += text;
-        },
-        onStdout() {},
-        platform: "linux",
-        releaseDistribution: {
-          async downloadReleaseAsset() {
-            throw new Error("check must not download Release assets");
-          },
-          async listReleases(page) {
-            return page === 1 ? [release("1.2.3")] : [];
-          }
-        },
-        toolBuildIdentity: "1.2.3",
-        toolInstallRoot: path.join(
-          physicalRoot,
-          "monke-home",
-          "installs",
-          "release-1.2.3-linux-x64"
-        )
-      })
-    );
-
-    expect(stderr).toContain(
-      "Active tool install 1.2.3 already matches the selected stable Release"
-    );
-  });
 
   it("rejects a symbolic-link managed installs root during check", async () => {
     const sandbox = makeTempDir("release-update-symlinked-installs-root");
@@ -403,7 +334,7 @@ describe("Release update", () => {
     const abandonedAt = new Date(Date.now() - 10 * 60 * 1000);
     utimesSync(abandonedBootstrap, abandonedAt, abandonedAt);
     const externalDirectory = path.join(sandbox, "external");
-    mkdirSync(externalDirectory);
+    write(externalDirectory, "keep.txt", "outside staging\n");
     symlinkSync(externalDirectory, path.join(stagingRoot, "update-external"), "dir");
     let stderr = "";
 
@@ -444,6 +375,9 @@ describe("Release update", () => {
       "public-bootstrap-live",
       "update-external"
     ]);
+    expect(readFileSync(path.join(externalDirectory, "keep.txt"), "utf-8")).toBe(
+      "outside staging\n"
+    );
     expect(stderr).toContain("Updated monke-tools to 1.2.4");
   });
 
@@ -520,6 +454,9 @@ describe("Release update", () => {
     );
 
     await expect(update).rejects.toThrow(/Customized release install[\s\S]*example\/SKILL\.md/u);
+    expect(readFileSync(path.join(installRoot, "skills/internal/example/SKILL.md"), "utf-8")).toBe(
+      "edited during download\n"
+    );
     expect(readlinkSync(path.join(monkeHome, "current"))).toBe(
       path.join("installs", "release-1.2.3-linux-x64")
     );
@@ -640,13 +577,23 @@ describe("Release update", () => {
     expect(stderr).not.toContain("Release install in place of the Local tool install");
   });
 
-  it.each([["update"], ["update", "--check"]])(
-    "performs no replacement for %s on the matching clean Release install",
-    async (...arguments_) => {
+  it.each([
+    { command: ["update"], predecessorPresent: true },
+    { command: ["update", "--check"], predecessorPresent: true },
+    { command: ["update"], predecessorPresent: false }
+  ])(
+    "performs no replacement for $command on the matching clean Release install (predecessor present: $predecessorPresent)",
+    async ({ command, predecessorPresent }) => {
       const sandbox = makeTempDir("release-update-current");
       const monkeHome = path.join(sandbox, "monke-home");
       const installRoot = prepareActiveRelease(monkeHome, "1.2.3");
-      const predecessor = prepareActiveRelease(monkeHome, "1.2.2", false);
+      const aliasedHome = path.join(sandbox, "aliased-monke-home");
+      symlinkSync(monkeHome, aliasedHome, "dir");
+
+      const predecessor = predecessorPresent
+        ? prepareActiveRelease(monkeHome, "1.2.2", false)
+        : path.join(monkeHome, "installs", "missing-predecessor");
+
       const oldestInstall = prepareActiveRelease(monkeHome, "1.2.1", false);
       const backupRoot = path.join(monkeHome, "install-backups", path.basename(installRoot));
       cpSync(installRoot, backupRoot, { recursive: true });
@@ -654,11 +601,14 @@ describe("Release update", () => {
       let stderr = "";
 
       await runCliAsync(
-        arguments_,
+        command,
         createTestRuntime({
           architecture: "x64",
           cwd: sandbox,
-          env: { HOME: path.join(sandbox, "home"), MONKE_HOME: monkeHome },
+          env: {
+            HOME: path.join(sandbox, "home"),
+            MONKE_HOME: command.includes("--check") ? aliasedHome : monkeHome
+          },
           onStderr(text) {
             stderr += text;
           },
@@ -683,11 +633,9 @@ describe("Release update", () => {
       expect(readlinkSync(path.join(monkeHome, "current"))).toBe(
         path.join("installs", "release-1.2.3-linux-x64")
       );
-      expect(existsSync(path.join(monkeHome, "install-backups"))).toBe(
-        arguments_.includes("--check")
-      );
-      expect(existsSync(predecessor)).toBeTruthy();
-      expect(existsSync(oldestInstall)).toBe(arguments_.includes("--check"));
+      expect(existsSync(path.join(monkeHome, "install-backups"))).toBe(command.includes("--check"));
+      expect(existsSync(predecessor)).toBe(predecessorPresent);
+      expect(existsSync(oldestInstall)).toBe(command.includes("--check"));
       expect(existsSync(path.join(monkeHome, "install-staging"))).toBeFalsy();
     }
   );
@@ -695,6 +643,7 @@ describe("Release update", () => {
   it("preserves installs after a failed download while cleaning recognized stale staging", async () => {
     const sandbox = makeTempDir("release-update-download-failure");
     const monkeHome = path.join(sandbox, "monke-home");
+    write(monkeHome, "install-backups/.DS_Store", "metadata\n");
     const predecessor = prepareActiveRelease(monkeHome, "1.2.3");
     const olderInstall = prepareActiveRelease(monkeHome, "1.2.2", false);
     const stagingRoot = path.join(monkeHome, "install-staging");
@@ -729,6 +678,9 @@ describe("Release update", () => {
     expect(existsSync(predecessor)).toBeTruthy();
     expect(existsSync(olderInstall)).toBeTruthy();
     expect(readdirSync(stagingRoot)).toStrictEqual([]);
+    expect(readFileSync(path.join(monkeHome, "install-backups", ".DS_Store"), "utf-8")).toBe(
+      "metadata\n"
+    );
   });
 
   it("serializes concurrent updates and rechecks the Active tool install in the follower", async () => {
@@ -838,7 +790,8 @@ describe("Release update", () => {
 
   it.each([
     ["catalog lookup", /injected catalog failure/u],
-    ["GitHub digest", /digest does not match GitHub metadata/u],
+    ["GitHub archive digest", /digest does not match GitHub metadata/u],
+    ["GitHub checksums digest", /digest does not match GitHub metadata/u],
     ["published checksum", /checksum mismatch/u],
     [
       "archive structure",
@@ -868,8 +821,10 @@ describe("Release update", () => {
         throw new Error("Release test fixture assets are missing");
       }
 
-      if (failure === "GitHub digest") {
+      if (failure === "GitHub archive digest") {
         archiveAsset.digest = `sha256:${"0".repeat(64)}`;
+      } else if (failure === "GitHub checksums digest") {
+        checksumsAsset.digest = `sha256:${"0".repeat(64)}`;
       }
 
       if (failure === "published checksum") {

@@ -117,7 +117,13 @@ describe("skills", () => {
         expect(readlinkSync(installedPath)).toBe(path.join(sourceCheckout, "skills", sourceFolder));
       }
 
-      expect(existsSync(path.join(projection.path, "codex"))).toBe(projection.seesCodex);
+      const codex = path.join(projection.path, "codex");
+      const entry = lstatSync(codex, { throwIfNoEntry: false });
+      const installedSource = entry === undefined ? null : readlinkSync(codex);
+      expect(existsSync(codex)).toBe(projection.seesCodex);
+      expect(installedSource).toBe(
+        projection.seesCodex ? path.join(sourceCheckout, "skills", "codex") : null
+      );
     }
   });
 

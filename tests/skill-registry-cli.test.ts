@@ -532,7 +532,9 @@ describe("Skill import registry CLI", () => {
     expect(entry).toContain("Imported second revision.");
     expect(entry).toContain("description: Consumer trigger.");
     expect(entry).toContain("disable-model-invocation: false");
-    expect(readImportRecipeStore(fixture.registry).recipes).toHaveLength(1);
+    expect(readImportRecipeStore(fixture.registry).recipes).toMatchObject([
+      { commit: git(publisher, ["rev-parse", "HEAD"]) }
+    ]);
   });
 
   it.each([
@@ -1236,6 +1238,7 @@ done
       fixture.runtime
     );
     const accepted = read(fixture.registry, "skills/imported/internal/SKILL.md");
+    expect(accepted).toContain("Internal root.");
     const lock = read(fixture.registry, "skills.lock.json");
     rmSync(path.join(fixture.registry, "skills/imported"), { recursive: true });
     rmSync(path.join(fixture.registry, "skills/.monke-restored.json"));

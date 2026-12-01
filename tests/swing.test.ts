@@ -423,7 +423,7 @@ previous:
     },
     {
       contents: "version: 2\n",
-      expected: /version/u,
+      expected: /\bversion:/u,
       name: "unknown future Swing history versions"
     }
   ])("rejects $name during swing", ({ contents, expected }) => {

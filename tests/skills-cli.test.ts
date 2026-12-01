@@ -246,6 +246,7 @@ describe("skills CLI", () => {
     expect(loadGlobalMonkeConfig(monkeHome).skillInstallPreference).toStrictEqual({
       targets: [{ kind: "codex" }]
     });
+    expect(existsSync(flatManifest)).toBeFalsy();
   });
 
   it("installs shared Global agent instructions for Codex, Claude, and Antigravity during mt skills local-install", async () => {
@@ -661,6 +662,7 @@ describe("skills CLI", () => {
     });
 
     await runCliAsync(["skills", "local-install", sourceCheckout, "--targets", "codex"], runtime);
+    expect(readFileSync(dotfileTarget, "utf-8")).toBe(managedInstructions("Team baseline.\n"));
     await runCliAsync(["skills", "local-install", sourceCheckout, "--targets", "cursor"], runtime);
 
     expect(lstatSync(destinationPath).isSymbolicLink()).toBeTruthy();
@@ -866,13 +868,14 @@ describe("skills CLI", () => {
     });
 
     await runCliAsync(["skills", "local-install", sourceCheckout, "--targets", "all"], runtime);
+    writeGlobalInstructionsSource(sourceCheckout, "Updated team baseline.\n");
     await runCliAsync(["skills", "local-install", sourceCheckout], runtime);
 
     expect(loadGlobalMonkeConfig(monkeHome).skillInstallPreference).toStrictEqual({
       targets: [{ kind: "all" }]
     });
     expect(readFileSync(path.join(osHome, ".gemini", "GEMINI.md"), "utf-8")).toBe(
-      managedInstructions("Team baseline.\n")
+      managedInstructions("Updated team baseline.\n")
     );
   });
 

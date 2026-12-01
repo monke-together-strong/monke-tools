@@ -104,6 +104,7 @@ describe("spawn from worktrees", () => {
       dirtyCarrySource: { checkoutRoot: donor, headCommit: originalHead },
       dirtyCarryStatus: "pending"
     });
+    git(root, ["switch", "--detach", originalHead]);
     expect(() => runMonke({ args: ["spawn", "interrupted"], cwd: root, monkeHome: home })).toThrow(
       /dirty carry.*checkout/isu
     );

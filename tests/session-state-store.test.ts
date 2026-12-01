@@ -788,6 +788,7 @@ repos:
 `
     );
 
+    expect(listSessionStatesRelevantToWorktrees(home, [`${worktreePath}-other`])).toStrictEqual([]);
     expect(() => listSessionStatesRelevantToWorktrees(home, [worktreePath])).toThrow(
       /corrupt\.yml/u
     );
@@ -882,19 +883,25 @@ size: 1000
   it("skips baseline local-dev ports in allocateLocalPorts before choosing session ports", () => {
     const sandbox = makeTempDir("session-state-store-baseline");
     const repoConfig = makeRepoConfig(path.join(sandbox, "root"), ["API_PORT"]);
-    const reservation = makeReservation(repoConfig.sourceRoot, 10_000, 2);
 
-    const assignments = allocateLocalPorts({
-      baselinePorts: new Set([10_000]),
+    const options = {
+      baselinePorts: new Set<number>(),
       existingRepoState: undefined,
       repoConfig,
-      reservation,
+      reservation: makeReservation(repoConfig.sourceRoot, 10_000, 1000),
       rootSourceRoot: repoConfig.sourceRoot,
       session: "swing",
       store: new SessionStateStore(path.join(sandbox, "home"))
-    });
+    };
 
-    expect(assignments.get("API_PORT")).toBe(10_001);
+    const firstPort = allocateLocalPorts(options).get("API_PORT");
+
+    if (firstPort === undefined) {
+      throw new Error("Expected an available API_PORT");
+    }
+
+    options.baselinePorts.add(firstPort);
+    expect(allocateLocalPorts(options).get("API_PORT")).toBeGreaterThan(firstPort);
   });
 
   it("fails in getOrCreateReservation instead of resizing an existing repo block", () => {
