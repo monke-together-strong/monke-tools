@@ -587,6 +587,8 @@ describe("Release update", () => {
       const sandbox = makeTempDir("release-update-current");
       const monkeHome = path.join(sandbox, "monke-home");
       const installRoot = prepareActiveRelease(monkeHome, "1.2.3");
+      const aliasedHome = path.join(sandbox, "aliased-monke-home");
+      symlinkSync(monkeHome, aliasedHome, "dir");
 
       const predecessor = predecessorPresent
         ? prepareActiveRelease(monkeHome, "1.2.2", false)
@@ -603,7 +605,10 @@ describe("Release update", () => {
         createTestRuntime({
           architecture: "x64",
           cwd: sandbox,
-          env: { HOME: path.join(sandbox, "home"), MONKE_HOME: monkeHome },
+          env: {
+            HOME: path.join(sandbox, "home"),
+            MONKE_HOME: command.includes("--check") ? aliasedHome : monkeHome
+          },
           onStderr(text) {
             stderr += text;
           },

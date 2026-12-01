@@ -118,7 +118,9 @@ describe("skills", () => {
       }
 
       const codex = path.join(projection.path, "codex");
-      const installedSource = existsSync(codex) ? readlinkSync(codex) : null;
+      const entry = lstatSync(codex, { throwIfNoEntry: false });
+      const installedSource = entry === undefined ? null : readlinkSync(codex);
+      expect(existsSync(codex)).toBe(projection.seesCodex);
       expect(installedSource).toBe(
         projection.seesCodex ? path.join(sourceCheckout, "skills", "codex") : null
       );

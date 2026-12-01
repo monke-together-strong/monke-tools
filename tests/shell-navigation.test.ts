@@ -205,6 +205,18 @@ bootstrapCommand: |
 
     const worktreeRoot = readFileSync(directivePath, "utf-8");
     expect(read(worktreeRoot, "bootstrap-directive")).toBe("");
+
+    writeFileSync(directivePath, "", "utf-8");
+    write(worktreeRoot, "bootstrap-directive", "waiting for materialize");
+    runMonke({
+      args: ["materialize"],
+      cwd: worktreeRoot,
+      extraEnv: { MONKE_SHELL_DIR_DIRECTIVE: directivePath },
+      monkeHome: path.join(sandbox, "home")
+    });
+
+    expect(read(worktreeRoot, "bootstrap-directive")).toBe("");
+    expect(readFileSync(directivePath, "utf-8")).toBe("");
   });
 
   describe.each(["bash", "zsh"] as const)("%s adapter", (shell) => {

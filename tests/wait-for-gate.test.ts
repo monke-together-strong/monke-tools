@@ -36,7 +36,8 @@ async function waitForGate(
     `#!/usr/bin/env bun
 const [command, endpoint] = process.argv.slice(2);
 if (command !== "api") throw new Error("unexpected gh command: " + command);
-const { pathname, searchParams } = new URL(endpoint, "https://api.github.com");
+const { origin, pathname, searchParams } = new URL(endpoint, "https://api.github.com");
+if (origin !== "https://api.github.com") throw new Error("unexpected gh api origin: " + origin);
 let key;
 if (pathname === "/repos/${repo}/actions/runs/7/jobs") {
   key = "jobs";

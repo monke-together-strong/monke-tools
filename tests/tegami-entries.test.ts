@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { globSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 import { tegami } from "tegami";
@@ -8,6 +8,18 @@ import { parse } from "yaml";
 import * as z from "zod";
 
 const repositoryRoot = path.resolve(import.meta.dirname, "..");
+
+const PackageManifestSchema = z.object({
+  name: z.string(),
+  private: z.boolean().optional(),
+  version: z.string().optional()
+});
+
+const workspacePatterns = z.array(z.string());
+
+const RootManifestSchema = PackageManifestSchema.extend({
+  workspaces: z.union([workspacePatterns, z.object({ packages: workspacePatterns })])
+});
 
 const FrontmatterSchema = z.object({
   packages: z
@@ -39,6 +51,34 @@ describe("Tegami release entries", () => {
   const entries = readdirSync(path.join(repositoryRoot, ".tegami")).filter((name) =>
     name.endsWith(".md")
   );
+
+  it("validates the root and workspace manifests used for release discovery", () => {
+    const { workspaces } = RootManifestSchema.parse(
+      JSON.parse(readFileSync(path.join(repositoryRoot, "package.json"), "utf-8"))
+    );
+
+    const patterns = Array.isArray(workspaces) ? workspaces : workspaces.packages;
+
+    const manifests = globSync(
+      patterns
+        .filter((pattern) => !pattern.startsWith("!"))
+        .map((pattern) => `${pattern}/package.json`),
+      {
+        cwd: repositoryRoot,
+        exclude: patterns
+          .filter((pattern) => pattern.startsWith("!"))
+          .map((pattern) => `${pattern.slice(1)}/package.json`)
+      }
+    );
+
+    for (const manifest of manifests) {
+      const contents: unknown = JSON.parse(
+        readFileSync(path.join(repositoryRoot, manifest), "utf-8")
+      );
+
+      expect(() => PackageManifestSchema.parse(contents)).not.toThrow();
+    }
+  });
 
   it("has at least one publishable workspace package", () => {
     expect(published.size).toBeGreaterThan(0);
