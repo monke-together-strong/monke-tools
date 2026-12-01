@@ -36,5 +36,21 @@ printf '%s\n' "$@" > ${JSON.stringify(logPath)}
       "codex",
       "cursor"
     ]);
+
+    const customTarget = path.join(bundleRoot, "Agent Skills");
+
+    const customResult = Bun.spawnSync({
+      cmd: ["sh", path.join(bundleRoot, "install.sh"), "--custom-target", customTarget],
+      stderr: "pipe",
+      stdout: "pipe"
+    });
+
+    expect(customResult.exitCode).toBe(0);
+    expect(readFileSync(logPath, "utf-8").split("\n").slice(0, -1)).toStrictEqual([
+      "activate-release-install",
+      bundleRoot,
+      "--custom-target",
+      customTarget
+    ]);
   });
 });

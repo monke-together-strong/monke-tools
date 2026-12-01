@@ -749,6 +749,9 @@ models:
     expect(readFileSync(plist, "utf-8").replaceAll(/>\s+</gu, "><")).toContain(
       `<key>ProgramArguments</key><array><string>${path.join(sandbox.bin, "mt")}</string><string>prs</string><string>poll</string></array>`
     );
+    expect(readFileSync(plist, "utf-8").replaceAll(/>\s+</gu, "><")).toContain(
+      "<key>StartInterval</key><integer>300</integer>"
+    );
     expect(sandbox.launchctl().map((call) => call[0])).toStrictEqual(["bootout", "bootstrap"]);
 
     await mt(sandbox, ["prs", "untrack", prUrl(1)], "darwin");

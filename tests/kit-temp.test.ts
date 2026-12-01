@@ -58,4 +58,22 @@ describe("@monke-together-strong/kit/temp", () => {
       dir.removeSync();
     }).not.toThrow();
   });
+
+  it.each(["remove", "removeSync"] as const)(
+    "preserves a replacement directory after %s releases its path",
+    async (release) => {
+      using parent = createTempDirSync();
+      await using dir = await createTempDir({ parentDir: parent.path });
+      await dir[release]();
+
+      mkdirSync(dir.path);
+      const replacementFile = path.join(dir.path, "replacement.txt");
+      writeFileSync(replacementFile, "keep");
+
+      await dir.remove();
+      dir.removeSync();
+
+      expect(existsSync(replacementFile)).toBeTruthy();
+    }
+  );
 });

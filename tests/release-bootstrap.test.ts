@@ -251,6 +251,7 @@ describe("public Release bootstrap", () => {
     { expected: "commit metadata is invalid", options: { sourceCommit: "main" } },
     { expected: "commit metadata is invalid", options: { sourceCommit: "abc" } },
     { expected: "commit metadata is invalid", options: { sourceCommit: "g".repeat(40) } },
+    { expected: "catalog identity is invalid", options: { selectedVersion: "1.2.3-rc.1" } },
     { expected: "catalog identity is invalid", options: { catalogTag: "monke-tools-v9.9.9" } },
     { expected: "Stable Release catalog lookup failed", options: { failLookup: true } },
     { expected: "archive download failed", options: { failDownload: true } },
