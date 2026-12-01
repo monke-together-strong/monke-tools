@@ -528,6 +528,8 @@ process.exit(0);`;
       // the group holds only a zombie. `env -i` keeps the helper itself out of the run's environment scan.
       const helper = String.raw`my $pid = fork(); exit 0 if $pid == 0; POSIX::setpgid(0, 0); sleep 2;`;
 
+      expect(existsSync("/usr/bin/perl")).toBeTruthy();
+
       const result = spawnSync(
         runtime,
         [

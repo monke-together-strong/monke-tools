@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from "node:child_process";
 import type { ChildProcess, IOType, SpawnOptions, StdioOptions } from "node:child_process";
-import { fstatSync } from "node:fs";
+import { fstatSync, readFileSync } from "node:fs";
 import { Socket } from "node:net";
 import type { Readable, Writable } from "node:stream";
 import { Worker } from "node:worker_threads";
@@ -186,14 +186,23 @@ function readProcessEnv(): NodeJS.ProcessEnv {
   return process.env;
 }
 
+function readLinuxProcessGroupId(pid: number): string {
+  const statText = readFileSync(`/proc/${String(pid)}/stat`, "utf-8");
+
+  return statText.slice(statText.lastIndexOf(")") + 2).split(" ")[2] ?? "";
+}
+
 function getProcessGroupId(pid: number): number | undefined {
   try {
-    const output = execFileSync("ps", ["-o", "pgid=", "-p", String(pid)], {
-      encoding: "utf-8",
-      env: { PATH: "/bin:/usr/bin" },
-      stdio: ["ignore", "pipe", "ignore"],
-      timeout: 2000
-    }).trim();
+    const output =
+      process.platform === "linux"
+        ? readLinuxProcessGroupId(pid)
+        : execFileSync("ps", ["-o", "pgid=", "-p", String(pid)], {
+            encoding: "utf-8",
+            env: { PATH: "/bin:/usr/bin" },
+            stdio: ["ignore", "pipe", "ignore"],
+            timeout: 2000
+          }).trim();
 
     if (output.length === 0) {
       return undefined;

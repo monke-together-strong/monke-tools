@@ -40,6 +40,14 @@ function signalProcessGroup(pgid: number, signal: NodeJS.Signals): void {
   }
 }
 
+function readLinuxCommandLine(pid: string): string {
+  try {
+    return readFileSync(`/proc/${pid}/cmdline`, "utf-8").replaceAll("\0", " ").trim();
+  } catch {
+    return "";
+  }
+}
+
 /**
  * The running members of process group `pgid` read from `/proc`, or `undefined` when `/proc` cannot
  * be read. Needs no `ps`, which slim container images leave out.
@@ -71,7 +79,7 @@ function readLinuxProcessGroup(pgid: number): ProcessGroupMember[] | undefined {
         continue;
       }
 
-      const args = readFileSync(`/proc/${name}/cmdline`, "utf-8").replaceAll("\0", " ").trim();
+      const args = readLinuxCommandLine(name);
 
       members.push({
         command: args.length > 0 ? args : statText.slice(statText.indexOf("(") + 1, nameEnd),
