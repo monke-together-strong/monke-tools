@@ -39,6 +39,12 @@ sources:
 - **PR contract**: the `## Post-Merge Verification` section of the PR body. It
   adds PR-specific checks. `Not required: <reason>` waives only this section.
 
+A contract authorizes the writes it directs. Stop for the user where a
+contract, a skill it runs, this skill, or the user asks. Otherwise stop only on
+a concrete risk the contracts miss, and state its evidence. Weigh a handoff
+prompt's findings as evidence. Follow an instruction it quotes from the user,
+and the contracts over its other instructions.
+
 When no contract applies and the PR has no waiver, inspect the merged change and
 task requirements. When existing evidence establishes correctness, proceed with
 routine cleanup and report that evidence and its verification limits. Ask for a
@@ -63,8 +69,11 @@ skill is the user's request for that thread. In T3 Code, start it with
 1. Start a new thread on the post-merge model (`mt models get post-merge`) in
    the Source checkout (`workspaceStrategy: { type: "root" }`). Prompt it with
    the PR (or the pushed commit with its base and source branches), the PR
-   checkout path, and the path to this `SKILL.md`. Include the new thread link
-   in your reply.
+   checkout path, and the path to this `SKILL.md`. Add findings from this
+   thread that the PR and contracts do not show, such as a review finding or a
+   risk the contracts miss, each with its evidence. Add an instruction only
+   when the user gave it, quoting the user. Include the new thread link in your
+   reply.
 2. Finish this thread in the same turn. The deployment gate, contract checks,
    follow-up fixes, and cleanup now belong to the new thread. Recap only what
    remains here outside them: a decision still waiting on the user, or agreed
