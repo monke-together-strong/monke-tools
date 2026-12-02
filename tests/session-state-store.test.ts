@@ -880,28 +880,37 @@ size: 1000
     }
   });
 
-  it("skips baseline local-dev ports in allocateLocalPorts before choosing session ports", () => {
+  it("skips baseline local-dev ports in allocateLocalPorts before choosing session ports", async () => {
     const sandbox = makeTempDir("session-state-store-baseline");
     const repoConfig = makeRepoConfig(path.join(sandbox, "root"), ["API_PORT"]);
 
-    const options = {
-      baselinePorts: new Set<number>(),
+    // Bind and release an ephemeral port so the baseline port is free and only the baseline skips it.
+    const listener = Bun.serve({
+      fetch() {
+        return new Response("ok");
+      },
+      hostname: "127.0.0.1",
+      port: 0
+    });
+
+    const baselinePort = listener.port;
+    await listener.stop(true);
+
+    if (baselinePort === undefined) {
+      throw new Error("expected Bun.serve to bind a TCP port");
+    }
+
+    const assignments = allocateLocalPorts({
+      baselinePorts: new Set([baselinePort]),
       existingRepoState: undefined,
       repoConfig,
-      reservation: makeReservation(repoConfig.sourceRoot, 10_000, 1000),
+      reservation: makeReservation(repoConfig.sourceRoot, baselinePort, 2),
       rootSourceRoot: repoConfig.sourceRoot,
       session: "swing",
       store: new SessionStateStore(path.join(sandbox, "home"))
-    };
+    });
 
-    const firstPort = allocateLocalPorts(options).get("API_PORT");
-
-    if (firstPort === undefined) {
-      throw new Error("Expected an available API_PORT");
-    }
-
-    options.baselinePorts.add(firstPort);
-    expect(allocateLocalPorts(options).get("API_PORT")).toBeGreaterThan(firstPort);
+    expect(assignments.get("API_PORT")).toBe(baselinePort + 1);
   });
 
   it("fails in getOrCreateReservation instead of resizing an existing repo block", () => {
