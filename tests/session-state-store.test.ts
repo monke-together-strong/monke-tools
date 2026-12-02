@@ -256,7 +256,7 @@ typo: true
             assignedPorts: [],
             cleanupObligated: false,
             materializationStatus: "pending",
-            preparationStatus: "pending",
+            preparationStatus: "prepared",
             sourceRoot: "/repo",
             worktreePath: "/worktree"
           }
