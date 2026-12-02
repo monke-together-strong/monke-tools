@@ -1457,22 +1457,35 @@ apps: {}
     expect(git(fixture.sourceRoot, ["rev-parse", "--verify", "refs/heads/feature"])).not.toBe("");
   });
 
-  it("rejects a branch selector checked out in multiple worktrees", () => {
-    const fixture = createOrdinaryFixture("chop-ordinary-duplicate-branch");
-    const duplicatePath = path.join(fixture.sandbox, "duplicate");
-    git(fixture.sourceRoot, ["worktree", "add", "--force", duplicatePath, "feature"]);
+  it.each(["branch", "relative path"] as const)(
+    "rejects an Ordinary selector matching a branch and a second %s",
+    (secondMatch) => {
+      const fixture = createOrdinaryFixture("chop-ordinary-duplicate-branch");
 
-    expect(() => {
-      runMonke({
-        args: ["chop", "feature", "--force"],
-        cwd: fixture.sourceRoot,
-        monkeHome: fixture.home
-      });
-    }).toThrow(/matches multiple registered worktrees/u);
+      const duplicatePath =
+        secondMatch === "branch"
+          ? path.join(fixture.sandbox, "duplicate")
+          : path.join(fixture.sourceRoot, "feature");
 
-    expect(existsSync(fixture.worktreePath)).toBeTruthy();
-    expect(existsSync(duplicatePath)).toBeTruthy();
-  });
+      const args =
+        secondMatch === "branch"
+          ? ["--force", duplicatePath, "feature"]
+          : ["--detach", duplicatePath];
+
+      git(fixture.sourceRoot, ["worktree", "add", ...args]);
+
+      expect(() => {
+        runMonke({
+          args: ["chop", "feature", "--force"],
+          cwd: fixture.sourceRoot,
+          monkeHome: fixture.home
+        });
+      }).toThrow(/matches multiple registered worktrees/u);
+
+      expect(existsSync(fixture.worktreePath)).toBeTruthy();
+      expect(existsSync(duplicatePath)).toBeTruthy();
+    }
+  );
 
   it("does not let an unmaterialized branch mask a registered relative path", () => {
     const fixture = createOrdinaryFixture("chop-ordinary-branch-path");
