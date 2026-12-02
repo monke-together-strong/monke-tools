@@ -9,15 +9,9 @@ import * as z from "zod";
 
 const repositoryRoot = path.resolve(import.meta.dirname, "..");
 
-const PackageManifestSchema = z.object({
-  name: z.string(),
-  private: z.boolean().optional(),
-  version: z.string().optional()
-});
-
 const workspacePatterns = z.array(z.string());
 
-const RootManifestSchema = PackageManifestSchema.extend({
+const RootManifestSchema = z.object({
   workspaces: z.union([workspacePatterns, z.object({ packages: workspacePatterns })])
 });
 
@@ -28,6 +22,7 @@ const FrontmatterSchema = z.object({
 });
 
 describe("Tegami release entries", () => {
+  const discovered = new Set<string>();
   const published = new Set<string>();
 
   beforeAll(async () => {
@@ -35,12 +30,12 @@ describe("Tegami release entries", () => {
       cwd: repositoryRoot,
       npm: { client: "bun" },
       packages(pkg) {
-        if (
-          pkg instanceof NpmPackage &&
-          pkg.version !== undefined &&
-          pkg.manifest.private !== true
-        ) {
-          published.add(pkg.name);
+        if (pkg instanceof NpmPackage) {
+          discovered.add(pkg.path);
+
+          if (pkg.version !== undefined && pkg.manifest.private !== true) {
+            published.add(pkg.name);
+          }
         }
 
         return {};
@@ -71,12 +66,10 @@ describe("Tegami release entries", () => {
       }
     );
 
-    for (const manifest of manifests) {
-      const contents: unknown = JSON.parse(
-        readFileSync(path.join(repositoryRoot, manifest), "utf-8")
-      );
+    expect(discovered).toContain(repositoryRoot);
 
-      expect(() => PackageManifestSchema.parse(contents)).not.toThrow();
+    for (const manifest of manifests) {
+      expect(discovered).toContain(path.dirname(path.join(repositoryRoot, manifest)));
     }
   });
 

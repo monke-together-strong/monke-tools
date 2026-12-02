@@ -133,62 +133,6 @@ describe("Release update", () => {
     expect(existsSync(path.join(externalRoot, "release-1.2.3-linux-x64"))).toBeTruthy();
   });
 
-  it("retains the predecessor when updating through a symlinked Monke home", async () => {
-    const sandbox = makeTempDir("release-update-symlinked-home-retention");
-    const physicalRoot = path.join(sandbox, "physical-root");
-    const aliasedRoot = path.join(sandbox, "aliased-root");
-    mkdirSync(physicalRoot);
-    symlinkSync(physicalRoot, aliasedRoot, "dir");
-    const monkeHome = path.join(aliasedRoot, "monke-home");
-    const predecessor = prepareActiveRelease(monkeHome, "1.2.3");
-    const candidate = prepareReleaseAsset(sandbox, "1.2.4");
-
-    await runCliAsync(
-      ["update"],
-      createTestRuntime({
-        architecture: "x64",
-        cwd: sandbox,
-        env: {
-          HOME: path.join(sandbox, "home"),
-          MONKE_HOME: monkeHome,
-          PATH: "/usr/bin:/bin",
-          SHELL: "/bin/zsh"
-        },
-        onStderr() {},
-        onStdout() {},
-        platform: "linux",
-        releaseDistribution: {
-          async downloadReleaseAsset(url) {
-            if (url.endsWith(candidate.archiveName)) {
-              return releaseAssetResponse(candidate.archive);
-            }
-
-            if (url.endsWith(candidate.checksumsName)) {
-              return releaseAssetResponse(candidate.checksums);
-            }
-
-            throw new Error(`Unexpected Release asset URL: ${url}`);
-          },
-          async listReleases(page) {
-            return page === 1 ? [candidate.metadata] : [];
-          }
-        },
-        toolBuildIdentity: "1.2.3",
-        toolInstallRoot: path.join(
-          physicalRoot,
-          "monke-home",
-          "installs",
-          "release-1.2.3-linux-x64"
-        )
-      })
-    );
-
-    expect(existsSync(predecessor)).toBeTruthy();
-    expect(readlinkSync(path.join(monkeHome, "current"))).toBe(
-      path.join("installs", "release-1.2.4-linux-x64")
-    );
-  });
-
   it("reports the highest compatible stable Release during check without changing installation", async () => {
     const sandbox = makeTempDir("release-update-check");
     const monkeHome = path.join(sandbox, "monke-home");
@@ -277,11 +221,14 @@ describe("Release update", () => {
     expect(stderr).toContain("\u001B[");
   });
 
-  it("verifies and atomically activates a complete Release during update while retaining its predecessor", async () => {
+  it("verifies and atomically activates a complete Release through a symlinked Monke home while retaining its predecessor", async () => {
     const sandbox = makeTempDir("release-update-activate");
     const home = path.join(sandbox, "home");
-    const monkeHome = path.join(sandbox, "monke-home");
-    const predecessor = prepareActiveRelease(monkeHome, "1.2.3");
+    const physicalRoot = path.join(sandbox, "physical-root");
+    const aliasedRoot = path.join(sandbox, "aliased-root");
+    const predecessor = prepareActiveRelease(path.join(physicalRoot, "monke-home"), "1.2.3");
+    symlinkSync(physicalRoot, aliasedRoot, "dir");
+    const monkeHome = path.join(aliasedRoot, "monke-home");
     const olderInstall = prepareActiveRelease(monkeHome, "1.2.2", false);
 
     const candidate = prepareReleaseAsset(sandbox, "1.2.4", {

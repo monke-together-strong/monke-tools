@@ -282,10 +282,14 @@ describe("mt prs wait-for-gate on a deploy job within a pipeline", () => {
       runs: [{ workflow_runs: [] }, run("in_progress")]
     },
     {
-      expected: { detail: `Deploy skipped; upstream failed: Test: ${url}`, status: "failed" },
+      expected: {
+        detail: `Deploy skipped; upstream failed: Test, Build: ${url}`,
+        status: "failed"
+      },
       jobs: [
         jobs(
           ["Test", "completed", "failure"],
+          ["Build", "completed", "timed_out"],
           ["Deploy", "completed", "skipped"],
           ["Lint", "in_progress", null]
         )

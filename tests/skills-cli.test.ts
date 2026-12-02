@@ -10,6 +10,7 @@ import {
 import path from "node:path";
 
 import { describe, expect, it } from "vite-plus/test";
+import { parse } from "yaml";
 
 import { readImportRecipeStore } from "../scripts/skill-import-recipes.ts";
 import { saveGlobalMonkeConfig, loadGlobalMonkeConfig } from "../src/global-config.ts";
@@ -129,9 +130,12 @@ describe("skills CLI", () => {
     await runCliAsync(["skills", "configure"], runtime);
 
     expect(existsSync(codexSkill)).toBeFalsy();
-    expect(realpathSync(path.join(osHome, ".claude", "skills", "typography"))).toBe(
-      path.join(source, "typography")
-    );
+    const claudeSkill = path.join(osHome, ".claude", "skills", "typography");
+    expect(realpathSync(claudeSkill)).toBe(path.join(source, "typography"));
+    const installed = readFileSync(path.join(claudeSkill, "SKILL.md"), "utf-8");
+    expect(parse(installed.split("---")[1] ?? "")).toMatchObject({
+      "disable-model-invocation": true
+    });
     expect(loadGlobalMonkeConfig(monkeHome)).toMatchObject({
       diffAdapter: "ms",
       skillInstallPreference: { targets: [{ kind: "claude" }] }

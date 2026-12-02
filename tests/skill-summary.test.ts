@@ -97,8 +97,13 @@ describe("skill update summaries", () => {
     const after = path.join(root, "after");
 
     for (const collection of ["", "repositories/publisher"]) {
-      snapshot(path.join(before, collection), ["shared", "own"]);
-      snapshot(path.join(after, collection), ["shared", "own"]);
+      snapshot(path.join(before, collection), ["shared", "own", "converged"]);
+      snapshot(path.join(after, collection), ["shared", "own", "converged"]);
+      write(
+        before,
+        path.join(collection, "skills/imported/converged/SKILL.md"),
+        `Previous ${collection || "consumer"} guidance.`
+      );
       write(after, path.join(collection, "skills/imported/shared/SKILL.md"), "Shared update.");
     }
 
@@ -127,10 +132,10 @@ describe("skill update summaries", () => {
       collections: ["repositories/publisher"],
       runtime
     });
-    expect(exec).toHaveBeenCalledTimes(3);
+    expect(exec).toHaveBeenCalledTimes(5);
     expect(overlapped).toBeTruthy();
     expect(read(after, "SKILL_UPDATE_SUMMARY.md")).toBe(
-      "# Skill update summary\n\n## own\n\n- Changed.\n\n## shared\n\n- Changed.\n\n## own in publisher\n\n- Publisher change.\n"
+      "# Skill update summary\n\n## converged\n\n- Changed.\n\n## own\n\n- Changed.\n\n## shared\n\n- Changed.\n\n## converged in publisher\n\n- Publisher change.\n\n## own in publisher\n\n- Publisher change.\n"
     );
   });
 

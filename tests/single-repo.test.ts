@@ -505,6 +505,7 @@ describe("single-repo sessions", () => {
 
     const repoRoot = createRepo(path.join(sandbox, "root"), {
       ".gitignore": "ignored.txt\n",
+      "binary.dat": "\0before",
       "deleted.txt": "remove me\n",
       "monke.yml": "apps: {}\n",
       "README.md": "committed\n"
@@ -513,6 +514,7 @@ describe("single-repo sessions", () => {
     write(repoRoot, "README.md", "staged\n");
     git(repoRoot, ["add", "README.md"]);
     write(repoRoot, "README.md", "unstaged\n");
+    write(repoRoot, "binary.dat", "\0after");
     rmSync(path.join(repoRoot, "deleted.txt"));
     write(repoRoot, "notes/nested.txt", "carry me\n");
     write(repoRoot, "ignored.txt", "leave behind\n");
@@ -521,6 +523,7 @@ describe("single-repo sessions", () => {
 
     const target = getExpectedWorktreePath(home, repoRoot, "dirty");
     expect(read(target, "README.md")).toBe("unstaged\n");
+    expect(read(target, "binary.dat")).toBe("\0after");
     expect(existsSync(path.join(target, "deleted.txt"))).toBeFalsy();
     expect(read(target, "notes/nested.txt")).toBe("carry me\n");
     expect(existsSync(path.join(target, "ignored.txt"))).toBeFalsy();
@@ -542,6 +545,7 @@ describe("single-repo sessions", () => {
     const outsideFile = path.join(sandbox, "outside-secret.txt");
     write(sandbox, "outside-secret.txt", "do not copy\n");
     symlinkSync(outsideFile, path.join(repoRoot, "secret-link"));
+    symlinkSync("README.md", path.join(repoRoot, "readme-link"));
 
     runMonke({
       args: ["spawn", "dirty-untracked-link"],
@@ -550,14 +554,15 @@ describe("single-repo sessions", () => {
       monkeHome: home
     });
 
-    const copiedLink = path.join(
-      getExpectedWorktreePath(home, repoRoot, "dirty-untracked-link"),
-      "secret-link"
-    );
+    const worktreeRoot = getExpectedWorktreePath(home, repoRoot, "dirty-untracked-link");
+    const copiedLink = path.join(worktreeRoot, "secret-link");
 
     expect(lstatSync(copiedLink).isSymbolicLink()).toBeTruthy();
     expect(readlinkSync(copiedLink)).toBe(outsideFile);
     expect(readFileSync(copiedLink, "utf-8")).toBe("do not copy\n");
+
+    write(worktreeRoot, "README.md", "Session edit\n");
+    expect(read(worktreeRoot, "readme-link")).toBe("Session edit\n");
   });
 
   it("rejects dirty source checkouts for spawn --no-dirty", () => {

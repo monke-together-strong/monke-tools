@@ -11,6 +11,7 @@ import path from "node:path";
 
 import { describe, expect, it } from "vite-plus/test";
 
+import { relativeMarkdownLinks } from "../scripts/check-skill-links.ts";
 import { saveGlobalMonkeConfig } from "../src/global-config.ts";
 import type { SkillInstallPreference } from "../src/global-config.ts";
 import { createRuntime } from "../src/runtime.ts";
@@ -245,12 +246,13 @@ describe("skills", () => {
     ];
 
     for (const wrapperDirectory of installedWrapperDirectories) {
-      expect(readFileSync(path.join(wrapperDirectory, upstreamRelativePath), "utf-8")).toBe(
-        "upstream review workflow\n"
+      const wrapper = readFileSync(path.join(wrapperDirectory, "SKILL.md"), "utf-8");
+
+      const references = relativeMarkdownLinks(wrapper).map(({ destination }) =>
+        readFileSync(path.resolve(wrapperDirectory, destination), "utf-8")
       );
-      expect(readFileSync(path.join(wrapperDirectory, standardsRelativePath), "utf-8")).toBe(
-        "team coding baseline\n"
-      );
+
+      expect(references).toStrictEqual(["upstream review workflow\n", "team coding baseline\n"]);
     }
 
     expect(

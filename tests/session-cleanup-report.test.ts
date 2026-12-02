@@ -208,6 +208,10 @@ describe("Session cleanup explanations", () => {
     ];
     const report = reportFor(snapshot);
     expect(report.members[0]?.checks.committedWork.status).toBe("unknown");
+    expect(report.members[1]?.checks.committedWork).toMatchObject({
+      code: "exact-merged-pr",
+      status: "passed"
+    });
     expect(formatSessionCleanupReport(report)).not.toContain("Committed work [not-checked]");
   });
 

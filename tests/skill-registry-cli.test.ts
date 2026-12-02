@@ -1,3 +1,4 @@
+import { ok } from "node:assert/strict";
 import {
   chmodSync,
   cpSync,
@@ -16,6 +17,7 @@ import path from "node:path";
 
 import { describe, expect, it, vi } from "vite-plus/test";
 import { parse, stringify } from "yaml";
+import * as z from "zod";
 
 import { readImportRecipeStore, writeImportRecipeStore } from "../scripts/skill-import-recipes.ts";
 import { guidanceDigest } from "../scripts/skill-lock.ts";
@@ -3057,33 +3059,40 @@ cp -R ${shellQuote(path.join(upstream, "course/skills/typography"))} .agents/ski
       expect(failure.includes(`Recovery copies retained at ${recovery} (see recovery.json)`)).toBe(
         obstructRecovery
       );
-      const recoveryIndex = existsSync(recovery) ? read(recovery, "recovery.json") : "";
-      expect(recoveryIndex.includes(path.join(fixture.source, "typography"))).toBe(
-        obstructRecovery
-      );
 
-      const recoveredSkill = (existsSync(recovery) ? readdirSync(recovery) : []).find(
-        (name) =>
-          existsSync(path.join(recovery, name, "SKILL.md")) &&
-          read(recovery, `${name}/SKILL.md`).includes("Second instructions.")
-      );
+      const snapshots = obstructRecovery
+        ? z
+            .array(
+              z.object({
+                backup: z.string().optional(),
+                original: z.string(),
+                present: z.boolean()
+              })
+            )
+            .parse(JSON.parse(read(recovery, "recovery.json")))
+        : [];
 
-      expect(recoveredSkill !== undefined).toBe(obstructRecovery);
-
-      const restoredTypography = obstructRecovery
+      const obstruction = statSync(fixture.source).isFile()
         ? readFileSync(fixture.source, "utf-8")
-        : read(fixture.source, "typography/SKILL.md");
+        : undefined;
 
-      const restoredSecond = obstructRecovery
-        ? readFileSync(fixture.source, "utf-8")
-        : read(fixture.source, "second/SKILL.md");
+      expect(obstruction).toBe(
+        obstructRecovery ? "A concurrent writer obstructed the source parent.\n" : undefined
+      );
 
-      expect(restoredTypography).toContain(
-        obstructRecovery ? "concurrent writer" : "Course instructions."
-      );
-      expect(restoredSecond).toContain(
-        obstructRecovery ? "concurrent writer" : "Second instructions."
-      );
+      for (const [slug, body] of [
+        ["typography", "Course instructions."],
+        ["second", "Second instructions."]
+      ] as const) {
+        const original = path.join(fixture.source, slug);
+
+        const directory = obstructRecovery
+          ? snapshots.find((entry) => entry.original === original && entry.present)?.backup
+          : original;
+
+        ok(directory, `Missing recovery copy for ${original}`);
+        expect(read(directory, "SKILL.md")).toContain(body);
+      }
     }
   );
 
@@ -3998,6 +4007,7 @@ cp -R ${shellQuote(path.join(upstream, "course/skills/typography"))} .agents/ski
       writeSkill(later, "personal", "Original personal.\n");
       await runCliAsync(["skills", "add", later], fixture.runtime);
       writeSkill(later, "personal", "Updated personal.\n");
+      writeSkill(later, "new-skill", "Discovered during update.\n");
 
       if (failure === "exit") {
         write(fixture.sandbox, "fail-installer", "fail\n");
@@ -4019,6 +4029,9 @@ cp -R ${shellQuote(path.join(upstream, "course/skills/typography"))} .agents/ski
         readImportRecipeStore(fixture.registry).recipes.find((item) => item.name === "a-course")
       ).toStrictEqual(recipe);
       expect(read(fixture.installed.codex, "personal/SKILL.md")).toContain("Updated personal.");
+      expect(read(fixture.installed.codex, "new-skill/SKILL.md")).toContain(
+        "Discovered during update."
+      );
       expect(readFileSync(fixture.codiffLog, "utf-8").trim().split("\n")).toHaveLength(3);
     }
   );
@@ -4112,6 +4125,7 @@ cp -R ${shellQuote(path.join(upstream, "course/skills/typography"))} .agents/ski
       await runCliAsync(["skills", "add", later], fixture.runtime);
       rmSync(fixture.source, { recursive: true });
       writeSkill(later, "personal", "Updated personal.\n");
+      writeSkill(later, "new-skill", "Discovered during update.\n");
       let outcome = "updated";
 
       try {
@@ -4127,6 +4141,9 @@ cp -R ${shellQuote(path.join(upstream, "course/skills/typography"))} .agents/ski
         kind === "command"
       );
       expect(read(fixture.installed.claude, "personal/SKILL.md")).toContain("Updated personal.");
+      expect(read(fixture.installed.claude, "new-skill/SKILL.md")).toContain(
+        "Discovered during update."
+      );
 
       if (kind === "link") {
         writeSkill(fixture.source, "typography", "Course instructions.\n");
@@ -4523,8 +4540,12 @@ SKILL
     rmSync(path.join(fixture.registry, "skills/imported/alpha"), { recursive: true });
     rmSync(upstream, { recursive: true });
     writeSkill(later, "personal", "Updated personal.\n");
+    writeSkill(later, "new-skill", "Discovered during update.\n");
     await expect(runCliAsync(["skills", "update"], fixture.runtime)).rejects.toThrow(/git-source/u);
     expect(read(fixture.installed.claude, "personal/SKILL.md")).toContain("Updated personal.");
+    expect(read(fixture.installed.claude, "new-skill/SKILL.md")).toContain(
+      "Discovered during update."
+    );
     expect(readFileSync(fixture.codiffLog, "utf-8").trim().split("\n")).toHaveLength(3);
   });
 
