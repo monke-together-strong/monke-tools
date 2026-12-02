@@ -161,8 +161,13 @@ describe("Session cleanup explanations", () => {
       status: "passed"
     });
     const text = formatSessionCleanupReport(report);
-    expect(text).toContain("/worktrees/dependency");
-    expect(text).toContain("Committed work [not-checked]");
+    const memberSections = text.split("/worktrees/");
+    expect(memberSections.find((section) => section.startsWith("dependency"))).toContain(
+      "Committed work [not-checked]"
+    );
+    expect(memberSections.find((section) => section.startsWith("root"))).toContain(
+      "Committed work [passed]"
+    );
     expect(text).toContain("Entire Session retained; no removal attempted.");
   });
 
@@ -180,6 +185,10 @@ describe("Session cleanup explanations", () => {
       };
       dependency.evidence.committedWorkAttempted = attempted;
       const report = reportFor(snapshot);
+      expect(report).toMatchObject({ inspectionFailed: true });
+      expect(report.members[0]?.checks.committedWork.message).toContain(
+        attempted ? "inspection was attempted" : "does not establish whether"
+      );
       expect(report.members[0]?.checks.committedWork.status).toBe("unknown");
     }
   );

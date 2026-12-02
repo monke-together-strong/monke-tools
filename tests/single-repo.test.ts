@@ -524,6 +524,9 @@ describe("single-repo sessions", () => {
     expect(existsSync(path.join(target, "deleted.txt"))).toBeFalsy();
     expect(read(target, "notes/nested.txt")).toBe("carry me\n");
     expect(existsSync(path.join(target, "ignored.txt"))).toBeFalsy();
+
+    write(target, "notes/nested.txt", "Session edit\n");
+    expect(read(repoRoot, "notes/nested.txt")).toBe("carry me\n");
   });
 
   it("preserves untracked symlinks on spawn without copying linked contents", () => {
@@ -1408,8 +1411,7 @@ apps: {}
     runMonke({ args: ["spawn", "same-session", "--no-dirty"], cwd: repoRoot, monkeHome: home });
 
     const state = loadSessionState(home, repoRoot, "same-session");
-    expect(state.copyDirty).toBeFalsy();
-    expect(state.generation.status).toBe("complete");
+    expect(state).toMatchObject({ copyDirty: false, generation: { status: "complete" } });
   });
 
   it("preserves --no-dirty on plain spawn retry and reports the exact retry command", () => {

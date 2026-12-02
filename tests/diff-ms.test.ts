@@ -138,25 +138,42 @@ describe("Monke See Diff", () => {
     }
   );
 
-  it("does not invoke Monke See when provider resolution fails", () => {
-    const { binDirectory, home, log, repo } = fixture();
-    writeExecutable(
-      path.join(binDirectory, "gh"),
-      "#!/bin/sh\nprintf 'Provider sign-in required\\n' >&2\nexit 1\n"
-    );
+  it.each([
+    { exitCode: 1, label: "empty stdout", stderr: "Provider sign-in required", stdout: "" },
+    {
+      exitCode: 1,
+      label: "a URL on failure",
+      stderr: "Provider diagnostic",
+      stdout: JSON.stringify({ url: "https://github.com/owner/repo/pull/42" })
+    },
+    { exitCode: 0, label: "invalid JSON", stderr: "Provider diagnostic", stdout: "not JSON" }
+  ])(
+    "does not invoke Monke See when provider resolution fails with $label",
+    ({ exitCode, stderr, stdout }) => {
+      const { binDirectory, home, log, repo } = fixture();
+      writeExecutable(
+        path.join(binDirectory, "gh"),
+        `#!/bin/sh
+printf '%s' ${shellQuote(stdout)}
+printf '%s\\n' ${shellQuote(stderr)} >&2
+exit ${exitCode}
+`
+      );
 
-    const result = runMonkeCapturingFailure({
-      args: ["diff", "--adapter", "ms", "pr", "42"],
-      binDirectory,
-      cwd: repo,
-      monkeHome: home
-    });
+      const result = runMonkeCapturingFailure({
+        args: ["diff", "--adapter", "ms", "pr", "42"],
+        binDirectory,
+        cwd: repo,
+        monkeHome: home
+      });
 
-    expect(result.error).not.toBeNull();
-    expect(result.stderr).toContain("Provider sign-in required");
-    expect(result.stdout).toBe("");
-    expect(existsSync(log)).toBeFalsy();
-  });
+      expect(result.error).not.toBeNull();
+      expect(result.stderr).toContain("gh could not resolve the Diff review URL");
+      expect(result.stderr).toContain(stderr);
+      expect(result.stdout).toBe("");
+      expect(existsSync(log)).toBeFalsy();
+    }
+  );
 
   it.each([
     {

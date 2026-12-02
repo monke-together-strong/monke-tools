@@ -380,6 +380,10 @@ describe("Swing", () => {
     expect(() => runMonke({ args: ["swing", "-"], cwd: secondRepo, monkeHome: home })).toThrow(
       /No Previous Swing target/u
     );
+
+    runMonke({ args: ["swing", "banana"], cwd: worktreeRoot, monkeHome: home });
+    const afterSameTarget = runMonke({ args: ["swing", "-"], cwd: worktreeRoot, monkeHome: home });
+    expect(afterSameTarget.stdout).toBe(`${firstRepo}\n`);
   });
 
   it("rejects corrupt Previous Swing target history during swing with its file and field path", () => {
@@ -423,7 +427,7 @@ previous:
     },
     {
       contents: "version: 2\n",
-      expected: /version/u,
+      expected: /\bversion:/u,
       name: "unknown future Swing history versions"
     }
   ])("rejects $name during swing", ({ contents, expected }) => {
@@ -926,6 +930,14 @@ apps:
     expect(() =>
       runMonke({
         args: ["swing", "https://github.com/other/root/pull/124"],
+        binDirectory,
+        cwd: repoRoot,
+        monkeHome: home
+      })
+    ).toThrow(/Cross-repo PR URLs are not supported/u);
+    expect(() =>
+      runMonke({
+        args: ["swing", "https://github.com/owner/other/pull/124"],
         binDirectory,
         cwd: repoRoot,
         monkeHome: home

@@ -71,6 +71,7 @@ describe("oxc-config frameworks", () => {
 
   it.each([
     { doctor: ["."], tanstack: ["apps/web"] },
+    { doctor: ["apps/web"], tanstack: ["apps"] },
     { doctor: ["apps"], tanstack: ["apps/web", "packages/core"] }
   ])(
     "applies React Doctor's TanStack rules only where both scopes overlap ($doctor, $tanstack)",

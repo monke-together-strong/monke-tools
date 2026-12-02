@@ -52,11 +52,16 @@ cp -R "$4/skills/shared" .agents/skills/shared
     expect(read(target, "skills/references/imported/shared/MAIN.md")).toBe(
       "Distinct reference bytes.\n"
     );
+    const skillBytes = read(target, "skills/imported/shared/SKILL.md");
     const marker = read(target, "skills/.monke-restored.json");
     writeExecutable(path.join(bin, "git"), "#!/bin/sh\nexit 42\n");
     writeExecutable(path.join(bin, "npx"), "#!/bin/sh\nexit 42\n");
     await restoreSkillImports(target);
     expect(read(target, "skills/.monke-restored.json")).toBe(marker);
+    expect(read(target, "skills/imported/shared/SKILL.md")).toBe(skillBytes);
+    expect(read(target, "skills/references/imported/shared/MAIN.md")).toBe(
+      "Distinct reference bytes.\n"
+    );
   });
 
   it("serves importer fetches of a remote source from its pinned checkout", async () => {

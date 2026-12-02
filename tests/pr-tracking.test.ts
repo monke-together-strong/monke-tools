@@ -382,89 +382,77 @@ printf '${prUrl(661)}\\n'`
     }
   );
 
-  it("preserves flag-shaped text and arguments after gh's option terminator", async () => {
+  const stdinBody = "Body from stdin.\nSecond line.\n";
+
+  it.each([
+    { args: ["--body-file", "-"], expectedStdin: stdinBody },
+    { args: ["-F", "-"], expectedStdin: stdinBody },
+    { args: ["--body-file=-"], expectedStdin: stdinBody },
+    { args: ["-F-"], expectedStdin: stdinBody },
+    { args: ["-dF-"], expectedStdin: stdinBody },
+    { args: ["--title", "--body-file=-"], expectedStdin: "" },
+    {
+      args: [
+        "--title",
+        "--body-file",
+        "--body",
+        "--attach=literal.png",
+        "--",
+        "--body-file",
+        "literal.md",
+        "-F-"
+      ],
+      expectedStdin: ""
+    }
+  ])("forwards $args to gh with stdin only when requested", async ({ args, expectedStdin }) => {
     const sandbox = createSandbox();
-    const ghCalls = installRecordingCommand(sandbox, "gh", `printf '${prUrl(661)}\\n'`);
 
-    const args = [
-      "--title",
-      "--body-file",
-      "--body",
-      "--attach=literal.png",
-      "--",
-      "--body-file",
-      "literal.md"
-    ];
+    const ghCalls = installRecordingCommand(
+      sandbox,
+      "gh",
+      `set -eu\ncat > '${sandbox.bin}/stdin-read'\nprintf '${prUrl(661)}\\n'`
+    );
 
-    await mt(sandbox, [
-      "prs",
-      "create",
-      "--thread",
-      "thread-661",
-      "--checkout",
-      sandbox.worktree,
-      "--",
-      ...args
+    const child = Bun.spawn(
+      [
+        process.execPath,
+        path.resolve(import.meta.dirname, "../src/index.ts"),
+        "prs",
+        "create",
+        "--thread",
+        "thread-661",
+        "--checkout",
+        sandbox.worktree,
+        "--",
+        ...args
+      ],
+      {
+        cwd: sandbox.source,
+        env: {
+          ...process.env,
+          HOME: sandbox.home,
+          MONKE_HOME: sandbox.monkeHome,
+          PATH: `${sandbox.bin}${path.delimiter}${process.env.PATH ?? ""}`,
+          XDG_CONFIG_HOME: path.join(sandbox.home, ".config")
+        },
+        stderr: "pipe",
+        stdin: new TextEncoder().encode(stdinBody),
+        stdout: "pipe"
+      }
+    );
+
+    const [exitCode, stdout, stderr] = await Promise.all([
+      child.exited,
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text()
     ]);
+
+    expect(stderr).toBe("");
+    expect(exitCode).toBe(0);
+    expect(stdout).toBe(`Tracking ${prUrl(661)}\n`);
+    expect(readFileSync(path.join(sandbox.bin, "stdin-read"), "utf-8")).toBe(expectedStdin);
     expect(ghCalls()).toStrictEqual([["pr", "create", ...args]]);
   });
-
-  it.each(["--body-file", "-F", "--body-file=", "-F-", "-dF-"])(
-    "pipes stdin through %s without treating - as a path",
-    async (flag) => {
-      const sandbox = createSandbox();
-
-      const ghCalls = installRecordingCommand(
-        sandbox,
-        "gh",
-        `set -eu\ncat > '${sandbox.bin}/stdin-read'\nprintf '${prUrl(661)}\\n'`
-      );
-
-      const args = flag.endsWith("-") ? [flag] : flag.endsWith("=") ? [`${flag}-`] : [flag, "-"];
-
-      const child = Bun.spawn(
-        [
-          process.execPath,
-          path.resolve(import.meta.dirname, "../src/index.ts"),
-          "prs",
-          "create",
-          "--thread",
-          "thread-661",
-          "--checkout",
-          sandbox.worktree,
-          "--",
-          ...args
-        ],
-        {
-          cwd: sandbox.source,
-          env: {
-            ...process.env,
-            HOME: sandbox.home,
-            MONKE_HOME: sandbox.monkeHome,
-            PATH: `${sandbox.bin}${path.delimiter}${process.env.PATH ?? ""}`,
-            XDG_CONFIG_HOME: path.join(sandbox.home, ".config")
-          },
-          stderr: "pipe",
-          stdin: new TextEncoder().encode("Body from stdin.\nSecond line.\n"),
-          stdout: "pipe"
-        }
-      );
-
-      const [exitCode, stdout, stderr] = await Promise.all([
-        child.exited,
-        new Response(child.stdout).text(),
-        new Response(child.stderr).text()
-      ]);
-
-      expect(stderr).toBe("");
-      expect(exitCode).toBe(0);
-      expect(stdout).toBe(`Tracking ${prUrl(661)}\n`);
-      expect(readFileSync(path.join(sandbox.bin, "stdin-read"), "utf-8")).toBe(
-        "Body from stdin.\nSecond line.\n"
-      );
-      expect(ghCalls()).toStrictEqual([["pr", "create", ...args]]);
-    }
-  );
 
   it("rejects publishing when GitHub created the PR but poll scheduling fails", async () => {
     const sandbox = createSandbox();
@@ -761,9 +749,13 @@ models:
     expect(readFileSync(plist, "utf-8").replaceAll(/>\s+</gu, "><")).toContain(
       `<key>ProgramArguments</key><array><string>${path.join(sandbox.bin, "mt")}</string><string>prs</string><string>poll</string></array>`
     );
+    expect(readFileSync(plist, "utf-8").replaceAll(/>\s+</gu, "><")).toContain(
+      "<key>StartInterval</key><integer>300</integer>"
+    );
     expect(sandbox.launchctl().map((call) => call[0])).toStrictEqual(["bootout", "bootstrap"]);
 
     await mt(sandbox, ["prs", "untrack", prUrl(1)], "darwin");
+    expect(existsSync(plist)).toBeTruthy();
     installFakeGh(sandbox, { 2: "MERGED" });
     installRecordingCommand(sandbox, "t3");
     await mt(sandbox, ["prs", "poll"], "darwin");

@@ -185,39 +185,37 @@ describe("shell navigation", () => {
     }
   });
 
-  it("prevents repo commands from writing an active shell directory directive", () => {
+  it("keeps the active shell directory directive out of the bootstrap environment", () => {
     const sandbox = makeTempDir("shell-directive-child-env");
-    const home = path.join(sandbox, "home");
     const directivePath = path.join(sandbox, "directive");
-    writeFileSync(directivePath, "", "utf-8");
 
     const repoRoot = createRepo(path.join(sandbox, "root"), {
-      "apps/api/.env": "PORT=3000\n",
-      "monke.yml": `bootstrapCommand: |
-  if [ -n "\${MONKE_SHELL_DIR_DIRECTIVE:-}" ]; then
-    printf '%s' /tmp/hijacked > "$MONKE_SHELL_DIR_DIRECTIVE"
-  fi
-apps:
-  api:
-    path: apps/api
-    mappings:
-      - port: API_PORT
-        env: PORT
+      "monke.yml": `apps: {}
+bootstrapCommand: |
+  printf '%s' "\${MONKE_SHELL_DIR_DIRECTIVE:-}" > bootstrap-directive
 `
     });
 
-    runMonke({ args: ["spawn", "banana"], cwd: repoRoot, monkeHome: home });
-    const worktreeRoot = getExpectedWorktreePath(home, repoRoot, "banana");
+    runMonke({
+      args: ["spawn", "banana"],
+      cwd: repoRoot,
+      extraEnv: { MONKE_SHELL_DIR_DIRECTIVE: directivePath },
+      monkeHome: path.join(sandbox, "home")
+    });
 
+    const worktreeRoot = readFileSync(directivePath, "utf-8");
+    expect(read(worktreeRoot, "bootstrap-directive")).toBe("");
+
+    writeFileSync(directivePath, "", "utf-8");
+    write(worktreeRoot, "bootstrap-directive", "waiting for materialize");
     runMonke({
       args: ["materialize"],
       cwd: worktreeRoot,
-      extraEnv: {
-        MONKE_SHELL_DIR_DIRECTIVE: directivePath
-      },
-      monkeHome: home
+      extraEnv: { MONKE_SHELL_DIR_DIRECTIVE: directivePath },
+      monkeHome: path.join(sandbox, "home")
     });
 
+    expect(read(worktreeRoot, "bootstrap-directive")).toBe("");
     expect(readFileSync(directivePath, "utf-8")).toBe("");
   });
 

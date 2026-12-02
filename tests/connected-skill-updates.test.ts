@@ -153,11 +153,35 @@ done
   };
 }
 
-function reviewDiff(log: string) {
+function reviewDiff(log: string, ...paths: string[]) {
   const launch = readFileSync(log, "utf-8").trim().split("\n");
   expect(launch).toHaveLength(3);
 
-  return git(launch[2] ?? "", ["diff", `${launch[1]}^`, launch[1] ?? ""]);
+  return git(launch[2] ?? "", ["diff", `${launch[1]}^`, launch[1] ?? "", "--", ...paths]);
+}
+
+async function addProjectRecoveryInstaller(f: ReturnType<typeof fixture>) {
+  const exclude = path.join(f.caller, ".git/info/exclude");
+  const gate = path.join(f.sandbox, "obstruct-project-exclusions");
+  await runCliAsync(
+    [
+      "skills",
+      "add",
+      "--project",
+      "--name",
+      "installer",
+      "--command",
+      `if test -f ${shellQuote(gate)}; then chmod 444 ${shellQuote(exclude)}; fi`,
+      "--cwd",
+      f.upstream,
+      "--skill",
+      "extra"
+    ],
+    f.runtime
+  );
+  await Bun.write(gate, "");
+
+  return exclude;
 }
 
 function pauseCommand(runtime: Runtime, command = "codex") {
@@ -597,6 +621,8 @@ describe("updates through connected local repositories", () => {
 
       await runCliAsync(["skills", "add", publisher, "--project", "--skill", "base"], f.runtime);
 
+      const exclude = await addProjectRecoveryInstaller(f);
+
       const missing = createRepo(path.join(f.sandbox, "missing"), {
         "skills/missing/SKILL.md": "---\nname: missing\ndescription: Missing.\n---\nMissing.\n"
       });
@@ -604,12 +630,6 @@ describe("updates through connected local repositories", () => {
       await runCliAsync(["skills", "add", missing, "--project"], f.runtime);
       rmSync(missing, { recursive: true });
       const commit = f.advance();
-      const exclude = path.join(f.caller, ".git/info/exclude");
-      f.runtime.writeStderr = (message) => {
-        if (message.startsWith("Linked monke-tools skills")) {
-          chmodSync(exclude, 0o444);
-        }
-      };
 
       try {
         await expect(runCliAsync(["skills", "update", "--project"], f.runtime)).rejects.toThrow(
@@ -644,31 +664,10 @@ describe("updates through connected local repositories", () => {
       }
 
       await runCliAsync(["skills", "add", publisher, "--project", "--skill", "base"], f.runtime);
-      await runCliAsync(
-        [
-          "skills",
-          "add",
-          "--project",
-          "--name",
-          "installer",
-          "--command",
-          "true",
-          "--cwd",
-          f.upstream,
-          "--skill",
-          "extra"
-        ],
-        f.runtime
-      );
+      const exclude = await addProjectRecoveryInstaller(f);
       const accepted = f.advance();
       const installer = pauseCommand(f.runtime, "sh");
       const publisherSummary = pauseCommand(repoRuntime);
-      const exclude = path.join(f.caller, ".git/info/exclude");
-      installer.runtime.writeStderr = (message) => {
-        if (message.startsWith("Linked monke-tools skills")) {
-          chmodSync(exclude, 0o444);
-        }
-      };
 
       const projectUpdate = runCliAsync(["skills", "update", "--project"], installer.runtime)
         .then(() => "")
@@ -781,6 +780,22 @@ exec ${shellQuote(Bun.which("bun") ?? "bun")} ${shellQuote(path.resolve(import.m
 
   it("does not connect editable checkouts for release installs and Git-only imports", async () => {
     const f = fixture("release");
+
+    const dependency = createRepo(path.join(f.sandbox, "dependency"), {
+      "skills/leaf/SKILL.md": "---\nname: leaf\ndescription: Leaf.\n---\nAccepted leaf.\n"
+    });
+
+    await runCliAsync(["skills", "add", dependency, "--repo", "--skill", "leaf"], {
+      ...f.runtime,
+      cwd: f.upstream
+    });
+    const gitSourceYaml = read(f.upstream, "monke.yml");
+    write(
+      dependency,
+      "skills/leaf/SKILL.md",
+      "---\nname: leaf\ndescription: Leaf.\n---\nNew leaf.\n"
+    );
+    git(dependency, ["commit", "-am", "Advance Git source dependency"]);
     await runCliAsync(["skills", "add", f.upstream, "--repo", "--skill", "base"], {
       ...f.runtime,
       cwd: f.checkout
@@ -792,6 +807,8 @@ exec ${shellQuote(Bun.which("bun") ?? "bun")} ${shellQuote(path.resolve(import.m
     await runCliAsync(["skills", "update"], f.runtime);
 
     expect(read(f.checkout, "monke.yml")).toBe(yaml);
+    expect(read(f.upstream, "monke.yml")).toBe(gitSourceYaml);
+    expect(read(f.upstream, "skills/imported/leaf/SKILL.md")).toContain("Accepted leaf.");
     expect(read(f.checkout, "skills/imported/base/SKILL.md")).toContain("First version.");
     expect(readImportRecipeStore(path.join(f.monkeHome, "skill-registry")).recipes[0]?.commit).toBe(
       commit
@@ -945,7 +962,7 @@ exec ${shellQuote(Bun.which("bun") ?? "bun")} ${shellQuote(path.resolve(import.m
       expect(readRepoImportRecipeStore(f.checkout).recipes[0]?.commit).toBe(commit);
       await runCliAsync(["skills", "update"], f.runtime);
 
-      const diff = reviewDiff(f.reviewLog);
+      const diff = reviewDiff(f.reviewLog, "repositories");
       expect(diff).toContain(`-  - commit: ${previous}`);
       expect(diff).toContain(`+  - commit: ${commit}`);
       expect(diff).toContain("-First version.");

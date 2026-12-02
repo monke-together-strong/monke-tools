@@ -86,6 +86,12 @@ describe("cleanup preservation proofs", () => {
       const witness = f.commit();
       git(f.root, ["add", "a.txt", "renamed.txt", "b.txt"]);
       expect(f.proof()).toMatchObject({ kind: "forward-bundle", witness });
+      const link = path.join(f.root, "link");
+      rmSync(link);
+      symlinkSync("renamed.txt", link);
+      expect(f.proof()).toBeFalsy();
+      rmSync(link);
+      symlinkSync("a.txt", link);
       chmodSync(path.join(f.root, "run.sh"), 0o644);
       expect(f.proof()).toBeFalsy();
     });
