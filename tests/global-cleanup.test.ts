@@ -2094,7 +2094,7 @@ export function release({owner, outputs}) {
     }
   }, 30_000);
 
-  it.each(["write-failure", "collision"])(
+  it.each(["write-failure", "collision", "concurrent collision"])(
     "retains every worktree on detached retention %s",
     async (failure) => {
       const f = fixture();
@@ -2108,16 +2108,30 @@ export function release({owner, outputs}) {
       git(dependency.worktreePath, ["checkout", "--detach"]);
       const head = git(dependency.worktreePath, ["rev-parse", "HEAD"]);
 
-      if (failure === "collision") {
+      const retainedRef = `refs/monke/retained/${head}`;
+
+      if (failure !== "write-failure") {
         write(dependency.sourceRoot, "other.txt", "another commit\n");
         git(dependency.sourceRoot, ["add", "other.txt"]);
         git(dependency.sourceRoot, ["commit", "-m", "another commit"]);
-        git(dependency.sourceRoot, ["update-ref", `refs/monke/retained/${head}`, "HEAD"]);
+      }
+
+      const competingTip = git(dependency.sourceRoot, ["rev-parse", "HEAD"]);
+
+      const createCollision = () =>
+        git(dependency.sourceRoot, ["update-ref", retainedRef, competingTip]);
+
+      if (failure === "collision") {
+        createCollision();
       } else {
         const original = f.runtime.exec;
         f.runtime.exec = (command, args, options) => {
-          if (command === "git" && args?.includes("update-ref")) {
-            throw new Error("ref write failed");
+          if (command === "git" && args?.includes("update-ref") && args.includes(retainedRef)) {
+            if (failure === "write-failure") {
+              throw new Error("ref write failed");
+            }
+
+            createCollision();
           }
 
           return original(command, args, options);
@@ -2130,6 +2144,14 @@ export function release({owner, outputs}) {
         execution: { step: "head-preservation" },
         outcome: "failed"
       });
+
+      const retainedTip = git(dependency.sourceRoot, [
+        "for-each-ref",
+        "--format=%(objectname)",
+        retainedRef
+      ]);
+
+      expect(retainedTip).toBe(failure === "write-failure" ? "" : competingTip);
 
       for (const repo of state.repos) {
         expect(existsSync(repo.worktreePath)).toBeTruthy();

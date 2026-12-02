@@ -123,25 +123,31 @@ describe("@monke-together-strong/kit/process", () => {
 
   it("keeps exited pending while the child outlives an abort", async () => {
     await using dir = await createTempDir("kit-abort");
-    const readyFile = path.join(dir.path, "ready");
+    const stateFile = path.join(dir.path, "state");
     const controller = new AbortController();
 
     await using proc = spawnManagedProcess(
-      "/bin/sh",
-      ["-c", `trap '' TERM; echo ready > "${readyFile}"; while true; do sleep 1; done`],
-      { gracefulTimeoutMs: 150, signal: controller.signal, stdio: "ignore" }
+      BUN_EXECUTABLE,
+      [
+        "-e",
+        `import { writeFileSync } from "node:fs";
+const state = process.argv[1];
+process.on("SIGTERM", () => writeFileSync(state, "aborted"));
+process.stdin.resume();
+process.stdin.on("end", () => process.exit(23));
+writeFileSync(state, "ready");`,
+        stateFile
+      ],
+      { gracefulTimeoutMs: 150, signal: controller.signal, stdio: ["pipe", "ignore", "ignore"] }
     );
 
-    await waitForFileContent(readyFile);
+    await expect(waitForFileContent(stateFile)).resolves.toBe("ready");
     controller.abort();
+    await expect.poll(() => readFileSync(stateFile, "utf-8")).toBe("aborted");
+    await expect(Promise.race([proc.exited, Promise.resolve("running")])).resolves.toBe("running");
 
-    const outcome = await Promise.race([
-      proc.exited.then(() => "exited"),
-      delay(300).then(() => "still running")
-    ]);
-
-    expect(outcome).toBe("still running");
-    expect(isPidAlive(proc.pid ?? 0)).toBeTruthy();
+    proc.child.stdin?.end();
+    await expect(proc.exited).resolves.toMatchObject({ code: 23, signal: null });
   });
 
   it.each(RUNTIMES)(

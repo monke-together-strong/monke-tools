@@ -1,5 +1,4 @@
 import {
-  chmodSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -27,7 +26,8 @@ import {
   runMonke,
   runMonkeAsync,
   runMonkeCapturingFailure,
-  withPlatform
+  withPlatform,
+  writeExecutable
 } from "./helpers.ts";
 
 describe("Swing", () => {
@@ -994,28 +994,21 @@ interface SwingGhResponse {
 }
 
 function installSwingGhShim(binDirectory: string, prs: Record<string, SwingGhResponse>) {
-  mkdirSync(binDirectory, { recursive: true });
-
-  const cases = Object.entries(prs)
-    .map(([number, pr]) => `    ${number}) printf '%s\\n' '${JSON.stringify(pr)}'; exit 0 ;;`)
-    .join("\n");
-
-  const script = `#!/bin/sh
-set -eu
-if [ "$1" = "repo" ] && [ "$2" = "view" ]; then
-  printf '%s\\n' '{"nameWithOwner":"owner/root"}'
-  exit 0
-fi
-if [ "$1" = "pr" ] && [ "$2" = "view" ]; then
-  case "$3" in
-${cases}
-  esac
-fi
-echo "unsupported gh invocation: $*" >&2
-exit 1
-`;
-
-  const targetPath = path.join(binDirectory, "gh");
-  writeFileSync(targetPath, script, "utf-8");
-  chmodSync(targetPath, 0o755);
+  writeExecutable(
+    path.join(binDirectory, "gh"),
+    `#!/usr/bin/env bun
+import { parseArgs } from "node:util";
+const { positionals: [resource, action, number], values: { json } } = parseArgs({
+  args: process.argv.slice(2),
+  allowPositionals: true,
+  options: { json: { type: "string" } }
+});
+const prs = ${JSON.stringify(prs)};
+const response = resource === "repo" ? { nameWithOwner: "owner/root" } : prs[number];
+if (action !== "view" || !["repo", "pr"].includes(resource) || !response || !json) {
+  throw new Error("unsupported gh invocation: " + process.argv.slice(2).join(" "));
+}
+console.log(JSON.stringify(Object.fromEntries(json.split(",").map(field => [field, response[field]]))));
+`
+  );
 }

@@ -149,7 +149,11 @@ describe("skill frontmatter tolerance", () => {
     const skillDirectory = makeTempDir("skill-metadata-strict-openai-");
 
     write(skillDirectory, "SKILL.md", "---\nname: pkg\ndescription: Valid.\n---\nBody.\n");
-    write(skillDirectory, path.join("agents", "openai.yaml"), "policy: allow: false\n");
+    write(
+      skillDirectory,
+      path.join("agents", "openai.yaml"),
+      "interface:\n  display_name: Writing: examples\npolicy:\n  allow_implicit_invocation: true\n"
+    );
 
     expect(() => {
       setSkillMetadata(skillDirectory, { disableModelInvocation: true });

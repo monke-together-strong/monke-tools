@@ -188,14 +188,22 @@ Follow the [shared rules](../imported/shared.md).
       `# Shared rules
 
 - Prefer narrow interfaces.
+- Read the [naming rules](naming.md).
 `
+    );
+
+    write(
+      repoRoot,
+      "skills/references/imported/naming.md",
+      "Use names from the domain glossary.\n"
     );
 
     const rendered = renderConfig(repoRoot, "0123456789abcdef0123456789abcdef01234567");
 
     expect(rendered.sources).toStrictEqual([
       "skills/references/internal/CODING_STANDARDS.md",
-      "skills/references/imported/shared.md"
+      "skills/references/imported/shared.md",
+      "skills/references/imported/naming.md"
     ]);
     const parsed = BaselineConfigSchema.parse(parse(rendered.yaml));
     const [baseline] = parsed.reviews.path_instructions;
@@ -207,7 +215,10 @@ Follow the [shared rules](../imported/shared.md).
     ).toBeTruthy();
     expect(baseline?.instructions).toContain("# Team baseline");
     expect(baseline?.instructions).toContain(
-      "Source: skills/references/imported/shared.md\n\n# Shared rules"
+      "Source: skills/references/imported/shared.md\n\n# Shared rules\n\n- Prefer narrow interfaces."
+    );
+    expect(baseline?.instructions).toContain(
+      "Source: skills/references/imported/naming.md\n\nUse names from the domain glossary."
     );
     expect(baseline?.path).toBe("**/*");
     expect(rendered.yaml).toContain(
@@ -413,6 +424,7 @@ reviews:
     git(repoRoot, ["commit", "-m", "change unrelated rules"]);
     const afterIrrelevant = git(repoRoot, ["rev-parse", "HEAD"]);
     expect(relevance(afterRelevant, afterIrrelevant)).toBe("false\n");
+    expect(relevance(beforeRelevant, afterIrrelevant)).toBe("true\n");
 
     write(repoRoot, "monke.yml", "skills: []\n");
     git(repoRoot, ["add", "."]);

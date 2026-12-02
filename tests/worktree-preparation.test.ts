@@ -38,15 +38,22 @@ describe("Worktree preparation", () => {
     expect(git(expectedPath, ["rev-parse", "--abbrev-ref", "HEAD"])).toBe(session);
   });
 
-  it.each(["recreate", "fresh"])("preserves missing worktree indexes on %s", async (mode) => {
+  const session = "banana";
+
+  const registrations = ["recreate", "fresh"].flatMap((mode) => [
+    { branch: session, mode, path: session },
+    { branch: session, mode, path: "moved" },
+    { branch: "switched", mode, path: session }
+  ]);
+
+  it.each(registrations)("keeps staged files on $mode ($branch at $path)", async (row) => {
     const sandbox = makeTempDir("worktree-preparation-missing-index");
     const sourceRoot = createRepo(path.join(sandbox, "root"), { "note.txt": "base\n" });
     const runtime = createRuntime({ cwd: sourceRoot });
     const home = path.join(sandbox, "home");
-    const session = "banana";
 
-    const retained = [session, "unrelated"].map((branch) => {
-      const worktree = getExpectedWorktreePath(home, sourceRoot, branch);
+    function removeWorktreeWithStagedFile(branch: string, name = branch) {
+      const worktree = getExpectedWorktreePath(home, sourceRoot, name);
       git(sourceRoot, ["worktree", "add", "-b", branch, worktree]);
       writeFileSync(path.join(worktree, "note.txt"), `${branch} staged copy\n`);
       git(worktree, ["add", "note.txt"]);
@@ -55,10 +62,15 @@ describe("Worktree preparation", () => {
       rmSync(worktree, { force: true, recursive: true });
 
       return { admin, branch, index, worktree };
-    });
+    }
+
+    const retained = [
+      removeWorktreeWithStagedFile(row.branch, row.path),
+      removeWorktreeWithStagedFile("unrelated")
+    ];
 
     async function prepare() {
-      if (mode === "fresh") {
+      if (row.mode === "fresh") {
         assertFreshSessionWorktreeAvailable(runtime, home, sourceRoot, session);
       } else {
         await prepareFromSessionBranch(runtime, home, sourceRoot, session);

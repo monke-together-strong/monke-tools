@@ -164,18 +164,30 @@ describe("Better Stack content I/O", () => {
     }
   );
 
-  it("warns when unavailable source metadata skips the table and source endpoint checks", async () => {
-    const { exitCode, stderr, stdout } = await runWithResponses(
+  it.each([
+    {
+      expected: {
+        exitCode: 0,
+        stderr:
+          "Warning: skipped Better Stack table and source endpoint checks; could not load source metadata: Better Stack API request failed with HTTP 503.\n",
+        stdout: "ok\n"
+      },
+      label: "unavailable",
+      metadata: failedResponse
+    },
+    {
+      expected: { exitCode: 1, stderr: "Invalid Better Stack metadata response.\n", stdout: "" },
+      label: "malformed",
+      metadata: { body: "PRIVATE_INVALID_JSON" }
+    }
+  ])("reports the query outcome when source metadata is $label", async ({ expected, metadata }) => {
+    const result = await runWithResponses(
       [...queryArgs, "--token", "metadata-token"],
-      { ...failedResponse, url: "https://telemetry.betterstack.com/api/v1/sources/1" },
+      { ...metadata, url: "https://telemetry.betterstack.com/api/v1/sources/1" },
       { body: "ok", url: "https://test-connect.betterstackdata.com/" }
     );
 
-    expect(stderr).toBe(
-      "Warning: skipped Better Stack table and source endpoint checks; could not load source metadata: Better Stack API request failed with HTTP 503.\n"
-    );
-    expect(exitCode).toBe(0);
-    expect(stdout).toBe("ok\n");
+    expect(result).toStrictEqual(expected);
   });
 
   it("ignores missing Better Stack env files and propagates other read errors", async () => {
@@ -196,7 +208,7 @@ describe("Better Stack metadata output", () => {
       team_id: 7,
       team_name: "Ops"
     },
-    id: "1",
+    id: "37",
     type: "source"
   };
 
@@ -243,9 +255,10 @@ describe("Better Stack metadata output", () => {
 
   it.each([
     {
-      args: ["source", "get", "--id", "1"],
+      args: ["source", "get", "--id", "37"],
       expected: { data: source },
-      raw: { data: rawSource, ...privateFields }
+      raw: { data: rawSource, ...privateFields },
+      url: "https://telemetry.betterstack.com/api/v1/sources/37"
     },
     {
       args: ["source", "list"],
@@ -254,7 +267,8 @@ describe("Better Stack metadata output", () => {
         data: [rawSource],
         pagination: { ...pagination("sources"), ...privateFields },
         ...privateFields
-      }
+      },
+      url: "https://telemetry.betterstack.com/api/v1/sources"
     },
     {
       args: ["connection", "list"],
@@ -263,12 +277,13 @@ describe("Better Stack metadata output", () => {
         data: [rawConnection],
         pagination: { ...pagination("connections"), ...privateFields },
         ...privateFields
-      }
+      },
+      url: "https://telemetry.betterstack.com/api/v1/connections"
     }
-  ])("prints only supported metadata for $args", async ({ args, expected, raw }) => {
+  ])("prints only supported metadata for $args", async ({ args, expected, raw, url }) => {
     const { exitCode, stderr, stdout } = await runWithResponses(
       [...args, "--token", "metadata-token"],
-      { body: JSON.stringify(raw) }
+      { body: JSON.stringify(raw), url }
     );
 
     expect(exitCode).toBe(0);

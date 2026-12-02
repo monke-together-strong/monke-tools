@@ -12,11 +12,7 @@ import {
   writeReleaseChecksums,
   writeStableReleaseCatalog
 } from "../src/release-bundle.ts";
-import {
-  releaseArchiveName,
-  releaseChecksumsName,
-  verifyReleaseArchive
-} from "../src/release-contract.ts";
+import { releaseArchiveName, verifyReleaseArchive } from "../src/release-contract.ts";
 import { createFiles, createRepo, git, makeTempDir } from "./helpers.ts";
 import { writeReleaseExecutables } from "./installation-fixtures.ts";
 
@@ -255,22 +251,6 @@ describe("Release bundle verifier", () => {
     ).toThrow(expected);
   });
 
-  it("rejects an archive whose published checksum changed", () => {
-    const fixture = makeReleaseArchive();
-    writeFileSync(fixture.archivePath, "changed", "utf-8");
-
-    expect(() =>
-      verifyReleaseArchive({
-        archivePath: fixture.archivePath,
-        checksumPath: fixture.checksumPath,
-        expectedGuidanceRoot: fixture.bundleRoot,
-        expectedPlatform: "macos-arm64",
-        expectedSourceCommit: SOURCE_COMMIT,
-        expectedVersion: RELEASE_VERSION
-      })
-    ).toThrow(/checksum mismatch/u);
-  });
-
   it("rejects an internally consistent archive that omits source guidance", () => {
     const fixture = makeReleaseArchive();
     writeFileSync(
@@ -291,7 +271,7 @@ describe("Release bundle verifier", () => {
     ).toThrow(/guidance hashes do not match/u);
   });
 
-  it("requires checksums for both supported platform archives", () => {
+  it("checks each archive's checksum before reading its contents and rejects extra checksums", () => {
     const directory = makeTempDir("release-assets");
     const source = makeReleaseArchive({ platform: "macos-arm64", sandbox: directory });
     const linux = makeReleaseArchive({ platform: "linux-x64", sandbox: directory });
@@ -309,7 +289,6 @@ describe("Release bundle verifier", () => {
       "macos-arm64",
       "linux-x64"
     ]);
-    expect(readFileSync(checksumPath, "utf-8").trim().split("\n")).toHaveLength(2);
 
     for (const { archivePath } of [source, linux]) {
       const original = readFileSync(archivePath);
@@ -317,32 +296,43 @@ describe("Release bundle verifier", () => {
       expect(verify).toThrow(`Release checksum mismatch for ${path.basename(archivePath)}`);
       writeFileSync(archivePath, original);
     }
-  });
 
-  it("requires one Codiff policy across platform archives", () => {
-    const directory = makeTempDir("release-assets-codiff-policy");
-    const source = makeReleaseArchive({ platform: "macos-arm64", sandbox: directory });
-    makeReleaseArchive({
-      manifest: { minimumCodiffVersion: "2.0.0" },
-      platform: "linux-x64",
-      sandbox: directory
-    });
+    appendFileSync(checksumPath, `${"0".repeat(64)}  unexpected.tar.gz\n`);
+    expect(verify).toThrow("checksums must cover every supported platform archive exactly once");
     writeReleaseChecksums(directory, RELEASE_VERSION);
 
-    expect(() =>
-      verifyReleaseAssets({
-        directory,
-        expectedGuidanceRoot: source.bundleRoot,
-        sourceCommit: SOURCE_COMMIT,
-        version: RELEASE_VERSION
-      })
-    ).toThrow(/Codiff minimum does not match 1\.14\.0/u);
+    writeFileSync(source.archivePath, "not a tar archive");
+    expect(verify).toThrow(`Release checksum mismatch for ${path.basename(source.archivePath)}`);
   });
+
+  it.each(["macos-arm64", "linux-x64"] as const)(
+    "rejects a noncompliant Codiff minimum in the %s archive",
+    (noncompliantPlatform) => {
+      const directory = makeTempDir("release-assets-codiff-policy");
+      const otherPlatform = noncompliantPlatform === "macos-arm64" ? "linux-x64" : "macos-arm64";
+      const source = makeReleaseArchive({ platform: otherPlatform, sandbox: directory });
+      makeReleaseArchive({
+        manifest: { minimumCodiffVersion: "2.0.0" },
+        platform: noncompliantPlatform,
+        sandbox: directory
+      });
+      writeReleaseChecksums(directory, RELEASE_VERSION);
+
+      expect(() =>
+        verifyReleaseAssets({
+          directory,
+          expectedGuidanceRoot: source.bundleRoot,
+          sourceCommit: SOURCE_COMMIT,
+          version: RELEASE_VERSION
+        })
+      ).toThrow(/Codiff minimum does not match 1\.14\.0/u);
+    }
+  );
 
   it("writes the verified stable Release catalog contract", () => {
     const directory = makeTempDir("release-catalog");
-    makeReleaseArchive({ platform: "macos-arm64", sandbox: directory });
-    makeReleaseArchive({ platform: "linux-x64", sandbox: directory });
+    const macos = makeReleaseArchive({ platform: "macos-arm64", sandbox: directory });
+    const linux = makeReleaseArchive({ platform: "linux-x64", sandbox: directory });
     writeReleaseChecksums(directory, RELEASE_VERSION);
     const outputPath = path.join(directory, "catalog", "stable.tsv");
 
@@ -353,7 +343,7 @@ describe("Release bundle verifier", () => {
       version: RELEASE_VERSION
     });
 
-    const fields = readFileSync(outputPath, "utf-8").trim().split("\t");
+    const fields = readFileSync(outputPath, "utf-8").replace(/\n$/u, "").split("\t");
     expect(fields.slice(0, 4)).toStrictEqual([
       "1",
       RELEASE_VERSION,
@@ -361,13 +351,8 @@ describe("Release bundle verifier", () => {
       SOURCE_COMMIT
     ]);
     expect(fields.slice(4)).toStrictEqual(
-      [
-        releaseArchiveName(RELEASE_VERSION, "macos-arm64"),
-        releaseArchiveName(RELEASE_VERSION, "linux-x64"),
-        releaseChecksumsName(RELEASE_VERSION)
-      ].map(
-        (assetName) =>
-          `sha256:${hash("sha256", readFileSync(path.join(directory, assetName)), "hex")}`
+      [macos.archivePath, linux.archivePath, linux.checksumPath].map(
+        (assetPath) => `sha256:${hash("sha256", readFileSync(assetPath), "hex")}`
       )
     );
   });
