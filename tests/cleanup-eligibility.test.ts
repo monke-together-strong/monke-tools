@@ -620,9 +620,10 @@ describe("cleanup evidence from real Git worktrees", () => {
   it("verifies a missing local merge commit through remote comparison without fetching", async () => {
     const fixture = createCommitPrFixture();
     fixture.commitPr.merge_commit_sha = OTHER_HEAD;
+    const defaultHead = git(fixture.candidate.sourceRoot, ["rev-parse", "HEAD"]);
     const original = fixture.runtime.execAsync;
     fixture.runtime.execAsync = async (command, args, options) => {
-      if (args?.[1]?.includes(`/compare/${OTHER_HEAD}...`)) {
+      if (args?.[1] === `repos/${REPOSITORY}/compare/${OTHER_HEAD}...${defaultHead}`) {
         return {
           exitCode: 0,
           stderr: "",
@@ -717,6 +718,8 @@ describe("cleanup evidence from real Git worktrees", () => {
   ])("handles a missing local default commit with $label", async ({ comparison, expected }) => {
     const fixture = createFixture();
     fixture.pr.head.ref = "another-branch";
+    const comparisonEndpoint = `repos/${REPOSITORY}/compare/${fixture.pr.head.sha}...${OTHER_HEAD}`;
+    let requestedComparison = false;
     const original = fixture.runtime.execAsync;
     fixture.runtime.execAsync = async (command, args, options) => {
       const endpoint = args?.[1] ?? "";
@@ -725,7 +728,9 @@ describe("cleanup evidence from real Git worktrees", () => {
         return { exitCode: 0, stderr: "", stdout: JSON.stringify({ object: { sha: OTHER_HEAD } }) };
       }
 
-      if (endpoint.includes("/compare/")) {
+      if (endpoint === comparisonEndpoint) {
+        requestedComparison = true;
+
         if (comparison === "unavailable") {
           throw new Error("comparison unavailable");
         }
@@ -753,6 +758,7 @@ describe("cleanup evidence from real Git worktrees", () => {
       role: "dependency"
     });
 
+    expect(requestedComparison).toBeTruthy();
     expect(decideCleanupEligibility(snapshot).eligible).toBe(expected);
 
     const expectedStatus =

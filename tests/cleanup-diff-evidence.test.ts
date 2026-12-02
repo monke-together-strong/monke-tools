@@ -60,6 +60,20 @@ describe("complete merged change evidence", () => {
     const diff = inspectMatchingMergeDiff(f.runtime, f.source, f.head, f.merge, f.merge);
     ok(diff !== undefined && diff !== null && diff !== false, "Expected a matching complete diff");
     expect(diff.changeHash).toMatch(/^[\da-f]{64}$/u);
+
+    const rewriteMessage = (commit: string) =>
+      git(f.source, ["commit-tree", `${commit}^{tree}`, "-p", `${commit}^1`, "-m", "new message"]);
+
+    const rewrittenMerge = rewriteMessage(f.merge);
+    expect(
+      inspectMatchingMergeDiff(
+        f.runtime,
+        f.source,
+        rewriteMessage(f.head),
+        rewrittenMerge,
+        rewrittenMerge
+      )
+    ).toStrictEqual(diff);
     const other = fixture("different landed bytes\n");
 
     const distinct = inspectMatchingMergeDiff(
@@ -78,12 +92,22 @@ describe("complete merged change evidence", () => {
     });
   });
 
-  it.each(["whitespace", "binary", "mode", "path", "extra-change"] as const)(
+  it.each(["whitespace", "binary", "mode", "path", "extra-change", "starting bytes"] as const)(
     "rejects a landed %s difference",
     (kind) => {
       const f = fixture();
+      let parent = `${f.merge}^1`;
 
       switch (kind) {
+        case "starting bytes": {
+          git(f.source, ["switch", "--detach", parent]);
+          write(f.source, "file.txt", "different starting bytes\n");
+          git(f.source, ["commit", "-am", "change the landing base"]);
+          parent = git(f.source, ["rev-parse", "HEAD"]);
+          git(f.source, ["switch", "--detach", f.merge]);
+          break;
+        }
+
         case "whitespace": {
           write(f.source, "file.txt", "new  text\n");
           break;
@@ -115,8 +139,8 @@ describe("complete merged change evidence", () => {
       }
 
       git(f.source, ["add", "."]);
-      git(f.source, ["commit", "--amend", "--no-edit"]);
-      const merge = git(f.source, ["rev-parse", "HEAD"]);
+      const tree = git(f.source, ["write-tree"]);
+      const merge = git(f.source, ["commit-tree", tree, "-p", parent, "-m", "land the change"]);
       expect(inspectMatchingMergeDiff(f.runtime, f.source, f.head, merge, merge)).toBe(MISMATCH);
     }
   );
@@ -187,5 +211,18 @@ describe("complete merged change evidence", () => {
     git(f.source, ["commit", "--amend", "--no-edit"]);
     const merge = git(f.source, ["rev-parse", "HEAD"]);
     expect(inspectMatchingMergeDiff(f.runtime, f.source, f.head, merge, merge)).toBe(MISMATCH);
+
+    git(f.source, ["switch", "--detach", f.head]);
+
+    const comparePin = (pin: string) => {
+      git(f.source, ["update-index", "--add", "--cacheinfo", `160000,${pin},dependency`]);
+      git(f.source, ["commit", "--amend", "--no-edit"]);
+      const head = git(f.source, ["rev-parse", "HEAD"]);
+
+      return inspectMatchingMergeDiff(f.runtime, f.source, head, merge, merge);
+    };
+
+    expect(comparePin(f.head)).toBe(MISMATCH);
+    expect(comparePin(f.base)).toMatchObject({ mergeBase: f.base });
   });
 });
