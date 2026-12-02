@@ -159,12 +159,6 @@ describe("dependency installation", () => {
     const installRoot = path.join(sandbox, "install");
     writeFileSync(versionFile, "codiff v1.14.0\n", "utf-8");
     installCodiff(binDirectory, versionFile);
-    installBrew({
-      afterVersion: "2.0.1",
-      binDirectory,
-      logPath: brewLog,
-      versionFile
-    });
     mkdirSync(installRoot, { recursive: true });
     writeFileSync(
       path.join(installRoot, "install-manifest.json"),
@@ -185,15 +179,24 @@ describe("dependency installation", () => {
       "utf-8"
     );
 
-    await runCliAsync(
-      ["install-dependencies"],
-      dependencyRuntime({ binDirectory, toolInstallRoot: installRoot })
-    );
+    function installWithVersion(afterVersion: string) {
+      installBrew({ afterVersion, binDirectory, logPath: brewLog, versionFile });
 
-    expect(readFileSync(brewLog, "utf-8")).toBe(
-      "list --cask nkzw-tech/tap/codiff\n--prefix\nupgrade --cask nkzw-tech/tap/codiff\n"
+      return runCliAsync(
+        ["install-dependencies"],
+        dependencyRuntime({ binDirectory, toolInstallRoot: installRoot })
+      );
+    }
+
+    await expect(installWithVersion("1.14.1")).rejects.toThrow(
+      "could not verify Codiff 2.0.0 or newer"
     );
-    expect(readFileSync(versionFile, "utf-8")).toBe("codiff v2.0.1\n");
+    await installWithVersion("2.0.1");
+
+    const upgrade =
+      "list --cask nkzw-tech/tap/codiff\n--prefix\nupgrade --cask nkzw-tech/tap/codiff\n";
+
+    expect(readFileSync(brewLog, "utf-8")).toBe(upgrade.repeat(2));
   });
 
   it.each(["codiff v1.8.9\n", "not the official Codiff CLI\n"])(
