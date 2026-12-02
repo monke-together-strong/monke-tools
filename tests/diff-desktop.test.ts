@@ -293,6 +293,8 @@ describe("Desktop Diff", () => {
     async (range) => {
       for (const contract of [
         { help: "Usage: codiff --commit <ref>" },
+        { help: "Usage: codiff --capabilities" },
+        { help: "Usage: codiff desktop-source-v1" },
         { capabilities: "not json" },
         { capabilities: '{"version":2,"sources":["range"]}' },
         { capabilities: '{"version":1,"sources":["working-tree"]}' }

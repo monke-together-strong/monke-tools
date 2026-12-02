@@ -73,24 +73,7 @@ describe("Diff", () => {
     await assertPreflight(["diff", "--pick"]);
   });
 
-  it("accepts Codiff versions newer than the minimum for diff", async () => {
-    const sandbox = makeTempDir("diff-new-codiff");
-    const binDirectory = path.join(sandbox, "bin");
-    const home = path.join(sandbox, "home");
-    const repoRoot = createRepo(path.join(sandbox, "root"), { "README.md": "hello\n" });
-    installFakeCodiff(binDirectory, { version: "codiff v2.4.1" });
-
-    const result = await runMonkeAsync({
-      args: ["diff"],
-      binDirectory,
-      cwd: repoRoot,
-      monkeHome: home
-    });
-
-    expect(result.stdout).toBe("No changes.\n");
-  });
-
-  it("overlaps Codiff verification with repository and candidate discovery", async () => {
+  it("accepts a newer Codiff while its verification overlaps repository and candidate discovery", async () => {
     const sandbox = makeTempDir("diff-concurrent-startup");
     const binDirectory = path.join(sandbox, "bin");
     const home = path.join(sandbox, "home");
@@ -98,6 +81,7 @@ describe("Diff", () => {
     const codiffStarted = path.join(sandbox, "codiff-started");
     const discoveryReached = path.join(sandbox, "discovery-reached");
     installFakeCodiff(binDirectory, {
+      version: "codiff v2.4.1",
       versionCoordination: { discovery: discoveryReached, started: codiffStarted }
     });
     installGitShim(binDirectory, {
