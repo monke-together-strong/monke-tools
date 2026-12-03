@@ -1,6 +1,15 @@
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
 import { MonkeError } from "../src/errors.ts";
 import { createRuntime } from "../src/runtime.ts";
 import type { MultiSelectPrompt, Runtime, SelectPrompt } from "../src/types.ts";
+
+/**
+ * PATH directory with a no-op `docker` executable, so tests do not depend on the host Docker daemon
+ * unless they supply their own `docker` stub or replace PATH.
+ */
+export const NO_OP_DOCKER_BIN_DIR = fileURLToPath(new URL("fixtures/docker-noop", import.meta.url));
 
 export interface TestRuntimeOptions {
   architecture?: string;
@@ -25,7 +34,11 @@ export interface TestRuntimeOptions {
 export function createTestRuntime(options: TestRuntimeOptions = {}): Runtime {
   const runtime = createRuntime({
     cwd: options.cwd,
-    env: options.env
+    env: {
+      // oxlint-disable-next-line node/no-process-env -- Test runtimes inherit host PATH after the no-op docker stub.
+      PATH: [NO_OP_DOCKER_BIN_DIR, process.env.PATH ?? ""].filter(Boolean).join(path.delimiter),
+      ...options.env
+    }
   });
 
   const writeStdout = options.onStdout ?? runtime.writeStdout;

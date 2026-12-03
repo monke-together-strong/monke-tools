@@ -130,8 +130,8 @@ function inferSessionNameForContext(
     } else {
       throw new MonkeError(
         branch === "HEAD"
-          ? `Linked worktree ${worktreeRoot} is not a Session worktree. Check out a branch in it, then run mt materialize --adopt there to adopt it.`
-          : `Linked worktree ${worktreeRoot} is not a Session worktree. Run mt materialize --adopt inside it to adopt it into Session "${branch}".`
+          ? `Linked worktree ${worktreeRoot} is not a Session worktree. Check out a branch in it, then run mt materialize there to adopt it.`
+          : `Linked worktree ${worktreeRoot} is not a Session worktree. Run mt materialize inside it to adopt it into Session "${branch}".`
       );
     }
   }

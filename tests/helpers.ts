@@ -18,7 +18,7 @@ import type * as z from "zod";
 import { createTempDirSync } from "../packages/kit/src/temp.ts";
 import { runCliAsync } from "../src/index.ts";
 import type { SelectPrompt, SessionRepoState, SessionState } from "../src/types.ts";
-import { createTestRuntime } from "./runtime-fixture.ts";
+import { createTestRuntime, NO_OP_DOCKER_BIN_DIR } from "./runtime-fixture.ts";
 
 let tempDirectories = new DisposableStack();
 const runMonkeWorkerPath = fileURLToPath(new URL("run-monke-worker.ts", import.meta.url));
@@ -61,6 +61,7 @@ export function spawnMonkeWorker(options: {
     env: {
       ...process.env,
       ...NEUTRALIZED_WORKER_ENV,
+      PATH: [NO_OP_DOCKER_BIN_DIR, process.env.PATH ?? ""].filter(Boolean).join(path.delimiter),
       ...options.extraEnv,
       MONKE_HOME: options.monkeHome
     },
@@ -452,7 +453,11 @@ export function runMonke(options: RunMonkeOptions) {
 }
 
 export function runMonkeCapturingFailure(options: RunMonkeOptions) {
-  const pathSegments = [options.binDirectory ?? "", process.env.PATH ?? ""].filter(Boolean);
+  const pathSegments = [
+    options.binDirectory ?? "",
+    NO_OP_DOCKER_BIN_DIR,
+    process.env.PATH ?? ""
+  ].filter(Boolean);
 
   const result = spawnSync(process.execPath, [runMonkeWorkerPath, ...options.args], {
     cwd: options.cwd,
@@ -461,10 +466,10 @@ export function runMonkeCapturingFailure(options: RunMonkeOptions) {
       // Keep HOME and TMPDIR for the worker. Ignore inherited Git and editor overrides.
       ...process.env,
       ...NEUTRALIZED_WORKER_ENV,
+      PATH: pathSegments.join(path.delimiter),
       ...options.extraEnv,
       MONKE_HOME: options.monkeHome,
-      MONKE_TEST_PLATFORM: process.platform,
-      PATH: pathSegments.join(path.delimiter)
+      MONKE_TEST_PLATFORM: process.platform
     }
   });
 
@@ -488,7 +493,12 @@ export async function runMonkeAsync(options: {
 }) {
   let stdout = "";
   let stderr = "";
-  const pathSegments = [options.binDirectory ?? "", process.env.PATH ?? ""].filter(Boolean);
+
+  const pathSegments = [
+    options.binDirectory ?? "",
+    NO_OP_DOCKER_BIN_DIR,
+    process.env.PATH ?? ""
+  ].filter(Boolean);
 
   const runtime = createTestRuntime({
     cancelSelect: options.cancelSelect,

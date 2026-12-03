@@ -13,6 +13,7 @@ import type { UnownedWorktree } from "./session-cleanup-eligibility.ts";
 import { listSessionStatesRelevantToWorktrees, scanSessionStates } from "./session-state-store.ts";
 import { requestShellDirectoryAfterRemoval } from "./shell.ts";
 import type { Runtime } from "./types.ts";
+import { inspectWorktreeContainers, removeWorktreeContainers } from "./worktree-containers.ts";
 import { scanWorktreeProcesses, stopStaleWorktreeProcesses } from "./worktree-processes.ts";
 import {
   assertNoOverlappingCheckouts,
@@ -153,6 +154,10 @@ export async function cleanupOrdinaryWorktrees(
         );
       }
 
+      removeLiveOrdinaryContainers(runtime, worktree.worktreePath, guard, () => {
+        attempted = true;
+      });
+
       const checked = preflightWorktreeRemoval(
         runtime,
         worktree.sourceRoot,
@@ -192,6 +197,32 @@ export async function cleanupOrdinaryWorktrees(
   }
 
   return result;
+}
+
+function removeLiveOrdinaryContainers(
+  runtime: Runtime,
+  worktreePath: string,
+  guard: () => void,
+  onAttempt: () => void
+) {
+  const containers = inspectWorktreeContainers(runtime, worktreePath);
+
+  if (!containers || containers.stale) {
+    return;
+  }
+
+  if (containers.matched.length === 0) {
+    if (containers.missingDirMatches.length > 0) {
+      removeWorktreeContainers(runtime, worktreePath, containers);
+    }
+
+    return;
+  }
+
+  guard();
+  onAttempt();
+  removeWorktreeContainers(runtime, worktreePath, containers);
+  guard();
 }
 
 function assertUnowned(
@@ -250,6 +281,12 @@ function removeStaleRegistration(
     inspectStaleRegistration(runtime, worktree.sourceRoot, worktree.worktreePath) !== stale
   ) {
     throw new MonkeError("Stale registration changed before removal");
+  }
+
+  const staleContainers = inspectWorktreeContainers(runtime, worktree.worktreePath);
+
+  if (staleContainers?.stale) {
+    removeWorktreeContainers(runtime, worktree.worktreePath, staleContainers);
   }
 
   beforeRemove();

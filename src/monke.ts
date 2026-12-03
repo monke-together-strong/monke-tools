@@ -40,6 +40,7 @@ import {
 } from "./session-safety.ts";
 import {
   ensureSessionPrefix,
+  findSessionOwner,
   getSessionStateFilePath,
   loadSessionState,
   SessionStateStore
@@ -915,21 +916,21 @@ function minimumCodiffVersionForRuntime(runtime: Runtime) {
   return loadActiveToolInstall(getMonkeHome(runtime))?.manifest.minimumCodiffVersion;
 }
 
-export interface MaterializeOptions {
-  adopt?: boolean;
-}
+const ADOPTION_CONSEQUENCES =
+  "mt chop now removes this worktree with its Session, and default mt cleanup removes it once its work is preserved. Cleanup also stops process trees attached to it that are more than a day old. Later materialization failure does not undo recorded ownership.";
 
-export const ADOPTION_CONSEQUENCES =
-  "mt chop now removes this worktree with its Session, and default mt cleanup removes it once its work is preserved. Cleanup also stops process trees attached to it that are more than a day old.";
+export async function runMaterialize(runtime: Runtime) {
+  const home = getMonkeHome(runtime);
+  let session = "";
 
-export async function runMaterialize(runtime: Runtime, options: MaterializeOptions = {}) {
-  const request = resolveMaterializeRequest(runtime, options);
-  await withGlobalLockAsync(request.home, async () => {
-    const store = new SessionStateStore(request.home);
+  await withGlobalLockAsync(home, async () => {
+    const request = resolveMaterializeRequest(runtime, home);
+    ({ session } = request);
+    const store = new SessionStateStore(home);
     const execution = initializeMaterialization(runtime, request, store);
 
     // Warn before materialization records ownership. Later failure does not undo adoption.
-    if (options.adopt === true) {
+    if (execution.adopting) {
       createLogger(runtime).warning(
         `Adopting ${request.context.worktreeRoot}: ${ADOPTION_CONSEQUENCES}`
       );
@@ -945,39 +946,31 @@ export async function runMaterialize(runtime: Runtime, options: MaterializeOptio
     });
   });
 
-  createLogger(runtime).success(`Materialized Session ${request.session}`);
+  createLogger(runtime).success(`Materialized Session ${session}`);
 }
 
-function resolveMaterializeRequest(runtime: Runtime, options: MaterializeOptions) {
-  const home = getMonkeHome(runtime);
-
+function resolveMaterializeRequest(runtime: Runtime, home: string) {
   const context = resolveRepoContext(runtime, runtime.cwd, home, {
-    inferSessionName: options.adopt !== true
+    allowOrdinaryWorktree: true
   });
 
   if (context.isSourceCheckout) {
     throw new MonkeError(
-      options.adopt === true
-        ? "mt materialize --adopt must run inside an Ordinary worktree, not the Source checkout"
-        : "mt materialize must run inside a Session worktree. Run it there, or pass --adopt inside an Ordinary worktree."
+      "mt materialize must run inside a Session or Ordinary worktree, not the Source checkout. Run mt setup in the Source checkout, or mt spawn to create a Session."
     );
   }
 
-  if (options.adopt === true) {
-    if (context.currentBranch === "HEAD") {
-      throw new MonkeError(
-        `Cannot adopt detached worktree ${context.worktreeRoot}; check out a branch first, then rerun mt materialize --adopt`
-      );
-    }
-
-    return { context, home, session: context.currentBranch };
+  if (context.sessionName !== null) {
+    return { context, home, session: context.sessionName };
   }
 
-  if (!context.sessionName) {
-    throw new MonkeError("Unable to infer the current Session");
+  if (context.currentBranch === "HEAD") {
+    throw new MonkeError(
+      `Cannot adopt detached worktree ${context.worktreeRoot}; check out a branch first, then rerun mt materialize`
+    );
   }
 
-  return { context, home, session: context.sessionName };
+  return { context, home, session: context.currentBranch };
 }
 
 function initializeMaterialization(
@@ -988,12 +981,39 @@ function initializeMaterialization(
   const { context, home, session } = request;
   const retainedState = store.get(context.sourceRoot, session);
 
+  if (retainedState === undefined) {
+    const existingOwner = findSessionOwner(store.list(), context.worktreeRoot, context.sourceRoot);
+
+    if (existingOwner !== null && !samePath(existingOwner.rootSourceRoot, context.sourceRoot)) {
+      const rootMember = existingOwner.repos.find((repo) =>
+        samePath(repo.sourceRoot, existingOwner.rootSourceRoot)
+      );
+
+      throw new MonkeError(
+        `Worktree ${context.worktreeRoot} belongs to Session ${existingOwner.session} as a dependency of ${existingOwner.rootSourceRoot}; run mt materialize from ${rootMember?.worktreePath ?? existingOwner.rootSourceRoot} instead.`
+      );
+    }
+  }
+
   const recordedRootPath =
     retainedState && getSessionWorktreePath(home, context.sourceRoot, session, retainedState);
 
   if (recordedRootPath !== undefined && !samePath(recordedRootPath, context.worktreeRoot)) {
     throw new MonkeError(
       `Session ${session} is already bound to ${recordedRootPath}; run mt materialize there, or mt chop ${shellQuote(session)} to remove the Session`
+    );
+  }
+
+  const pendingDirtyCarryRepo = retainedState?.repos.find(
+    (repo) => repo.dirtyCarryStatus === "pending"
+  );
+
+  if (pendingDirtyCarryRepo !== undefined) {
+    const carryOrigin =
+      pendingDirtyCarryRepo.dirtyCarrySource?.checkoutRoot ?? pendingDirtyCarryRepo.sourceRoot;
+
+    throw new MonkeError(
+      `Session ${session} has a pending dirty carry from ${carryOrigin}; retry mt spawn ${shellQuote(session)} from ${carryOrigin} instead of mt materialize.`
     );
   }
 
@@ -1020,8 +1040,13 @@ function initializeMaterialization(
     graph.reposInMaterializationOrder.map((repo) => repo.sourceRoot)
   );
 
+  const adopting =
+    retainedState === undefined &&
+    !samePath(context.worktreeRoot, getExpectedWorktreePath(home, context.sourceRoot, session));
+
   return {
     ...request,
+    adopting,
     reposInOrder: graph.reposInMaterializationOrder,
     runtime,
     sessionState,

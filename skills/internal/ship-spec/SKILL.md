@@ -7,10 +7,12 @@ description: Ship an agreed Spec, given as its URL or the thread that agreed it,
 
 1. Read the supplied Spec or source thread, and any Spec it links. Use the
    agreed requirements and acceptance criteria as the Spec.
-2. Spawn the implementation checkout with `$monke-worktrees`:
-   `mt spawn <repo-conforming-branch-name>`. If the Spec names a
-   `Working branch:`, start from that branch (or spawn it directly) so its
-   committed docs are included. Use the returned checkout path.
+2. Prepare the implementation checkout with `$monke-worktrees`:
+   - Inside a worktree dedicated to the Spec, stay there. If the repo has
+     `monke.yml`, run `mt materialize` in it.
+   - Otherwise, run `mt spawn <repo-conforming-branch-name>` and use the
+     returned checkout path. If the Spec names a `Working branch:`, start from
+     that branch (or spawn it directly) so its committed docs are included.
 3. Run `$implement <Spec URL or source thread reference>` directly.
    - If `$implement` stops after setup, planning, or branch creation without
      commits and verification, treat it as incomplete and resume or report the

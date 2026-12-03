@@ -15,6 +15,7 @@ import {
   validateWorktreeForSession
 } from "./git.ts";
 import type { CheckoutSource } from "./git.ts";
+import { createLogger } from "./logger.ts";
 import { samePath } from "./path-identity.ts";
 import { reconcileProjectSkills } from "./project-skills.ts";
 import {
@@ -29,7 +30,10 @@ import type { Runtime, SessionRepoState, SessionState } from "./types.ts";
 export type WorktreeSource =
   /** A missing Session branch starts at the content checkout's HEAD; `copyDirty` carries its edits. */
   | { copyDirty: boolean; mode: "current-head" }
-  /** The existing Session branch, or the clean Source checkout HEAD when the branch is missing. */
+  /**
+   * The existing Session branch, or the Source checkout's committed HEAD when the branch is
+   * missing. Uncommitted Source changes are not carried; a warning reports them.
+   */
   | { mode: "session-branch" }
   /** The repo's pinned start commit; a fresh attempt never reuses an existing Session branch. */
   | { attempt: "fresh" | "resume"; mode: "default-branch" };
@@ -180,7 +184,8 @@ export async function prepareWorktree(
         )
       : await ensureSessionWorktree(runtime, home, sourceRoot, session, recordedPath, {
           checkoutSource: plan.checkout,
-          skipCleanCheck: source.mode === "current-head" && source.copyDirty
+          skipCleanCheck: source.mode === "current-head" && source.copyDirty,
+          sourceMode: source.mode
         });
 
   if (snapshot) {
@@ -259,6 +264,33 @@ function ensureCleanCheckout(runtime: Runtime, sourceRoot: string, label = "Sour
   }
 }
 
+function warnUncarriedDirtySource(
+  runtime: Runtime,
+  sourceRoot: string,
+  session: string,
+  currentBranch: string
+) {
+  const status = runGit(runtime, sourceRoot, [
+    "status",
+    "--porcelain",
+    "--untracked-files=normal"
+  ]).trim();
+
+  if (!status) {
+    return;
+  }
+
+  const dirtyCount = status.split("\n").filter((line) => line.length > 0).length;
+  const headSha = runGit(runtime, sourceRoot, ["rev-parse", "--short", "HEAD"]).trim();
+  const branchLabel = currentBranch === "HEAD" ? "detached" : currentBranch;
+  const entries = dirtyCount === 1 ? "entry" : "entries";
+  const verb = dirtyCount === 1 ? "was" : "were";
+
+  createLogger(runtime).warning(
+    `${path.basename(sourceRoot)}: Session branch ${session} starts at Source HEAD ${branchLabel}@${headSha}; ${dirtyCount} uncommitted ${entries} in ${sourceRoot} ${verb} not carried.`
+  );
+}
+
 /**
  * Reuse the recorded Session worktree, or create it at that path from the Session branch or the
  * checkout's HEAD.
@@ -269,7 +301,11 @@ async function ensureSessionWorktree(
   sourceRoot: string,
   session: string,
   expectedPath: string,
-  options: { checkoutSource?: CheckoutSource; skipCleanCheck: boolean }
+  options: {
+    checkoutSource?: CheckoutSource;
+    skipCleanCheck: boolean;
+    sourceMode: WorktreeSource["mode"];
+  }
 ) {
   validateSessionBranchName(runtime, sourceRoot, session);
   const worktrees = listWorktreesForSessionPreparation(runtime, sourceRoot, session, expectedPath);
@@ -316,7 +352,9 @@ async function ensureSessionWorktree(
   }
 
   if (!branchExists(runtime, sourceRoot, session)) {
-    if (!options.skipCleanCheck) {
+    if (options.sourceMode === "session-branch") {
+      warnUncarriedDirtySource(runtime, sourceRoot, session, sourceContext.currentBranch);
+    } else if (!options.skipCleanCheck) {
       ensureCleanCheckout(runtime, options.checkoutSource?.checkoutRoot ?? sourceRoot);
     }
 

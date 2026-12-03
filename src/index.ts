@@ -17,13 +17,7 @@ import {
   runActivateReleaseInstall
 } from "./installation.ts";
 import { runModelsGet } from "./model-roles.ts";
-import {
-  ADOPTION_CONSEQUENCES,
-  runSpawn,
-  runInstallDependencies,
-  runMaterialize,
-  runSetup
-} from "./monke.ts";
+import { runSpawn, runInstallDependencies, runMaterialize, runSetup } from "./monke.ts";
 import type { SpawnOptions } from "./monke.ts";
 import { runPrsCreate, runPrsList, runPrsPoll, runPrsTrack, runPrsUntrack } from "./pr-tracking.ts";
 import { runResources, runResourcesExec } from "./resource-lifecycle.ts";
@@ -151,12 +145,10 @@ function createProgram(runtime: Runtime) {
 
   program
     .command("materialize")
-    .description("Materialize the current Session worktree and its Dependency repos")
-    .option(
-      "--adopt",
-      `Adopt this Ordinary worktree as the Root repo's Session worktree for its current branch. ${ADOPTION_CONSEQUENCES}`
+    .description(
+      "Materialize the current Session worktree and its Dependency repos. Inside an Ordinary worktree, first adopt it into the Session for its branch. After adoption, mt chop removes that worktree with its Session, default mt cleanup removes it once its work is preserved, and Cleanup stops process trees attached to it that are more than a day old. Later materialization failure does not undo recorded ownership."
     )
-    .action((options) => runMaterialize(runtime, { adopt: options.adopt === true }));
+    .action(() => runMaterialize(runtime));
 
   program.enablePositionalOptions();
 
@@ -256,7 +248,10 @@ function createProgram(runtime: Runtime) {
       (source: string, sources: string[]) => [...sources, source],
       []
     )
-    .option("--dry-run", "Report what Cleanup would remove without making changes")
+    .option(
+      "--dry-run",
+      "Report which Sessions and worktrees Cleanup would remove, without making changes"
+    )
     .option("--json", "Write a versioned JSON report to stdout")
     .option("--eligible", "Hide skipped Sessions in human output")
     .option(

@@ -537,6 +537,7 @@ function executeSession(
         if (
           action.step === "resource-release" ||
           action.step === "cleanup-command" ||
+          action.step === "container-cleanup" ||
           action.step === "worktree-removal"
         ) {
           // Commands may activate any sibling; refresh before the next destructive effect.

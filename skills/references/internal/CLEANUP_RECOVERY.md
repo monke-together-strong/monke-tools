@@ -24,6 +24,10 @@ Paths resolve from the invoking directory.
   the explicit worktree path, and `--recover-with '<command>'`. The command runs
   from the Source checkout with `MONKE_SESSION`, `MONKE_SOURCE_ROOT`, and
   `MONKE_WORKTREE_PATH` (no saved resource values) and must be safe to retry.
+  After the command succeeds, Cleanup stops and removes the worktree's
+  Compose-labeled containers. Keep `docker compose down` out of the command.
+  From the Source checkout, it reads the Source `.env` and stops the Source
+  stack.
 - For a missing Session worktree with Cleanup obligations, restore it, run
   `mt chop <session> --cleanup-from-source` after verifying that the Source
   checkout's code, credentials, and infrastructure configuration can safely run

@@ -24,6 +24,11 @@ import {
 import { getSessionStateFilePath, SessionStateStore } from "./session-state-store.ts";
 import { requestShellDirectoryAfterRemoval } from "./shell.ts";
 import type { Runtime, SessionRepoState, SessionState } from "./types.ts";
+import {
+  listComposeContainers,
+  matchWorktreeContainers,
+  removeWorktreeContainers
+} from "./worktree-containers.ts";
 import { assertCanonicalSourceCheckout, preflightWorktreeRemoval } from "./worktree-safety.ts";
 
 const CLEANUP_COMMAND_TIMEOUT_SECONDS = 60;
@@ -40,6 +45,7 @@ export interface SessionAction {
     | "file-archive"
     | "head-preservation"
     | "process-stop"
+    | "container-cleanup"
     | "worktree-removal"
     | "resource-release"
     | "cleanup-command"
@@ -188,7 +194,8 @@ function worktreeRemoval(repo: SessionRepoState): SessionAction {
 /**
  * The ordered effects of removing one Session: archives, retained detached HEADs, Cleanup
  * obligations, worktree removals, then state. Execution applies the same per-member rules, so a
- * Cleanup preview lists what execution does, except conditional process stops.
+ * Cleanup preview lists what execution does, except conditional process stops and path-matched
+ * Compose container cleanup.
  */
 function planActions(
   state: SessionState,
@@ -422,8 +429,10 @@ function removeLocked(
     effect(action, run);
   });
 
-  // Process stops and Cleanup commands can modify any sibling. Recheck the whole Session
-  // before removing its first worktree, then recheck each member at removal.
+  removeSessionContainers(runtime, state, revalidateAll, effect);
+
+  // Process stops, Cleanup commands, and container stops can modify any sibling. Recheck the whole
+  // Session before removing its first worktree, then recheck each member at removal.
   revalidateAll();
 
   for (const member of ordered) {
@@ -454,6 +463,45 @@ function removeLocked(
 
   // Reuse the targeted ownership scan; unrelated invalid state must not block this removal.
   finalizeSession(new SessionStateStore(home, target.allStates), state, effect);
+}
+
+function removeSessionContainers(
+  runtime: Runtime,
+  state: SessionState,
+  revalidateAll: () => void,
+  effect: Effect
+) {
+  const allContainers = listComposeContainers(runtime, `Session ${state.session}`);
+
+  if (!allContainers || allContainers.length === 0) {
+    return;
+  }
+
+  for (const repo of state.repos.toReversed()) {
+    const inspection = matchWorktreeContainers(allContainers, repo.worktreePath);
+
+    if (inspection.matched.length === 0 && inspection.missingDirMatches.length === 0) {
+      continue;
+    }
+
+    if (inspection.stale || inspection.matched.length === 0) {
+      removeWorktreeContainers(runtime, repo.worktreePath, inspection);
+      continue;
+    }
+
+    revalidateAll();
+    effect(
+      {
+        command: `docker stop/rm ${inspection.matched.map((container) => container.id).join(" ")}`,
+        sourceRoot: repo.sourceRoot,
+        step: "container-cleanup",
+        worktreePath: repo.worktreePath
+      },
+      () => {
+        removeWorktreeContainers(runtime, repo.worktreePath, inspection);
+      }
+    );
+  }
 }
 
 function fileArchive(repo: SessionRepoState): SessionAction {

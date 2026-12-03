@@ -16,6 +16,7 @@ import {
 } from "./session-state-store.ts";
 import { requestShellDirectoryAfterRemoval } from "./shell.ts";
 import type { Runtime, SessionState } from "./types.ts";
+import { removeWorktreeContainers } from "./worktree-containers.ts";
 import {
   assertCanonicalSourceCheckout,
   assertWorktreeUnlocked,
@@ -72,12 +73,22 @@ export function runChop(runtime: Runtime, target: string | undefined, options: C
       options
     );
 
+    // Stop containers before the recheck so files they write on shutdown block removal instead of
+    // being force-deleted.
+    removeWorktreeContainers(runtime, preflight.worktree.path);
+
     const current = inspectOrdinaryWorktree(
       runtime,
       invocation.sourceRoot,
       selected.worktreePath,
       options
     );
+
+    if (current.mode !== preflight.mode) {
+      throw new MonkeError(
+        `Ordinary worktree presence changed during chop at ${current.worktree.path}. Retry mt chop once the worktree settles.`
+      );
+    }
 
     if (current.worktree.branch !== preflight.worktree.branch) {
       throw new MonkeError(

@@ -1881,7 +1881,7 @@ apps:
         cwd: repoRoot,
         monkeHome: home
       });
-    }).toThrow(/must run inside a Session worktree/u);
+    }).toThrow(/must run inside a Session or Ordinary worktree/u);
 
     const worktreeRoot = getExpectedWorktreePath(home, repoRoot, "banana");
     git(worktreeRoot, ["switch", "-c", "wrong"]);

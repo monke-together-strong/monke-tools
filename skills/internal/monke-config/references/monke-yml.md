@@ -116,9 +116,11 @@ resources:
 cleanupCommand: docker compose --profile '*' down
 ```
 
-Run `mt setup` before starting containers in a Source checkout. Spawn prepares
-the values for a Session worktree. Point Compose at the checkout's root `.env`
-so startup uses the same project name that Session cleanup receives.
+Run `mt setup` before starting containers in a Source checkout. Spawn and
+Materialize prepare the values for a Session worktree. Point Compose at the
+checkout's root `.env` so startup uses the same project name that Session
+cleanup receives. Omit `restart: always` in local development Compose files so
+stopped containers do not revive automatically on Docker or OrbStack restarts.
 
 Match startup's Compose files and env loading. Do not override the project name
 during startup with `-p` or a different environment value. Enable the profiles
