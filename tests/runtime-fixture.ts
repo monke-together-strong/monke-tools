@@ -1,34 +1,15 @@
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { MonkeError } from "../src/errors.ts";
 import { createRuntime } from "../src/runtime.ts";
 import type { MultiSelectPrompt, Runtime, SelectPrompt } from "../src/types.ts";
 
-let noOpDockerBinDir: string | undefined;
-
 /**
- * Shared test PATH directory containing a no-op `docker` executable so tests do not depend on the
- * host Docker daemon state unless they supply their own `docker` stub or override `PATH`.
+ * PATH directory with a no-op `docker` executable, so tests do not depend on the host Docker daemon
+ * unless they supply their own `docker` stub or replace PATH.
  */
-export function getNoOpDockerBinDir(): string {
-  if (noOpDockerBinDir !== undefined) {
-    return noOpDockerBinDir;
-  }
-
-  const directory = mkdtempSync(path.join(tmpdir(), "monke-test-docker-noop-"));
-  const dockerPath = path.join(directory, "docker");
-  writeFileSync(dockerPath, "#!/bin/sh\nexit 0\n", "utf-8");
-  chmodSync(dockerPath, 0o755);
-  noOpDockerBinDir = directory;
-
-  process.once("exit", () => {
-    rmSync(directory, { force: true, recursive: true });
-  });
-
-  return directory;
-}
+export const NO_OP_DOCKER_BIN_DIR = fileURLToPath(new URL("fixtures/docker-noop", import.meta.url));
 
 export interface TestRuntimeOptions {
   architecture?: string;
@@ -58,7 +39,7 @@ export function createTestRuntime(options: TestRuntimeOptions = {}): Runtime {
     : {
         ...options.env,
         // oxlint-disable-next-line node/no-process-env -- Test runtimes inherit host PATH after the no-op docker stub.
-        PATH: [getNoOpDockerBinDir(), process.env.PATH ?? ""].filter(Boolean).join(path.delimiter)
+        PATH: [NO_OP_DOCKER_BIN_DIR, process.env.PATH ?? ""].filter(Boolean).join(path.delimiter)
       };
 
   const runtime = createRuntime({

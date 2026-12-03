@@ -1,0 +1,3 @@
+#!/bin/sh
+# Default test docker: reports no containers so tests do not depend on the host Docker daemon.
+exit 0
