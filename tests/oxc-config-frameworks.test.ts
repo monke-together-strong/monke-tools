@@ -74,6 +74,8 @@ test("uses test at top level", () => {
 `;
 
 const antiSlopEffectSample = `import { makeIssueService } from "./issue-service.ts";
+import type { makeTypeOnlyService } from "./type-only-service.ts";
+import { type makeInlineTypeService } from "./inline-type-service.ts";
 
 declare const Effect: {
   catch<A>(fn: (error: { _tag: string; reason: { _tag: string } }) => A): A;
@@ -84,6 +86,7 @@ declare const Match: {
   when<A>(pattern: { _tag: string }, fn: () => A): A;
 };
 declare const kind: string;
+declare const ready: boolean;
 declare const value: { _tag: string };
 
 export const fromCatch = Effect.catch((error) => (error._tag === "NotFound" ? 1 : 2));
@@ -95,7 +98,9 @@ export const manualTagCheck = value._tag === "Ready";
 export const manualTaggedObject = { _tag: "Ready", payload: 1 };
 export const allowedMatchPattern = Match.when({ _tag: "Ready" }, () => 1);
 export const chainedTernary = kind === "a" ? 1 : kind === "b" ? 2 : 3;
+export const nestedChain = ready ? (kind === "a" ? 1 : kind === "b" ? 2 : 3) : 0;
 export const serviceCtor = makeIssueService;
+export type ServiceCtorTypes = typeof makeTypeOnlyService | typeof makeInlineTypeService;
 `;
 
 const antiSlopEffectTestImportSample = `import { makeIssueService } from "./issue-service.ts";
@@ -488,6 +493,15 @@ export type Status = (typeof Status)[keyof typeof Status];
       expect(
         reportedLines(root, runtimeFile, "anti-slop-effect(no-manual-tag-comparison)")
       ).toStrictEqual(['export const manualTagCheck = value._tag === "Ready";']);
+      expect(
+        reportedLines(root, runtimeFile, "anti-slop-effect(no-service-constructor-imports)")
+      ).toStrictEqual(['import { makeIssueService } from "./issue-service.ts";']);
+      expect(
+        reportedLines(root, runtimeFile, "anti-slop-effect(prefer-effect-match)")
+      ).toStrictEqual([
+        'export const chainedTernary = kind === "a" ? 1 : kind === "b" ? 2 : 3;',
+        'export const nestedChain = ready ? (kind === "a" ? 1 : kind === "b" ? 2 : 3) : 0;'
+      ]);
       const testCodes = lintCodes(root, testFile);
 
       expect(testCodes).toContain("anti-slop-effect(no-manual-tag-comparison)");

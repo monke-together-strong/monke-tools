@@ -1,6 +1,7 @@
 /*!
  * Vendored Effect rules from anti-slop (https://github.com/dmmulroy/anti-slop)
- * at commit 13909c9e07590f5a85d93c62712259fe14a883f7.
+ * at commit 13909c9e07590f5a85d93c62712259fe14a883f7. Unlike upstream, no-service-constructor-imports
+ * skips type-only imports, and prefer-effect-match reports chains nested inside another conditional.
  *
  * MIT License — Copyright (c) 2026 Dillon Mulroy.
  * See THIRD_PARTY_LICENSES.md for the full license text.
@@ -82,10 +83,12 @@ interface Property extends AstNode {
 
 interface ImportSpecifier extends AstNode {
   readonly imported: Identifier | StringLiteral;
+  readonly importKind?: "type" | "value";
   readonly type: "ImportSpecifier";
 }
 
 interface ImportDeclaration extends AstNode {
+  readonly importKind?: "type" | "value";
   readonly source: StringLiteral;
   readonly specifiers: readonly AstNode[];
   readonly type: "ImportDeclaration";
@@ -386,12 +389,12 @@ const noServiceConstructorImportsRule: Rule = {
 
     return {
       ImportDeclaration(node) {
-        if (isTestFile || !isProjectLocalImport(node.source.value)) {
+        if (isTestFile || node.importKind === "type" || !isProjectLocalImport(node.source.value)) {
           return;
         }
 
         for (const specifier of node.specifiers) {
-          if (!isImportSpecifier(specifier)) {
+          if (!isImportSpecifier(specifier) || specifier.importKind === "type") {
             continue;
           }
 
@@ -447,13 +450,20 @@ const preferEffectMatchRule: Rule = {
 
     return {
       ConditionalExpression(node) {
-        if (node.parent?.type === "ConditionalExpression") {
-          return;
-        }
-
         const value = comparedValue(node.test);
 
         if (value === undefined) {
+          return;
+        }
+
+        // The parent's visit walks this node when it continues the parent's same-value chain.
+        const { parent } = node;
+
+        if (
+          isConditionalExpression(parent) &&
+          parent.alternate === node &&
+          comparedValue(parent.test) === value
+        ) {
           return;
         }
 
