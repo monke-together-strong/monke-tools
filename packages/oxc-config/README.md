@@ -54,10 +54,10 @@ instead. It extends `base.json` and configures `@effect/language-service` diagno
 }
 ```
 
-Plugin options in your tsconfig merge with the preset's severity map, and override `include`
-globs resolve relative to the tsconfig that declares them. Declare per-file `overrides`, such as
-the test exemptions above, in your own tsconfig; the preset ships none because its globs would
-resolve inside `node_modules`.
+`@effect/language-service` options in your tsconfig merge with the `diagnosticSeverity` map from
+`effect.json`. Override `include` globs resolve relative to the tsconfig that declares them.
+`effect.json` omits `overrides` because its globs would resolve inside `node_modules`. Declare
+per-file `overrides` in your tsconfig.
 
 Run typechecks through `effect-tsgo tsrs --noEmit`, while `vp lint` and `vp check` keep running
 unchanged.
