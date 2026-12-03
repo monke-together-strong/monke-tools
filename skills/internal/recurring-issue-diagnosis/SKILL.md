@@ -17,7 +17,7 @@ Classify material interventions as `confirmed`, `failed`, `inconclusive`, or `su
 
 Pick the smallest discriminating check. State its evidence source, bounded window, expected observations, and decision rule before running it. Run the check, update hypotheses and intervention classifications, and continue running any newly exposed discriminating checks until remaining uncertainty depends on unavailable evidence or access, an unapproved side effect, or a future event. Verify that boundary before handing off.
 
-Investigate and recommend unless implementation is in scope. When fixing, target the root cause per [principle-fix-root-causes](../../imported/principle-fix-root-causes/SKILL.md).
+Investigate and recommend unless implementation is in scope. When fixing, target the root cause per [principle-fix-root-causes](../../references/imported/principle-fix-root-causes/MAIN.md).
 
 ## Update tracker and report
 

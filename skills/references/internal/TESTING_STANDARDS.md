@@ -2,7 +2,7 @@
 
 ## Tests
 
-- Apply [principle-test-behavior-not-implementation](../../imported/principle-test-behavior-not-implementation/SKILL.md)
+- Apply [principle-test-behavior-not-implementation](../imported/principle-test-behavior-not-implementation/MAIN.md)
   to every candidate.
 - Before adding a test, look for existing coverage, including tests that reach the code through its callers. Extend an existing test or table instead of adding a near-duplicate.
 - Test at an existing seam when one reaches the behavior. Add a new seam only when none does, as high as possible. Keep the number of seams small.

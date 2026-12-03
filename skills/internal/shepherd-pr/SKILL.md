@@ -38,7 +38,7 @@ and use targeted checks to distinguish a PR regression, baseline defect,
 repo-owned flake, or external infrastructure failure.
 
 Fix repo-owned failures at their root cause per
-[principle-fix-root-causes](../../imported/principle-fix-root-causes/SKILL.md).
+[principle-fix-root-causes](../../references/imported/principle-fix-root-causes/MAIN.md).
 Verify flake fixes with repeated targeted runs. A passing retry alone does not
 resolve a flake. Retries without code changes are diagnostic probes or recovery
 from an evidenced external failure. If a durable fix would materially expand

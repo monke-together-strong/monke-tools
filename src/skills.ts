@@ -141,10 +141,10 @@ export function resolveSkillInstallTargets(options: {
 }
 
 interface SkillTargetFootprint {
-  referencesLinkPath?: string;
   rootLinkPath: string;
   rootPaths: ReadonlySet<string>;
   rootResolved: string;
+  supportingLinkPaths: readonly string[];
   target: ResolvedSkillInstallTarget;
 }
 
@@ -155,12 +155,12 @@ const inspectTargetFootprint = (target: ResolvedSkillInstallTarget): SkillTarget
   const rootResolution = resolveSkillPath(target.agentSkillRoot);
 
   return {
-    referencesLinkPath: usesFlatSkillLayout(target.kind)
-      ? canonicalLinkPath(flatSupportingLinkPath(target))
-      : undefined,
     rootLinkPath: canonicalLinkPath(target.agentSkillRoot),
     rootPaths: rootResolution.paths,
     rootResolved: rootResolution.resolved,
+    supportingLinkPaths: usesFlatSkillLayout(target.kind)
+      ? flatSupportingLinkPaths(target).map(canonicalLinkPath)
+      : [],
     target
   };
 };
@@ -175,12 +175,10 @@ const inspectUnselectedBuiltInFootprint = (
     const normalizedRoot = path.resolve(target.agentSkillRoot);
 
     return {
-      referencesLinkPath: usesFlatSkillLayout(target.kind)
-        ? flatSupportingLinkPath(target)
-        : undefined,
       rootLinkPath: normalizedRoot,
       rootPaths: new Set([normalizedRoot]),
       rootResolved: normalizedRoot,
+      supportingLinkPaths: usesFlatSkillLayout(target.kind) ? flatSupportingLinkPaths(target) : [],
       target
     };
   }
@@ -206,21 +204,22 @@ const footprintOverlapsOther = (left: SkillTargetFootprint, right: SkillTargetFo
     return true;
   }
 
-  if (left.referencesLinkPath !== undefined) {
+  for (const supportingLinkPath of left.supportingLinkPaths) {
     if (
-      containsPath(left.referencesLinkPath, right.rootResolved) ||
-      containsPath(right.rootResolved, left.referencesLinkPath) ||
-      pathsTouchRegion(right.rootPaths, left.referencesLinkPath)
+      containsPath(supportingLinkPath, right.rootResolved) ||
+      containsPath(right.rootResolved, supportingLinkPath) ||
+      pathsTouchRegion(right.rootPaths, supportingLinkPath)
     ) {
       return true;
     }
 
-    if (
-      right.referencesLinkPath !== undefined &&
-      (containsPath(left.referencesLinkPath, right.referencesLinkPath) ||
-        containsPath(right.referencesLinkPath, left.referencesLinkPath))
-    ) {
-      return true;
+    for (const otherSupportingLinkPath of right.supportingLinkPaths) {
+      if (
+        containsPath(supportingLinkPath, otherSupportingLinkPath) ||
+        containsPath(otherSupportingLinkPath, supportingLinkPath)
+      ) {
+        return true;
+      }
     }
   }
 
@@ -1000,12 +999,13 @@ export function projectSkillProjectionRecoveryPaths(scope: SkillPublicationScope
     }
 
     if (skillTargetPolicy(target).layout === "flat") {
-      const references = flatSupportingLinkPath(target);
-      const entry = lstatSync(references, { throwIfNoEntry: false });
+      for (const supportingLink of flatSupportingLinkPaths(target)) {
+        const entry = lstatSync(supportingLink, { throwIfNoEntry: false });
 
-      // Publication replaces this entry, never its referent or an unrelated real directory.
-      if (!entry || entry.isSymbolicLink()) {
-        paths.push(references);
+        // Publication replaces this entry, never its referent or an unrelated real directory.
+        if (!entry || entry.isSymbolicLink()) {
+          paths.push(supportingLink);
+        }
       }
     }
 
@@ -1455,23 +1455,34 @@ function discoverFlatSkillLinks(skillSourceTree: string) {
   return [...links.values()].toSorted((left, right) => left.name.localeCompare(right.name));
 }
 
-function flatSupportingLinkPath(target: ResolvedSkillInstallTarget) {
-  return path.resolve(target.agentSkillRoot, "..", "references");
+function flatSupportingLinkPath(
+  target: ResolvedSkillInstallTarget,
+  folder: (typeof SHARED_NAMESPACE_SOURCE_FOLDERS)[number]
+) {
+  return path.resolve(target.agentSkillRoot, "..", folder);
+}
+
+function flatSupportingLinkPaths(target: ResolvedSkillInstallTarget) {
+  return SHARED_NAMESPACE_SOURCE_FOLDERS.map((folder) => flatSupportingLinkPath(target, folder));
 }
 
 function discoverFlatSupportingLinks(target: ResolvedSkillInstallTarget, skillSourceTree: string) {
-  const referenceSourceTree = path.join(skillSourceTree, "references");
+  const links: FlatSupportingLink[] = [];
 
-  if (!existsSync(referenceSourceTree)) {
-    return [];
+  for (const folder of SHARED_NAMESPACE_SOURCE_FOLDERS) {
+    const sourcePath = path.join(skillSourceTree, folder);
+
+    if (!existsSync(sourcePath)) {
+      continue;
+    }
+
+    links.push({
+      sourcePath,
+      targetPath: flatSupportingLinkPath(target, folder)
+    });
   }
 
-  return [
-    {
-      sourcePath: referenceSourceTree,
-      targetPath: flatSupportingLinkPath(target)
-    }
-  ];
+  return links;
 }
 
 function assertFlatLinksCanBeManaged(
@@ -1525,7 +1536,7 @@ function assertFlatSupportingLinksCanBeManaged(
 
     if (!linkStat.isSymbolicLink()) {
       throw new MonkeError(
-        `Refusing to overwrite non-managed Reference source tree link at ${link.targetPath}`
+        `Refusing to overwrite non-managed supporting Skill source link at ${link.targetPath}`
       );
     }
 
@@ -1533,7 +1544,7 @@ function assertFlatSupportingLinksCanBeManaged(
 
     if (currentTarget !== link.sourcePath && currentTarget !== previousLinks.get(link.targetPath)) {
       throw new MonkeError(
-        `Refusing to overwrite non-managed Reference source tree link at ${link.targetPath}`
+        `Refusing to overwrite non-managed supporting Skill source link at ${link.targetPath}`
       );
     }
   }
@@ -1585,14 +1596,24 @@ function readFlatManifest(target: ResolvedSkillInstallTarget) {
     throw new MonkeError(`Invalid monke-tools flat Skill manifest at ${manifestPath}`);
   }
 
+  const allowedSupportingTargets = new Set(flatSupportingLinkPaths(target));
+
   return unwrapBoundaryResult(
-    FlatSkillManifestSchema.refine(
-      (manifest) =>
-        (manifest.supportingLinks ?? []).every(
-          (link) => link.targetPath === flatSupportingLinkPath(target)
-        ),
-      "Supporting links must target the Agent skill root's sibling references directory"
-    ).safeParse(rawManifest),
+    FlatSkillManifestSchema.refine((manifest) => {
+      const seen = new Set<string>();
+
+      for (const link of manifest.supportingLinks ?? []) {
+        if (!allowedSupportingTargets.has(link.targetPath) || seen.has(link.targetPath)) {
+          return false;
+        }
+
+        seen.add(link.targetPath);
+      }
+
+      return true;
+    }, "Supporting links must target distinct Agent skill root sibling source folders").safeParse(
+      rawManifest
+    ),
     `monke-tools flat Skill manifest at ${manifestPath}`
   );
 }

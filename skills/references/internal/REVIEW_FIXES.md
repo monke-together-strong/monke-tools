@@ -85,7 +85,7 @@ Only the human user may authorize more rounds.
 
    Otherwise fix all validated loop-worthy findings, plus small local cleanups
    (preferring subtractive edits), in one batch. Fix root causes per
-   [principle-fix-root-causes](../../imported/principle-fix-root-causes/SKILL.md)
+   [principle-fix-root-causes](../imported/principle-fix-root-causes/MAIN.md)
    in this **fix order**:
    1. **Delete or narrow** the offending code.
    2. **Fail closed** (refuse, return an unavailable or unknown status, or

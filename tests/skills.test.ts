@@ -171,9 +171,18 @@ describe("skills", () => {
             name: "tdd",
             sourcePath: path.join(sourceCheckout, "skills", "imported", "tdd")
           }
+        ],
+        supportingLinks: [
+          {
+            sourcePath: path.join(sourceCheckout, "skills", "imported"),
+            targetPath: path.resolve(agentSkillRoot, "..", "imported")
+          },
+          {
+            sourcePath: path.join(sourceCheckout, "skills", "internal"),
+            targetPath: path.resolve(agentSkillRoot, "..", "internal")
+          }
         ]
       });
-      expect(manifest).not.toHaveProperty("supportingLinks");
       expect(lstatSync(coreLink).isSymbolicLink()).toBeTruthy();
       expect(readlinkSync(coreLink)).toBe(
         path.join(sourceCheckout, "skills", "internal", "monke-tools-core")
@@ -199,13 +208,15 @@ describe("skills", () => {
       expect(existsSync(coreLink)).toBeFalsy();
       expect(existsSync(tddLink)).toBeFalsy();
       expect(existsSync(manifestPath)).toBeFalsy();
+      expect(existsSync(path.resolve(agentSkillRoot, "..", "imported"))).toBeFalsy();
+      expect(existsSync(path.resolve(agentSkillRoot, "..", "internal"))).toBeFalsy();
       const codexNamespace = path.join(sandbox, ".codex", "skills", "monke-tools");
       expect(lstatSync(codexNamespace).isDirectory()).toBeTruthy();
       expect(lstatSync(path.join(codexNamespace, "codex")).isSymbolicLink()).toBeTruthy();
     }
   );
 
-  it("resolves packaged references for Reference-backed skills from namespaced and Claude flat targets", () => {
+  it("resolves cross-category links for skills and shared references from namespaced and Claude flat targets", () => {
     const sandbox = makeTempDir("skill-reconcile-reference-backed");
     const sourceCheckout = path.join(sandbox, "source");
     writeGlobalInstructionsSource(sourceCheckout);
@@ -213,11 +224,15 @@ describe("skills", () => {
     const wrapperRelativePath = "skills/internal/code-review/SKILL.md";
     const upstreamRelativePath = "../../references/imported/code-review/MAIN.md";
     const standardsRelativePath = "../../references/internal/CODING_STANDARDS.md";
+    const importedSkillRelativePath = "../../imported/helper/SKILL.md";
+    const internalSkillFromRefPath = "../../internal/doc-standards/SKILL.md";
     write(
       sourceCheckout,
       wrapperRelativePath,
-      `Use [base](${upstreamRelativePath}) and [standards](${standardsRelativePath}).\n`
+      `Use [base](${upstreamRelativePath}), [standards](${standardsRelativePath}), and [helper](${importedSkillRelativePath}).\n`
     );
+    write(sourceCheckout, "skills/internal/doc-standards/SKILL.md", "doc standards body\n");
+    write(sourceCheckout, "skills/imported/helper/SKILL.md", "imported helper body\n");
     write(
       sourceCheckout,
       "skills/references/imported/code-review/MAIN.md",
@@ -226,7 +241,7 @@ describe("skills", () => {
     write(
       sourceCheckout,
       "skills/references/internal/CODING_STANDARDS.md",
-      "team coding baseline\n"
+      `team coding baseline; see [docs](${internalSkillFromRefPath}).\n`
     );
 
     reconcileSkillNamespaces({
@@ -240,19 +255,49 @@ describe("skills", () => {
       writeMessage() {}
     });
 
-    const installedWrapperDirectories = [
-      path.join(customSkillRoot, "monke-tools", "internal", "code-review"),
-      path.join(sandbox, ".claude", "skills", "code-review")
+    const installedTargets = [
+      {
+        standardsFile: path.join(
+          customSkillRoot,
+          "monke-tools",
+          "references",
+          "internal",
+          "CODING_STANDARDS.md"
+        ),
+        wrapperDirectory: path.join(customSkillRoot, "monke-tools", "internal", "code-review")
+      },
+      {
+        standardsFile: path.join(
+          sandbox,
+          ".claude",
+          "references",
+          "internal",
+          "CODING_STANDARDS.md"
+        ),
+        wrapperDirectory: path.join(sandbox, ".claude", "skills", "code-review")
+      }
     ];
 
-    for (const wrapperDirectory of installedWrapperDirectories) {
+    for (const { standardsFile, wrapperDirectory } of installedTargets) {
       const wrapper = readFileSync(path.join(wrapperDirectory, "SKILL.md"), "utf-8");
 
-      const references = relativeMarkdownLinks(wrapper).map(({ destination }) =>
+      const resolvedFromSkill = relativeMarkdownLinks(wrapper).map(({ destination }) =>
         readFileSync(path.resolve(wrapperDirectory, destination), "utf-8")
       );
 
-      expect(references).toStrictEqual(["upstream review workflow\n", "team coding baseline\n"]);
+      expect(resolvedFromSkill).toStrictEqual([
+        "upstream review workflow\n",
+        `team coding baseline; see [docs](${internalSkillFromRefPath}).\n`,
+        "imported helper body\n"
+      ]);
+
+      const standards = readFileSync(standardsFile, "utf-8");
+
+      const resolvedFromRef = relativeMarkdownLinks(standards).map(({ destination }) =>
+        readFileSync(path.resolve(path.dirname(standardsFile), destination), "utf-8")
+      );
+
+      expect(resolvedFromRef).toStrictEqual(["doc standards body\n"]);
     }
 
     expect(
@@ -265,12 +310,23 @@ describe("skills", () => {
     ).toMatchObject({
       supportingLinks: [
         {
+          sourcePath: path.join(sourceCheckout, "skills", "imported"),
+          targetPath: path.join(sandbox, ".claude", "imported")
+        },
+        {
+          sourcePath: path.join(sourceCheckout, "skills", "internal"),
+          targetPath: path.join(sandbox, ".claude", "internal")
+        },
+        {
           sourcePath: path.join(sourceCheckout, "skills", "references"),
           targetPath: path.join(sandbox, ".claude", "references")
         }
       ]
     });
-    expect(existsSync(path.join(sandbox, ".claude", "skills", "references"))).toBeFalsy();
+
+    for (const folder of ["imported", "internal", "references"]) {
+      expect(existsSync(path.join(sandbox, ".claude", "skills", folder))).toBeFalsy();
+    }
 
     reconcileSkillNamespaces({
       cwd: sandbox,
@@ -284,7 +340,10 @@ describe("skills", () => {
       },
       writeMessage() {}
     });
-    expect(existsSync(path.join(sandbox, ".claude", "references"))).toBeFalsy();
+
+    for (const folder of ["imported", "internal", "references"]) {
+      expect(existsSync(path.join(sandbox, ".claude", folder))).toBeFalsy();
+    }
   });
 
   it("rejects unknown future flat manifest versions during Claude skill reconciliation", () => {
@@ -537,6 +596,18 @@ describe("skills", () => {
           targets: [
             { kind: "claude" },
             { kind: "custom", path: path.join(home, ".claude", "references", "nested") }
+          ]
+        };
+      }
+    },
+    {
+      error: /Custom Agent skill root .* overlaps Claude/u,
+      name: "Custom inside a flat target sibling imported path",
+      prepare(home: string): SkillInstallPreference {
+        return {
+          targets: [
+            { kind: "claude" },
+            { kind: "custom", path: path.join(home, ".claude", "imported", "nested") }
           ]
         };
       }

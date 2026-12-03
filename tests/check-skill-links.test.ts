@@ -106,4 +106,80 @@ describe("Packaged skill links", () => {
     write(root, "skills/internal/core/missing guide.md", "Now packaged.\n");
     expect(checkLinks(root)).toStrictEqual({ diagnostics: [], exitCode: 0 });
   });
+
+  it("rejects shared links into Codex-only skills that break flat projections", () => {
+    const root = guidanceFixture();
+    write(root, "skills/codex/codex-only/SKILL.md", "Codex only.\n");
+    write(root, "skills/internal/core/SKILL.md", "[Codex](../../codex/codex-only/SKILL.md)\n");
+
+    expect(checkLinks(root)).toStrictEqual({
+      diagnostics: [
+        "skills/internal/core/SKILL.md:1: missing flat-projection link target: ../../codex/codex-only/SKILL.md"
+      ],
+      exitCode: 1
+    });
+  });
+
+  it("rejects orphaned imported references while accepting cross-reference links", () => {
+    const root = guidanceFixture();
+    write(root, "skills/references/imported/unused/MAIN.md", "[Self](details.md)\n");
+    write(root, "skills/references/imported/unused/details.md", "Self details.\n");
+    write(root, "skills/references/imported/used/MAIN.md", "Used reference.\n");
+    write(
+      root,
+      "skills/references/internal/CODING_STANDARDS.md",
+      "[Used](../imported/used/MAIN.md)\n"
+    );
+
+    expect(checkLinks(root)).toStrictEqual({
+      diagnostics: [
+        "skills/references/imported/unused: orphaned imported reference (no incoming link from packaged guidance)"
+      ],
+      exitCode: 1
+    });
+
+    write(
+      root,
+      "skills/internal/caller/SKILL.md",
+      "[Now used](../../references/imported/unused/MAIN.md)\n"
+    );
+    expect(checkLinks(root)).toStrictEqual({ diagnostics: [], exitCode: 0 });
+  });
+
+  it("rejects invocation policy mismatches between SKILL.md and agents/openai.yaml", () => {
+    const root = guidanceFixture();
+    write(
+      root,
+      "skills/internal/claude-only-disabled/SKILL.md",
+      "---\nname: claude-only-disabled\ndisable-model-invocation: true\n---\nBody.\n"
+    );
+    write(
+      root,
+      "skills/internal/codex-only-disabled/SKILL.md",
+      "---\nname: codex-only-disabled\n---\nBody.\n"
+    );
+    write(
+      root,
+      "skills/internal/codex-only-disabled/agents/openai.yaml",
+      "policy:\n  allow_implicit_invocation: false\n"
+    );
+    write(
+      root,
+      "skills/internal/synced/SKILL.md",
+      "---\nname: synced\ndisable-model-invocation: true\n---\nBody.\n"
+    );
+    write(
+      root,
+      "skills/internal/synced/agents/openai.yaml",
+      "policy:\n  allow_implicit_invocation: false\n"
+    );
+
+    expect(checkLinks(root)).toStrictEqual({
+      diagnostics: [
+        "skills/internal/claude-only-disabled: invocation policy mismatch (SKILL.md sets disable-model-invocation: true without agents/openai.yaml policy.allow_implicit_invocation: false)",
+        "skills/internal/codex-only-disabled: invocation policy mismatch (agents/openai.yaml sets policy.allow_implicit_invocation: false without SKILL.md disable-model-invocation: true)"
+      ],
+      exitCode: 1
+    });
+  });
 });
