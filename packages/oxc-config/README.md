@@ -148,7 +148,7 @@ The `effect` preset adjusts rules that clash with idiomatic Effect code inside i
 
 - Allows anonymous generators for `Effect.gen` and `Effect.fn` (`func-names` with `generators: "never"`).
 - Disables `typescript/no-invalid-void-type`, `unicorn/throw-new-error`, `unicorn/no-array-for-each`, and `unicorn/no-array-method-this-argument`.
-- Keeps `perfectionist/sort-objects` from reordering `Effect.all`, `Effect.allWith`, `Schema.*` calls, and standalone field objects whose direct properties call `Schema.*`.
+- Keeps `perfectionist/sort-objects` from reordering `Effect.all`, `Effect.allWith`, `Schema.*` calls, and standalone field objects whose direct properties reference or call `Schema.*`.
 - Configures `vitest/consistent-test-it` to prefer `it` so plain tests align with `@effect/vitest`'s `it.effect`.
 
 `createOxlintConfig` throws when the root or a workspace `package.json` depends on one of these packages without a matching `frameworks` entry:

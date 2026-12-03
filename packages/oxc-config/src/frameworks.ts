@@ -34,6 +34,7 @@ interface PlacedPreset {
 
 interface FrameworkPresets {
   jsPluginNamespaces: readonly string[];
+  // Merge into root `rules` when covering `"."` so base root rules (like `perfectionist/sort-objects`) do not override it.
   overlayRootRules?: boolean;
   presets: (directories: string[], scopes: FrameworkScopes) => PlacedPreset[];
 }
@@ -52,7 +53,8 @@ const effectPreset: OxlintConfig = {
       {
         type: "unsorted",
         useConfigurationIf: {
-          matchesAstSelector: 'ObjectExpression:has(> Property[value.callee.object.name="Schema"])'
+          matchesAstSelector:
+            'ObjectExpression:has(> Property[value.callee.object.name="Schema"], > Property[value.object.name="Schema"])'
         }
       },
       { partitionByComment: true }
@@ -182,12 +184,17 @@ export function checkFrameworkCoverage(root: string, scopes: FrameworkScopes) {
   }
 }
 
+function normalizeRuleName(rule: string): string {
+  return rule.startsWith("eslint/") ? rule.slice("eslint/".length) : rule;
+}
+
 /**
  * Oxlint applies overrides after root rules. Repeat the caller's rules after directory-scoped
  * presets so the caller can still override them.
  */
 export function resolveFrameworks(scopes: FrameworkScopes, rules: DummyRuleMap): FrameworkConfig {
   const resolved: FrameworkConfig = { extends: [], overrides: [], rules: {}, settings: {} };
+  const callerRuleNames = new Set(Object.keys(rules).map(normalizeRuleName));
 
   for (const framework of frameworkNames) {
     const directories = normalizeFrameworkDirectories(scopes[framework]);
@@ -204,7 +211,11 @@ export function resolveFrameworks(scopes: FrameworkScopes, rules: DummyRuleMap):
 
       if (presetDirectories.includes(".")) {
         if (overlayRootRules && preset.rules) {
-          resolved.rules = { ...resolved.rules, ...preset.rules };
+          for (const [rule, value] of Object.entries(preset.rules)) {
+            if (!callerRuleNames.has(normalizeRuleName(rule))) {
+              resolved.rules[rule] = value;
+            }
+          }
         } else {
           resolved.extends.push(preset);
         }
@@ -223,11 +234,12 @@ export function resolveFrameworks(scopes: FrameworkScopes, rules: DummyRuleMap):
     const namespaces = new Set<string>([...plugins, ...jsPluginNamespaces]);
 
     const presetRuleNames = new Set(
-      placed.flatMap(({ preset }) => Object.keys(preset.rules ?? {}))
+      placed.flatMap(({ preset }) => Object.keys(preset.rules ?? {}).map(normalizeRuleName))
     );
 
     const tuning = Object.entries(rules).filter(
-      ([rule]) => namespaces.has(rule.split("/")[0] ?? "") || presetRuleNames.has(rule)
+      ([rule]) =>
+        namespaces.has(rule.split("/")[0] ?? "") || presetRuleNames.has(normalizeRuleName(rule))
     );
 
     if (scoped.length > 0 && tuning.length > 0) {
