@@ -56,19 +56,14 @@ export function spawnMonkeWorker(options: {
   extraEnv?: Record<string, string>;
   monkeHome: string;
 }) {
-  const pathValue =
-    options.extraEnv !== undefined && Object.hasOwn(options.extraEnv, "PATH")
-      ? options.extraEnv.PATH
-      : [NO_OP_DOCKER_BIN_DIR, process.env.PATH ?? ""].filter(Boolean).join(path.delimiter);
-
   return Bun.spawn([process.execPath, runMonkeWorkerPath, ...options.args], {
     cwd: options.cwd,
     env: {
       ...process.env,
       ...NEUTRALIZED_WORKER_ENV,
+      PATH: [NO_OP_DOCKER_BIN_DIR, process.env.PATH ?? ""].filter(Boolean).join(path.delimiter),
       ...options.extraEnv,
-      MONKE_HOME: options.monkeHome,
-      PATH: pathValue
+      MONKE_HOME: options.monkeHome
     },
     stderr: "ignore",
     stdout: "ignore"
@@ -445,8 +440,6 @@ interface RunMonkeOptions {
   cwd: string;
   extraEnv?: Record<string, string | undefined>;
   monkeHome: string;
-  /** Replace PATH completely instead of prepending binDirectory and the default no-op docker stub. */
-  replacePath?: string;
 }
 
 export function runMonke(options: RunMonkeOptions) {
@@ -460,11 +453,11 @@ export function runMonke(options: RunMonkeOptions) {
 }
 
 export function runMonkeCapturingFailure(options: RunMonkeOptions) {
-  const pathValue =
-    options.replacePath ??
-    [options.binDirectory ?? "", NO_OP_DOCKER_BIN_DIR, process.env.PATH ?? ""]
-      .filter(Boolean)
-      .join(path.delimiter);
+  const pathSegments = [
+    options.binDirectory ?? "",
+    NO_OP_DOCKER_BIN_DIR,
+    process.env.PATH ?? ""
+  ].filter(Boolean);
 
   const result = spawnSync(process.execPath, [runMonkeWorkerPath, ...options.args], {
     cwd: options.cwd,
@@ -473,10 +466,10 @@ export function runMonkeCapturingFailure(options: RunMonkeOptions) {
       // Keep HOME and TMPDIR for the worker. Ignore inherited Git and editor overrides.
       ...process.env,
       ...NEUTRALIZED_WORKER_ENV,
+      PATH: pathSegments.join(path.delimiter),
       ...options.extraEnv,
       MONKE_HOME: options.monkeHome,
-      MONKE_TEST_PLATFORM: process.platform,
-      PATH: pathValue
+      MONKE_TEST_PLATFORM: process.platform
     }
   });
 

@@ -32,19 +32,13 @@ export interface TestRuntimeOptions {
 
 /** Wrap the real process runtime with scripted interaction and test overrides. */
 export function createTestRuntime(options: TestRuntimeOptions = {}): Runtime {
-  const hasExplicitPath = options.env !== undefined && Object.hasOwn(options.env, "PATH");
-
-  const defaultEnv = hasExplicitPath
-    ? options.env
-    : {
-        ...options.env,
-        // oxlint-disable-next-line node/no-process-env -- Test runtimes inherit host PATH after the no-op docker stub.
-        PATH: [NO_OP_DOCKER_BIN_DIR, process.env.PATH ?? ""].filter(Boolean).join(path.delimiter)
-      };
-
   const runtime = createRuntime({
     cwd: options.cwd,
-    env: defaultEnv
+    env: {
+      // oxlint-disable-next-line node/no-process-env -- Test runtimes inherit host PATH after the no-op docker stub.
+      PATH: [NO_OP_DOCKER_BIN_DIR, process.env.PATH ?? ""].filter(Boolean).join(path.delimiter),
+      ...options.env
+    }
   });
 
   const writeStdout = options.onStdout ?? runtime.writeStdout;

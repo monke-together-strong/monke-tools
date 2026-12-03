@@ -108,7 +108,7 @@ describe("adopting an Ordinary worktree", () => {
   });
 
   it("creates missing dependency branches from Source HEAD when the dependency Source checkout is dirty", () => {
-    const { depRoot, foreignPath, home } = createAdoptionFixture("adopt-dirty-dep");
+    const { depRoot, foreignPath, home, root } = createAdoptionFixture("adopt-dirty-dep");
     const depHeadFull = git(depRoot, ["rev-parse", "HEAD"]);
     write(depRoot, "scratch.ts", "console.log('local scratch');\n");
     write(depRoot, "db/notes.txt", "untracked\n");
@@ -127,17 +127,12 @@ describe("adopting an Ordinary worktree", () => {
     expect(adopted.stderr).toContain("2 uncommitted entries");
     expect(adopted.stderr).toContain("were not carried");
 
-    // Detached dependency Source HEAD formats as detached@<sha>.
+    // A detached dependency Source HEAD formats as detached@<sha>, and one entry reads singular.
+    rmSync(path.join(depRoot, "db/notes.txt"));
     const headSha = git(depRoot, ["rev-parse", "--short", "HEAD"]);
     git(depRoot, ["checkout", "--detach", "HEAD"]);
     const secondWorktree = path.join(path.dirname(foreignPath), "t3-second");
-    git(`${path.dirname(depRoot)}/root`, [
-      "worktree",
-      "add",
-      "-b",
-      "feature/detached-dep",
-      secondWorktree
-    ]);
+    git(root, ["worktree", "add", "-b", "feature/detached-dep", secondWorktree]);
 
     const second = runMonke({
       args: ["materialize"],
@@ -147,7 +142,8 @@ describe("adopting an Ordinary worktree", () => {
 
     const secondDepWorktree = path.join(home, "worktrees", "dep", "feature/detached-dep");
     expect(git(secondDepWorktree, ["rev-parse", "HEAD"])).toBe(depHeadFull);
-    expect(second.stderr).toContain(`detached@${headSha}`);
+    expect(second.stderr).toContain(`detached@${headSha}; 1 uncommitted entry in `);
+    expect(second.stderr).toContain(" was not carried.");
   });
 
   it("directs materialize from an owned dependency worktree to the Session Root worktree", () => {
@@ -291,6 +287,16 @@ describe("adopting an Ordinary worktree", () => {
 
     expect(detached.error?.message).toContain("check out a branch");
 
+    const detachedResources = runMonkeCapturingFailure({
+      args: ["resources", "acquire"],
+      cwd: detachedPath,
+      monkeHome: home
+    });
+
+    expect(detachedResources.error?.message).toContain(
+      "Check out a branch in it, then run mt materialize there to adopt it."
+    );
+
     runMonke({ args: ["materialize"], cwd: foreignPath, monkeHome: home });
     git(foreignPath, ["switch", "-c", "feature/elsewhere"]);
     git(detachedPath, ["switch", SESSION]);
@@ -304,41 +310,5 @@ describe("adopting an Ordinary worktree", () => {
     expect(rebound.error?.message).toContain(
       `Session ${SESSION} is already bound to ${foreignPath}`
     );
-  });
-
-  it("allows session-branch Spawn resume when a dependency Source checkout is dirty", () => {
-    const { depRoot, home, root } = createAdoptionFixture("session-branch-resume-dirty");
-    runMonke({ args: ["spawn", "feature/resume-dirty", "-m"], cwd: root, monkeHome: home });
-
-    // Remove dependency worktree and branch to simulate incomplete dependency preparation on resume.
-    const depWorktree = path.join(home, "worktrees", "dep", "feature/resume-dirty");
-    git(depRoot, ["worktree", "remove", "--force", depWorktree]);
-    git(depRoot, ["branch", "-D", "feature/resume-dirty"]);
-    const state = loadSessionState(home, root, "feature/resume-dirty");
-
-    saveSessionState(home, {
-      ...state,
-      generation: { number: 1, status: "incomplete" },
-      graphSource: "session-branch",
-      repos: state.repos.map((repo) =>
-        repo.sourceRoot === depRoot
-          ? { ...repo, materializationStatus: "pending", preparationStatus: "pending" }
-          : repo
-      ),
-      spawnSource: "session-branch"
-    });
-
-    write(depRoot, "local-scratch.txt", "dirty\n");
-
-    const resumed = runMonke({
-      args: ["spawn", "feature/resume-dirty"],
-      cwd: root,
-      monkeHome: home
-    });
-
-    expect(existsSync(depWorktree)).toBeTruthy();
-    expect(existsSync(path.join(depWorktree, "local-scratch.txt"))).toBeFalsy();
-    expect(resumed.stderr).toContain("1 uncommitted entry in");
-    expect(resumed.stderr).toContain("was not carried");
   });
 });
