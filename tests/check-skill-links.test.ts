@@ -107,14 +107,24 @@ describe("Packaged skill links", () => {
     expect(checkLinks(root)).toStrictEqual({ diagnostics: [], exitCode: 0 });
   });
 
-  it("rejects shared links into Codex-only skills that break flat projections", () => {
+  it("rejects shared links into Codex-only skills and non-skill sibling directories that break flat projections", () => {
     const root = guidanceFixture();
     write(root, "skills/codex/codex-only/SKILL.md", "Codex only.\n");
-    write(root, "skills/internal/core/SKILL.md", "[Codex](../../codex/codex-only/SKILL.md)\n");
+    write(root, "skills/internal/shared/guide.md", "Not a skill directory.\n");
+    write(
+      root,
+      "skills/internal/core/SKILL.md",
+      [
+        "[Codex](../../codex/codex-only/SKILL.md)",
+        "[Broken sibling](../shared/guide.md)",
+        "[Valid supporting](../../internal/shared/guide.md)"
+      ].join("\n")
+    );
 
     expect(checkLinks(root)).toStrictEqual({
       diagnostics: [
-        "skills/internal/core/SKILL.md:1: missing flat-projection link target: ../../codex/codex-only/SKILL.md"
+        "skills/internal/core/SKILL.md:1: missing flat-projection link target: ../../codex/codex-only/SKILL.md",
+        "skills/internal/core/SKILL.md:2: missing flat-projection link target: ../shared/guide.md"
       ],
       exitCode: 1
     });
@@ -152,6 +162,11 @@ describe("Packaged skill links", () => {
       root,
       "skills/internal/claude-only-disabled/SKILL.md",
       "---\nname: claude-only-disabled\ndisable-model-invocation: true\n---\nBody.\n"
+    );
+    write(
+      root,
+      "skills/internal/claude-only-disabled/agents/openai.yml",
+      "policy:\n  allow_implicit_invocation: false\n"
     );
     write(
       root,

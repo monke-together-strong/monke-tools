@@ -62,17 +62,22 @@ function addWithAncestors(targets: Set<string>, entry: string) {
   }
 }
 
-function flatProjectionFilePaths(file: string) {
-  if (file.startsWith("skills/internal/")) {
-    const rest = file.slice("skills/internal/".length);
+function flatProjectionFilePaths(file: string, flatSkillDirectories: ReadonlySet<string>) {
+  for (const category of ["internal", "imported"] as const) {
+    const prefix = `skills/${category}/`;
 
-    return { primary: `skills/${rest}`, supporting: `internal/${rest}` };
-  }
+    if (!file.startsWith(prefix)) {
+      continue;
+    }
 
-  if (file.startsWith("skills/imported/")) {
-    const rest = file.slice("skills/imported/".length);
+    const rest = file.slice(prefix.length);
+    const [slug] = rest.split("/");
+    const hasSkillEntry = slug ? flatSkillDirectories.has(`${category}/${slug}`) : false;
 
-    return { primary: `skills/${rest}`, supporting: `imported/${rest}` };
+    return {
+      primary: hasSkillEntry ? `skills/${rest}` : null,
+      supporting: `${category}/${rest}`
+    };
   }
 
   if (file.startsWith("skills/references/")) {
@@ -82,6 +87,28 @@ function flatProjectionFilePaths(file: string) {
   }
 
   return null;
+}
+
+function collectFlatSkillDirectories(files: readonly string[]) {
+  const directories = new Set<string>();
+
+  for (const file of files) {
+    for (const category of ["internal", "imported"] as const) {
+      const prefix = `skills/${category}/`;
+
+      if (!file.startsWith(prefix)) {
+        continue;
+      }
+
+      const parts = file.slice(prefix.length).split("/");
+
+      if (parts.length === 2 && parts[0] && parts[1] === "SKILL.md") {
+        directories.add(`${category}/${parts[0]}`);
+      }
+    }
+  }
+
+  return directories;
 }
 
 function importedReferenceSlug(file: string) {
@@ -105,6 +132,7 @@ function internalSkillEntrySlug(file: string) {
 }
 
 function buildGuidanceIndex(files: readonly string[]) {
+  const flatSkillDirectories = collectFlatSkillDirectories(files);
   const targets = new Set<string>();
   const flatTargets = new Set<string>();
   const importedReferenceSlugs = new Set<string>();
@@ -113,10 +141,12 @@ function buildGuidanceIndex(files: readonly string[]) {
   for (const file of files) {
     addWithAncestors(targets, file);
 
-    const flatPaths = flatProjectionFilePaths(file);
+    const flatPaths = flatProjectionFilePaths(file, flatSkillDirectories);
 
     if (flatPaths) {
-      addWithAncestors(flatTargets, flatPaths.primary);
+      if (flatPaths.primary) {
+        addWithAncestors(flatTargets, flatPaths.primary);
+      }
 
       if (flatPaths.supporting) {
         addWithAncestors(flatTargets, flatPaths.supporting);
@@ -136,7 +166,13 @@ function buildGuidanceIndex(files: readonly string[]) {
     }
   }
 
-  return { flatTargets, importedReferenceSlugs, internalSkillSlugs, targets };
+  return {
+    flatSkillDirectories,
+    flatTargets,
+    importedReferenceSlugs,
+    internalSkillSlugs,
+    targets
+  };
 }
 
 function checkInvocationPolicyParity(root: string, internalSkillSlugs: ReadonlySet<string>) {
@@ -145,7 +181,7 @@ function checkInvocationPolicyParity(root: string, internalSkillSlugs: ReadonlyS
   for (const slug of [...internalSkillSlugs].toSorted((left, right) => left.localeCompare(right))) {
     const skillDirectory = path.join(root, INTERNAL_SKILL_PREFIX, slug);
 
-    const { codexMetadataFile, disableModelInvocation, disallowCodexImplicitInvocation } =
+    const { disableModelInvocation, disallowCodexImplicitInvocation } =
       readSkillInvocationFlags(skillDirectory);
 
     if (disableModelInvocation && !disallowCodexImplicitInvocation) {
@@ -154,7 +190,7 @@ function checkInvocationPolicyParity(root: string, internalSkillSlugs: ReadonlyS
       );
     } else if (!disableModelInvocation && disallowCodexImplicitInvocation) {
       failures.push(
-        `${INTERNAL_SKILL_PREFIX}${slug}: invocation policy mismatch (${codexMetadataFile} sets policy.allow_implicit_invocation: false without SKILL.md disable-model-invocation: true)`
+        `${INTERNAL_SKILL_PREFIX}${slug}: invocation policy mismatch (agents/openai.yaml sets policy.allow_implicit_invocation: false without SKILL.md disable-model-invocation: true)`
       );
     }
   }
@@ -165,7 +201,7 @@ function checkInvocationPolicyParity(root: string, internalSkillSlugs: ReadonlyS
 async function checkSkillLinks(root: string) {
   const files = Object.keys(hashReleaseGuidance(root));
 
-  const { flatTargets, importedReferenceSlugs, internalSkillSlugs, targets } =
+  const { flatSkillDirectories, flatTargets, importedReferenceSlugs, internalSkillSlugs, targets } =
     buildGuidanceIndex(files);
 
   const documents = await Promise.all(
@@ -181,7 +217,7 @@ async function checkSkillLinks(root: string) {
   const referencedImportedSlugs = new Set<string>();
 
   for (const { file, source } of documents) {
-    const flatFile = flatProjectionFilePaths(file)?.primary ?? null;
+    const flatFile = flatProjectionFilePaths(file, flatSkillDirectories)?.primary ?? null;
 
     for (const { destination, line, raw } of relativeMarkdownLinks(source)) {
       const target = path.relative(root, path.resolve(root, path.dirname(file), destination));

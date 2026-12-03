@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 # Hillclimb
 
-Use this workflow for sustained, iterative improvement of one measurable metric against a target. For a one-off performance fix, follow [performance fixes](../../references/internal/PERFORMANCE.md).
+Use this workflow for sustained, iterative improvement of one measurable metric against a target. Own the metric, harness integrity, diff review, and measurements in the main thread, and delegate implementation attempts to fresh subagents. For a one-off performance fix, follow [performance fixes](../../references/internal/PERFORMANCE.md).
 
 Core rule: one hypothesis, one measurement, keep or revert. Never stack untested changes, and never claim a gain from code inspection.
 
@@ -36,9 +36,9 @@ Ground every hypothesis in the trace from step 1 so it names a concrete mechanis
 
 For each iteration:
 
-1. Implement one focused change. Keep large edits or independent parallel hypotheses isolated in separate worktrees via [monke-worktrees](../monke-worktrees/SKILL.md) (or `delegate_task` with `isolation: "worktree"` in T3 Code) so concurrent attempts never share mutable state.
+1. Delegate one tightly scoped change to a fresh subagent, then review its diff. When subagents are barred, implement the change directly. For independent hypotheses, run parallel subagents in separate worktrees so concurrent attempts never share mutable state. Create worktrees with [monke-worktrees](../monke-worktrees/SKILL.md), or use `delegate_task` with `isolation: "worktree"` in T3 Code.
 2. Measure before and after with the frozen harness and run the regression gate.
-3. Keep the change only when the metric moves past run-to-run noise and the regression gate stays green. Otherwise revert the change in full. Keep a simplification that holds the metric. Revert any gain that breaks behavior.
+3. Keep the change only when the error count is zero, the work count matches the baseline, the metric moves past run-to-run noise, and the regression gate stays green. Otherwise revert the change in full. Keep a simplification that holds the metric. Revert any gain that breaks behavior.
 4. Make one commit per kept win, staging only the changed files. Log every attempt in the decision log, kept or reverted.
 
 ## 5. Push past the first plateau and ship

@@ -61,26 +61,16 @@ export function readSkillInvocationFlags(skillPath: string) {
   }
 
   let disallowCodexImplicitInvocation = false;
-  let codexMetadataFile = "agents/openai.yaml";
+  const metadataPath = path.join(skillPath, "agents", "openai.yaml");
 
-  for (const filename of ["openai.yaml", "openai.yml"]) {
-    const metadataPath = path.join(skillPath, "agents", filename);
-
-    if (!existsSync(metadataPath)) {
-      continue;
-    }
-
+  if (existsSync(metadataPath)) {
     const label = `Codex metadata at ${metadataPath}`;
     const document = parseMutableYamlDocument(readFileSync(metadataPath, "utf-8"), label);
     const parsed = unwrapBoundaryResult(CodexSkillMetadataSchema.safeParse(document.toJS()), label);
-
-    if (parsed.policy?.allow_implicit_invocation === false) {
-      disallowCodexImplicitInvocation = true;
-      codexMetadataFile = `agents/${filename}`;
-    }
+    disallowCodexImplicitInvocation = parsed.policy?.allow_implicit_invocation === false;
   }
 
-  return { codexMetadataFile, disableModelInvocation, disallowCodexImplicitInvocation };
+  return { disableModelInvocation, disallowCodexImplicitInvocation };
 }
 
 /** Apply recorded overrides while preserving the skill body and other metadata. */
