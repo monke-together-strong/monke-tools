@@ -338,6 +338,7 @@ describe("adopting an Ordinary worktree", () => {
 
     expect(existsSync(depWorktree)).toBeTruthy();
     expect(existsSync(path.join(depWorktree, "local-scratch.txt"))).toBeFalsy();
-    expect(resumed.stderr).toContain("1 uncommitted entry");
+    expect(resumed.stderr).toContain("1 uncommitted entry in");
+    expect(resumed.stderr).toContain("was not carried");
   });
 });

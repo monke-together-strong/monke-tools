@@ -30,7 +30,10 @@ import type { Runtime, SessionRepoState, SessionState } from "./types.ts";
 export type WorktreeSource =
   /** A missing Session branch starts at the content checkout's HEAD; `copyDirty` carries its edits. */
   | { copyDirty: boolean; mode: "current-head" }
-  /** The existing Session branch, or the clean Source checkout HEAD when the branch is missing. */
+  /**
+   * The existing Session branch, or the Source checkout's committed HEAD when the branch is
+   * missing. Uncommitted Source changes are not carried; a warning reports them.
+   */
   | { mode: "session-branch" }
   /** The repo's pinned start commit; a fresh attempt never reuses an existing Session branch. */
   | { attempt: "fresh" | "resume"; mode: "default-branch" };
@@ -280,10 +283,11 @@ function warnUncarriedDirtySource(
   const dirtyCount = status.split("\n").filter((line) => line.length > 0).length;
   const headSha = runGit(runtime, sourceRoot, ["rev-parse", "--short", "HEAD"]).trim();
   const branchLabel = currentBranch === "HEAD" ? "detached" : currentBranch;
-  const entryWord = dirtyCount === 1 ? "entry" : "entries";
+  const entries = dirtyCount === 1 ? "entry" : "entries";
+  const verb = dirtyCount === 1 ? "was" : "were";
 
   createLogger(runtime).warning(
-    `${path.basename(sourceRoot)}: Session branch ${session} starts at Source HEAD ${branchLabel}@${headSha}; ${dirtyCount} uncommitted ${entryWord} in ${sourceRoot} were not carried.`
+    `${path.basename(sourceRoot)}: Session branch ${session} starts at Source HEAD ${branchLabel}@${headSha}; ${dirtyCount} uncommitted ${entries} in ${sourceRoot} ${verb} not carried.`
   );
 }
 
