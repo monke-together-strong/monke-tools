@@ -15,12 +15,14 @@
   "files": [
     "base.json",
     "dist",
+    "effect.json",
     "LICENSE",
     "README.md"
   ],
   "type": "module",
   "exports": {
     "./base.json": "./base.json",
+    "./effect.json": "./effect.json",
     "./oxfmt": {
       "types": "./dist/oxfmt.d.mts",
       "import": "./dist/oxfmt.mjs"
@@ -45,11 +47,11 @@
   },
   "devDependencies": {
     "oxfmt": "0.73.0",
-    "oxlint": "1.88.0"
+    "oxlint": "1.88.0",
+    "oxlint-tsgolint": "7.0.2004"
   },
   "peerDependencies": {
     "oxfmt": ">=0.71.0 <1",
-    "oxlint": "^1.86.0",
-    "oxlint-tsgolint": ">=7.0.2004"
+    "oxlint": "^1.86.0"
   }
 }

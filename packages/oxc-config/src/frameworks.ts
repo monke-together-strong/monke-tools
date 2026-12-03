@@ -10,7 +10,7 @@ import tanstackReactDoctor from "ultracite/oxlint/tanstack/js-plugins";
 import { parse } from "yaml";
 import * as z from "zod";
 
-const frameworkNames = ["react", "react-doctor", "shadcn", "tanstack"] as const;
+const frameworkNames = ["effect", "react", "react-doctor", "shadcn", "tanstack"] as const;
 
 export type Framework = (typeof frameworkNames)[number];
 
@@ -23,6 +23,7 @@ export type FrameworkScopes = Partial<Record<Framework, false | readonly string[
 interface FrameworkConfig {
   extends: OxlintConfig[];
   overrides: OxlintOverride[];
+  rules: DummyRuleMap;
   settings: NonNullable<OxlintConfig["settings"]>;
 }
 
@@ -33,10 +34,48 @@ interface PlacedPreset {
 
 interface FrameworkPresets {
   jsPluginNamespaces: readonly string[];
+  // Merge into root `rules` when covering `"."` so base root rules (like `perfectionist/sort-objects`) do not override it.
+  overlayRootRules?: boolean;
   presets: (directories: string[], scopes: FrameworkScopes) => PlacedPreset[];
 }
 
+const effectPreset: OxlintConfig = {
+  rules: {
+    // Effect.gen and Effect.fn take anonymous generator functions.
+    "func-names": ["error", "always", { generators: "never" }],
+    // Effect.all runs entries in key order, and Schema field order sets encoded JSON key order.
+    "perfectionist/sort-objects": [
+      "error",
+      {
+        type: "unsorted",
+        useConfigurationIf: { callingFunctionNamePattern: "^(Effect\\.all(With)?$|Schema\\.)" }
+      },
+      {
+        type: "unsorted",
+        useConfigurationIf: {
+          matchesAstSelector:
+            'ObjectExpression:has(> Property[value.callee.object.name="Schema"], > Property[value.object.name="Schema"])'
+        }
+      },
+      { partitionByComment: true }
+    ],
+    // Effect uses `void` as a generic success type in Deferred.make<void>() and Effect.callback<void, ...>().
+    "typescript/no-invalid-void-type": "off",
+    // Matches Effect.forEach by method name and suggests a for...of loop that drops Effect semantics.
+    "unicorn/no-array-for-each": "off",
+    // Mistakes callbacks in data-first calls like Effect.flatMap(x, fn) and Struct.map(obj, fn) for Array thisArg.
+    "unicorn/no-array-method-this-argument": "off",
+    // Flags curried `class X extends Schema.TaggedError<X>()(...)` factories, which do not throw.
+    "unicorn/throw-new-error": "off"
+  }
+};
+
 const frameworkPresets: Record<Framework, FrameworkPresets> = {
+  effect: {
+    jsPluginNamespaces: [],
+    overlayRootRules: true,
+    presets: (directories) => [{ directories, preset: effectPreset }]
+  },
   react: { jsPluginNamespaces: [], presets: (directories) => [{ directories, preset: react }] },
   "react-doctor": {
     jsPluginNamespaces: ["react-doctor"],
@@ -44,7 +83,7 @@ const frameworkPresets: Record<Framework, FrameworkPresets> = {
       { directories, preset: selectJsPlugins(["react-doctor"]) },
       // React Doctor's TanStack rules belong where both frameworks apply.
       {
-        directories: overlap(directories, normalizeDirectories(scopes.tanstack)),
+        directories: overlap(directories, normalizeFrameworkDirectories(scopes.tanstack)),
         preset: tanstackReactDoctor
       }
     ]
@@ -65,6 +104,7 @@ const frameworkDependencies = new Map<string, { coversPackage: boolean; framewor
   ["@shadcn/lint", { coversPackage: false, framework: "shadcn" }],
   ["@tanstack/react-router", { coversPackage: true, framework: "tanstack" }],
   ["@tanstack/react-start", { coversPackage: true, framework: "tanstack" }],
+  ["effect", { coversPackage: true, framework: "effect" }],
   ["oxlint-plugin-react-doctor", { coversPackage: false, framework: "react-doctor" }],
   ["react", { coversPackage: true, framework: "react" }]
 ]);
@@ -118,7 +158,7 @@ export function checkFrameworkCoverage(root: string, scopes: FrameworkScopes) {
       }
 
       if (!signal.coversPackage) {
-        return normalizeDirectories(scope).length === 0
+        return normalizeFrameworkDirectories(scope).length === 0
           ? [
               `${manifestPath} depends on ${dependency}, but frameworks["${signal.framework}"] lists no directories.`
             ]
@@ -144,28 +184,41 @@ export function checkFrameworkCoverage(root: string, scopes: FrameworkScopes) {
   }
 }
 
+function normalizeRuleName(rule: string): string {
+  return rule.startsWith("eslint/") ? rule.slice("eslint/".length) : rule;
+}
+
 /**
  * Oxlint applies overrides after root rules. Repeat the caller's rules after directory-scoped
  * presets so the caller can still override them.
  */
 export function resolveFrameworks(scopes: FrameworkScopes, rules: DummyRuleMap): FrameworkConfig {
-  const resolved: FrameworkConfig = { extends: [], overrides: [], settings: {} };
+  const resolved: FrameworkConfig = { extends: [], overrides: [], rules: {}, settings: {} };
+  const callerRuleNames = new Set(Object.keys(rules).map(normalizeRuleName));
 
   for (const framework of frameworkNames) {
-    const directories = normalizeDirectories(scopes[framework]);
+    const directories = normalizeFrameworkDirectories(scopes[framework]);
 
     if (directories.length === 0) {
       continue;
     }
 
-    const { jsPluginNamespaces, presets } = frameworkPresets[framework];
+    const { jsPluginNamespaces, overlayRootRules, presets } = frameworkPresets[framework];
     const placed = presets(directories, scopes).filter((entry) => entry.directories.length > 0);
 
     for (const { directories: presetDirectories, preset } of placed) {
       resolved.settings = { ...resolved.settings, ...preset.settings };
 
       if (presetDirectories.includes(".")) {
-        resolved.extends.push(preset);
+        if (overlayRootRules && preset.rules) {
+          for (const [rule, value] of Object.entries(preset.rules)) {
+            if (!callerRuleNames.has(normalizeRuleName(rule))) {
+              resolved.rules[rule] = value;
+            }
+          }
+        } else {
+          resolved.extends.push(preset);
+        }
       } else {
         resolved.overrides.push(...scopePreset(preset, presetDirectories));
       }
@@ -180,17 +233,27 @@ export function resolveFrameworks(scopes: FrameworkScopes, rules: DummyRuleMap):
     const plugins = placed.flatMap(({ preset }) => preset.plugins ?? []);
     const namespaces = new Set<string>([...plugins, ...jsPluginNamespaces]);
 
-    const tuning = Object.entries(rules).filter(([rule]) =>
-      namespaces.has(rule.split("/")[0] ?? "")
+    const presetRuleNames = new Set(
+      placed.flatMap(({ preset }) => Object.keys(preset.rules ?? {}).map(normalizeRuleName))
+    );
+
+    const tuning = Object.entries(rules).filter(
+      ([rule]) =>
+        namespaces.has(rule.split("/")[0] ?? "") || presetRuleNames.has(normalizeRuleName(rule))
     );
 
     if (scoped.length > 0 && tuning.length > 0) {
-      // A scoped override must list its built-in plugins again for Oxlint to apply their rule changes.
-      resolved.overrides.push({
-        files: within(scoped, ["**"]),
-        plugins,
+      const override: OxlintOverride = {
+        files: withinDirectories(scoped, ["**"]),
         rules: Object.fromEntries(tuning)
-      });
+      };
+
+      if (plugins.length > 0) {
+        // A scoped override must list its built-in plugins again for Oxlint to apply their rule changes.
+        override.plugins = plugins;
+      }
+
+      resolved.overrides.push(override);
     }
   }
 
@@ -198,7 +261,7 @@ export function resolveFrameworks(scopes: FrameworkScopes, rules: DummyRuleMap):
 }
 
 function scopePreset(preset: OxlintConfig, directories: readonly string[]): OxlintOverride[] {
-  const scoped: OxlintOverride = { files: within(directories, ["**"]) };
+  const scoped: OxlintOverride = { files: withinDirectories(directories, ["**"]) };
 
   if (preset.plugins) {
     scoped.plugins = preset.plugins;
@@ -215,10 +278,13 @@ function scopePreset(preset: OxlintConfig, directories: readonly string[]): Oxli
   return [
     scoped,
     ...(preset.overrides ?? []).map((override) => {
-      const nested: OxlintOverride = { ...override, files: within(directories, override.files) };
+      const nested: OxlintOverride = {
+        ...override,
+        files: withinDirectories(directories, override.files)
+      };
 
       if (override.excludeFiles) {
-        nested.excludeFiles = within(directories, override.excludeFiles);
+        nested.excludeFiles = withinDirectories(directories, override.excludeFiles);
       }
 
       return nested;
@@ -226,18 +292,21 @@ function scopePreset(preset: OxlintConfig, directories: readonly string[]): Oxli
   ];
 }
 
-function within(directories: readonly string[], globs: readonly string[]): string[] {
+export function withinDirectories(
+  directories: readonly string[],
+  globs: readonly string[]
+): string[] {
   return directories.flatMap((directory) => globs.map((glob) => `${directory}/${glob}`));
 }
 
-function normalizeDirectories(scope: FrameworkScopes[Framework]): string[] {
+export function normalizeFrameworkDirectories(scope: FrameworkScopes[Framework]): string[] {
   return (scope === false ? [] : (scope ?? [])).map((directory) =>
     path.posix.normalize(directory).replace(/\/$/u, "")
   );
 }
 
 function covers(scope: readonly string[], directory: string): boolean {
-  return normalizeDirectories(scope).some(
+  return normalizeFrameworkDirectories(scope).some(
     (scoped) => scoped === "." || directory === scoped || directory.startsWith(`${scoped}/`)
   );
 }

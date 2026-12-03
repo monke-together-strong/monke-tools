@@ -1,13 +1,19 @@
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
-import type { OxlintConfig, OxlintOverride } from "oxlint";
+import type { DummyRuleMap, OxlintConfig, OxlintOverride } from "oxlint";
 import antiSlop from "ultracite/oxlint/anti-slop";
 import core from "ultracite/oxlint/core";
 import vitest from "ultracite/oxlint/vitest";
 
 import type { FrameworkScopes } from "./frameworks.ts";
-import { checkFrameworkCoverage, findRepositoryRoot, resolveFrameworks } from "./frameworks.ts";
+import {
+  checkFrameworkCoverage,
+  findRepositoryRoot,
+  normalizeFrameworkDirectories,
+  resolveFrameworks,
+  withinDirectories
+} from "./frameworks.ts";
 
 export type { Framework, FrameworkScopes } from "./frameworks.ts";
 
@@ -49,7 +55,7 @@ const generatedFileIgnorePatterns = [
 ];
 
 export interface CreateOxlintConfigOptions extends OxlintConfig {
-  /** Ultracite framework presets and the directories they lint. */
+  /** Framework presets and the directories they lint. */
   frameworks?: FrameworkScopes;
   /**
    * Directory holding the config, whose package manifests are checked for framework dependencies.
@@ -82,6 +88,15 @@ export function createOxlintConfig(options: CreateOxlintConfigOptions = {}): Oxl
   checkFrameworkCoverage(root, frameworks);
 
   const framework = resolveFrameworks(frameworks, rules);
+  const effectDirectories = normalizeFrameworkDirectories(frameworks.effect);
+  const effectCoversRoot = effectDirectories.includes(".");
+
+  // @effect/vitest exposes `it.effect` rather than `test.effect`, and Ultracite's default
+  // `consistent-test-it` auto-fix rewrites `it(...)` to `test(...)` without importing `test`.
+  const effectVitestRule: DummyRuleMap["vitest/consistent-test-it"] = [
+    "error",
+    { fn: "it", withinDescribe: "it" }
+  ];
 
   const vitestOverrides = (vitest.overrides ?? []).map<OxlintOverride>((override) => {
     const excludeFiles = [...(override.excludeFiles ?? []), ...vitestExcludeFiles];
@@ -90,6 +105,7 @@ export function createOxlintConfig(options: CreateOxlintConfigOptions = {}): Oxl
       ...override,
       rules: {
         ...override.rules,
+        ...(effectCoversRoot ? { "vitest/consistent-test-it": effectVitestRule } : {}),
         "vitest/max-expects": "off"
       }
     };
@@ -100,6 +116,25 @@ export function createOxlintConfig(options: CreateOxlintConfigOptions = {}): Oxl
 
     return resolvedOverride;
   });
+
+  const effectVitestOverrides: OxlintOverride[] =
+    effectDirectories.length > 0 && !effectCoversRoot
+      ? vitestOverrides.map<OxlintOverride>((override) => {
+          const scoped: OxlintOverride = {
+            files: withinDirectories(effectDirectories, override.files),
+            plugins: ["vitest"],
+            rules: {
+              "vitest/consistent-test-it": effectVitestRule
+            }
+          };
+
+          if (override.excludeFiles) {
+            scoped.excludeFiles = override.excludeFiles;
+          }
+
+          return scoped;
+        })
+      : [];
 
   const vitestConfig: OxlintConfig = {
     ...vitest,
@@ -161,6 +196,7 @@ export function createOxlintConfig(options: CreateOxlintConfigOptions = {}): Oxl
           "node/no-process-env": "off"
         }
       },
+      ...effectVitestOverrides,
       ...framework.overrides,
       ...overrides
     ],
@@ -181,6 +217,8 @@ export function createOxlintConfig(options: CreateOxlintConfigOptions = {}): Oxl
       // Negated branches are often clearest for guard clauses and explicit definedness checks.
       "no-negated-condition": "off",
       "no-nested-ternary": "off",
+      // TypeScript checks real redeclarations; allow companion value + type names (Schema, Zod, as const).
+      "no-redeclare": "off",
       // Leave declaration order to the author. TypeScript checks direct access before initialization.
       "no-use-before-define": ["error", { classes: false, functions: false, variables: false }],
       "no-warning-comments": "off",
@@ -237,6 +275,7 @@ export function createOxlintConfig(options: CreateOxlintConfigOptions = {}): Oxl
       // Allow `return undefined` with an inferred return type. `noImplicitReturns` can require an
       // explicit return, and `no-useless-return` rejects a final bare `return`.
       "unicorn/no-useless-undefined": "off",
+      ...framework.rules,
       ...rules
     },
     settings: { ...framework.settings, ...settings }

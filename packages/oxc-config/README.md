@@ -23,6 +23,24 @@ The base preset contains runtime-neutral correctness and soundness settings. Con
 responsible for environment-specific options such as `lib`, `module`, `moduleResolution`, JSX,
 runtime types, and emit behavior.
 
+Effect repositories using `@effect/tsgo` can extend `@monke-together-strong/oxc-config/effect.json`
+instead. It extends `base.json` and configures `@effect/language-service` diagnostics (see
+`effect.json` for the exact severity map):
+
+```json
+{
+  "extends": "@monke-together-strong/oxc-config/effect.json",
+  "compilerOptions": {
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "noEmit": true
+  }
+}
+```
+
+Run typechecks through `effect-tsgo tsrs --noEmit`, while `vp lint` and `vp check` keep running
+unchanged.
+
 ## Oxc
 
 The presets compose Ultracite's native Oxc configuration while allowing repository-specific settings to override shared defaults.
@@ -58,8 +76,10 @@ vp check --fix
 ## Standalone Oxc
 
 ```sh
-bun add -D @monke-together-strong/oxc-config oxfmt oxlint oxlint-tsgolint
+bun add -D @monke-together-strong/oxc-config oxfmt oxlint
 ```
+
+Install `oxlint-tsgolint` alongside standalone `oxlint` if you run type-aware rules outside Vite+ 1.7+.
 
 ```ts
 // oxfmt.config.ts
@@ -78,6 +98,7 @@ The Oxfmt preset formats JSDoc and uses a print width of 100. It formats first-p
 The default Oxlint preset composes Ultracite's core, anti-slop, and Vitest presets and adds these shared rules:
 
 - Enables type-aware linting and TypeScript type checking, and rejects console calls and direct environment access so environment variables are read and validated through a centralized configuration boundary.
+- Disables `no-redeclare` so companion value and type declarations (`Schema`, Zod, `as const` objects) are allowed while TypeScript checks real redeclarations.
 - Uses `eslint-plugin-perfectionist` to sort object literals, destructuring, object types, interfaces, JSX props, enums, and heritage clauses while treating comments as intentional object and enum partitions, and disables Ultracite's `sort-keys` rule.
 - Disables anti-slop's `no-array-filter-map` because its suggested `flatMap` and iterator-helper rewrites run slower than `filter().map()` on Bun.
 - Loads `eslint-plugin-jsdoc` through Oxlint's JavaScript-plugin compatibility layer to reject undefined JSDoc types that Oxlint does not yet implement natively.
@@ -104,11 +125,12 @@ Every file also gets `mts/require-suppression-reason` and `unicorn/no-abusive-es
 
 ### Framework presets
 
-`frameworks` enables Ultracite's React, TanStack, and shadcn presets and React Doctor's rules in the listed directories, relative to the config. `"."` covers the whole repository.
+`frameworks` enables the Effect preset, Ultracite's React, TanStack, and shadcn presets, and React Doctor's rules in the listed directories, relative to the config. `"."` covers the whole repository.
 
 ```ts
 export default createOxlintConfig({
   frameworks: {
+    effect: ["."],
     react: ["apps/web"],
     "react-doctor": ["apps/web"],
     shadcn: ["apps/web"],
@@ -122,14 +144,21 @@ export default createOxlintConfig({
 
 Install `@shadcn/lint` for `shadcn` and `oxlint-plugin-react-doctor` for `react-doctor`. React Doctor's TanStack rules apply where the `react-doctor` and `tanstack` scopes overlap.
 
+The `effect` preset adjusts rules that clash with idiomatic Effect code inside its directories:
+
+- Allows anonymous generators for `Effect.gen` and `Effect.fn` (`func-names` with `generators: "never"`).
+- Disables `typescript/no-invalid-void-type`, `unicorn/throw-new-error`, `unicorn/no-array-for-each`, and `unicorn/no-array-method-this-argument`.
+- Keeps `perfectionist/sort-objects` from reordering `Effect.all`, `Effect.allWith`, `Schema.*` calls, and standalone field objects whose direct properties reference or call `Schema.*`.
+- Configures `vitest/consistent-test-it` to prefer `it` so plain tests align with `@effect/vitest`'s `it.effect`.
+
 `createOxlintConfig` throws when the root or a workspace `package.json` depends on one of these packages without a matching `frameworks` entry:
 
-- `react`, `@tanstack/react-router`, and `@tanstack/react-start` require the framework to cover the package that depends on them.
+- `effect`, `react`, `@tanstack/react-router`, and `@tanstack/react-start` require the framework to cover the package that depends on them.
 - `@shadcn/lint` and `oxlint-plugin-react-doctor` require the framework to list at least one directory.
 
 Workspaces come from `workspaces` in `package.json` and `packages` in `pnpm-workspace.yaml`. Set a framework to `false` to decline it. The check reads manifests from `root`, which defaults to the nearest directory at or above the working directory that contains `.git`. If the config is not at the repository root, pass its directory as `root`.
 
-Root `rules` for a directory-scoped framework's plugins, such as `react/*` or `shadcn/*`, apply inside its directories. When `react` is directory-scoped, an `overrides` entry that changes `react/*`, `react-perf/*`, or `jsx-a11y/*` rules must list those plugins in `plugins`. Otherwise Oxlint ignores the change.
+Root `rules` for a directory-scoped framework's plugins or overridden rules apply inside its directories. When `react` is directory-scoped, an `overrides` entry that changes `react/*`, `react-perf/*`, or `jsx-a11y/*` rules must list those plugins in `plugins`. Otherwise Oxlint ignores the change.
 
 ### Vitest scope
 
