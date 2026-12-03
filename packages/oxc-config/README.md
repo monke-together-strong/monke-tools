@@ -33,10 +33,31 @@ instead. It extends `base.json` and configures `@effect/language-service` diagno
   "compilerOptions": {
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
-    "noEmit": true
+    "noEmit": true,
+    "plugins": [
+      {
+        "name": "@effect/language-service",
+        "overrides": [
+          {
+            "include": ["**/*.test.ts", "**/*.test.tsx", "**/*.testkit.ts"],
+            "options": {
+              "diagnosticSeverity": {
+                "effectFnOpportunity": "off",
+                "globalJsonInEffect": "off"
+              }
+            }
+          }
+        ]
+      }
+    ]
   }
 }
 ```
+
+Plugin options in your tsconfig merge with the preset's severity map, and override `include`
+globs resolve relative to the tsconfig that declares them. Declare per-file `overrides`, such as
+the test exemptions above, in your own tsconfig; the preset ships none because its globs would
+resolve inside `node_modules`.
 
 Run typechecks through `effect-tsgo tsrs --noEmit`, while `vp lint` and `vp check` keep running
 unchanged.

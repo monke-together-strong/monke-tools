@@ -101,38 +101,7 @@
           "unnecessaryTypeofType": "error",
           "unsafeEffectTypeAssertion": "error",
           "unstableApiUsage": "off"
-        },
-        "overrides": [
-          {
-            "include": ["**/*.test.ts", "**/*.test.tsx"],
-            "options": {
-              "diagnosticSeverity": {
-                "effectFnOpportunity": "off",
-                "globalJsonInEffect": "off"
-              }
-            }
-          },
-          {
-            "include": [
-              "**/*.spec.ts",
-              "**/*.spec.tsx",
-              "**/*.testkit.ts",
-              "**/*.testkit.tsx",
-              "**/__tests__/**/*",
-              "**/test/**/*",
-              "**/tests/**/*",
-              "**/testkit/**/*",
-              "**/testing/**/*",
-              "**/fixtures/**/*",
-              "**/integration/**/*"
-            ],
-            "options": {
-              "diagnosticSeverity": {
-                "effectFnOpportunity": "off"
-              }
-            }
-          }
-        ]
+        }
       }
     ]
   }
