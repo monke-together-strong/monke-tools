@@ -6,8 +6,8 @@ description: 'Use when the user says things like "shepherd this PR", "babysit th
 # Shepherd PR
 
 If no PR exists yet, create it with `$pr`. Otherwise pick up the existing PR
-and mark it ready for review. Track CI and review coverage against its current
-head commit.
+and mark it ready for review. Track CI, required reviews, and open feedback
+against the PR.
 
 When `watch_pull_request` is available (such as in T3 Code), use it while
 waiting for CI or reviews.
@@ -26,8 +26,10 @@ and stop.
 
 For an open draft, run `gh pr ready <pr>`. Fetch the live base and head. If the
 base is not an ancestor of the head, rebase a clean PR checkout, push with
-`--force-with-lease`, and restart
-observation. Review and CI evidence must cover the new head after any push.
+`--force-with-lease`, and restart observation. After any push, CI and required
+reviews must cover the new head, and any human reviewer who requested changes
+must be satisfied. One review on any PR head satisfies coverage for an optional
+automated bot.
 
 ## Resolve CI failures
 
@@ -47,35 +49,46 @@ scope, report the diagnosis and ask about that scope.
 Once CI has no unresolved failure, inspect each reviewer's coverage before
 triggering a missing review. Read mutable bot comment bodies and update times,
 command replies, and covered commits. A check context alone is insufficient.
-Processing text or an accepted trigger for this head means review has started.
+Processing text or an accepted trigger means review has started.
 
-Optional integrations are best-effort. Record an optional reviewer as
-unavailable for this head when it has not started by the time CI finishes. A
-check description or comment can report a rate limit even on a passing check.
-For CodeRabbit, follow [CodeRabbit rate limits](RATE-LIMITS.md). Record any
+Optional integrations are best-effort. Once an optional automated bot (such as
+Codex or CodeRabbit) has reviewed any PR head, do not manually request another
+re-review on a later push unless the user asks or a required check demands it.
+If an optional reviewer has not started on any head by the time CI finishes,
+record it as unavailable. If one is rate-limited before reviewing any head
+(check descriptions and comments can report rate limits even on passing checks),
+follow [CodeRabbit rate limits](RATE-LIMITS.md) for CodeRabbit and record any
 other rate-limited reviewer as unavailable. Triage existing comments from
-unavailable reviewers. Avoid empty commits, PR-state toggles, and repeated
-triggers to wake reviewers. A required reviewer that cannot start is a blocker.
+unavailable reviewers. Avoid empty commits, PR-state toggles, and repeated wake
+triggers. A required reviewer that cannot start is a blocker.
 
 ## Address feedback
 
-Follow [Review fixes](../../references/internal/REVIEW_FIXES.md), replacing its
+Follow [Review fixes](../../references/internal/REVIEW_FIXES.md), carrying
+forward any
+[Review handoff](../../references/internal/REVIEW_FIXES.md#review-handoff) state
+from implementation and replacing
 [Local review loop](../../references/internal/REVIEW_FIXES.md#local-review-loop)
-with this skill's observation and finish loop, including after advisory-only
-fixes. Use the linked Spec, issue, and user request as the requirements,
-falling back to the PR description only when none exist and excluding any added
-scope notes.
+with PR observation. Use the linked Spec, issue, and user request as the
+requirements, falling back to the PR description only when none exist and
+excluding any added scope notes.
 
-Reply on each review thread with the concrete reason for any dismissed or
-deferred finding, and update the PR body with any scope note. For a human
-reviewer's requested changes or required review, reply with evidence or
-escalate to the user rather than dismissing unilaterally.
+Handle automated review bots separately from human and required reviews:
+
+- **Automated review bots (hosted bots and CLI fallbacks).** Triage all bot
+  comments on a head together against unmodified requirements. Push only for
+  validated loop-worthy findings, never solely for non-loop-worthy comments.
+  Reply on each dismissed or deferred thread with the concrete reason, and add
+  any scope note to the PR body. At the 10-round cap or on a `disputed` ledger
+  item, unwatch and hand off to the human user before another autonomous push.
+  Ignore bot replies on declined threads that add no new empirical evidence.
+- **Human reviewers and required reviews.** These reviews are uncapped and
+  never dismissed unilaterally. Reply with evidence, fix the issue, or escalate
+  to the user.
 
 Run the [documentation review](../../references/internal/DOC_REVIEW.md) before
 committing and pushing a fix that changes documentation, comments, or
-user-facing messages. Push fixes and return to observation. The push normally
-triggers re-review, so inspect reviewer state before requesting anything
-manually.
+user-facing messages. Push warranted fixes and return to observation.
 
 ## Finish
 
@@ -85,14 +98,19 @@ return to observation. For the current head, require all of the following:
 - The PR is not a draft.
 - CI is green and every observed failure has a verified repo-owned fix or an
   evidenced external cause.
-- Required reviews and automatic reviews that started have finished. Optional
-  non-starters are recorded as unavailable, and existing feedback is triaged.
-- Every reviewer thread you replied to has an answer, or five minutes have
-  passed without one.
-- No required changes or unresolved blockers remain, and the PR is mergeable.
+- Required reviews cover the current head. Optional automated bots have
+  reviewed at least one PR head (or are recorded as unavailable), any automatic
+  bot review already running on the current head has finished, and all existing
+  feedback is triaged.
+- Every human or required reviewer thread you replied to has an answer, or five
+  minutes have passed without one. Optional bot threads need no reply wait.
+- No required changes, unresolved loop-worthy findings, or unresolved
+  `disputed` ledger items remain, and the PR is mergeable.
 
-Report any scope notes and the triage ledger, including non-thread dismissals
-or deferrals such as local CLI reviews or top-level summary comments. With
-explicit merge authorization, including standing instructions such as "merge
-when ready", run `$merge-pr`. Otherwise report merge-ready. Shepherding
-requests, acknowledgments, and green checks alone do not authorize merging.
+Report the
+[Review handoff](../../references/internal/REVIEW_FIXES.md#review-handoff)
+fields, including non-thread dismissals or deferrals such as local CLI reviews
+or top-level summary comments. With explicit merge authorization, including
+standing instructions such as "merge when ready", run `$merge-pr`. Otherwise
+report merge-ready. Shepherding requests, acknowledgments, and green checks
+alone do not authorize merging.

@@ -10,12 +10,12 @@ Use `$tdd` where possible, at pre-agreed seams. Run focused tests, typechecking,
 and linting for the changed scope as you work, following the repo's instructions.
 
 Commit the task's changes before review, preserving unrelated checkout edits.
-Run `$code-review <review base> <Work target>`, omitting the target when absent.
-Invoke it directly from the implementation agent and give its reviewers the
+
+Read [Review fixes](../../references/internal/REVIEW_FIXES.md) before review so
+requirements, the compact triage ledger, and the shared round count start at
+Round 1. Run `$code-review <review base> <Work target>` (omitting the target
+when absent) directly from the implementation agent, giving reviewers the
 absolute checkout path.
 
-Resolve findings and verify completion using
-[Review fixes](../../references/internal/REVIEW_FIXES.md).
-
-Return the review base and final commit SHAs, a concise verification summary,
-and any remaining integration work.
+Return the [Review handoff](../../references/internal/REVIEW_FIXES.md#review-handoff)
+fields, a concise verification summary, and any remaining integration work.

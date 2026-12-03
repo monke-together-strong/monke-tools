@@ -6,24 +6,29 @@ description: Review changes since a fixed point along separate Standards and Spe
 Before starting a review, read and follow
 [Matt Pocock's base review workflow](../../references/imported/code-review/MAIN.md).
 
-Add these instructions to both sub-agent briefs:
+Keep sub-agent briefs free of severity or blocking tiers, and add these
+instructions to both sub-agent briefs:
 
-- Complete the full diff even after finding a blocker. Report all confirmed
-  findings together, overriding the word limit.
-- Report defect and failure-mode findings only when real callers, users,
-  attackers, existing data, or production conditions can produce the case after
-  this change, not merely a synthetic state or reproduction. Judge standards
-  breaches against live production code, and Spec gaps against the unmodified
+- Review the full diff in one pass and report all confirmed findings concisely
+  together, overriding the word limit.
+- Report defect and failure-mode findings only with **empirical** grounding in
+  actual callers, real data or captures, observed runtime behavior, or
+  documented external-system behavior within the product's threat model, not
+  merely a constructed reproduction or speculative state. Judge standards
+  against live production code, and Spec gaps against the unmodified
   requirements.
-- When a correctness finding exposes a broken invariant, inspect analogous
-  reachable states and directly affected production paths. Report the defect
-  class and all confirmed instances together, separating pre-existing or
-  out-of-area instances from defects of this change.
-- State the concrete trigger and real-world impact or recoverability for each
-  finding.
-- If a triage ledger is supplied, re-raise a settled item only with a new
-  reachable case or concrete evidence refuting its recorded reason. Unapproved
-  requirement omissions always qualify.
+- When an empirically evidenced correctness finding exposes a repeated defect
+  class in the diff, report the class and its confirmed instances together,
+  separating pre-existing instances from defects of this change.
+- For each finding, state: (a) the concrete trigger and cited evidence source
+  (capture, caller path, external doc, or the cited standard or requirement
+  line), (b) what fails or is lost and whether it recovers cleanly, and
+  (c) provenance (`requirement`, `this change`, `prior fix`, or
+  `pre-existing`). Leave triage to the caller and keep reports free of severity
+  or blocking tiers.
+- If a triage ledger is supplied, re-raise a settled item only with concrete new
+  empirical evidence refuting its recorded reason, or an unapproved omission of
+  a stated written requirement.
 
 Follow [Requirements](../../references/internal/REVIEW_FIXES.md#requirements)
 when briefing sub-agents: pass the unmodified requirements to the Spec

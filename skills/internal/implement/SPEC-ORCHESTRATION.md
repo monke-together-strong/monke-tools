@@ -40,8 +40,11 @@ checkout.
    `git rev-parse <review base>^{commit}`. Stop to ask if none can be identified.
 4. Launch a fresh implementer subagent for each ticket on the frontier,
    using the delegation prompt below.
-5. After a worker finishes implementation, review, and fixes, collect its commit
-   SHA, concise verification summary, and remaining integration work. Merge
+5. After a worker finishes implementation, review, and fixes, collect its
+   [Review handoff](../../references/internal/REVIEW_FIXES.md#review-handoff),
+   concise verification summary, and remaining integration work. Relay any
+   worker escalation (10-round cap, proposed requirement change, or `disputed`
+   ledger entry) to the human user rather than self-approving. Merge
    completed tickets one at a time into the integration branch, waiting for any
    worker using that checkout to finish first.
    Work already on that branch needs no merge. Check that the combined changes
@@ -59,8 +62,11 @@ checkout.
 8. Complete remaining Spec acceptance and integration work using scoped checks.
    Assign code fixes to an implementer. Resolve each deferred finding through
    a fix, verification, or explicit user acceptance of exclusion from scope.
-   Return the integration branch, final commit SHA, recorded review base SHA,
-   and concise verification summary.
+   Return the integration branch, final `HEAD` SHA, recorded review base SHA,
+   concise verification summary, merged compact triage ledger, merged scope
+   notes, and any open escalations. Each ticket carries its own 10-round cap per
+   [Shared round cap](../../references/internal/REVIEW_FIXES.md#shared-round-cap),
+   so the Spec's shipping phase starts at round 0.
 
 ## Delegation prompt
 
