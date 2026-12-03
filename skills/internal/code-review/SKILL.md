@@ -40,7 +40,7 @@ requirements.
 When the base workflow identifies coding-standards sources, include:
 
 - [Team coding baseline](../../references/internal/CODING_STANDARDS.md)
-- [principle-fix-root-causes](../../imported/principle-fix-root-causes/SKILL.md), for changes that fix a defect
+- [principle-fix-root-causes](../../references/imported/principle-fix-root-causes/MAIN.md), for changes that fix a defect
 - Repo coding standards discovered by the base workflow
 
 Apply the Team coding baseline as defaults. Repo coding standards take precedence on conflicts.

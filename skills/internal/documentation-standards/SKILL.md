@@ -30,7 +30,7 @@ Comment only what the code cannot express: design rationale, invariants, orderin
 
 ## Workarounds
 
-Explain the cause of each necessary workaround or lint and type suppression until the underlying issue is fixed. Check every workaround or suppression against the affected code and actual callers. Flag avoidable workarounds per [principle-fix-root-causes](../../imported/principle-fix-root-causes/SKILL.md), even when their comments are accurate.
+Explain the cause of each necessary workaround or lint and type suppression until the underlying issue is fixed. Check every workaround or suppression against the affected code and actual callers. Flag avoidable workarounds per [principle-fix-root-causes](../../references/imported/principle-fix-root-causes/MAIN.md), even when their comments are accurate.
 
 ## Documentation
 

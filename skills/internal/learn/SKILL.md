@@ -29,7 +29,7 @@ made the wrong path plausible, and why it prevailed. Tie the cause to evidence.
 
 When observed behavior violates an existing rule, treat that as evidence that
 the rule was insufficient in practice. Fix it per
-[principle-encode-lessons-in-structure](../../imported/principle-encode-lessons-in-structure/SKILL.md).
+[principle-encode-lessons-in-structure](../../references/imported/principle-encode-lessons-in-structure/MAIN.md).
 Prefer replacing weak wording to accumulating corrective rules. Citing the
 existing rule or promising compliance is not a fix.
 

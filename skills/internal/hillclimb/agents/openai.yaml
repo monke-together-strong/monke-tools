@@ -1,0 +1,5 @@
+interface:
+  display_name: "Hillclimb"
+  short_description: "Sustained keep-or-revert optimization loop against a frozen metric"
+policy:
+  allow_implicit_invocation: false

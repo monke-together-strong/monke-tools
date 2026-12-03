@@ -7,8 +7,9 @@ monke-tools redistributes the guidance listed below under its upstream licenses.
 ### pstack
 
 - Source: <https://github.com/backnotprop/pstack>
-- Included skills: `skills/imported/principle-encode-lessons-in-structure`, `skills/imported/principle-fix-root-causes`, `skills/imported/principle-test-behavior-not-implementation`, `skills/imported/technical-writing`, `skills/imported/unslop`
-- Included references: `skills/references/imported/show-me-your-work`
+- Included skills: `skills/imported/sharpen`, `skills/imported/technical-writing`, `skills/imported/unslop`
+- Included references: `skills/references/imported/benchmark-checklist`, `skills/references/imported/principle-encode-lessons-in-structure`, `skills/references/imported/principle-fix-root-causes`, `skills/references/imported/principle-test-behavior-not-implementation`, `skills/references/imported/show-me-your-work`
+- Adapted guidance: `skills/references/internal/PERFORMANCE.md` and `skills/internal/hillclimb`, from `skills/poteto-mode/playbooks/perf-issue.md` and `skills/poteto-mode/playbooks/hillclimb.md`
 - Copyright: Copyright (c) 2026 Lauren Tan
 - License: [MIT](https://github.com/backnotprop/pstack/blob/124f622bcaeac490e7e9dac6af83f3ef9611d554/LICENSE)
 
@@ -30,7 +31,7 @@ monke-tools redistributes the guidance listed below under its upstream licenses.
 
 - Source: <https://github.com/mattpocock/skills>
 - Included skills: `skills/imported/codebase-design`, `skills/imported/domain-modeling`, `skills/imported/grill-with-docs`, `skills/imported/grilling`, `skills/imported/handoff`, `skills/imported/improve-codebase-architecture`, `skills/imported/research`, `skills/imported/setup-matt-pocock-skills`, `skills/imported/tdd`, `skills/imported/teach`, `skills/imported/to-questionnaire`, `skills/imported/triage`, `skills/imported/wait-what`, `skills/imported/wizard`, `skills/imported/writing-for-agents`
-- Included references: `skills/references/imported/code-review`, `skills/references/imported/diagnosing-bugs`, `skills/references/imported/implement`, `skills/references/imported/pr`, `skills/references/imported/prototype`, `skills/references/imported/retro`, `skills/references/imported/to-spec`, `skills/references/imported/to-tickets`
+- Included references: `skills/references/imported/code-review`, `skills/references/imported/diagnosing-bugs`, `skills/references/imported/prototype`, `skills/references/imported/retro`, `skills/references/imported/to-spec`, `skills/references/imported/to-tickets`
 - Copyright: Copyright (c) 2026 Matt Pocock
 - License: [MIT](https://github.com/mattpocock/skills/blob/4588b32ecab9ecc9fc8cc6b6c5e7d675b6004b0d/LICENSE)
 

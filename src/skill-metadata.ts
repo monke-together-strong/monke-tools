@@ -33,6 +33,46 @@ const CodexSkillMetadataSchema = z.looseObject({
     .optional()
 });
 
+/** Read effective implicit-invocation flags from SKILL.md frontmatter and optional Codex metadata. */
+export function readSkillInvocationFlags(skillPath: string) {
+  const skillEntryPath = path.join(skillPath, "SKILL.md");
+  const skillMarkdown = readFileSync(skillEntryPath, "utf-8");
+
+  const frontmatterMatch = /^---\r?\n(?<frontmatter>[\s\S]*?)\r?\n---(?:\r?\n|$)/u.exec(
+    skillMarkdown
+  );
+
+  let disableModelInvocation = false;
+
+  if (frontmatterMatch) {
+    const label = `Skill frontmatter at ${skillEntryPath}`;
+
+    const frontmatter = parseSkillFrontmatterDocument(
+      frontmatterMatch.groups?.frontmatter ?? "",
+      label
+    );
+
+    const parsed = unwrapBoundaryResult(
+      SkillFrontmatterSchema.safeParse(frontmatter.toJS()),
+      label
+    );
+
+    disableModelInvocation = parsed["disable-model-invocation"] === true;
+  }
+
+  let disallowCodexImplicitInvocation = false;
+  const metadataPath = path.join(skillPath, "agents", "openai.yaml");
+
+  if (existsSync(metadataPath)) {
+    const label = `Codex metadata at ${metadataPath}`;
+    const document = parseMutableYamlDocument(readFileSync(metadataPath, "utf-8"), label);
+    const parsed = unwrapBoundaryResult(CodexSkillMetadataSchema.safeParse(document.toJS()), label);
+    disallowCodexImplicitInvocation = parsed.policy?.allow_implicit_invocation === false;
+  }
+
+  return { disableModelInvocation, disallowCodexImplicitInvocation };
+}
+
 /** Apply recorded overrides while preserving the skill body and other metadata. */
 export function setSkillMetadata(
   skillPath: string,

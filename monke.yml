@@ -4,9 +4,15 @@ skills:
   - commit: c81f1bf680803f9e3f0cade6adb62593f43fb61f
     source: https://github.com/backnotprop/pstack
     skills:
-      - principle-encode-lessons-in-structure
-      - principle-fix-root-causes
-      - principle-test-behavior-not-implementation
+      - slug: benchmark-checklist
+        kind: reference
+      - slug: principle-encode-lessons-in-structure
+        kind: reference
+      - slug: principle-fix-root-causes
+        kind: reference
+      - slug: principle-test-behavior-not-implementation
+        kind: reference
+      - sharpen
       - slug: show-me-your-work
         kind: reference
       - slug: technical-writing
@@ -35,8 +41,6 @@ skills:
       - grill-with-docs
       - grilling
       - handoff
-      - slug: implement
-        kind: reference
       - improve-codebase-architecture
       - slug: prototype
         kind: reference
@@ -56,11 +60,6 @@ skills:
       - wizard
       - slug: writing-for-agents
         modelInvocation: allow
-  - commit: 6f7f7831a625f040a8e06a0e7954826b87ce775a
-    source: https://github.com/mattpocock/skills/tree/main/skills/engineering/pr
-    skills:
-      - slug: pr
-        kind: reference
   - commit: 2fc5e1459efbbf06d92c7306517c286bf12490cf
     source: https://github.com/pbakaus/impeccable
     skills:
