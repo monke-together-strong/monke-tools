@@ -149,7 +149,13 @@ export function createOxlintConfig(options: CreateOxlintConfigOptions = {}): Oxl
       ...generatedFileIgnorePatterns,
       ...ignorePatterns
     ],
-    jsPlugins: [jsdocPlugin, perfectionistPlugin, mtsPlugin, ...(jsPlugins ?? [])],
+    jsPlugins: [
+      jsdocPlugin,
+      perfectionistPlugin,
+      mtsPlugin,
+      ...framework.jsPlugins,
+      ...(jsPlugins ?? [])
+    ],
     options: {
       typeAware: true,
       typeCheck: true,
@@ -276,7 +282,7 @@ export function createOxlintConfig(options: CreateOxlintConfigOptions = {}): Oxl
       // explicit return, and `no-useless-return` rejects a final bare `return`.
       "unicorn/no-useless-undefined": "off",
       ...framework.rules,
-      ...rules
+      ...framework.callerRules
     },
     settings: { ...framework.settings, ...settings }
   };

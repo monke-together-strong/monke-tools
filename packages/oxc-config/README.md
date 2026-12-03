@@ -33,10 +33,31 @@ instead. It extends `base.json` and configures `@effect/language-service` diagno
   "compilerOptions": {
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
-    "noEmit": true
+    "noEmit": true,
+    "plugins": [
+      {
+        "name": "@effect/language-service",
+        "overrides": [
+          {
+            "include": ["**/*.test.ts", "**/*.test.tsx", "**/*.testkit.ts"],
+            "options": {
+              "diagnosticSeverity": {
+                "effectFnOpportunity": "off",
+                "globalJsonInEffect": "off"
+              }
+            }
+          }
+        ]
+      }
+    ]
   }
 }
 ```
+
+`@effect/language-service` options in your tsconfig merge with the `diagnosticSeverity` map from
+`effect.json`. Override `include` globs resolve relative to the tsconfig that declares them.
+`effect.json` omits `overrides` because its globs would resolve inside `node_modules`. Declare
+per-file `overrides` in your tsconfig.
 
 Run typechecks through `effect-tsgo tsrs --noEmit`, while `vp lint` and `vp check` keep running
 unchanged.
@@ -150,6 +171,14 @@ The `effect` preset adjusts rules that clash with idiomatic Effect code inside i
 - Disables `typescript/no-invalid-void-type`, `unicorn/throw-new-error`, `unicorn/no-array-for-each`, and `unicorn/no-array-method-this-argument`.
 - Keeps `perfectionist/sort-objects` from reordering `Effect.all`, `Effect.allWith`, `Schema.*` calls, and standalone field objects whose direct properties reference or call `Schema.*`.
 - Configures `vitest/consistent-test-it` to prefer `it` so plain tests align with `@effect/vitest`'s `it.effect`.
+
+It also bundles the `anti-slop-effect` Oxlint plugin vendored from [`dmmulroy/anti-slop`](https://github.com/dmmulroy/anti-slop) (MIT; see `THIRD_PARTY_LICENSES.md`) and enables its five rules at `"error"` inside its directories:
+
+- `anti-slop-effect/no-manual-effect-error-tag` rejects `_tag` comparisons and switches inside `Effect.catch`, `Effect.catchAll`, and `Effect.catchIf` in favor of `Effect.catchTag`, `Effect.catchTags`, `Effect.catchReason`, or `Effect.catchReasons`.
+- `anti-slop-effect/no-manual-tag-comparison` rejects `_tag` comparisons and switches outside those catch handlers in favor of `Match`, `Predicate.isTagged`, or tagged-enum `$match`.
+- `anti-slop-effect/no-manual-tagged-construction` rejects literal `_tag` object construction (except `Match.when` and `Match.not` patterns) in favor of Schema, tagged class/error, or `Data.taggedEnum` constructors.
+- `anti-slop-effect/no-service-constructor-imports` rejects relative named `make<CapabilityName>` imports outside `*.test.*` and `*.spec.*` files so runtime callers yield services from Layers.
+- `anti-slop-effect/prefer-effect-match` rejects chained literal ternaries over the same value in favor of Effect's `Match`.
 
 `createOxlintConfig` throws when the root or a workspace `package.json` depends on one of these packages without a matching `frameworks` entry:
 
