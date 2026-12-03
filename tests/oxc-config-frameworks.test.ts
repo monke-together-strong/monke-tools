@@ -152,7 +152,7 @@ function reportedLines(root: string, target: string, code: string) {
   return linesFor(root, target, lintDiagnostics(root, target), code);
 }
 
-// Each lint spawns an Oxlint process, so a test that checks several codes lints each file once.
+// lintDiagnostics spawns an Oxlint process. Pass one result here to check several codes in one run.
 function linesFor(
   root: string,
   target: string,
