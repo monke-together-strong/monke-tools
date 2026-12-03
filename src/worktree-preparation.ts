@@ -15,6 +15,7 @@ import {
   validateWorktreeForSession
 } from "./git.ts";
 import type { CheckoutSource } from "./git.ts";
+import { createLogger } from "./logger.ts";
 import { samePath } from "./path-identity.ts";
 import { reconcileProjectSkills } from "./project-skills.ts";
 import {
@@ -279,10 +280,10 @@ function warnUncarriedDirtySource(
   const dirtyCount = status.split("\n").filter((line) => line.length > 0).length;
   const headSha = runGit(runtime, sourceRoot, ["rev-parse", "--short", "HEAD"]).trim();
   const branchLabel = currentBranch === "HEAD" ? "detached" : currentBranch;
-  const pathWord = dirtyCount === 1 ? "path" : "paths";
+  const entryWord = dirtyCount === 1 ? "entry" : "entries";
 
-  runtime.writeStderr(
-    `Warning: ${path.basename(sourceRoot)}: Session branch ${session} starts at Source HEAD ${branchLabel}@${headSha}; ${dirtyCount} uncommitted ${pathWord} in ${sourceRoot} were not carried.\n`
+  createLogger(runtime).warning(
+    `${path.basename(sourceRoot)}: Session branch ${session} starts at Source HEAD ${branchLabel}@${headSha}; ${dirtyCount} uncommitted ${entryWord} in ${sourceRoot} were not carried.`
   );
 }
 

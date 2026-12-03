@@ -18,7 +18,7 @@ import type * as z from "zod";
 import { createTempDirSync } from "../packages/kit/src/temp.ts";
 import { runCliAsync } from "../src/index.ts";
 import type { SelectPrompt, SessionRepoState, SessionState } from "../src/types.ts";
-import { createTestRuntime } from "./runtime-fixture.ts";
+import { createTestRuntime, getNoOpDockerBinDir } from "./runtime-fixture.ts";
 
 let tempDirectories = new DisposableStack();
 const runMonkeWorkerPath = fileURLToPath(new URL("run-monke-worker.ts", import.meta.url));
@@ -56,13 +56,19 @@ export function spawnMonkeWorker(options: {
   extraEnv?: Record<string, string>;
   monkeHome: string;
 }) {
+  const pathValue =
+    options.extraEnv !== undefined && Object.hasOwn(options.extraEnv, "PATH")
+      ? options.extraEnv.PATH
+      : [getNoOpDockerBinDir(), process.env.PATH ?? ""].filter(Boolean).join(path.delimiter);
+
   return Bun.spawn([process.execPath, runMonkeWorkerPath, ...options.args], {
     cwd: options.cwd,
     env: {
       ...process.env,
       ...NEUTRALIZED_WORKER_ENV,
       ...options.extraEnv,
-      MONKE_HOME: options.monkeHome
+      MONKE_HOME: options.monkeHome,
+      PATH: pathValue
     },
     stderr: "ignore",
     stdout: "ignore"
@@ -439,6 +445,8 @@ interface RunMonkeOptions {
   cwd: string;
   extraEnv?: Record<string, string | undefined>;
   monkeHome: string;
+  /** Replace PATH completely instead of prepending binDirectory and the default no-op docker stub. */
+  replacePath?: string;
 }
 
 export function runMonke(options: RunMonkeOptions) {
@@ -452,7 +460,11 @@ export function runMonke(options: RunMonkeOptions) {
 }
 
 export function runMonkeCapturingFailure(options: RunMonkeOptions) {
-  const pathSegments = [options.binDirectory ?? "", process.env.PATH ?? ""].filter(Boolean);
+  const pathValue =
+    options.replacePath ??
+    [options.binDirectory ?? "", getNoOpDockerBinDir(), process.env.PATH ?? ""]
+      .filter(Boolean)
+      .join(path.delimiter);
 
   const result = spawnSync(process.execPath, [runMonkeWorkerPath, ...options.args], {
     cwd: options.cwd,
@@ -464,7 +476,7 @@ export function runMonkeCapturingFailure(options: RunMonkeOptions) {
       ...options.extraEnv,
       MONKE_HOME: options.monkeHome,
       MONKE_TEST_PLATFORM: process.platform,
-      PATH: pathSegments.join(path.delimiter)
+      PATH: pathValue
     }
   });
 
@@ -488,7 +500,12 @@ export async function runMonkeAsync(options: {
 }) {
   let stdout = "";
   let stderr = "";
-  const pathSegments = [options.binDirectory ?? "", process.env.PATH ?? ""].filter(Boolean);
+
+  const pathSegments = [
+    options.binDirectory ?? "",
+    getNoOpDockerBinDir(),
+    process.env.PATH ?? ""
+  ].filter(Boolean);
 
   const runtime = createTestRuntime({
     cancelSelect: options.cancelSelect,

@@ -54,13 +54,14 @@ To use or release allocations, follow the
 [resource procedure](../../references/internal/RESOURCES.md).
 
 Run `mt chop` inside a Session or Ordinary worktree to remove it (for a Session,
-this removes the whole Session; for a live Ordinary worktree, it also stops and
-removes Compose-labeled containers created from that path), or run
-`mt chop <target>` from the Source checkout with a Session name, branch, or
-worktree path. Unlabeled ad-hoc `docker run` containers still require explicit
-removal. A thread bound to a removed worktree can never open again, so remove
-your own thread's worktree only as its final action, and run work that continues
-afterward from the Source checkout. Before removing a worktree or Session,
+this removes the whole Session), or run `mt chop <target>` from the Source
+checkout with a Session name, branch, or worktree path. Both Session removal
+(`mt chop` and `mt cleanup`) and live Ordinary `mt chop` stop and remove
+Compose-labeled containers created from live worktree paths. Unlabeled ad-hoc
+`docker run` containers still require explicit removal. A thread bound to a
+removed worktree can never open again, so remove your own thread's worktree only
+as its final action, and run work that continues afterward from the Source
+checkout. Before removing a worktree or Session,
 [clear reproducible generated changes](../../references/internal/CLEANUP_RECOVERY.md#generated-output)
 in each member and preserve the remaining work.
 

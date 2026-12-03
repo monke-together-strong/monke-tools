@@ -207,7 +207,15 @@ function removeLiveOrdinaryContainers(
 ) {
   const containers = inspectWorktreeContainers(runtime, worktreePath);
 
-  if (!containers || containers.stale || containers.matched.length === 0) {
+  if (!containers || containers.stale) {
+    return;
+  }
+
+  if (containers.matched.length === 0) {
+    if (containers.missingDirMatches.length > 0) {
+      removeWorktreeContainers(runtime, worktreePath, containers);
+    }
+
     return;
   }
 

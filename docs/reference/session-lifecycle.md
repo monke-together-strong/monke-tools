@@ -24,7 +24,7 @@ Part of the [domain glossary](../../GLOSSARY.md).
 
 **Cleanup obligation**: A retained requirement to release a Session member's checkout resources or run its recorded **Cleanup command** before finalization. _Avoid_: Cleanup eligibility, prepared state, worktree existence
 
-**Session removal**: Removal of a **Session**'s worktrees and state. **Chop** and **Cleanup** both satisfy retained teardown obligations and preserve local branches. **Cleanup** also preserves work identified for archiving or detached HEAD retention.
+**Session removal**: Removal of a **Session**'s worktrees and state. **Chop** and **Cleanup** both satisfy retained teardown obligations, stop and remove Compose-labeled containers created from live Session worktree paths, and preserve local branches. **Cleanup** also preserves work identified for archiving or detached HEAD retention.
 
 **Session finalization**: Completion of **Session removal** after its **Cleanup obligations** are satisfied and all recorded worktrees are gone.
 

@@ -1,10 +1,17 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync
+} from "node:fs";
 import path from "node:path";
 
 import { describe, expect, it } from "vite-plus/test";
 
-import { createRuntime } from "../src/runtime.ts";
-import { inspectWorktreeContainers } from "../src/worktree-containers.ts";
 import {
   ageWorktree,
   createRepo,
@@ -87,6 +94,33 @@ function readDockerLog(logFile: string): string[] {
     : [];
 }
 
+function createPathWithoutDocker(sandbox: string) {
+  const pathEntries = (process.env.PATH ?? "").split(path.delimiter).filter(Boolean);
+  const filtered: string[] = [];
+
+  for (const [index, entry] of pathEntries.entries()) {
+    if (!existsSync(path.join(entry, "docker"))) {
+      filtered.push(entry);
+      continue;
+    }
+
+    const mirrorDir = path.join(sandbox, `no-docker-bin-${index}`);
+    mkdirSync(mirrorDir, { recursive: true });
+
+    for (const name of readdirSync(entry)) {
+      if (name === "docker") {
+        continue;
+      }
+
+      symlinkSync(path.join(entry, name), path.join(mirrorDir, name));
+    }
+
+    filtered.push(mirrorDir);
+  }
+
+  return filtered.join(path.delimiter);
+}
+
 describe("worktree container cleanup", () => {
   it("stops and removes only Compose containers inside a live Ordinary worktree, never touching outside containers or networks", () => {
     const sandbox = makeTempDir("containers-ordinary-live");
@@ -158,22 +192,53 @@ describe("worktree container cleanup", () => {
     expect(calls.some((line) => line.startsWith("stop ") || line.startsWith("rm "))).toBeFalsy();
   });
 
-  it("is a silent no-op when the docker binary is missing from PATH", () => {
-    const sandbox = makeTempDir("containers-no-docker");
-    const emptyBin = path.join(sandbox, "empty-bin");
-    mkdirSync(emptyBin, { recursive: true });
-    let stderr = "";
+  it("warns without deleting containers whose recorded subdirectory was deleted inside a live worktree", () => {
+    const sandbox = makeTempDir("containers-deleted-subdir");
+    const home = path.join(sandbox, "home");
+    const binDirectory = path.join(sandbox, "bin");
+    const logFile = path.join(sandbox, "docker.log");
+    const root = createRepo(path.join(sandbox, "root"), { "README.md": "base\n" });
+    const ordinaryPath = path.join(sandbox, "t3", "deleted-subdir");
+    git(root, ["worktree", "add", "-b", "feature/deleted-subdir", ordinaryPath]);
+    const deletedSubdir = path.join(ordinaryPath, "removed-service");
 
-    const runtime = createRuntime({
-      cwd: sandbox,
-      env: { ...process.env, PATH: emptyBin },
-      writeStderr: (text) => {
-        stderr += text;
-      }
+    installDockerStub(binDirectory, logFile, {
+      containers: [{ id: "cid-subdir", project: "subdir-proj", workingDir: deletedSubdir }]
     });
 
-    expect(inspectWorktreeContainers(runtime, sandbox)).toBeNull();
-    expect(stderr).toBe("");
+    const result = runMonke({
+      args: ["chop", ordinaryPath],
+      binDirectory,
+      cwd: root,
+      monkeHome: home
+    });
+
+    expect(existsSync(ordinaryPath)).toBeFalsy();
+    expect(result.stderr).toContain("no longer exists (cid-subdir (subdir-proj))");
+    expect(result.stderr).toContain("leaving it for explicit manual removal");
+
+    const calls = readDockerLog(logFile);
+    expect(calls.some((line) => line.startsWith("stop ") || line.startsWith("rm "))).toBeFalsy();
+  });
+
+  it("is a silent no-op when the docker binary is missing from PATH", () => {
+    const sandbox = makeTempDir("containers-missing-cli");
+    const home = path.join(sandbox, "home");
+    const root = createRepo(path.join(sandbox, "root"), { "README.md": "base\n" });
+    const ordinaryPath = path.join(sandbox, "t3", "plain-wt");
+    git(root, ["worktree", "add", "-b", "feature/plain-wt", ordinaryPath]);
+    const minimalBin = createPathWithoutDocker(sandbox);
+    expect(Bun.which("docker", { PATH: minimalBin })).toBeNull();
+
+    const result = runMonke({
+      args: ["chop", ordinaryPath],
+      cwd: root,
+      monkeHome: home,
+      replacePath: minimalBin
+    });
+
+    expect(existsSync(ordinaryPath)).toBeFalsy();
+    expect(result.stderr.trim()).toBe(`Chopped Ordinary worktree ${ordinaryPath}`);
   });
 
   it("warns and proceeds with Ordinary chop when the Docker daemon is unreachable", () => {
@@ -261,6 +326,61 @@ describe("worktree container cleanup", () => {
     expect(existsSync(ordinaryPath)).toBeFalsy();
   });
 
+  it.each([
+    { label: "without submodules", withSubmodule: false },
+    { label: "with initialized submodules", withSubmodule: true }
+  ])("rechecks Ordinary worktree cleanliness after docker stop ($label)", ({ withSubmodule }) => {
+    const sandbox = makeTempDir("containers-ordinary-dirty-stop");
+    const home = path.join(sandbox, "home");
+    const binDirectory = path.join(sandbox, "bin");
+    const logFile = path.join(sandbox, "docker.log");
+    const root = createRepo(path.join(sandbox, "root"), { "README.md": "base\n" });
+
+    if (withSubmodule) {
+      const sub = createRepo(path.join(sandbox, "sub"), { "sub.txt": "sub\n" });
+      git(root, ["-c", "protocol.file.allow=always", "submodule", "add", sub, "vendor/sub"]);
+      git(root, ["commit", "-am", "add submodule"]);
+    }
+
+    const ordinaryPath = path.join(sandbox, "t3", "dirty-on-stop");
+    git(root, ["worktree", "add", "-b", "feature/dirty-on-stop", ordinaryPath]);
+
+    if (withSubmodule) {
+      git(ordinaryPath, ["-c", "protocol.file.allow=always", "submodule", "update", "--init"]);
+    }
+
+    const flushedPath = path.join(ordinaryPath, "flushed.txt");
+    installDockerStub(binDirectory, logFile, {
+      containers: [{ id: "cid-flush", project: "flush-proj", workingDir: ordinaryPath }],
+      dirtyOnStop: { content: "flushed on shutdown\n", filePath: flushedPath }
+    });
+
+    const dirtied = runMonkeCapturingFailure({
+      args: ["chop", ordinaryPath],
+      binDirectory,
+      cwd: root,
+      monkeHome: home
+    });
+
+    expect(dirtied.error?.message).toContain("Cannot remove dirty worktree");
+    expect(existsSync(flushedPath)).toBeTruthy();
+    expect(readFileSync(flushedPath, "utf-8")).toBe("flushed on shutdown\n");
+
+    rmSync(flushedPath);
+    installDockerStub(binDirectory, logFile, {
+      containers: []
+    });
+
+    runMonke({
+      args: ["chop", ordinaryPath],
+      binDirectory,
+      cwd: root,
+      monkeHome: home
+    });
+
+    expect(existsSync(ordinaryPath)).toBeFalsy();
+  });
+
   it("cleans leftover Compose containers during Session chop and revalidates before removing the worktree", () => {
     const sandbox = makeTempDir("containers-session-chop");
     const home = path.join(sandbox, "home");
@@ -292,7 +412,7 @@ describe("worktree container cleanup", () => {
       monkeHome: home
     });
 
-    expect(dirtied.error?.message).toMatch(/changed|untracked|dirty/iu);
+    expect(dirtied.error?.message).toContain("Cannot remove dirty worktree");
     expect(existsSync(adoptedPath)).toBeTruthy();
     expect(readDockerLog(logFile)).toContain("stop -t 10 cid-extra");
 
@@ -311,6 +431,64 @@ describe("worktree container cleanup", () => {
 
     expect(existsSync(adoptedPath)).toBeFalsy();
     expect(readDockerLog(logFile)).toContain("rm cid-extra");
+  });
+
+  it("inspects Docker only once per multi-repo Session removal when the daemon is unreachable", () => {
+    const sandbox = makeTempDir("containers-session-daemon-once");
+    const home = path.join(sandbox, "home");
+    const binDirectory = path.join(sandbox, "bin");
+    const logFile = path.join(sandbox, "docker.log");
+
+    createRepo(path.join(sandbox, "dep"), {
+      "db/.env": "PORT=5432\n",
+      "monke.yml": `apps:
+  db:
+    path: db
+    envFile: .env
+    mappings:
+      - port: DEP_PORT
+        env: PORT
+`,
+      "README.md": "dep\n"
+    });
+
+    const root = createRepo(path.join(sandbox, "root"), {
+      "api/.env": "DATABASE_PORT=5432\n",
+      "monke.yml": `apps:
+  api:
+    path: api
+external:
+  dep:
+    path: ../dep
+    pathEnv: DEP_DIR
+    mappings:
+      - port: DEP_PORT
+        app: api
+        env: DATABASE_PORT
+`,
+      "README.md": "root\n"
+    });
+
+    runMonke({ args: ["spawn", "feature/multi-daemon-down"], cwd: root, monkeHome: home });
+
+    installDockerStub(binDirectory, logFile, {
+      containers: [],
+      failPs: { exitCode: 1, stderr: "Cannot connect to the Docker daemon" }
+    });
+
+    const chopped = runMonke({
+      args: ["chop", "--force", "feature/multi-daemon-down"],
+      binDirectory,
+      cwd: root,
+      monkeHome: home
+    });
+
+    const warnings = chopped.stderr
+      .split("\n")
+      .filter((line) => line.includes("Could not inspect Docker containers"));
+
+    expect(warnings).toHaveLength(1);
+    expect(readDockerLog(logFile).filter((line) => line.startsWith("ps "))).toHaveLength(1);
   });
 
   it("stops live containers during mt cleanup --include-unowned --recover-with and warns on stale registrations", () => {

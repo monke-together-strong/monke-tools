@@ -73,6 +73,8 @@ export function runChop(runtime: Runtime, target: string | undefined, options: C
       options
     );
 
+    removeWorktreeContainers(runtime, preflight.worktree.path);
+
     const current = inspectOrdinaryWorktree(
       runtime,
       invocation.sourceRoot,
@@ -80,13 +82,17 @@ export function runChop(runtime: Runtime, target: string | undefined, options: C
       options
     );
 
+    if (current.mode !== preflight.mode) {
+      throw new MonkeError(
+        `Ordinary worktree presence changed during chop at ${current.worktree.path}. Retry mt chop once the worktree settles.`
+      );
+    }
+
     if (current.worktree.branch !== preflight.worktree.branch) {
       throw new MonkeError(
         `Ordinary worktree HEAD changed from ${preflight.worktree.branch ?? "detached"} to ${current.worktree.branch ?? "detached"} at ${current.worktree.path}. Retry mt chop once the worktree settles.`
       );
     }
-
-    removeWorktreeContainers(runtime, current.worktree.path);
 
     removeWorktree(runtime, invocation.sourceRoot, current.worktree.path, {
       force: current.mode === "stale" || current.forceGitRemoval

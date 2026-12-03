@@ -916,8 +916,8 @@ function minimumCodiffVersionForRuntime(runtime: Runtime) {
   return loadActiveToolInstall(getMonkeHome(runtime))?.manifest.minimumCodiffVersion;
 }
 
-export const ADOPTION_CONSEQUENCES =
-  "mt chop now removes this worktree with its Session, and default mt cleanup removes it once its work is preserved. Cleanup also stops process trees attached to it that are more than a day old. Later setup failure does not undo recorded ownership.";
+const ADOPTION_CONSEQUENCES =
+  "mt chop now removes this worktree with its Session, and default mt cleanup removes it once its work is preserved. Cleanup also stops process trees attached to it that are more than a day old. Later materialization failure does not undo recorded ownership.";
 
 export async function runMaterialize(runtime: Runtime) {
   const home = getMonkeHome(runtime);

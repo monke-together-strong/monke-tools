@@ -26,7 +26,9 @@ Paths resolve from the invoking directory.
   `MONKE_SOURCE_ROOT`, and `MONKE_WORKTREE_PATH` (no saved resource values); it
   must be safe to retry. Because `cwd` is the Source checkout, never pass a raw
   `docker compose down` command here — it would read the Source checkout's
-  `.env` and tear down the Source stack instead of the target worktree.
+  `.env` and tear down the Source stack instead of the target worktree. After
+  `--recover-with` succeeds, `mt cleanup` itself stops and removes
+  Compose-labeled containers created from the live Ordinary worktree path.
 - For a missing Session worktree with Cleanup obligations, restore it, run
   `mt chop <session> --cleanup-from-source` after verifying that the Source
   checkout's code, credentials, and infrastructure configuration can safely run

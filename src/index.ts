@@ -17,13 +17,7 @@ import {
   runActivateReleaseInstall
 } from "./installation.ts";
 import { runModelsGet } from "./model-roles.ts";
-import {
-  ADOPTION_CONSEQUENCES,
-  runSpawn,
-  runInstallDependencies,
-  runMaterialize,
-  runSetup
-} from "./monke.ts";
+import { runSpawn, runInstallDependencies, runMaterialize, runSetup } from "./monke.ts";
 import type { SpawnOptions } from "./monke.ts";
 import { runPrsCreate, runPrsList, runPrsPoll, runPrsTrack, runPrsUntrack } from "./pr-tracking.ts";
 import { runResources, runResourcesExec } from "./resource-lifecycle.ts";
@@ -152,7 +146,7 @@ function createProgram(runtime: Runtime) {
   program
     .command("materialize")
     .description(
-      `Materialize the current Session worktree and its Dependency repos. Inside an Ordinary worktree, adopts it into the Session for its branch. ${ADOPTION_CONSEQUENCES}`
+      "Materialize the current Session worktree and its Dependency repos. Inside an Ordinary worktree, adopts it into the Session for its branch. After adoption, mt chop removes that worktree with its Session, default mt cleanup removes it once its work is preserved, and Cleanup stops process trees attached to it that are more than a day old. Later materialization failure does not undo recorded ownership."
     )
     .action(() => runMaterialize(runtime));
 

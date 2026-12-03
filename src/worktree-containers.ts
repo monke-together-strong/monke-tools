@@ -23,21 +23,23 @@ export interface WorktreeContainer {
 
 export interface WorktreeContainerInspection {
   matched: WorktreeContainer[];
+  /** Containers whose recorded working_dir was a deleted subdirectory inside a live worktree. */
+  missingDirMatches: WorktreeContainer[];
   /** Compose projects matched inside the worktree that also have containers outside it. */
   sharedProjects: Map<string, string[]>;
   stale: boolean;
 }
 
 /**
- * Inspect Compose-labeled Docker containers created from `worktreePath` (or a subdirectory).
+ * List all Compose-labeled Docker containers once.
  *
  * Returns `null` when Docker is absent (silent no-op) or unreachable/timed out (after warning).
  * Never mutates Docker state.
  */
-export function inspectWorktreeContainers(
+export function listComposeContainers(
   runtime: Runtime,
-  worktreePath: string
-): WorktreeContainerInspection | null {
+  contextLabel: string
+): WorktreeContainer[] | null {
   let result;
 
   try {
@@ -59,7 +61,7 @@ export function inspectWorktreeContainers(
     }
 
     createLogger(runtime).warning(
-      `Could not inspect Docker containers for ${worktreePath} (${errorMessage(ThrownValueSchema.parse(cause))}); any Compose containers created from it were not removed.`
+      `Could not inspect Docker containers for ${contextLabel} (${errorMessage(ThrownValueSchema.parse(cause))}); any Compose containers created from it were not removed.`
     );
 
     return null;
@@ -71,16 +73,27 @@ export function inspectWorktreeContainers(
       : result.stderr.trim() || `exit code ${result.exitCode}`;
 
     createLogger(runtime).warning(
-      `Could not inspect Docker containers for ${worktreePath} (${detail}); any Compose containers created from it were not removed.`
+      `Could not inspect Docker containers for ${contextLabel} (${detail}); any Compose containers created from it were not removed.`
     );
 
     return null;
   }
 
-  const allContainers = parseComposeContainers(result.stdout);
+  return parseComposeContainers(result.stdout);
+}
 
+/** Match a pre-fetched list of Compose-labeled containers against one worktree path. */
+export function matchWorktreeContainers(
+  allContainers: readonly WorktreeContainer[],
+  worktreePath: string
+): WorktreeContainerInspection {
   if (allContainers.length === 0) {
-    return { matched: [], sharedProjects: new Map(), stale: !existsSync(worktreePath) };
+    return {
+      matched: [],
+      missingDirMatches: [],
+      sharedProjects: new Map(),
+      stale: !existsSync(worktreePath)
+    };
   }
 
   if (!existsSync(worktreePath)) {
@@ -90,15 +103,99 @@ export function inspectWorktreeContainers(
       containsPath(canonicalTarget, canonicalizeMissingPath(container.workingDir))
     );
 
-    return { matched, sharedProjects: new Map(), stale: true };
+    return { matched, missingDirMatches: [], sharedProjects: new Map(), stale: true };
   }
 
   const realTarget = realpathSync.native(worktreePath);
+  const { matched, missingDirMatches } = matchLiveWorktreeContainers(allContainers, realTarget);
+  const sharedProjects = collectSharedProjects(allContainers, matched);
+
+  return { matched, missingDirMatches, sharedProjects, stale: false };
+}
+
+/**
+ * Inspect Compose-labeled Docker containers created from `worktreePath` (or a subdirectory).
+ *
+ * Returns `null` when Docker is absent (silent no-op) or unreachable/timed out (after warning).
+ * Never mutates Docker state.
+ */
+export function inspectWorktreeContainers(
+  runtime: Runtime,
+  worktreePath: string
+): WorktreeContainerInspection | null {
+  const allContainers = listComposeContainers(runtime, worktreePath);
+
+  return allContainers === null ? null : matchWorktreeContainers(allContainers, worktreePath);
+}
+
+/**
+ * Stop and remove Compose-labeled containers belonging to a live worktree by container ID.
+ *
+ * Never removes networks or volumes. For stale/missing worktree paths or containers whose recorded
+ * subdirectory was deleted, only warns so containers can be recovered explicitly.
+ */
+export function removeWorktreeContainers(
+  runtime: Runtime,
+  worktreePath: string,
+  providedInspection?: WorktreeContainerInspection | null
+): void {
+  const inspection =
+    providedInspection === undefined
+      ? inspectWorktreeContainers(runtime, worktreePath)
+      : providedInspection;
+
+  if (!inspection) {
+    return;
+  }
+
+  const logger = createLogger(runtime);
+
+  if (inspection.stale) {
+    if (inspection.matched.length > 0) {
+      logger.warning(
+        `Worktree ${worktreePath} is missing; leaving ${inspection.matched.length} Docker Compose container${inspection.matched.length === 1 ? "" : "s"} (${formatContainerList(inspection.matched)}) for explicit manual removal.`
+      );
+    }
+
+    return;
+  }
+
+  if (inspection.missingDirMatches.length > 0) {
+    const count = inspection.missingDirMatches.length;
+
+    logger.warning(
+      `Working directory for ${count} Docker Compose container${count === 1 ? "" : "s"} under ${worktreePath} no longer exists (${formatContainerList(inspection.missingDirMatches)}); leaving ${count === 1 ? "it" : "them"} for explicit manual removal.`
+    );
+  }
+
+  if (inspection.matched.length === 0) {
+    return;
+  }
+
+  for (const [project, externalDirs] of inspection.sharedProjects) {
+    logger.warning(
+      `Compose project ${project} also has containers outside ${worktreePath} (${externalDirs.join(", ")}); removing only containers created from ${worktreePath}.`
+    );
+  }
+
+  for (const container of inspection.matched) {
+    stopAndRemoveContainer(runtime, worktreePath, container);
+  }
+}
+
+function matchLiveWorktreeContainers(
+  allContainers: readonly WorktreeContainer[],
+  realTarget: string
+) {
   const matched: WorktreeContainer[] = [];
-  const matchedIds = new Set<string>();
+  const missingDirMatches: WorktreeContainer[] = [];
 
   for (const container of allContainers) {
     if (!existsSync(container.workingDir)) {
+      if (containsPath(realTarget, canonicalizeMissingPath(container.workingDir))) {
+        missingDirMatches.push(container);
+      }
+
       continue;
     }
 
@@ -112,11 +209,18 @@ export function inspectWorktreeContainers(
 
     if (containsPath(realTarget, realWorkingDir)) {
       matched.push(container);
-      matchedIds.add(container.id);
     }
   }
 
+  return { matched, missingDirMatches };
+}
+
+function collectSharedProjects(
+  allContainers: readonly WorktreeContainer[],
+  matched: readonly WorktreeContainer[]
+) {
   const sharedProjects = new Map<string, string[]>();
+  const matchedIds = new Set(matched.map((container) => container.id));
   const matchedProjects = new Set(matched.map((container) => container.project));
 
   for (const container of allContainers) {
@@ -132,95 +236,52 @@ export function inspectWorktreeContainers(
     }
   }
 
-  return { matched, sharedProjects, stale: false };
+  return sharedProjects;
 }
 
-export interface WorktreeContainerRemovalResult {
-  removedIds: string[];
-}
-
-/**
- * Stop and remove Compose-labeled containers belonging to a live worktree by container ID.
- *
- * Never removes networks or volumes. For stale/missing worktree paths where canonical identity
- * cannot be verified, only warns so containers can be recovered explicitly.
- */
-export function removeWorktreeContainers(
+function stopAndRemoveContainer(
   runtime: Runtime,
   worktreePath: string,
-  providedInspection?: WorktreeContainerInspection | null
-): WorktreeContainerRemovalResult {
-  const inspection =
-    providedInspection === undefined
-      ? inspectWorktreeContainers(runtime, worktreePath)
-      : providedInspection;
+  container: WorktreeContainer
+) {
+  const stop = runtime.exec(
+    "docker",
+    ["stop", "-t", String(DOCKER_STOP_GRACE_SECONDS), container.id],
+    { allowFailure: true, timeoutSeconds: DOCKER_STOP_TIMEOUT_SECONDS }
+  );
 
-  if (!inspection || inspection.matched.length === 0) {
-    return { removedIds: [] };
-  }
-
-  const logger = createLogger(runtime);
-
-  if (inspection.stale) {
-    const summary = inspection.matched
-      .map((container) => `${container.id} (${container.project})`)
-      .join(", ");
-
-    logger.warning(
-      `Worktree ${worktreePath} is missing; leaving ${inspection.matched.length} Docker Compose container${inspection.matched.length === 1 ? "" : "s"} (${summary}) for explicit manual removal.`
-    );
-
-    return { removedIds: [] };
-  }
-
-  for (const [project, externalDirs] of inspection.sharedProjects) {
-    logger.warning(
-      `Compose project ${project} also has containers outside ${worktreePath} (${externalDirs.join(", ")}); removing only containers created from ${worktreePath}.`
+  if (stop.timedOut) {
+    throw new MonkeError(
+      `Timed out stopping Docker container ${container.id} (${container.project}) for ${worktreePath}`
     );
   }
 
-  const removedIds: string[] = [];
-
-  for (const container of inspection.matched) {
-    const stop = runtime.exec(
-      "docker",
-      ["stop", "-t", String(DOCKER_STOP_GRACE_SECONDS), container.id],
-      { allowFailure: true, timeoutSeconds: DOCKER_STOP_TIMEOUT_SECONDS }
+  if (stop.exitCode !== 0 && !isNoSuchContainer(stop.stderr)) {
+    throw new MonkeError(
+      `Failed to stop Docker container ${container.id} (${container.project}) for ${worktreePath}: ${stop.stderr.trim() || `exit code ${stop.exitCode}`}`
     );
-
-    if (stop.timedOut) {
-      throw new MonkeError(
-        `Timed out stopping Docker container ${container.id} (${container.project}) for ${worktreePath}`
-      );
-    }
-
-    if (stop.exitCode !== 0 && !isNoSuchContainer(stop.stderr)) {
-      throw new MonkeError(
-        `Failed to stop Docker container ${container.id} (${container.project}) for ${worktreePath}: ${stop.stderr.trim() || `exit code ${stop.exitCode}`}`
-      );
-    }
-
-    const rm = runtime.exec("docker", ["rm", container.id], {
-      allowFailure: true,
-      timeoutSeconds: DOCKER_RM_TIMEOUT_SECONDS
-    });
-
-    if (rm.timedOut) {
-      throw new MonkeError(
-        `Timed out removing Docker container ${container.id} (${container.project}) for ${worktreePath}`
-      );
-    }
-
-    if (rm.exitCode !== 0 && !isNoSuchContainer(rm.stderr)) {
-      throw new MonkeError(
-        `Failed to remove Docker container ${container.id} (${container.project}) for ${worktreePath}: ${rm.stderr.trim() || `exit code ${rm.exitCode}`}`
-      );
-    }
-
-    removedIds.push(container.id);
   }
 
-  return { removedIds };
+  const rm = runtime.exec("docker", ["rm", container.id], {
+    allowFailure: true,
+    timeoutSeconds: DOCKER_RM_TIMEOUT_SECONDS
+  });
+
+  if (rm.timedOut) {
+    throw new MonkeError(
+      `Timed out removing Docker container ${container.id} (${container.project}) for ${worktreePath}`
+    );
+  }
+
+  if (rm.exitCode !== 0 && !isNoSuchContainer(rm.stderr)) {
+    throw new MonkeError(
+      `Failed to remove Docker container ${container.id} (${container.project}) for ${worktreePath}: ${rm.stderr.trim() || `exit code ${rm.exitCode}`}`
+    );
+  }
+}
+
+function formatContainerList(containers: readonly WorktreeContainer[]) {
+  return containers.map((container) => `${container.id} (${container.project})`).join(", ");
 }
 
 function parseComposeContainers(stdout: string): WorktreeContainer[] {

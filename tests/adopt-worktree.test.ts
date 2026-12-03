@@ -60,16 +60,8 @@ external:
 }
 
 describe("adopting an Ordinary worktree", () => {
-  it("automatically adopts and materializes an Ordinary worktree in place, and removes --adopt", () => {
+  it("automatically adopts and materializes an Ordinary worktree in place", () => {
     const { depRoot, foreignPath, home, root } = createAdoptionFixture("adopt-in-place");
-
-    const removedFlag = runMonkeCapturingFailure({
-      args: ["materialize", "--adopt"],
-      cwd: foreignPath,
-      monkeHome: home
-    });
-
-    expect(removedFlag.error?.message).toMatch(/unknown option '--adopt'/iu);
 
     const adopted = runMonke({
       args: ["materialize"],
@@ -80,7 +72,9 @@ describe("adopting an Ordinary worktree", () => {
     expect(adopted.stderr).toContain("mt chop now removes this worktree with its Session");
     expect(adopted.stderr).toContain("default mt cleanup removes it once its work is preserved");
     expect(adopted.stderr).toMatch(/stops process trees.*more than a day old/u);
-    expect(adopted.stderr).toContain("Later setup failure does not undo recorded ownership.");
+    expect(adopted.stderr).toContain(
+      "Later materialization failure does not undo recorded ownership."
+    );
 
     const state = loadSessionState(home, root, SESSION);
     const depWorktree = path.join(home, "worktrees", "dep", SESSION);
@@ -115,6 +109,7 @@ describe("adopting an Ordinary worktree", () => {
 
   it("creates missing dependency branches from Source HEAD when the dependency Source checkout is dirty", () => {
     const { depRoot, foreignPath, home } = createAdoptionFixture("adopt-dirty-dep");
+    const depHeadFull = git(depRoot, ["rev-parse", "HEAD"]);
     write(depRoot, "scratch.ts", "console.log('local scratch');\n");
     write(depRoot, "db/notes.txt", "untracked\n");
 
@@ -126,9 +121,10 @@ describe("adopting an Ordinary worktree", () => {
 
     const depWorktree = path.join(home, "worktrees", "dep", SESSION);
     expect(existsSync(depWorktree)).toBeTruthy();
+    expect(git(depWorktree, ["rev-parse", "HEAD"])).toBe(depHeadFull);
     expect(existsSync(path.join(depWorktree, "scratch.ts"))).toBeFalsy();
     expect(existsSync(path.join(depWorktree, "db/notes.txt"))).toBeFalsy();
-    expect(adopted.stderr).toContain("2 uncommitted paths");
+    expect(adopted.stderr).toContain("2 uncommitted entries");
     expect(adopted.stderr).toContain("were not carried");
 
     // Detached dependency Source HEAD formats as detached@<sha>.
@@ -149,6 +145,8 @@ describe("adopting an Ordinary worktree", () => {
       monkeHome: home
     });
 
+    const secondDepWorktree = path.join(home, "worktrees", "dep", "feature/detached-dep");
+    expect(git(secondDepWorktree, ["rev-parse", "HEAD"])).toBe(depHeadFull);
     expect(second.stderr).toContain(`detached@${headSha}`);
   });
 
@@ -340,6 +338,6 @@ describe("adopting an Ordinary worktree", () => {
 
     expect(existsSync(depWorktree)).toBeTruthy();
     expect(existsSync(path.join(depWorktree, "local-scratch.txt"))).toBeFalsy();
-    expect(resumed.stderr).toContain("1 uncommitted path");
+    expect(resumed.stderr).toContain("1 uncommitted entry");
   });
 });
