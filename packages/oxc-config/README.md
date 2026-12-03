@@ -151,6 +151,14 @@ The `effect` preset adjusts rules that clash with idiomatic Effect code inside i
 - Keeps `perfectionist/sort-objects` from reordering `Effect.all`, `Effect.allWith`, `Schema.*` calls, and standalone field objects whose direct properties reference or call `Schema.*`.
 - Configures `vitest/consistent-test-it` to prefer `it` so plain tests align with `@effect/vitest`'s `it.effect`.
 
+It also bundles the `anti-slop-effect` Oxlint plugin vendored from [`dmmulroy/anti-slop`](https://github.com/dmmulroy/anti-slop) (MIT; see `THIRD_PARTY_LICENSES.md`) and enables its five rules at `"error"` inside its directories:
+
+- `anti-slop-effect/no-manual-effect-error-tag` rejects `_tag` comparisons and switches inside `Effect.catch`, `Effect.catchAll`, and `Effect.catchIf` in favor of `Effect.catchTag`, `Effect.catchTags`, `Effect.catchReason`, or `Effect.catchReasons`.
+- `anti-slop-effect/no-manual-tag-comparison` rejects `_tag` comparisons and switches outside those catch handlers in favor of `Match`, `Predicate.isTagged`, or tagged-enum `$match`.
+- `anti-slop-effect/no-manual-tagged-construction` rejects literal `_tag` object construction (except `Match.when` and `Match.not` patterns) in favor of Schema, tagged class/error, or `Data.taggedEnum` constructors.
+- `anti-slop-effect/no-service-constructor-imports` rejects relative named `make<CapabilityName>` imports outside `*.test.*` and `*.spec.*` files so runtime callers yield services from Layers.
+- `anti-slop-effect/prefer-effect-match` rejects chained literal ternaries over the same value in favor of Effect's `Match`.
+
 `createOxlintConfig` throws when the root or a workspace `package.json` depends on one of these packages without a matching `frameworks` entry:
 
 - `effect`, `react`, `@tanstack/react-router`, and `@tanstack/react-start` require the framework to cover the package that depends on them.

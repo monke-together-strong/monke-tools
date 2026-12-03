@@ -17,7 +17,8 @@
     "dist",
     "effect.json",
     "LICENSE",
-    "README.md"
+    "README.md",
+    "THIRD_PARTY_LICENSES.md"
   ],
   "type": "module",
   "exports": {

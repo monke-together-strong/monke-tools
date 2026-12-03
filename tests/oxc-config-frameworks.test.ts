@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { describe, expect, it } from "vite-plus/test";
 import * as z from "zod";
@@ -72,6 +72,47 @@ test("uses test at top level", () => {
   expect(1).toBe(1);
 });
 `;
+
+const antiSlopEffectSample = `import { makeIssueService } from "./issue-service.ts";
+
+declare const Effect: {
+  catch<A>(fn: (error: { _tag: string; reason: { _tag: string } }) => A): A;
+  catchAll<A>(fn: (error: { _tag: string; reason: { _tag: string } }) => A): A;
+  catchTag<A>(tag: string, fn: (error: { reason: { _tag: string } }) => A): A;
+};
+declare const Match: {
+  when<A>(pattern: { _tag: string }, fn: () => A): A;
+};
+declare const kind: string;
+declare const value: { _tag: string };
+
+export const fromCatch = Effect.catch((error) => (error._tag === "NotFound" ? 1 : 2));
+export const fromCatchReason = Effect.catchAll((error) =>
+  error.reason._tag === "Timeout" ? 1 : 2
+);
+export const allowedCatchTag = Effect.catchTag("Wrapper", () => 1);
+export const manualTagCheck = value._tag === "Ready";
+export const manualTaggedObject = { _tag: "Ready", payload: 1 };
+export const allowedMatchPattern = Match.when({ _tag: "Ready" }, () => 1);
+export const chainedTernary = kind === "a" ? 1 : kind === "b" ? 2 : 3;
+export const serviceCtor = makeIssueService;
+`;
+
+const antiSlopEffectTestImportSample = `import { makeIssueService } from "./issue-service.ts";
+
+declare const value: { _tag: string };
+
+export const serviceCtor = makeIssueService;
+export const manualTagCheck = value._tag === "Ready";
+`;
+
+const allAntiSlopEffectCodes = [
+  "anti-slop-effect(no-manual-effect-error-tag)",
+  "anti-slop-effect(no-manual-tag-comparison)",
+  "anti-slop-effect(no-manual-tagged-construction)",
+  "anti-slop-effect(no-service-constructor-imports)",
+  "anti-slop-effect(prefer-effect-match)"
+];
 
 const oxlintReportSchema = z.object({
   diagnostics: z.array(
@@ -399,5 +440,170 @@ export type Status = (typeof Status)[keyof typeof Status];
     expect(manifest.exports["./effect.json"]).toBe("./effect.json");
     expect(resolved.compilerOptions.strict).toBeTruthy();
     expect(resolved.compilerOptions.noUncheckedIndexedAccess).toBeTruthy();
+  });
+
+  it.each([
+    {
+      effectScope: ["apps/server"],
+      label: "directory-scoped",
+      runtimeFile: "apps/server/src/service.ts",
+      testFile: "apps/server/src/service.test.ts"
+    },
+    {
+      effectScope: ["."],
+      label: "repo-wide",
+      runtimeFile: "src/service.ts",
+      testFile: "src/service.test.ts"
+    }
+  ])(
+    "enforces all anti-slop-effect rules in $label effect scope and honors caller overrides",
+    ({ effectScope, runtimeFile, testFile }) => {
+      const root = makeTempDir("oxc-anti-slop-effect");
+      write(root, runtimeFile, antiSlopEffectSample);
+      write(root, testFile, antiSlopEffectTestImportSample);
+
+      const defaultConfig = createOxlintConfig({
+        frameworks: { effect: effectScope },
+        options: { typeAware: false, typeCheck: false },
+        root
+      });
+
+      write(root, "oxlint.config.mjs", `export default ${JSON.stringify(defaultConfig)};\n`);
+
+      const defaultCodes = lintCodes(root, runtimeFile);
+
+      for (const code of allAntiSlopEffectCodes) {
+        expect(defaultCodes).toContain(code);
+      }
+
+      expect(
+        reportedLines(root, runtimeFile, "anti-slop-effect(no-manual-effect-error-tag)")
+      ).toStrictEqual([
+        'export const fromCatch = Effect.catch((error) => (error._tag === "NotFound" ? 1 : 2));',
+        'error.reason._tag === "Timeout" ? 1 : 2'
+      ]);
+      expect(
+        reportedLines(root, runtimeFile, "anti-slop-effect(no-manual-tagged-construction)")
+      ).toStrictEqual(['export const manualTaggedObject = { _tag: "Ready", payload: 1 };']);
+      expect(
+        reportedLines(root, runtimeFile, "anti-slop-effect(no-manual-tag-comparison)")
+      ).toStrictEqual(['export const manualTagCheck = value._tag === "Ready";']);
+      const testCodes = lintCodes(root, testFile);
+
+      expect(testCodes).toContain("anti-slop-effect(no-manual-tag-comparison)");
+      expect(testCodes).not.toContain("anti-slop-effect(no-service-constructor-imports)");
+
+      const overriddenConfig = createOxlintConfig({
+        frameworks: { effect: effectScope },
+        options: { typeAware: false, typeCheck: false },
+        root,
+        rules: { "anti-slop-effect/prefer-effect-match": "off" }
+      });
+
+      write(root, "oxlint.config.mjs", `export default ${JSON.stringify(overriddenConfig)};\n`);
+
+      const overriddenCodes = lintCodes(root, runtimeFile);
+
+      expect(overriddenCodes).not.toContain("anti-slop-effect(prefer-effect-match)");
+
+      for (const code of allAntiSlopEffectCodes.filter(
+        (entry) => entry !== "anti-slop-effect(prefer-effect-match)"
+      )) {
+        expect(overriddenCodes).toContain(code);
+      }
+    }
+  );
+
+  it("keeps anti-slop-effect out of non-Effect directories and disabled configs", () => {
+    const root = makeTempDir("oxc-anti-slop-effect-isolation");
+    write(root, "apps/server/src/service.ts", antiSlopEffectSample);
+    write(root, "packages/plain/src/service.ts", antiSlopEffectSample);
+
+    const scopedTunedConfig = createOxlintConfig({
+      frameworks: { effect: ["apps/server"] },
+      options: { typeAware: false, typeCheck: false },
+      root,
+      rules: { "anti-slop-effect/prefer-effect-match": "warn" }
+    });
+
+    write(root, "oxlint.config.mjs", `export default ${JSON.stringify(scopedTunedConfig)};\n`);
+
+    const serverCodes = lintCodes(root, "apps/server/src/service.ts");
+    const plainCodes = lintCodes(root, "packages/plain/src/service.ts");
+
+    for (const code of allAntiSlopEffectCodes) {
+      expect(serverCodes).toContain(code);
+      expect(plainCodes).not.toContain(code);
+    }
+
+    const disabledConfig = createOxlintConfig({
+      options: { typeAware: false, typeCheck: false },
+      root
+    });
+
+    write(root, "oxlint.config.mjs", `export default ${JSON.stringify(disabledConfig)};\n`);
+
+    const disabledCodes = lintCodes(root, "apps/server/src/service.ts");
+
+    for (const code of allAntiSlopEffectCodes) {
+      expect(disabledCodes).not.toContain(code);
+    }
+  });
+
+  it("resolves and runs the packed anti-slop-effect plugin from dist/", () => {
+    const packageDir = path.join(projectRoot, "packages/oxc-config");
+
+    const packed = spawnSync(process.execPath, ["run", "--cwd", packageDir, "prepack"], {
+      cwd: projectRoot,
+      encoding: "utf-8",
+      env: oxlintEnv
+    });
+
+    expect(packed.status).toBe(0);
+
+    const manifest = z
+      .object({ files: z.array(z.string()) })
+      .parse(JSON.parse(readFileSync(path.join(packageDir, "package.json"), "utf-8")));
+
+    expect(manifest.files).toContain("dist");
+    expect(manifest.files).toContain("THIRD_PARTY_LICENSES.md");
+    expect(existsSync(path.join(packageDir, "THIRD_PARTY_LICENSES.md"))).toBeTruthy();
+
+    const packedPluginPath = path.join(packageDir, "dist/anti-slop-effect-plugin.mjs");
+    expect(existsSync(packedPluginPath)).toBeTruthy();
+
+    const root = makeTempDir("oxc-anti-slop-effect-packed");
+    write(root, "src/service.ts", antiSlopEffectSample);
+
+    const packedEntryUrl = pathToFileURL(path.join(packageDir, "dist/oxlint.mjs")).href;
+
+    write(
+      root,
+      "oxlint.config.mjs",
+      `import { createOxlintConfig } from ${JSON.stringify(packedEntryUrl)};
+
+const config = createOxlintConfig({
+  frameworks: { effect: ["."] },
+  options: { typeAware: false, typeCheck: false },
+  root: ${JSON.stringify(root)}
+});
+
+const hasPackedPlugin = (config.jsPlugins ?? []).some(
+  (plugin) => typeof plugin === "object" && plugin.specifier === ${JSON.stringify(packedPluginPath)}
+);
+
+if (!hasPackedPlugin) {
+  throw new Error("Expected packed config to resolve dist/anti-slop-effect-plugin.mjs");
+}
+
+export default config;
+`
+    );
+
+    const packedCodes = lintCodes(root, "src/service.ts");
+
+    for (const code of allAntiSlopEffectCodes) {
+      expect(packedCodes).toContain(code);
+    }
   });
 });

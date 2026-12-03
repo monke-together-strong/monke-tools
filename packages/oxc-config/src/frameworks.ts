@@ -1,5 +1,6 @@
 import { existsSync, globSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 import type { DummyRuleMap, OxlintConfig, OxlintOverride } from "oxlint";
 import { selectJsPlugins } from "ultracite/oxlint/js-plugins";
@@ -9,6 +10,16 @@ import tanstack from "ultracite/oxlint/tanstack";
 import tanstackReactDoctor from "ultracite/oxlint/tanstack/js-plugins";
 import { parse } from "yaml";
 import * as z from "zod";
+
+// The in-repo preset runs from TypeScript source; the published preset runs from `dist/`.
+const antiSlopEffectPluginFile = import.meta.url.endsWith(".ts")
+  ? "./anti-slop-effect-plugin.ts"
+  : "./anti-slop-effect-plugin.mjs";
+
+const antiSlopEffectPlugin = {
+  name: "anti-slop-effect",
+  specifier: fileURLToPath(new URL(antiSlopEffectPluginFile, import.meta.url))
+} as const;
 
 const frameworkNames = ["effect", "react", "react-doctor", "shadcn", "tanstack"] as const;
 
@@ -21,7 +32,9 @@ export type Framework = (typeof frameworkNames)[number];
 export type FrameworkScopes = Partial<Record<Framework, false | readonly string[]>>;
 
 interface FrameworkConfig {
+  callerRules: DummyRuleMap;
   extends: OxlintConfig[];
+  jsPlugins: NonNullable<OxlintConfig["jsPlugins"]>;
   overrides: OxlintOverride[];
   rules: DummyRuleMap;
   settings: NonNullable<OxlintConfig["settings"]>;
@@ -40,7 +53,13 @@ interface FrameworkPresets {
 }
 
 const effectPreset: OxlintConfig = {
+  jsPlugins: [antiSlopEffectPlugin],
   rules: {
+    "anti-slop-effect/no-manual-effect-error-tag": "error",
+    "anti-slop-effect/no-manual-tag-comparison": "error",
+    "anti-slop-effect/no-manual-tagged-construction": "error",
+    "anti-slop-effect/no-service-constructor-imports": "error",
+    "anti-slop-effect/prefer-effect-match": "error",
     // Effect.gen and Effect.fn take anonymous generator functions.
     "func-names": ["error", "always", { generators: "never" }],
     // Effect.all runs entries in key order, and Schema field order sets encoded JSON key order.
@@ -72,7 +91,7 @@ const effectPreset: OxlintConfig = {
 
 const frameworkPresets: Record<Framework, FrameworkPresets> = {
   effect: {
-    jsPluginNamespaces: [],
+    jsPluginNamespaces: ["anti-slop-effect"],
     overlayRootRules: true,
     presets: (directories) => [{ directories, preset: effectPreset }]
   },
@@ -189,12 +208,21 @@ function normalizeRuleName(rule: string): string {
 }
 
 /**
- * Oxlint applies overrides after root rules. Repeat the caller's rules after directory-scoped
- * presets so the caller can still override them.
+ * Oxlint applies overrides after root rules. Apply matching caller rules in an override after
+ * directory-scoped presets so the caller can still override them.
  */
 export function resolveFrameworks(scopes: FrameworkScopes, rules: DummyRuleMap): FrameworkConfig {
-  const resolved: FrameworkConfig = { extends: [], overrides: [], rules: {}, settings: {} };
+  const resolved: FrameworkConfig = {
+    callerRules: {},
+    extends: [],
+    jsPlugins: [],
+    overrides: [],
+    rules: {},
+    settings: {}
+  };
+
   const callerRuleNames = new Set(Object.keys(rules).map(normalizeRuleName));
+  const scopedJsPluginNamespaces = new Set<string>();
 
   for (const framework of frameworkNames) {
     const directories = normalizeFrameworkDirectories(scopes[framework]);
@@ -206,11 +234,21 @@ export function resolveFrameworks(scopes: FrameworkScopes, rules: DummyRuleMap):
     const { jsPluginNamespaces, overlayRootRules, presets } = frameworkPresets[framework];
     const placed = presets(directories, scopes).filter((entry) => entry.directories.length > 0);
 
+    if (!directories.includes(".")) {
+      for (const namespace of jsPluginNamespaces) {
+        scopedJsPluginNamespaces.add(namespace);
+      }
+    }
+
     for (const { directories: presetDirectories, preset } of placed) {
       resolved.settings = { ...resolved.settings, ...preset.settings };
 
       if (presetDirectories.includes(".")) {
         if (overlayRootRules && preset.rules) {
+          if (preset.jsPlugins) {
+            resolved.jsPlugins.push(...preset.jsPlugins);
+          }
+
           for (const [rule, value] of Object.entries(preset.rules)) {
             if (!callerRuleNames.has(normalizeRuleName(rule))) {
               resolved.rules[rule] = value;
@@ -256,6 +294,14 @@ export function resolveFrameworks(scopes: FrameworkScopes, rules: DummyRuleMap):
       resolved.overrides.push(override);
     }
   }
+
+  // Oxlint loads override-scoped JS plugins globally, so root `rules` entries for them would
+  // apply outside their directories.
+  resolved.callerRules = Object.fromEntries(
+    Object.entries(rules).filter(
+      ([rule]) => !scopedJsPluginNamespaces.has(rule.split("/")[0] ?? "")
+    )
+  );
 
   return resolved;
 }

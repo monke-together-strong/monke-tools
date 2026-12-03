@@ -20,6 +20,7 @@ export default defineConfig({
       }
     },
     entry: [
+      path.resolve(packageRoot, "src/anti-slop-effect-plugin.ts"),
       path.resolve(packageRoot, "src/mts-plugin.ts"),
       path.resolve(packageRoot, "src/oxfmt.ts"),
       path.resolve(packageRoot, "src/oxlint.ts")
