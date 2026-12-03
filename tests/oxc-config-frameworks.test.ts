@@ -149,9 +149,19 @@ function lintCodes(root: string, directory: string) {
 }
 
 function reportedLines(root: string, target: string, code: string) {
+  return linesFor(root, target, lintDiagnostics(root, target), code);
+}
+
+// Each lint spawns an Oxlint process, so a test that checks several codes lints each file once.
+function linesFor(
+  root: string,
+  target: string,
+  diagnostics: ReturnType<typeof lintDiagnostics>,
+  code: string
+) {
   const lines = readFileSync(path.join(root, target), "utf-8").split("\n");
 
-  return lintDiagnostics(root, target)
+  return diagnostics
     .filter((diagnostic) => diagnostic.code === code)
     .map(({ labels }) => {
       const line = labels[0]?.span.line;
@@ -475,29 +485,50 @@ export type Status = (typeof Status)[keyof typeof Status];
 
       write(root, "oxlint.config.mjs", `export default ${JSON.stringify(defaultConfig)};\n`);
 
-      const defaultCodes = lintCodes(root, runtimeFile);
+      const defaultDiagnostics = lintDiagnostics(root, runtimeFile);
+      const defaultCodes = new Set(defaultDiagnostics.map(({ code }) => code));
 
       for (const code of allAntiSlopEffectCodes) {
         expect(defaultCodes).toContain(code);
       }
 
       expect(
-        reportedLines(root, runtimeFile, "anti-slop-effect(no-manual-effect-error-tag)")
+        linesFor(
+          root,
+          runtimeFile,
+          defaultDiagnostics,
+          "anti-slop-effect(no-manual-effect-error-tag)"
+        )
       ).toStrictEqual([
         'export const fromCatch = Effect.catch((error) => (error._tag === "NotFound" ? 1 : 2));',
         'error.reason._tag === "Timeout" ? 1 : 2'
       ]);
       expect(
-        reportedLines(root, runtimeFile, "anti-slop-effect(no-manual-tagged-construction)")
+        linesFor(
+          root,
+          runtimeFile,
+          defaultDiagnostics,
+          "anti-slop-effect(no-manual-tagged-construction)"
+        )
       ).toStrictEqual(['export const manualTaggedObject = { _tag: "Ready", payload: 1 };']);
       expect(
-        reportedLines(root, runtimeFile, "anti-slop-effect(no-manual-tag-comparison)")
+        linesFor(
+          root,
+          runtimeFile,
+          defaultDiagnostics,
+          "anti-slop-effect(no-manual-tag-comparison)"
+        )
       ).toStrictEqual(['export const manualTagCheck = value._tag === "Ready";']);
       expect(
-        reportedLines(root, runtimeFile, "anti-slop-effect(no-service-constructor-imports)")
+        linesFor(
+          root,
+          runtimeFile,
+          defaultDiagnostics,
+          "anti-slop-effect(no-service-constructor-imports)"
+        )
       ).toStrictEqual(['import { makeIssueService } from "./issue-service.ts";']);
       expect(
-        reportedLines(root, runtimeFile, "anti-slop-effect(prefer-effect-match)")
+        linesFor(root, runtimeFile, defaultDiagnostics, "anti-slop-effect(prefer-effect-match)")
       ).toStrictEqual([
         'export const chainedTernary = kind === "a" ? 1 : kind === "b" ? 2 : 3;',
         'export const nestedChain = ready ? (kind === "a" ? 1 : kind === "b" ? 2 : 3) : 0;'
