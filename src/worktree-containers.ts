@@ -25,16 +25,19 @@ export interface WorktreeContainerInspection {
   matched: WorktreeContainer[];
   /** Containers whose recorded working_dir was a deleted subdirectory inside a live worktree. */
   missingDirMatches: WorktreeContainer[];
-  /** Compose projects matched inside the worktree that also have containers outside it. */
+  /**
+   * Each matched Compose project that also has containers outside the worktree, mapped to their
+   * working directories.
+   */
   sharedProjects: Map<string, string[]>;
   stale: boolean;
 }
 
 /**
- * List all Compose-labeled Docker containers once.
+ * List all Compose-labeled Docker containers.
  *
- * Returns `null` when Docker is absent (silent no-op) or unreachable/timed out (after warning).
- * Never mutates Docker state.
+ * Returns `null` without a warning when Docker is not installed, and after a warning when Docker is
+ * unreachable or times out. Never mutates Docker state.
  */
 export function listComposeContainers(
   runtime: Runtime,
@@ -108,16 +111,15 @@ export function matchWorktreeContainers(
 
   const realTarget = realpathSync.native(worktreePath);
   const { matched, missingDirMatches } = matchLiveWorktreeContainers(allContainers, realTarget);
-  const sharedProjects = collectSharedProjects(allContainers, matched);
+  const sharedProjects = collectSharedProjects(allContainers, matched, missingDirMatches);
 
   return { matched, missingDirMatches, sharedProjects, stale: false };
 }
 
 /**
- * Inspect Compose-labeled Docker containers created from `worktreePath` (or a subdirectory).
+ * Inspect Compose-labeled Docker containers created from `worktreePath` or a subdirectory.
  *
- * Returns `null` when Docker is absent (silent no-op) or unreachable/timed out (after warning).
- * Never mutates Docker state.
+ * Returns `null` when {@link listComposeContainers} does. Never mutates Docker state.
  */
 export function inspectWorktreeContainers(
   runtime: Runtime,
@@ -129,10 +131,11 @@ export function inspectWorktreeContainers(
 }
 
 /**
- * Stop and remove Compose-labeled containers belonging to a live worktree by container ID.
+ * Stop and remove, by container ID, Compose-labeled containers created from a live worktree.
  *
- * Never removes networks or volumes. For stale/missing worktree paths or containers whose recorded
- * subdirectory was deleted, only warns so containers can be recovered explicitly.
+ * Never removes networks or volumes. For a missing worktree path, or for containers whose recorded
+ * subdirectory was deleted, only warns and leaves those containers for explicit removal. Throws
+ * when a stop or removal fails or times out, except for a container that no longer exists.
  */
 export function removeWorktreeContainers(
   runtime: Runtime,
@@ -217,14 +220,15 @@ function matchLiveWorktreeContainers(
 
 function collectSharedProjects(
   allContainers: readonly WorktreeContainer[],
-  matched: readonly WorktreeContainer[]
+  matched: readonly WorktreeContainer[],
+  missingDirMatches: readonly WorktreeContainer[]
 ) {
   const sharedProjects = new Map<string, string[]>();
-  const matchedIds = new Set(matched.map((container) => container.id));
+  const insideIds = new Set([...matched, ...missingDirMatches].map((container) => container.id));
   const matchedProjects = new Set(matched.map((container) => container.project));
 
   for (const container of allContainers) {
-    if (matchedIds.has(container.id) || !matchedProjects.has(container.project)) {
+    if (insideIds.has(container.id) || !matchedProjects.has(container.project)) {
       continue;
     }
 

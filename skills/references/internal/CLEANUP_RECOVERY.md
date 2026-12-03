@@ -22,13 +22,12 @@ Paths resolve from the invoking directory.
   reported archive's `files/` directory.
 - For a live Ordinary worktree, verify ownership and pass `--include-unowned`,
   the explicit worktree path, and `--recover-with '<command>'`. The command runs
-  with `cwd` set to the Source checkout and receives `MONKE_SESSION`,
-  `MONKE_SOURCE_ROOT`, and `MONKE_WORKTREE_PATH` (no saved resource values); it
-  must be safe to retry. Because `cwd` is the Source checkout, never pass a raw
-  `docker compose down` command here — it would read the Source checkout's
-  `.env` and tear down the Source stack instead of the target worktree. After
-  `--recover-with` succeeds, `mt cleanup` itself stops and removes
-  Compose-labeled containers created from the live Ordinary worktree path.
+  from the Source checkout with `MONKE_SESSION`, `MONKE_SOURCE_ROOT`, and
+  `MONKE_WORKTREE_PATH` (no saved resource values) and must be safe to retry.
+  After the command succeeds, Cleanup stops and removes the worktree's
+  Compose-labeled containers. Keep `docker compose down` out of the command.
+  From the Source checkout, it reads the Source `.env` and stops the Source
+  stack.
 - For a missing Session worktree with Cleanup obligations, restore it, run
   `mt chop <session> --cleanup-from-source` after verifying that the Source
   checkout's code, credentials, and infrastructure configuration can safely run

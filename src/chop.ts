@@ -73,6 +73,8 @@ export function runChop(runtime: Runtime, target: string | undefined, options: C
       options
     );
 
+    // Stop containers before the recheck so files they write on shutdown block removal instead of
+    // being force-deleted.
     removeWorktreeContainers(runtime, preflight.worktree.path);
 
     const current = inspectOrdinaryWorktree(
