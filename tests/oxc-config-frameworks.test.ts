@@ -83,7 +83,16 @@ declare const Effect: {
   catchTag<A>(tag: string, fn: (error: { reason: { _tag: string } }) => A): A;
 };
 declare const Match: {
-  when<A>(pattern: { _tag: string }, fn: () => A): A;
+  when<A>(pattern: unknown, fn: () => A): A;
+};
+declare const expect: {
+  (actual: unknown): {
+    toContainEqual(expected: unknown): void;
+    toEqual(expected: unknown): void;
+    toMatchObject(expected: unknown): void;
+    toStrictEqual(expected: unknown): void;
+  };
+  objectContaining(expected: unknown): unknown;
 };
 declare const kind: string;
 declare const ready: boolean;
@@ -97,6 +106,15 @@ export const allowedCatchTag = Effect.catchTag("Wrapper", () => 1);
 export const manualTagCheck = value._tag === "Ready";
 export const manualTaggedObject = { _tag: "Ready", payload: 1 };
 export const allowedMatchPattern = Match.when({ _tag: "Ready" }, () => 1);
+export const allowedNestedMatchPattern = Match.when({ nested: { _tag: "Ready" } }, () => 1);
+export const allowedMatchObject = expect(value).toMatchObject({
+  _tag: "BlockedError",
+  nested: [{ _tag: "InnerError" }]
+});
+export const allowedObjectContaining = expect.objectContaining({ error: { _tag: "BlockedError" } });
+export const flaggedToEqual = expect(value).toEqual({ _tag: "BlockedError" });
+export const flaggedToStrictEqual = expect(value).toStrictEqual({ _tag: "BlockedError" });
+export const flaggedToContainEqual = expect(value).toContainEqual({ _tag: "BlockedError" });
 export const chainedTernary = kind === "a" ? 1 : kind === "b" ? 2 : 3;
 export const nestedChain = ready ? (kind === "a" ? 1 : kind === "b" ? 2 : 3) : 0;
 export const serviceCtor = makeIssueService;
@@ -510,7 +528,12 @@ export type Status = (typeof Status)[keyof typeof Status];
           defaultDiagnostics,
           "anti-slop-effect(no-manual-tagged-construction)"
         )
-      ).toStrictEqual(['export const manualTaggedObject = { _tag: "Ready", payload: 1 };']);
+      ).toStrictEqual([
+        'export const manualTaggedObject = { _tag: "Ready", payload: 1 };',
+        'export const flaggedToEqual = expect(value).toEqual({ _tag: "BlockedError" });',
+        'export const flaggedToStrictEqual = expect(value).toStrictEqual({ _tag: "BlockedError" });',
+        'export const flaggedToContainEqual = expect(value).toContainEqual({ _tag: "BlockedError" });'
+      ]);
       expect(
         linesFor(
           root,
