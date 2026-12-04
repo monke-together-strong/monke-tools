@@ -16,9 +16,10 @@ const component = `export var count = 1;
 
 export function List({ items }: { items: string[] }) {
   return (
-    <ul>
+    <ul style={{ color: "red" }}>
       <img src="/x.png" />
       {items.map((item) => <li>{item}</li>)}
+      {items.map((item, index) => <li key={index}>{item}</li>)}
     </ul>
   );
 }
@@ -194,82 +195,100 @@ function linesFor(
     .map((line) => lines[line - 1]?.trim());
 }
 
+function writeEffectManifest(root: string, directory: string) {
+  write(root, "package.json", JSON.stringify({ workspaces: ["apps/*"] }));
+  write(
+    root,
+    path.join(directory, "package.json"),
+    JSON.stringify({ dependencies: { effect: "4.0.5" } })
+  );
+}
+
 describe("oxc-config frameworks", () => {
-  it("lints a scoped framework only inside its directories and applies root tuning there", () => {
+  it("loads bundled plugins in detected workspaces and honors scoped rule tuning", () => {
     const root = makeTempDir("oxc-frameworks");
-    write(root, "apps/web/src/list.tsx", component);
-    write(root, "packages/core/src/list.tsx", component);
+    write(root, "package.json", JSON.stringify({ workspaces: ["apps/*"] }));
+    write(root, "apps/web/package.json", JSON.stringify({ peerDependencies: { react: "*" } }));
+    write(root, "apps/web/components.json", "{}");
+    write(root, "tmp/copy/components.json", "{}");
+    write(root, "tmp/copy/package.json", JSON.stringify({ dependencies: { react: "*" } }));
+
+    for (const directory of ["apps/web", "tmp/copy"]) {
+      write(root, `${directory}/list.tsx`, component);
+    }
 
     const config = createOxlintConfig({
-      frameworks: { react: ["apps/web"] },
       options: { typeAware: false, typeCheck: false },
       root,
-      rules: { "react/jsx-key": "off" }
+      rules: { "react/jsx-key": "off" },
+      settings: {
+        "react-doctor": { onlyExportComponents: { allowExportNames: ["buttonVariants"] } }
+      }
     });
 
+    expect(config.settings?.["react-doctor"]).toStrictEqual({
+      onlyExportComponents: { allowExportNames: ["buttonVariants"] },
+      portedRuleMode: "curated"
+    });
+    expect(
+      createOxlintConfig({ root, settings: { "react-doctor": { portedRuleMode: "all" } } })
+        .settings?.["react-doctor"]
+    ).toStrictEqual({ portedRuleMode: "all" });
     write(root, "oxlint.config.mjs", `export default ${JSON.stringify(config)};\n`);
 
-    const web = lintCodes(root, "apps/web");
-    const core = lintCodes(root, "packages/core");
+    const diagnostics = lintDiagnostics(root, ".");
 
-    expect(web).toContain("jsx-a11y(alt-text)");
-    expect(web).not.toContain("react(jsx-key)");
+    const codesFor = (filename: string) =>
+      diagnostics.filter((entry) => entry.filename === filename).map(({ code }) => code);
+
+    const web = codesFor("apps/web/list.tsx");
+    const scratch = codesFor("tmp/copy/list.tsx");
+
     expect(web).toContain("eslint(no-var)");
-    expect(core).not.toContain("jsx-a11y(alt-text)");
-    expect(core).toContain("eslint(no-var)");
+    expect(scratch).toContain("eslint(no-var)");
+    expect(web).not.toContain("react(jsx-key)");
+
+    for (const code of [
+      "jsx-a11y(alt-text)",
+      "react-doctor(no-array-index-as-key)",
+      "shadcn(no-inline-styles)"
+    ]) {
+      expect(web).toContain(code);
+      expect(scratch).not.toContain(code);
+    }
   });
 
   it.each([
-    { doctor: ["."], tanstack: ["apps/web"] },
-    { doctor: ["apps/web"], tanstack: ["apps"] },
-    { doctor: ["apps"], tanstack: ["apps/web", "packages/core"] }
+    { dependency: "@tanstack/react-router", doctor: ".", tanstack: "apps/web" },
+    { dependency: "@tanstack/react-start", doctor: "apps/web", tanstack: "." },
+    { dependency: "@tanstack/react-router", doctor: "apps", tanstack: "apps/web" },
+    { dependency: "@tanstack/react-start", doctor: "apps/web", tanstack: "apps/admin" }
   ])(
-    "applies React Doctor's TanStack rules only where both scopes overlap ($doctor, $tanstack)",
-    ({ doctor, tanstack }) => {
-      const config = createOxlintConfig({
-        frameworks: { "react-doctor": doctor, tanstack },
-        root: makeTempDir("oxc-frameworks")
-      });
+    "applies React Doctor's TanStack rules at the intersection of $doctor and $tanstack",
+    ({ dependency, doctor, tanstack }) => {
+      const root = makeTempDir("oxc-frameworks");
+      write(root, "pnpm-workspace.yaml", "packages:\n  - apps\n  - apps/*\n");
+      write(
+        root,
+        path.join(doctor, "package.json"),
+        JSON.stringify({ dependencies: { react: "*" } })
+      );
+      write(
+        root,
+        path.join(tanstack, "package.json"),
+        JSON.stringify({ devDependencies: { [dependency]: "*" } })
+      );
+      const config = createOxlintConfig({ root });
 
-      const reactDoctorOverrides = (config.overrides ?? []).filter(
+      const overrides = config.overrides?.filter(
         (override) => override.rules?.["react-doctor/tanstack-start-no-anchor-element"] === "error"
       );
 
-      expect(reactDoctorOverrides.map((override) => override.files)).toStrictEqual([
-        ["apps/web/**"]
-      ]);
+      expect(overrides?.map((override) => override.files)).toStrictEqual(
+        tanstack === "apps/admin" ? [] : [["apps/web/**"]]
+      );
     }
   );
-
-  it("rejects a workspace framework dependency until a scope covers or declines it", () => {
-    const root = makeTempDir("oxc-frameworks");
-    write(root, "package.json", JSON.stringify({ workspaces: ["apps/*"] }));
-    write(root, "apps/web/package.json", JSON.stringify({ dependencies: { react: "^19.0.0" } }));
-
-    const uncovered =
-      'apps/web/package.json depends on react, but frameworks["react"] does not cover apps/web.';
-
-    expect(() => createOxlintConfig({ root })).toThrow(uncovered);
-    expect(() => createOxlintConfig({ frameworks: { react: ["apps/admin"] }, root })).toThrow(
-      uncovered
-    );
-    expect(() => createOxlintConfig({ frameworks: { react: ["apps/web"] }, root })).not.toThrow();
-    expect(() => createOxlintConfig({ frameworks: { react: false }, root })).not.toThrow();
-  });
-
-  it("requires a framework to list directories when its plugin package is installed", () => {
-    const root = makeTempDir("oxc-frameworks");
-    write(root, "package.json", JSON.stringify({ devDependencies: { "@shadcn/lint": "^0.2.1" } }));
-    write(root, "pnpm-workspace.yaml", "packages:\n  - apps/*\n");
-    write(root, "apps/web/package.json", JSON.stringify({ name: "web" }));
-
-    const unset =
-      'package.json depends on @shadcn/lint, but frameworks["shadcn"] lists no directories.';
-
-    expect(() => createOxlintConfig({ root })).toThrow(unset);
-    expect(() => createOxlintConfig({ frameworks: { shadcn: [] }, root })).toThrow(unset);
-    expect(() => createOxlintConfig({ frameworks: { shadcn: ["apps/web"] }, root })).not.toThrow();
-  });
 
   it("allows companion value and type declarations in the base config", () => {
     const root = makeTempDir("oxc-frameworks");
@@ -297,30 +316,11 @@ export type Status = (typeof Status)[keyof typeof Status];
     expect(codes).not.toContain("eslint(no-redeclare)");
   });
 
-  it("requires frameworks.effect when a package depends on effect", () => {
-    const root = makeTempDir("oxc-frameworks");
-    write(root, "package.json", JSON.stringify({ workspaces: ["apps/*"] }));
-    write(root, "apps/server/package.json", JSON.stringify({ dependencies: { effect: "4.0.5" } }));
-
-    const uncovered =
-      'apps/server/package.json depends on effect, but frameworks["effect"] does not cover apps/server.';
-
-    expect(() => createOxlintConfig({ root })).toThrow(uncovered);
-    expect(() => createOxlintConfig({ frameworks: { effect: ["apps/web"] }, root })).toThrow(
-      uncovered
-    );
-    expect(() =>
-      createOxlintConfig({ frameworks: { effect: ["apps/server"] }, root })
-    ).not.toThrow();
-    expect(() => createOxlintConfig({ frameworks: { effect: ["."] }, root })).not.toThrow();
-    expect(() => createOxlintConfig({ frameworks: { effect: false }, root })).not.toThrow();
-  });
-
   it.each([
     {
       anonFile: "apps/server/src/anon.ts",
       effectFile: "apps/server/src/effect.ts",
-      effectScope: ["apps/server"],
+      effectScope: "apps/server",
       excludedTest: "apps/server/e2e/smoke.test.ts",
       itTest: "apps/server/src/effect.test.ts",
       label: "directory-scoped",
@@ -330,7 +330,7 @@ export type Status = (typeof Status)[keyof typeof Status];
     {
       anonFile: "src/anon.ts",
       effectFile: "src/effect.ts",
-      effectScope: ["."],
+      effectScope: ".",
       excludedTest: "e2e/smoke.test.ts",
       itTest: "src/effect.test.ts",
       label: "repo-wide",
@@ -341,6 +341,7 @@ export type Status = (typeof Status)[keyof typeof Status];
     "applies $label effect rules and honors caller overrides",
     ({ anonFile, effectFile, effectScope, excludedTest, itTest, testCallFile, vitestExclude }) => {
       const root = makeTempDir("oxc-frameworks");
+      writeEffectManifest(root, effectScope);
       write(root, effectFile, effectSample);
       write(root, anonFile, anonymousFunctionSample);
       write(root, itTest, topLevelItTest);
@@ -348,7 +349,6 @@ export type Status = (typeof Status)[keyof typeof Status];
       write(root, excludedTest, topLevelTestCall);
 
       const config = createOxlintConfig({
-        frameworks: { effect: effectScope },
         options: { typeAware: false, typeCheck: false },
         root,
         rules: { "unicorn/no-array-for-each": "error" },
@@ -376,11 +376,11 @@ export type Status = (typeof Status)[keyof typeof Status];
 
   it("keeps the effect preset out of directories outside its scope", () => {
     const root = makeTempDir("oxc-frameworks");
+    writeEffectManifest(root, "apps/server");
     write(root, "packages/plain/src/effect.ts", effectSample);
     write(root, "packages/plain/src/effect.test.ts", topLevelItTest);
 
     const config = createOxlintConfig({
-      frameworks: { effect: ["apps/server"] },
       options: { typeAware: false, typeCheck: false },
       root
     });
@@ -411,16 +411,16 @@ export type Status = (typeof Status)[keyof typeof Status];
   });
 
   it.each([
-    { effectScope: ["apps/server"], target: "apps/server/src/anon.ts" },
-    { effectScope: ["."], target: "src/anon.ts" }
+    { effectScope: "apps/server", target: "apps/server/src/anon.ts" },
+    { effectScope: ".", target: "src/anon.ts" }
   ])(
     "honors eslint/-prefixed caller overrides against the effect preset ($effectScope)",
     ({ effectScope, target }) => {
       const root = makeTempDir("oxc-frameworks");
+      writeEffectManifest(root, effectScope);
       write(root, target, anonymousFunctionSample);
 
       const config = createOxlintConfig({
-        frameworks: { effect: effectScope },
         options: { typeAware: false, typeCheck: false },
         root,
         rules: { "eslint/func-names": "off" }
@@ -477,13 +477,13 @@ export type Status = (typeof Status)[keyof typeof Status];
 
   it.each([
     {
-      effectScope: ["apps/server"],
+      effectScope: "apps/server",
       label: "directory-scoped",
       runtimeFile: "apps/server/src/service.ts",
       testFile: "apps/server/src/service.test.ts"
     },
     {
-      effectScope: ["."],
+      effectScope: ".",
       label: "repo-wide",
       runtimeFile: "src/service.ts",
       testFile: "src/service.test.ts"
@@ -492,11 +492,11 @@ export type Status = (typeof Status)[keyof typeof Status];
     "enforces all anti-slop-effect rules in $label effect scope and honors caller overrides",
     ({ effectScope, runtimeFile, testFile }) => {
       const root = makeTempDir("oxc-anti-slop-effect");
+      writeEffectManifest(root, effectScope);
       write(root, runtimeFile, antiSlopEffectSample);
       write(root, testFile, antiSlopEffectTestImportSample);
 
       const defaultConfig = createOxlintConfig({
-        frameworks: { effect: effectScope },
         options: { typeAware: false, typeCheck: false },
         root
       });
@@ -562,7 +562,6 @@ export type Status = (typeof Status)[keyof typeof Status];
       expect(testCodes).not.toContain("anti-slop-effect(no-service-constructor-imports)");
 
       const overriddenConfig = createOxlintConfig({
-        frameworks: { effect: effectScope },
         options: { typeAware: false, typeCheck: false },
         root,
         rules: { "anti-slop-effect/prefer-effect-match": "off" }
@@ -582,13 +581,13 @@ export type Status = (typeof Status)[keyof typeof Status];
     }
   );
 
-  it("keeps anti-slop-effect out of non-Effect directories and disabled configs", () => {
+  it("keeps anti-slop-effect out of non-Effect directories and packages without Effect", () => {
     const root = makeTempDir("oxc-anti-slop-effect-isolation");
+    writeEffectManifest(root, "apps/server");
     write(root, "apps/server/src/service.ts", antiSlopEffectSample);
     write(root, "packages/plain/src/service.ts", antiSlopEffectSample);
 
     const scopedTunedConfig = createOxlintConfig({
-      frameworks: { effect: ["apps/server"] },
       options: { typeAware: false, typeCheck: false },
       root,
       rules: { "anti-slop-effect/prefer-effect-match": "warn" }
@@ -603,6 +602,8 @@ export type Status = (typeof Status)[keyof typeof Status];
       expect(serverCodes).toContain(code);
       expect(plainCodes).not.toContain(code);
     }
+
+    write(root, "apps/server/package.json", "{}");
 
     const disabledConfig = createOxlintConfig({
       options: { typeAware: false, typeCheck: false },
@@ -641,6 +642,7 @@ export type Status = (typeof Status)[keyof typeof Status];
     expect(existsSync(packedPluginPath)).toBeTruthy();
 
     const root = makeTempDir("oxc-anti-slop-effect-packed");
+    writeEffectManifest(root, ".");
     write(root, "src/service.ts", antiSlopEffectSample);
 
     const packedEntryUrl = pathToFileURL(path.join(packageDir, "dist/oxlint.mjs")).href;
@@ -651,7 +653,6 @@ export type Status = (typeof Status)[keyof typeof Status];
       `import { createOxlintConfig } from ${JSON.stringify(packedEntryUrl)};
 
 const config = createOxlintConfig({
-  frameworks: { effect: ["."] },
   options: { typeAware: false, typeCheck: false },
   root: ${JSON.stringify(root)}
 });
