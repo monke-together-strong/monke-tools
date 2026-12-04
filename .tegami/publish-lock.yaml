@@ -1,6 +1,6 @@
 core:changelogs:
-  - content: "---\npackages:\n  \"@monke-together-strong/oxc-config\":\n    type: patch\n---\n\n### Exempt partial assertion patterns in `no-manual-tagged-construction`\n\nAllow literal `_tag` pattern objects (including nested object and array patterns) passed to `toMatchObject`, `objectContaining`, `Match.when`, and `Match.not` in `anti-slop-effect/no-manual-tagged-construction`. Full-equality assertions such as `toEqual`, `toStrictEqual`, and `toContainEqual` continue to require real constructors.\n"
-    filename: 2026-12-03-exempt-partial-matchers-tagged-construction.md
+  - content: "---\npackages:\n  \"@monke-together-strong/oxc-config\":\n    type: minor\n---\n\n## Detect framework presets automatically\n\n`createOxlintConfig` now detects framework presets from package dependencies and `components.json` at the repository root and in workspace packages. The package includes `@shadcn/lint` and `oxlint-plugin-react-doctor` as dependencies. `createOxlintConfig` no longer accepts `frameworks`, and the `oxlint` entry point no longer exports `Framework` or `FrameworkScopes`. Consumer `settings` now merges each plugin's top-level properties over preset defaults instead of replacing the plugin's settings object.\n\nWhen you upgrade, remove `frameworks` from your `createOxlintConfig` calls and delete `@shadcn/lint` and `oxlint-plugin-react-doctor` from your `devDependencies`. Detected presets cannot be disabled, so use `rules` or `overrides` to tune individual rules.\n"
+    filename: 2026-12-04-detect-framework-presets.md
     v: 0.0.0
 core:packages:
   - id: npm:monke-tools
@@ -8,7 +8,7 @@ core:packages:
   - id: npm:@monke-together-strong/kit
     updated: false
   - changelogIds:
-      - 2026-12-03-exempt-partial-matchers-tagged-construction.md
+      - 2026-12-04-detect-framework-presets.md
     id: npm:@monke-together-strong/oxc-config
     updated: true
 npm:packages:
