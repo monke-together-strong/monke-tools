@@ -1,9 +1,6 @@
 core:changelogs:
-  - content: "---\npackages:\n  \"@monke-together-strong/oxc-config\":\n    type: minor\n---\n\n### Add anti-slop-effect rules to Effect preset\n\nBundle the `anti-slop-effect` Oxlint plugin vendored from `dmmulroy/anti-slop` (MIT) and enable all five rules at `\"error\"` inside `frameworks.effect`:\n\n- `anti-slop-effect/no-manual-effect-error-tag`\n- `anti-slop-effect/no-manual-tag-comparison`\n- `anti-slop-effect/no-manual-tagged-construction`\n- `anti-slop-effect/no-service-constructor-imports`\n- `anti-slop-effect/prefer-effect-match`\n\nRoot `rules` overrides for directory-scoped JS plugins (`anti-slop-effect/*`, `react-doctor/*`, and `shadcn/*`) now apply only inside their framework's directories.\n"
-    filename: 2026-12-03-anti-slop-effect-rules.md
-    v: 0.0.0
-  - content: "---\npackages:\n  \"@monke-together-strong/oxc-config\":\n    type: patch\n---\n\n### Move Effect test exemptions to consumer tsconfigs\n\nRemove per-file `overrides` from `effect.json`. `@effect/language-service` resolves override `include` globs relative to the tsconfig that declares them. The test exemptions in `effect.json` resolved inside `node_modules` and never matched consumer files. Declare per-file `overrides` in your tsconfig. See `README.md` for a test-exemption example.\n"
-    filename: 2026-12-03-effect-json-consumer-overrides.md
+  - content: "---\npackages:\n  \"@monke-together-strong/oxc-config\":\n    type: patch\n---\n\n### Exempt partial assertion patterns in `no-manual-tagged-construction`\n\nAllow literal `_tag` pattern objects (including nested object and array patterns) passed to `toMatchObject`, `objectContaining`, `Match.when`, and `Match.not` in `anti-slop-effect/no-manual-tagged-construction`. Full-equality assertions such as `toEqual`, `toStrictEqual`, and `toContainEqual` continue to require real constructors.\n"
+    filename: 2026-12-03-exempt-partial-matchers-tagged-construction.md
     v: 0.0.0
 core:packages:
   - id: npm:monke-tools
@@ -11,8 +8,7 @@ core:packages:
   - id: npm:@monke-together-strong/kit
     updated: false
   - changelogIds:
-      - 2026-12-03-anti-slop-effect-rules.md
-      - 2026-12-03-effect-json-consumer-overrides.md
+      - 2026-12-03-exempt-partial-matchers-tagged-construction.md
     id: npm:@monke-together-strong/oxc-config
     updated: true
 npm:packages:
