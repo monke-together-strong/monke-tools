@@ -1,6 +1,9 @@
 core:changelogs:
-  - content: "---\npackages:\n  \"@monke-together-strong/oxc-config\":\n    type: minor\n---\n\n### Add Effect framework preset and tsconfig\n\nAdd `effect` to `createOxlintConfig`'s `frameworks` option and export `@monke-together-strong/oxc-config/effect.json` for `@effect/tsgo` diagnostics.\n\nInside directories covered by `frameworks.effect`, the preset configures `func-names` to allow anonymous generators, disables `typescript/no-invalid-void-type`, `unicorn/throw-new-error`, `unicorn/no-array-for-each`, and `unicorn/no-array-method-this-argument`, exempts `Effect.all`, `Effect.allWith`, `Schema.*` calls, and standalone `Schema.*` field objects from `perfectionist/sort-objects`, and sets `vitest/consistent-test-it` to prefer `it`. `createOxlintConfig` now requires `frameworks.effect` (or `effect: false`) whenever the root or a workspace `package.json` depends on `effect`.\n\nIn the base config for all repositories, disable `no-redeclare` so companion value and type declarations (`Schema`, Zod, `as const` objects) are allowed while TypeScript checks real redeclarations. Drop `oxlint-tsgolint` from `peerDependencies` because Vite+ 1.7+ uses `tsrs` for type-aware linting.\n"
-    filename: 2026-12-03-effect-preset.md
+  - content: "---\npackages:\n  \"@monke-together-strong/oxc-config\":\n    type: minor\n---\n\n### Add anti-slop-effect rules to Effect preset\n\nBundle the `anti-slop-effect` Oxlint plugin vendored from `dmmulroy/anti-slop` (MIT) and enable all five rules at `\"error\"` inside `frameworks.effect`:\n\n- `anti-slop-effect/no-manual-effect-error-tag`\n- `anti-slop-effect/no-manual-tag-comparison`\n- `anti-slop-effect/no-manual-tagged-construction`\n- `anti-slop-effect/no-service-constructor-imports`\n- `anti-slop-effect/prefer-effect-match`\n\nRoot `rules` overrides for directory-scoped JS plugins (`anti-slop-effect/*`, `react-doctor/*`, and `shadcn/*`) now apply only inside their framework's directories.\n"
+    filename: 2026-12-03-anti-slop-effect-rules.md
+    v: 0.0.0
+  - content: "---\npackages:\n  \"@monke-together-strong/oxc-config\":\n    type: patch\n---\n\n### Move Effect test exemptions to consumer tsconfigs\n\nRemove per-file `overrides` from `effect.json`. `@effect/language-service` resolves override `include` globs relative to the tsconfig that declares them. The test exemptions in `effect.json` resolved inside `node_modules` and never matched consumer files. Declare per-file `overrides` in your tsconfig. See `README.md` for a test-exemption example.\n"
+    filename: 2026-12-03-effect-json-consumer-overrides.md
     v: 0.0.0
 core:packages:
   - id: npm:monke-tools
@@ -8,7 +11,8 @@ core:packages:
   - id: npm:@monke-together-strong/kit
     updated: false
   - changelogIds:
-      - 2026-12-03-effect-preset.md
+      - 2026-12-03-anti-slop-effect-rules.md
+      - 2026-12-03-effect-json-consumer-overrides.md
     id: npm:@monke-together-strong/oxc-config
     updated: true
 npm:packages:

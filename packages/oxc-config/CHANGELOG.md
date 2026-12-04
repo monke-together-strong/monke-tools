@@ -1,3 +1,21 @@
+## @monke-together-strong/oxc-config@0.7.0
+
+### Add anti-slop-effect rules to Effect preset
+
+Bundle the `anti-slop-effect` Oxlint plugin vendored from `dmmulroy/anti-slop` (MIT) and enable all five rules at `"error"` inside `frameworks.effect`:
+
+- `anti-slop-effect/no-manual-effect-error-tag`
+- `anti-slop-effect/no-manual-tag-comparison`
+- `anti-slop-effect/no-manual-tagged-construction`
+- `anti-slop-effect/no-service-constructor-imports`
+- `anti-slop-effect/prefer-effect-match`
+
+Root `rules` overrides for directory-scoped JS plugins (`anti-slop-effect/*`, `react-doctor/*`, and `shadcn/*`) now apply only inside their framework's directories.
+
+### Move Effect test exemptions to consumer tsconfigs
+
+Remove per-file `overrides` from `effect.json`. `@effect/language-service` resolves override `include` globs relative to the tsconfig that declares them. The test exemptions in `effect.json` resolved inside `node_modules` and never matched consumer files. Declare per-file `overrides` in your tsconfig. See `README.md` for a test-exemption example.
+
 ## @monke-together-strong/oxc-config@0.6.0
 
 ### Add Effect framework preset and tsconfig
