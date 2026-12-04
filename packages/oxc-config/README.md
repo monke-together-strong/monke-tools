@@ -150,6 +150,7 @@ Every file also gets `mts/require-suppression-reason` and `unicorn/no-abusive-es
 
 | Signal at the package root                                     | Preset                           |
 | -------------------------------------------------------------- | -------------------------------- |
+| `better-result` dependency                                     | better-result                    |
 | `effect` dependency                                            | Effect                           |
 | `react` dependency                                             | Ultracite React and React Doctor |
 | `@tanstack/react-router` or `@tanstack/react-start` dependency | Ultracite TanStack               |
@@ -181,6 +182,13 @@ It also bundles the `anti-slop-effect` Oxlint plugin vendored from [`dmmulroy/an
 - `anti-slop-effect/no-manual-tagged-construction` rejects literal `_tag` object construction (except `Match.when`, `Match.not`, `toMatchObject`, and `objectContaining` patterns) in favor of Schema, tagged class/error, or `Data.taggedEnum` constructors.
 - `anti-slop-effect/no-service-constructor-imports` rejects relative named `make<CapabilityName>` imports outside `*.test.*` and `*.spec.*` files so runtime callers yield services from Layers.
 - `anti-slop-effect/prefer-effect-match` rejects chained literal ternaries over the same value in favor of Effect's `Match`.
+
+The better-result preset enables `better-result/no-plain-result-error` at `"error"` inside its directories. It rejects an error that cannot be a `TaggedError` instance, so callers can match every failure by its tag:
+
+- `Result.err(value)` and `new Err(value)` where `value` is an object, array, string, number or template literal, or a built-in error such as `new Error(...)`. A type assertion or `satisfies` around the value does not hide it.
+- A `catch` handler of `Result.try` or `Result.tryPromise` that returns such a value, from its expression body or its own `return` statements.
+
+The rule reads `Result` and `Err` only where the file imports them from `better-result`. It cannot see a plain object built elsewhere and passed in by name, so type the error channel with `TaggedError` classes to cover that. The preset also disables `unicorn/throw-new-error`, which reads the `TaggedError("Tag")` class factory in `class NotFoundError extends TaggedError("NotFoundError")<Props> {}` as an error made without `new`.
 
 Detection scans `root`, which defaults to the nearest enclosing Git checkout or, outside Git, the working directory. If the config is in a subdirectory of the repository, pass its directory as `root`.
 
