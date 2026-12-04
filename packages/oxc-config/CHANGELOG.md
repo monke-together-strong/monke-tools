@@ -1,3 +1,9 @@
+## @monke-together-strong/oxc-config@0.7.1
+
+### Exempt partial assertion patterns in `no-manual-tagged-construction`
+
+Allow literal `_tag` pattern objects (including nested object and array patterns) passed to `toMatchObject`, `objectContaining`, `Match.when`, and `Match.not` in `anti-slop-effect/no-manual-tagged-construction`. Full-equality assertions such as `toEqual`, `toStrictEqual`, and `toContainEqual` continue to require real constructors.
+
 ## @monke-together-strong/oxc-config@0.7.0
 
 ### Add anti-slop-effect rules to Effect preset
