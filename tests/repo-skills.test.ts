@@ -69,6 +69,7 @@ done
     env: {
       HOME: path.join(sandbox, "home"),
       MONKE_HOME: path.join(sandbox, "monke"),
+      npm_config_cache: path.join(sandbox, "home", ".npm"),
       PATH: `${bin}${path.delimiter}${process.env.PATH}`
     },
     onStderr() {},
@@ -2521,6 +2522,46 @@ else console.log(table);
     await expect(
       runCliAsync(["skills", "add", `${publisher}#HEAD`, "--ref"], runtime)
     ).rejects.toThrow("--ref requires --repo");
+  });
+
+  it("installs both publisher catalogs without overlapping extraction in a cold npx cache", async () => {
+    const { repo, runtime, upstream } = repoFixture();
+    const extracting = new Set<string>();
+
+    await runCliAsync(["skills", "add", upstream, "--repo", "--skill", "first"], {
+      ...runtime,
+      async execAsync(command, args, options) {
+        if (command !== "npx") {
+          return await runtime.execAsync(command, args, options);
+        }
+
+        const cache = options?.env?.npm_config_cache ?? runtime.env.npm_config_cache;
+        const tree = path.join(cache ?? runtime.cwd, "_npx");
+        mkdirSync(tree, { recursive: true });
+        const extraction = realpathSync(tree);
+
+        if (existsSync(path.join(extraction, "installed"))) {
+          return await runtime.execAsync(command, args, options);
+        }
+
+        if (extracting.has(extraction)) {
+          throw new Error("Concurrent extraction into the same cold npx cache");
+        }
+
+        extracting.add(extraction);
+
+        try {
+          const result = await runtime.execAsync(command, args, options);
+          write(extraction, "installed", "skills");
+
+          return result;
+        } finally {
+          extracting.delete(extraction);
+        }
+      }
+    });
+
+    expect(read(repo, "skills/imported/first/SKILL.md")).toContain("Pinned first.");
   });
 
   it("restages a source during update only when its pin advances or its files drift", async () => {

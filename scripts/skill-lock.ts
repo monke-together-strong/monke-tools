@@ -47,7 +47,13 @@ import type {
 import { writeSkillImportState } from "./skill-import-state.ts";
 import { readJsonSecurityRiskAssessments, sanitizeSkillMetadata } from "./skill-import.ts";
 import type { SecurityRiskAssessment } from "./skill-import.ts";
-import { buildSkillsInstallArgs, listStagedSkillSlugs, SKILLS_CLI_VERSION } from "./skills-cli.ts";
+import {
+  buildSkillsInstallArgs,
+  listStagedSkillSlugs,
+  skillsCliCommand,
+  runSkillsCapturedAsync,
+  SKILLS_CLI_VERSION
+} from "./skills-cli.ts";
 
 export const MATERIALIZER_VERSION = 1;
 export const SKILL_RESTORE_MARKER = "skills/.monke-restored.json";
@@ -714,8 +720,8 @@ async function stageOwnGitSkills(options: {
   if (selectFromCollection) {
     securityAssessments = copyPublisherSelection(catalog, ownSelectors, source, stagingDirectory);
   } else if (inspectCollection && explicit && ownSelectors.length > 0) {
-    output = await runtime.execAsync(
-      runtime.platform === "win32" ? "npx.cmd" : "npx",
+    output = await runSkillsCapturedAsync(
+      runtime,
       buildSkillsInstallArgs({
         selectors: ownSelectors.map(
           (selector) =>
@@ -950,14 +956,13 @@ async function installPublisherSkills(options: {
     source
   } = options;
 
-  const command = runtime.platform === "win32" ? "npx.cmd" : "npx";
   const args = buildSkillsInstallArgs({ selectors, source });
 
   if (inspectCollection) {
     args.push("--json");
   }
 
-  const installed = await runtime.execAsync(command, args, {
+  const installed = await runSkillsCapturedAsync(runtime, args, {
     allowFailure: inspectCollection,
     cwd: directory,
     ...(inspectCollection && includeInternal !== undefined
@@ -976,7 +981,9 @@ async function installPublisherSkills(options: {
   const reason =
     installed.stderr.trim() || installed.stdout.trim() || `exit code ${installed.exitCode}`;
 
-  throw new MonkeError(`Command failed: ${formatCommand(command, args)}\n${reason}`);
+  throw new MonkeError(
+    `Command failed: ${formatCommand(skillsCliCommand(runtime), args)}\n${reason}`
+  );
 }
 
 function isEmptyPublisherCollection(output: ExecResult) {
