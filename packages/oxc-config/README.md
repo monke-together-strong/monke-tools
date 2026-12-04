@@ -176,7 +176,7 @@ It also bundles the `anti-slop-effect` Oxlint plugin vendored from [`dmmulroy/an
 
 - `anti-slop-effect/no-manual-effect-error-tag` rejects `_tag` comparisons and switches inside `Effect.catch`, `Effect.catchAll`, and `Effect.catchIf` in favor of `Effect.catchTag`, `Effect.catchTags`, `Effect.catchReason`, or `Effect.catchReasons`.
 - `anti-slop-effect/no-manual-tag-comparison` rejects `_tag` comparisons and switches outside those catch handlers in favor of `Match`, `Predicate.isTagged`, or tagged-enum `$match`.
-- `anti-slop-effect/no-manual-tagged-construction` rejects literal `_tag` object construction (except `Match.when` and `Match.not` patterns) in favor of Schema, tagged class/error, or `Data.taggedEnum` constructors.
+- `anti-slop-effect/no-manual-tagged-construction` rejects literal `_tag` object construction (except `Match.when`, `Match.not`, `toMatchObject`, and `objectContaining` patterns) in favor of Schema, tagged class/error, or `Data.taggedEnum` constructors.
 - `anti-slop-effect/no-service-constructor-imports` rejects relative named `make<CapabilityName>` imports outside `*.test.*` and `*.spec.*` files so runtime callers yield services from Layers.
 - `anti-slop-effect/prefer-effect-match` rejects chained literal ternaries over the same value in favor of Effect's `Match`.
 

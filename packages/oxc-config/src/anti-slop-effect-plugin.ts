@@ -1,7 +1,9 @@
 /*!
  * Vendored Effect rules from anti-slop (https://github.com/dmmulroy/anti-slop)
  * at commit 13909c9e07590f5a85d93c62712259fe14a883f7. Unlike upstream, no-service-constructor-imports
- * skips type-only imports, and prefer-effect-match reports chains nested inside another conditional.
+ * skips type-only imports, no-manual-tagged-construction also exempts nested Match and
+ * toMatchObject/objectContaining pattern objects, and prefer-effect-match reports chains nested
+ * inside another conditional.
  *
  * MIT License — Copyright (c) 2026 Dillon Mulroy.
  * See THIRD_PARTY_LICENSES.md for the full license text.
@@ -126,6 +128,7 @@ type Rule =
 
 const equalityOperators = new Set(["==", "===", "!=", "!=="]);
 const broadEffectCatchMethods = new Set(["catch", "catchAll", "catchIf"]);
+const partialMatcherMethods = new Set(["objectContaining", "toMatchObject"]);
 
 const SERVICE_CONSTRUCTOR_NAME = /^make[A-Z]/u;
 const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/u;
@@ -248,23 +251,46 @@ function propertyName(property: Property): string | undefined {
   return undefined;
 }
 
-function isMatchPatternObject(node: ObjectExpression): boolean {
-  const call = node.parent;
+function isPatternObject(node: ObjectExpression): boolean {
+  let current: AstNode = node;
 
-  if (!isCallExpression(call) || !call.arguments.includes(node)) {
+  while (current.parent !== null && current.parent !== undefined) {
+    const { parent } = current;
+
+    if (isProperty(parent) && parent.value === current) {
+      current = parent;
+      continue;
+    }
+
+    if (parent.type === "ObjectExpression" || parent.type === "ArrayExpression") {
+      current = parent;
+      continue;
+    }
+
+    break;
+  }
+
+  const call = current.parent;
+
+  if (!isCallExpression(call) || !call.arguments.includes(current)) {
     return false;
   }
 
   const { callee } = call;
 
-  return (
-    isMemberExpression(callee) &&
+  if (!isMemberExpression(callee) || callee.computed || !isIdentifier(callee.property)) {
+    return false;
+  }
+
+  if (
     isIdentifier(callee.object) &&
     callee.object.name === "Match" &&
-    !callee.computed &&
-    isIdentifier(callee.property) &&
     (callee.property.name === "when" || callee.property.name === "not")
-  );
+  ) {
+    return true;
+  }
+
+  return partialMatcherMethods.has(callee.property.name);
 }
 
 function isProjectLocalImport(source: string): boolean {
@@ -353,7 +379,7 @@ const noManualTaggedConstructionRule: Rule = {
   createOnce(context) {
     return {
       ObjectExpression(node) {
-        if (isMatchPatternObject(node)) {
+        if (isPatternObject(node)) {
           return;
         }
 
