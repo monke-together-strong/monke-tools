@@ -688,7 +688,7 @@ export type Status = (typeof Status)[keyof typeof Status];
     { label: "directory-scoped", runtimeFile: "apps/server/src/result.ts", scope: "apps/server" },
     { label: "repo-wide", runtimeFile: "src/result.ts", scope: "." }
   ])(
-    "rejects plain better-result errors in $label better-result scope and honors caller overrides",
+    "rejects plain better-result errors in $label scope and honors caller overrides",
     ({ runtimeFile, scope }) => {
       const root = makeTempDir("oxc-better-result");
       writeBetterResultManifest(root, scope);
@@ -735,7 +735,7 @@ export type Status = (typeof Status)[keyof typeof Status];
     }
   );
 
-  it("keeps the better-result preset out of packages without better-result", () => {
+  it("keeps the better-result preset out of directories outside its scope", () => {
     const root = makeTempDir("oxc-better-result-isolation");
     writeBetterResultManifest(root, "apps/server");
     write(root, "apps/server/src/result.ts", betterResultSample);
@@ -758,7 +758,7 @@ export type Status = (typeof Status)[keyof typeof Status];
     expect(plainCodes).toContain("unicorn(throw-new-error)");
   });
 
-  it("resolves and runs the packed JS plugins from dist/", () => {
+  it("resolves and runs the packed framework JS plugins from dist/", () => {
     const packageDir = path.join(projectRoot, "packages/oxc-config");
 
     const packed = spawnSync(process.execPath, ["run", "--cwd", packageDir, "prepack"], {
@@ -830,7 +830,7 @@ const config = createOxlintConfig({
   root: ${JSON.stringify(resultRoot)}
 });
 
-// A repo-wide preset sits in \`extends\`, so look through the whole config.
+// Repo-wide \`better-result\` sits in \`extends\`, not top-level \`jsPlugins\`.
 if (!JSON.stringify(config).includes(${JSON.stringify(JSON.stringify(packedBetterResultPath))})) {
   throw new Error("Expected packed config to resolve dist/better-result-plugin.mjs");
 }

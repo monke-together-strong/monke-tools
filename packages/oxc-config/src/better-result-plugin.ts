@@ -59,7 +59,6 @@ interface ReturnStatement extends AstNode {
   readonly type: "ReturnStatement";
 }
 
-/** An expression wrapper that leaves the wrapped value as it is. */
 interface WrappedExpression extends AstNode {
   readonly expression: AstNode;
   readonly type:
@@ -108,7 +107,7 @@ interface Rule {
   };
 }
 
-/** Built-in error constructors: an instance of one carries no tag a caller can match on. */
+/** Built-in errors carry no tag that callers can match on. */
 const BUILT_IN_ERRORS = new Set([
   "AggregateError",
   "Error",
@@ -189,7 +188,6 @@ function unwrap(node: AstNode): AstNode {
   return current;
 }
 
-/** The property name of `object.property` when `object` is one of `objectNames`. */
 function memberOf(node: AstNode, objectNames: ReadonlySet<string>): string | undefined {
   if (
     !isMemberExpression(node) ||
@@ -204,10 +202,6 @@ function memberOf(node: AstNode, objectNames: ReadonlySet<string>): string | und
   return node.property.name;
 }
 
-/**
- * A value that cannot be a `TaggedError` instance: a literal, an object or array, or a built-in
- * error.
- */
 function isPlainError(node: AstNode): boolean {
   const value = unwrap(node);
 
@@ -222,7 +216,6 @@ function isPlainError(node: AstNode): boolean {
   );
 }
 
-/** The `catch` handler of a `Result.try` or `Result.tryPromise` call's options object. */
 function catchHandlerOf(options: AstNode | undefined): FunctionNode | undefined {
   if (!isObjectExpression(options)) {
     return undefined;
@@ -241,7 +234,6 @@ function isCatchProperty(node: AstNode | null | undefined): node is Property {
   return isProperty(node) && !node.computed && isIdentifier(node.key) && node.key.name === "catch";
 }
 
-/** The nearest function around a node, where a `return` statement returns from. */
 function enclosingFunction(node: AstNode): FunctionNode | undefined {
   let current = node.parent;
 
@@ -271,7 +263,6 @@ const noPlainResultErrorRule: Rule = {
       return method !== undefined && TRY_METHODS.has(method);
     };
 
-    /** Whether the function is the `catch` handler of a `Result.try` or `Result.tryPromise` call. */
     const isTryCatchHandler = (fn: FunctionNode) => {
       const property = fn.parent;
       const options = property?.parent;
@@ -299,7 +290,7 @@ const noPlainResultErrorRule: Rule = {
           return;
         }
 
-        // A block body's `return` statements are checked as the ReturnStatement visitor reaches them.
+        // The ReturnStatement visitor checks block-bodied handlers.
         const handler = isTryCall(node) ? catchHandlerOf(node.arguments[0]) : undefined;
 
         if (handler !== undefined && handler.body.type !== "BlockStatement") {
@@ -344,13 +335,13 @@ const noPlainResultErrorRule: Rule = {
   meta: {
     docs: {
       description:
-        "Require better-result errors to be TaggedError instances, not plain objects, literals or built-in errors."
+        "Require better-result errors to be TaggedError instances, not plain objects, arrays, literals, or built-in errors."
     },
     messages: {
       catchReturn:
-        "Return a TaggedError instance from this catch handler, not a plain object, literal or built-in error: callers match failures by their tag.",
+        "Return a TaggedError instance from this catch handler, not a plain object, array, literal, or built-in error. Callers match failures by their tag.",
       resultErr:
-        "Pass a TaggedError instance to Result.err, not a plain object, literal or built-in error: callers match failures by their tag."
+        "Pass a TaggedError instance, not a plain object, array, literal, or built-in error. Callers match failures by their tag."
     },
     type: "problem"
   }

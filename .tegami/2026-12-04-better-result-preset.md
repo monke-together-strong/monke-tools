@@ -6,6 +6,6 @@ packages:
 
 ### Add better-result framework preset
 
-A package that depends on `better-result` now gets the `better-result/no-plain-result-error` rule at `"error"`. It rejects a plain object, array, literal or built-in error passed to `Result.err` or `new Err`, or returned from a `Result.try` or `Result.tryPromise` `catch` handler. The preset also disables `unicorn/throw-new-error`, which misreads `class X extends TaggedError("X")<Props> {}`.
+A package that depends on `better-result` now gets `better-result/no-plain-result-error` at `"error"`. The rule rejects plain objects, arrays, literals, template literals, and built-in errors passed to `Result.err` or `new Err`. Inline `catch` handlers in `Result.try` and `Result.tryPromise` cannot return those values either. The preset also disables `unicorn/throw-new-error`, which flags `class X extends TaggedError("X")<Props> {}` as missing `new`.
 
-Upgrading surfaces a finding at each such error until it becomes a `TaggedError` class. To defer that, set `"better-result/no-plain-result-error": "off"` in `rules`.
+When you upgrade, replace each flagged error with a `TaggedError` instance. To defer the migration, set `"better-result/no-plain-result-error": "off"` in `rules`.
