@@ -146,26 +146,28 @@ Every file also gets `mts/require-suppression-reason` and `unicorn/no-abusive-es
 
 ### Framework presets
 
-`frameworks` enables the Effect preset, Ultracite's React, TanStack, and shadcn presets, and React Doctor's rules in the listed directories, relative to the config. `"."` covers the whole repository.
+`createOxlintConfig` detects presets at the repository root and in workspace packages from `workspaces` in `package.json` or `packages` in `pnpm-workspace.yaml`. Each preset covers the matching directory and its descendants. A match at the root covers the whole repository.
+
+| Signal at the package root                                     | Preset                           |
+| -------------------------------------------------------------- | -------------------------------- |
+| `effect` dependency                                            | Effect                           |
+| `react` dependency                                             | Ultracite React and React Doctor |
+| `@tanstack/react-router` or `@tanstack/react-start` dependency | Ultracite TanStack               |
+| `components.json` file                                         | Ultracite shadcn                 |
+
+Detection checks `dependencies`, `devDependencies`, and `peerDependencies`. React Doctor's TanStack rules apply where the React and TanStack scopes overlap. The package includes `@shadcn/lint` and `oxlint-plugin-react-doctor` as dependencies.
+
+Detected presets are mandatory. Tune individual rules with `rules` or file-specific `overrides`:
 
 ```ts
 export default createOxlintConfig({
-  frameworks: {
-    effect: ["."],
-    react: ["apps/web"],
-    "react-doctor": ["apps/web"],
-    shadcn: ["apps/web"],
-    tanstack: ["apps/web"]
-  },
   rules: {
     "shadcn/no-raw-colors": ["error", { allow: ["text-body"] }]
   }
 });
 ```
 
-Install `@shadcn/lint` for `shadcn` and `oxlint-plugin-react-doctor` for `react-doctor`. React Doctor's TanStack rules apply where the `react-doctor` and `tanstack` scopes overlap.
-
-The `effect` preset adjusts rules that clash with idiomatic Effect code inside its directories:
+The Effect preset adjusts rules that clash with idiomatic Effect code inside its directories:
 
 - Allows anonymous generators for `Effect.gen` and `Effect.fn` (`func-names` with `generators: "never"`).
 - Disables `typescript/no-invalid-void-type`, `unicorn/throw-new-error`, `unicorn/no-array-for-each`, and `unicorn/no-array-method-this-argument`.
@@ -180,14 +182,9 @@ It also bundles the `anti-slop-effect` Oxlint plugin vendored from [`dmmulroy/an
 - `anti-slop-effect/no-service-constructor-imports` rejects relative named `make<CapabilityName>` imports outside `*.test.*` and `*.spec.*` files so runtime callers yield services from Layers.
 - `anti-slop-effect/prefer-effect-match` rejects chained literal ternaries over the same value in favor of Effect's `Match`.
 
-`createOxlintConfig` throws when the root or a workspace `package.json` depends on one of these packages without a matching `frameworks` entry:
+Detection scans `root`, which defaults to the nearest enclosing Git checkout or, outside Git, the working directory. If the config is in a subdirectory of the repository, pass its directory as `root`.
 
-- `effect`, `react`, `@tanstack/react-router`, and `@tanstack/react-start` require the framework to cover the package that depends on them.
-- `@shadcn/lint` and `oxlint-plugin-react-doctor` require the framework to list at least one directory.
-
-Workspaces come from `workspaces` in `package.json` and `packages` in `pnpm-workspace.yaml`. Set a framework to `false` to decline it. The check reads manifests from `root`, which defaults to the nearest directory at or above the working directory that contains `.git`. If the config is not at the repository root, pass its directory as `root`.
-
-Root `rules` for a directory-scoped framework's plugins or overridden rules apply inside its directories. When `react` is directory-scoped, an `overrides` entry that changes `react/*`, `react-perf/*`, or `jsx-a11y/*` rules must list those plugins in `plugins`. Otherwise Oxlint ignores the change.
+Root `rules` for a directory-scoped framework's plugins or overridden rules apply inside its directories. When the React preset is directory-scoped, an `overrides` entry that changes `react/*`, `react-perf/*`, or `jsx-a11y/*` rules must list those plugins in `plugins`. Otherwise Oxlint ignores the change.
 
 ### Vitest scope
 
@@ -212,6 +209,6 @@ export default createOxlintConfig({
 });
 ```
 
-`extends`, `ignorePatterns`, `jsPlugins`, and `overrides` append after the preset's values. Consumer `rules`, `options`, and `settings` override the preset's defaults. Passing `testFiles` replaces the default test-file list. Other Oxlint fields pass through at the root.
+`extends`, `ignorePatterns`, `jsPlugins`, and `overrides` append after the preset's values. Consumer `rules` and `options` override preset defaults. Consumer `settings` merges each plugin's top-level properties over the preset defaults. Passing `testFiles` replaces the default test-file list. Other Oxlint fields pass through at the root.
 
 The presets are published on public npm under the MIT license.

@@ -40,8 +40,10 @@
     "prepack": "vp pack"
   },
   "dependencies": {
+    "@shadcn/lint": "0.2.5",
     "eslint-plugin-jsdoc": "63.3.3",
     "eslint-plugin-perfectionist": "5.10.1",
+    "oxlint-plugin-react-doctor": "0.9.23",
     "ultracite": "8.0.1",
     "yaml": "^2.8.3",
     "zod": "^4.5.4"

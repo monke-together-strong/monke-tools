@@ -6,16 +6,12 @@ import antiSlop from "ultracite/oxlint/anti-slop";
 import core from "ultracite/oxlint/core";
 import vitest from "ultracite/oxlint/vitest";
 
-import type { FrameworkScopes } from "./frameworks.ts";
 import {
-  checkFrameworkCoverage,
+  detectFrameworks,
   findRepositoryRoot,
-  normalizeFrameworkDirectories,
   resolveFrameworks,
   withinDirectories
 } from "./frameworks.ts";
-
-export type { Framework, FrameworkScopes } from "./frameworks.ts";
 
 const localRequire = createRequire(import.meta.url);
 
@@ -55,12 +51,10 @@ const generatedFileIgnorePatterns = [
 ];
 
 export interface CreateOxlintConfigOptions extends OxlintConfig {
-  /** Framework presets and the directories they lint. */
-  frameworks?: FrameworkScopes;
   /**
-   * Directory holding the config, whose package manifests are checked for framework dependencies.
-   * Defaults to the closest directory at or above the working directory that contains `.git`.
-   * Outside a Git checkout, defaults to the working directory.
+   * Config directory to scan with its workspace packages for framework presets. Defaults to the
+   * closest directory at or above the working directory that contains `.git`, or the working
+   * directory outside Git.
    */
   root?: string;
   /** Files receiving framework-neutral test policy, including test helpers. */
@@ -72,7 +66,6 @@ export interface CreateOxlintConfigOptions extends OxlintConfig {
 export function createOxlintConfig(options: CreateOxlintConfigOptions = {}): OxlintConfig {
   const {
     extends: extensions = [],
-    frameworks = {},
     ignorePatterns = [],
     jsPlugins = [],
     options: lintOptions = {},
@@ -85,10 +78,9 @@ export function createOxlintConfig(options: CreateOxlintConfigOptions = {}): Oxl
     ...config
   } = options;
 
-  checkFrameworkCoverage(root, frameworks);
-
+  const frameworks = detectFrameworks(root);
   const framework = resolveFrameworks(frameworks, rules);
-  const effectDirectories = normalizeFrameworkDirectories(frameworks.effect);
+  const effectDirectories = frameworks.effect;
   const effectCoversRoot = effectDirectories.includes(".");
 
   // @effect/vitest exposes `it.effect` rather than `test.effect`, and Ultracite's default
@@ -140,6 +132,16 @@ export function createOxlintConfig(options: CreateOxlintConfigOptions = {}): Oxl
     ...vitest,
     overrides: vitestOverrides
   };
+
+  const mergedSettings = { ...framework.settings, ...settings };
+
+  for (const [plugin, defaults] of Object.entries(framework.settings)) {
+    const custom = settings[plugin];
+
+    if (isSettingsObject(defaults) && isSettingsObject(custom)) {
+      mergedSettings[plugin] = { ...defaults, ...custom };
+    }
+  }
 
   return {
     ...config,
@@ -284,6 +286,10 @@ export function createOxlintConfig(options: CreateOxlintConfigOptions = {}): Oxl
       ...framework.rules,
       ...framework.callerRules
     },
-    settings: { ...framework.settings, ...settings }
+    settings: mergedSettings
   };
+}
+
+function isSettingsObject(value: unknown): value is object {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }

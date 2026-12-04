@@ -1,4 +1,5 @@
-import { existsSync, globSync, readFileSync } from "node:fs";
+import { existsSync, globSync, readFileSync, statSync } from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -23,13 +24,24 @@ const antiSlopEffectPlugin = {
 
 const frameworkNames = ["effect", "react", "react-doctor", "shadcn", "tanstack"] as const;
 
-export type Framework = (typeof frameworkNames)[number];
+type Framework = (typeof frameworkNames)[number];
 
-/**
- * Directories each framework preset lints, relative to the config's directory. `"."` covers the
- * whole repository, and `false` declines a framework that a dependency would otherwise require.
- */
-export type FrameworkScopes = Partial<Record<Framework, false | readonly string[]>>;
+type FrameworkScopes = Record<Framework, string[]>;
+
+const localRequire = createRequire(import.meta.url);
+
+const reactDoctorPlugin = {
+  name: "react-doctor",
+  specifier: localRequire.resolve("oxlint-plugin-react-doctor")
+};
+
+const reactDoctor = { ...selectJsPlugins(["react-doctor"]), jsPlugins: [reactDoctorPlugin] };
+const tanstackDoctor = { ...tanstackReactDoctor, jsPlugins: [reactDoctorPlugin] };
+
+const bundledShadcn = {
+  ...shadcn,
+  jsPlugins: [{ name: "shadcn", specifier: localRequire.resolve("@shadcn/lint") }]
+};
 
 interface FrameworkConfig {
   callerRules: DummyRuleMap;
@@ -99,34 +111,23 @@ const frameworkPresets: Record<Framework, FrameworkPresets> = {
   "react-doctor": {
     jsPluginNamespaces: ["react-doctor"],
     presets: (directories, scopes) => [
-      { directories, preset: selectJsPlugins(["react-doctor"]) },
+      { directories, preset: reactDoctor },
       // React Doctor's TanStack rules belong where both frameworks apply.
       {
-        directories: overlap(directories, normalizeFrameworkDirectories(scopes.tanstack)),
-        preset: tanstackReactDoctor
+        directories: overlap(directories, scopes.tanstack),
+        preset: tanstackDoctor
       }
     ]
   },
   shadcn: {
     jsPluginNamespaces: ["shadcn"],
-    presets: (directories) => [{ directories, preset: shadcn }]
+    presets: (directories) => [{ directories, preset: bundledShadcn }]
   },
   tanstack: {
     jsPluginNamespaces: [],
     presets: (directories) => [{ directories, preset: tanstack }]
   }
 };
-
-// A framework package must be covered where it is used. Plugin packages are often installed beside
-// the root config rather than in the package they lint, so they only require the framework to be set.
-const frameworkDependencies = new Map<string, { coversPackage: boolean; framework: Framework }>([
-  ["@shadcn/lint", { coversPackage: false, framework: "shadcn" }],
-  ["@tanstack/react-router", { coversPackage: true, framework: "tanstack" }],
-  ["@tanstack/react-start", { coversPackage: true, framework: "tanstack" }],
-  ["effect", { coversPackage: true, framework: "effect" }],
-  ["oxlint-plugin-react-doctor", { coversPackage: false, framework: "react-doctor" }],
-  ["react", { coversPackage: true, framework: "react" }]
-]);
 
 const manifestSchema = z.object({
   dependencies: z.record(z.string(), z.unknown()).optional(),
@@ -141,10 +142,7 @@ type Manifest = z.infer<typeof manifestSchema>;
 
 const pnpmWorkspaceSchema = z.object({ packages: z.array(z.string()).optional() }).nullable();
 
-/**
- * Vite+ can load the config from a subdirectory. Walk up to `.git` so validation includes sibling
- * packages. Use `start` if the directory is outside a Git checkout.
- */
+/** Vite+ can load the config from a subdirectory. Walk up to `.git` to include sibling packages. */
 export function findRepositoryRoot(start = process.cwd()): string {
   for (let directory = start; ; directory = path.dirname(directory)) {
     if (existsSync(path.join(directory, ".git"))) {
@@ -157,50 +155,43 @@ export function findRepositoryRoot(start = process.cwd()): string {
   }
 }
 
-export function checkFrameworkCoverage(root: string, scopes: FrameworkScopes) {
+export function detectFrameworks(root: string): FrameworkScopes {
   const rootManifest = readManifest(root);
 
-  if (!rootManifest) {
-    return;
-  }
+  const scopes: Omit<FrameworkScopes, "react-doctor"> = {
+    effect: [],
+    react: [],
+    shadcn: [],
+    tanstack: []
+  };
 
-  const problems = [".", ...workspaceDirectories(root, rootManifest)].flatMap((directory) => {
-    const manifestPath = directory === "." ? "package.json" : `${directory}/package.json`;
-    const location = directory === "." ? "the repository root" : directory;
+  const workspaces = workspaceDirectories(root, rootManifest ?? {});
 
-    return dependencyNames(readManifest(path.join(root, directory))).flatMap((dependency) => {
-      const signal = frameworkDependencies.get(dependency);
-      const scope = signal && scopes[signal.framework];
+  for (const directory of [".", ...workspaces]) {
+    const packageRoot = path.join(root, directory);
 
-      if (!signal || scope === false) {
-        return [];
-      }
-
-      if (!signal.coversPackage) {
-        return normalizeFrameworkDirectories(scope).length === 0
-          ? [
-              `${manifestPath} depends on ${dependency}, but frameworks["${signal.framework}"] lists no directories.`
-            ]
-          : [];
-      }
-
-      return covers(scope ?? [], directory)
-        ? []
-        : [
-            `${manifestPath} depends on ${dependency}, but frameworks["${signal.framework}"] does not cover ${location}.`
-          ];
-    });
-  });
-
-  if (problems.length > 0) {
-    throw new Error(
-      [
-        "Framework presets do not cover these dependencies:",
-        ...problems.map((problem) => `- ${problem}`),
-        'Set each framework to the directories it lints ("." for the whole repository), or to false to decline it.'
-      ].join("\n")
+    const dependencies = new Set(
+      dependencyNames(directory === "." ? rootManifest : readManifest(packageRoot))
     );
+
+    if (dependencies.has("effect")) {
+      scopes.effect.push(directory);
+    }
+
+    if (dependencies.has("react")) {
+      scopes.react.push(directory);
+    }
+
+    if (dependencies.has("@tanstack/react-router") || dependencies.has("@tanstack/react-start")) {
+      scopes.tanstack.push(directory);
+    }
+
+    if (statSync(path.join(packageRoot, "components.json"), { throwIfNoEntry: false })?.isFile()) {
+      scopes.shadcn.push(directory);
+    }
   }
+
+  return { ...scopes, "react-doctor": scopes.react };
 }
 
 function normalizeRuleName(rule: string): string {
@@ -225,7 +216,7 @@ export function resolveFrameworks(scopes: FrameworkScopes, rules: DummyRuleMap):
   const scopedJsPluginNamespaces = new Set<string>();
 
   for (const framework of frameworkNames) {
-    const directories = normalizeFrameworkDirectories(scopes[framework]);
+    const directories = scopes[framework];
 
     if (directories.length === 0) {
       continue;
@@ -345,16 +336,8 @@ export function withinDirectories(
   return directories.flatMap((directory) => globs.map((glob) => `${directory}/${glob}`));
 }
 
-export function normalizeFrameworkDirectories(scope: FrameworkScopes[Framework]): string[] {
-  return (scope === false ? [] : (scope ?? [])).map((directory) =>
-    path.posix.normalize(directory).replace(/\/$/u, "")
-  );
-}
-
-function covers(scope: readonly string[], directory: string): boolean {
-  return normalizeFrameworkDirectories(scope).some(
-    (scoped) => scoped === "." || directory === scoped || directory.startsWith(`${scoped}/`)
-  );
+function covers(parent: string, directory: string): boolean {
+  return parent === "." || directory === parent || directory.startsWith(`${parent}/`);
 }
 
 /** Returns the directories covered by both scopes, keeping the narrower directory of each pair. */
@@ -363,11 +346,11 @@ function overlap(left: readonly string[], right: readonly string[]): string[] {
     ...new Set(
       left.flatMap((outer) =>
         right.flatMap((inner) => {
-          if (covers([outer], inner)) {
+          if (covers(outer, inner)) {
             return [inner];
           }
 
-          return covers([inner], outer) ? [outer] : [];
+          return covers(inner, outer) ? [outer] : [];
         })
       )
     )
