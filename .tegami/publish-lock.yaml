@@ -1,6 +1,6 @@
 core:changelogs:
-  - content: "---\npackages:\n  \"@monke-together-strong/oxc-config\":\n    type: minor\n---\n\n## Detect framework presets automatically\n\n`createOxlintConfig` now detects framework presets from package dependencies and `components.json` at the repository root and in workspace packages. The package includes `@shadcn/lint` and `oxlint-plugin-react-doctor` as dependencies. `createOxlintConfig` no longer accepts `frameworks`, and the `oxlint` entry point no longer exports `Framework` or `FrameworkScopes`. Consumer `settings` now merges each plugin's top-level properties over preset defaults instead of replacing the plugin's settings object.\n\nWhen you upgrade, remove `frameworks` from your `createOxlintConfig` calls and delete `@shadcn/lint` and `oxlint-plugin-react-doctor` from your `devDependencies`. Detected presets cannot be disabled, so use `rules` or `overrides` to tune individual rules.\n"
-    filename: 2026-12-04-detect-framework-presets.md
+  - content: "---\npackages:\n  \"@monke-together-strong/oxc-config\":\n    type: minor\n---\n\n### Add better-result framework preset\n\nA package that depends on `better-result` now gets two rules at `\"error\"`:\n\n- `better-result/no-plain-result-error` rejects plain objects, arrays, literals, template literals, and built-in errors passed to `Result.err` or `new Err`. Inline `catch` handlers in `Result.try` and `Result.tryPromise` cannot return those values either.\n- `better-result/no-tagged-error-outside-errors-file` rejects a `class X extends TaggedError(\"X\")<Props> {}` declared outside `errors.ts`, a `<module>.errors.ts` file, or a test file.\n\nThe preset also disables `unicorn/throw-new-error`, which flags `class X extends TaggedError(\"X\")<Props> {}` as missing `new`. Remove any local override that turned it off for error files.\n\nWhen you upgrade, replace each flagged error with a `TaggedError` instance and move `TaggedError` classes into an errors file. To defer either migration, set its rule to `\"off\"` in `rules`.\n"
+    filename: 2026-12-04-better-result-preset.md
     v: 0.0.0
 core:packages:
   - id: npm:monke-tools
@@ -8,7 +8,7 @@ core:packages:
   - id: npm:@monke-together-strong/kit
     updated: false
   - changelogIds:
-      - 2026-12-04-detect-framework-presets.md
+      - 2026-12-04-better-result-preset.md
     id: npm:@monke-together-strong/oxc-config
     updated: true
 npm:packages:
