@@ -121,6 +121,7 @@ const betterResultPreset: OxlintConfig = {
   jsPlugins: [betterResultPlugin],
   rules: {
     "better-result/no-plain-result-error": "error",
+    "better-result/no-tagged-error-outside-errors-file": "error",
     // Flags `class X extends TaggedError("X")<Props> {}` as missing `new`.
     "unicorn/throw-new-error": "off"
   }

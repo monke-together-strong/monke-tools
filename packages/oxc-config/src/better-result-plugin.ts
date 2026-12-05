@@ -82,19 +82,32 @@ interface ImportDeclaration extends AstNode {
   readonly type: "ImportDeclaration";
 }
 
+interface ClassNode extends AstNode {
+  readonly superClass: AstNode | null;
+  readonly type: "ClassDeclaration" | "ClassExpression";
+}
+
+interface Program extends AstNode {
+  readonly body: readonly AstNode[];
+  readonly type: "Program";
+}
+
 interface ReportDescriptor {
   readonly messageId: string;
   readonly node: AstNode;
 }
 
 interface RuleContext {
+  readonly filename: string;
   readonly report: (descriptor: ReportDescriptor) => void;
 }
 
 interface RuleVisitor {
   readonly CallExpression?: (node: CallExpression) => void;
-  readonly ImportDeclaration?: (node: ImportDeclaration) => void;
+  readonly ClassDeclaration?: (node: ClassNode) => void;
+  readonly ClassExpression?: (node: ClassNode) => void;
   readonly NewExpression?: (node: NewExpression) => void;
+  readonly Program?: (node: Program) => void;
   readonly ReturnStatement?: (node: ReturnStatement) => void;
 }
 
@@ -142,6 +155,12 @@ const PLAIN_VALUE_TYPES = new Set([
 
 const TRY_METHODS = new Set(["try", "tryPromise"]);
 
+/** `errors.ts` or `<module>.errors.ts`: the one file that lists a module's expected failures. */
+const ERRORS_FILE = /(?:^|\/)(?:[^/]+\.)?errors\.[cm]?[jt]sx?$/u;
+
+/** Tests declare the throwaway error classes they exercise. */
+const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/u;
+
 function isIdentifier(node: AstNode | null | undefined): node is Identifier {
   return node?.type === "Identifier";
 }
@@ -176,6 +195,48 @@ function isWrappedExpression(node: AstNode): node is WrappedExpression {
 
 function isImportSpecifier(node: AstNode | null | undefined): node is ImportSpecifier {
   return node?.type === "ImportSpecifier";
+}
+
+function isImportDeclaration(node: AstNode): node is ImportDeclaration {
+  return node.type === "ImportDeclaration";
+}
+
+function isStringLiteral(node: AstNode | null | undefined): node is StringLiteral {
+  return node?.type === "Literal" && "value" in node && typeof node.value === "string";
+}
+
+/**
+ * The local names a file gives `imported` from `"better-result"`. Read from the whole Program, so
+ * an import below its first use still counts.
+ */
+function localNamesOf(program: Program, imported: string): Set<string> {
+  const names = new Set<string>();
+
+  for (const statement of program.body) {
+    if (
+      !isImportDeclaration(statement) ||
+      statement.source.value !== "better-result" ||
+      statement.importKind === "type"
+    ) {
+      continue;
+    }
+
+    for (const specifier of statement.specifiers) {
+      if (!isImportSpecifier(specifier)) {
+        continue;
+      }
+
+      const name = isIdentifier(specifier.imported)
+        ? specifier.imported.name
+        : specifier.imported.value;
+
+      if (name === imported) {
+        names.add(specifier.local.name);
+      }
+    }
+  }
+
+  return names;
 }
 
 function unwrap(node: AstNode): AstNode {
@@ -231,7 +292,13 @@ function catchHandlerOf(options: AstNode | undefined): FunctionNode | undefined 
 }
 
 function isCatchProperty(node: AstNode | null | undefined): node is Property {
-  return isProperty(node) && !node.computed && isIdentifier(node.key) && node.key.name === "catch";
+  if (!isProperty(node) || node.computed) {
+    return false;
+  }
+
+  return isIdentifier(node.key)
+    ? node.key.name === "catch"
+    : isStringLiteral(node.key) && node.key.value === "catch";
 }
 
 function enclosingFunction(node: AstNode): FunctionNode | undefined {
@@ -250,8 +317,8 @@ function enclosingFunction(node: AstNode): FunctionNode | undefined {
 
 const noPlainResultErrorRule: Rule = {
   create(context) {
-    const resultNames = new Set<string>();
-    const errNames = new Set<string>();
+    let resultNames = new Set<string>();
+    let errNames = new Set<string>();
 
     const isTryCall = (node: AstNode | null | undefined): node is CallExpression => {
       if (!isCallExpression(node)) {
@@ -297,31 +364,14 @@ const noPlainResultErrorRule: Rule = {
           reportPlain(handler.body, "catchReturn");
         }
       },
-      ImportDeclaration(node) {
-        if (node.source.value !== "better-result" || node.importKind === "type") {
-          return;
-        }
-
-        for (const specifier of node.specifiers) {
-          if (!isImportSpecifier(specifier)) {
-            continue;
-          }
-
-          const imported = isIdentifier(specifier.imported)
-            ? specifier.imported.name
-            : specifier.imported.value;
-
-          if (imported === "Result") {
-            resultNames.add(specifier.local.name);
-          } else if (imported === "Err") {
-            errNames.add(specifier.local.name);
-          }
-        }
-      },
       NewExpression(node) {
         if (isIdentifier(node.callee) && errNames.has(node.callee.name)) {
           reportPlain(node.arguments[0], "resultErr");
         }
+      },
+      Program(node) {
+        resultNames = localNamesOf(node, "Result");
+        errNames = localNamesOf(node, "Err");
       },
       ReturnStatement(node) {
         const fn = enclosingFunction(node);
@@ -347,10 +397,54 @@ const noPlainResultErrorRule: Rule = {
   }
 };
 
+const noTaggedErrorOutsideErrorsFileRule: Rule = {
+  create(context) {
+    const filename = context.filename.replaceAll("\\", "/");
+
+    if (ERRORS_FILE.test(filename) || TEST_FILE.test(filename)) {
+      return {};
+    }
+
+    let taggedErrorNames = new Set<string>();
+
+    const check = (node: ClassNode) => {
+      const parent = node.superClass;
+
+      if (
+        isCallExpression(parent) &&
+        isIdentifier(parent.callee) &&
+        taggedErrorNames.has(parent.callee.name)
+      ) {
+        context.report({ messageId: "outsideErrorsFile", node: parent });
+      }
+    };
+
+    return {
+      ClassDeclaration: check,
+      ClassExpression: check,
+      Program(node) {
+        taggedErrorNames = localNamesOf(node, "TaggedError");
+      }
+    };
+  },
+  meta: {
+    docs: {
+      description:
+        "Require TaggedError classes to be declared in errors.ts or a *.errors.ts file, or in a test file."
+    },
+    messages: {
+      outsideErrorsFile:
+        "Declare this TaggedError class in errors.ts or a <module>.errors.ts file. A module's expected failures are listed in one file."
+    },
+    type: "problem"
+  }
+};
+
 const betterResultPlugin = {
   meta: { name: "better-result" },
   rules: {
-    "no-plain-result-error": noPlainResultErrorRule
+    "no-plain-result-error": noPlainResultErrorRule,
+    "no-tagged-error-outside-errors-file": noTaggedErrorOutsideErrorsFileRule
   }
 };
 

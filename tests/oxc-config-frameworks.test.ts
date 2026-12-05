@@ -147,6 +147,7 @@ export const asserted = R.err({ code: "X" } as const);
 export const satisfied = R.err({ code: "X" } satisfies object);
 export const constructed = new Err({ code: "X" });
 export const caughtObject = R.try({ catch: (cause) => ({ cause, message: "bad" }), try: read });
+export const quotedCatch = R.try({ "catch": () => ({ code: "X" }), try: read });
 export const caughtBlock = R.tryPromise({
   catch: (cause) => {
     if (cause instanceof NotFoundError) {
@@ -179,12 +180,32 @@ export function unrelated() {
 }
 `;
 
+const lateImportSample = `export const early = Result.err({ code: "EARLY" });
+
+import { Result } from "better-result";
+`;
+
+const taggedErrorSample = `import { TaggedError as Tagged } from "better-result";
+
+export class GoneError extends Tagged("GoneError")<{ message: string }> {}
+export const Inline = class extends Tagged("Inline")<{ message: string }> {};
+
+function LocalFactory(name: string) {
+  return class {
+    readonly name = name;
+  };
+}
+
+export class Unrelated extends LocalFactory("Unrelated") {}
+`;
+
 const otherResultSample = `import { Result } from "./result.ts";
 
 export const local = Result.err({ code: "NOT_FOUND" });
 `;
 
 const plainResultErrorCode = "better-result(no-plain-result-error)";
+const outsideErrorsFileCode = "better-result(no-tagged-error-outside-errors-file)";
 
 const allAntiSlopEffectCodes = [
   "anti-slop-effect(no-manual-effect-error-tag)",
@@ -716,6 +737,7 @@ export type Status = (typeof Status)[keyof typeof Status];
         'export const satisfied = R.err({ code: "X" } satisfies object);',
         'export const constructed = new Err({ code: "X" });',
         'export const caughtObject = R.try({ catch: (cause) => ({ cause, message: "bad" }), try: read });',
+        'export const quotedCatch = R.try({ "catch": () => ({ code: "X" }), try: read });',
         'return "unknown";'
       ]);
       expect(linesFor(root, runtimeFile, diagnostics, "unicorn(throw-new-error)")).toStrictEqual(
@@ -734,6 +756,62 @@ export type Status = (typeof Status)[keyof typeof Status];
       expect(lintCodes(root, runtimeFile)).not.toContain(plainResultErrorCode);
     }
   );
+
+  it("reads better-result imports placed below their first use", () => {
+    const root = makeTempDir("oxc-better-result-late-import");
+    writeBetterResultManifest(root, "apps/server");
+    write(root, "apps/server/src/late.ts", lateImportSample);
+
+    const config = createOxlintConfig({ options: { typeAware: false, typeCheck: false }, root });
+
+    write(root, "oxlint.config.mjs", `export default ${JSON.stringify(config)};\n`);
+
+    expect(reportedLines(root, "apps/server/src/late.ts", plainResultErrorCode)).toStrictEqual([
+      'export const early = Result.err({ code: "EARLY" });'
+    ]);
+  });
+
+  it("keeps TaggedError classes in errors files and tests", () => {
+    const root = makeTempDir("oxc-better-result-errors-file");
+    writeBetterResultManifest(root, "apps/server");
+
+    const allowed = [
+      "apps/server/src/errors.ts",
+      "apps/server/src/trade/trade.errors.ts",
+      "apps/server/tests/trade.test.ts"
+    ];
+
+    for (const file of [...allowed, "apps/server/src/trade/trade.service.ts"]) {
+      write(root, file, taggedErrorSample);
+    }
+
+    const config = createOxlintConfig({ options: { typeAware: false, typeCheck: false }, root });
+
+    write(root, "oxlint.config.mjs", `export default ${JSON.stringify(config)};\n`);
+
+    expect(
+      reportedLines(root, "apps/server/src/trade/trade.service.ts", outsideErrorsFileCode)
+    ).toStrictEqual([
+      'export class GoneError extends Tagged("GoneError")<{ message: string }> {}',
+      'export const Inline = class extends Tagged("Inline")<{ message: string }> {};'
+    ]);
+
+    for (const file of allowed) {
+      expect(lintCodes(root, file)).not.toContain(outsideErrorsFileCode);
+    }
+
+    const overridden = createOxlintConfig({
+      options: { typeAware: false, typeCheck: false },
+      root,
+      rules: { "better-result/no-tagged-error-outside-errors-file": "off" }
+    });
+
+    write(root, "oxlint.config.mjs", `export default ${JSON.stringify(overridden)};\n`);
+
+    expect(lintCodes(root, "apps/server/src/trade/trade.service.ts")).not.toContain(
+      outsideErrorsFileCode
+    );
+  });
 
   it("keeps the better-result preset out of directories outside its scope", () => {
     const root = makeTempDir("oxc-better-result-isolation");
