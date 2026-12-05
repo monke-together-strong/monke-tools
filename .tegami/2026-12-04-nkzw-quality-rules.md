@@ -4,10 +4,10 @@ packages:
     type: minor
 ---
 
-## Run anti-slop rules from the maintained @nkzw fork
+## Load anti-slop rules from `@nkzw/oxlint-config`
 
-`createOxlintConfig` now runs the 12 anti-slop rules that `@nkzw/oxlint-config` maintains from its `quality` plugin instead of Ultracite's bundled copy. The fork fixes type-resolution bugs that hid unknown values in generic dictionary interfaces and reported dictionaries behind shadowed type names. These rules now report as `quality/*` instead of `anti-slop/*`. Rules only anti-slop provides keep their `anti-slop/*` names.
+`createOxlintConfig` now loads 12 anti-slop rules from `@nkzw/oxlint-config`'s `quality` plugin instead of Ultracite's bundled `anti-slop` copy. `quality/no-array-filter-map` and `quality/no-conditional-empty-object-spread` remain disabled. The `quality` plugin fixes type-resolution bugs in `no-unsafe-dictionary-type` and `no-known-value-widening` that caused missed reports and false positives. The moved rules now use `quality/*` names instead of `anti-slop/*`, and the remaining Ultracite `anti-slop` rules keep their `anti-slop/*` names.
 
 The preset also enables `no-useless-assignment`, `promise/no-return-in-finally`, and `import/export`.
 
-When you upgrade, rename `anti-slop/<rule>` to `quality/<rule>` in rule overrides and suppression comments for the moved rules. Expect new `quality/no-unsafe-dictionary-type` and `quality/no-known-value-widening` reports where the old copy missed them, and fix any values that are assigned and then overwritten before being read.
+When you upgrade, rename `anti-slop/<rule>` to `quality/<rule>` in rule overrides and suppression comments for the moved rules. Expect new `quality/no-unsafe-dictionary-type` and `quality/no-known-value-widening` reports where Ultracite's copy missed them.

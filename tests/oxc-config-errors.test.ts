@@ -106,8 +106,8 @@ export function caught(): string {
 });
 
 describe("oxc-config quality rules", () => {
-  // Ultracite's bundled anti-slop copy misses an unknown value type passed to a generic
-  // dictionary interface; @nkzw's maintained fork resolves it (nkzw-tech/oxlint-config#6).
+  // Ultracite's bundled anti-slop copy misses this case. @nkzw/oxlint-config fixes it
+  // (nkzw-tech/oxlint-config#6).
   it("reports an unknown value type passed to a generic dictionary interface", () => {
     const result = lint(`interface Dict<T> {
   [key: string]: T;

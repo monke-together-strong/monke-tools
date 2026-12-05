@@ -25,9 +25,10 @@ const perfectionistPlugin = {
   specifier: localRequire.resolve("eslint-plugin-perfectionist")
 } as const;
 
-// dmmulroy/anti-slop is no longer developed and points users to configs built on @nkzw's
-// maintained fork of its rules. Ultracite still bundles the abandoned copy, so the rules that the
-// fork carries come from @nkzw; the rules only anti-slop has stay with Ultracite.
+// dmmulroy/anti-slop recommends cloudflare/oxlint-config, which depends on @nkzw/oxlint-config.
+// Ultracite still bundles dmmulroy/anti-slop with type-resolution bugs fixed in
+// @nkzw/oxlint-config's quality plugin. Load overlapping rules from quality and keep the rest
+// from Ultracite.
 const qualityPlugin = {
   name: "quality",
   specifier: localRequire.resolve("@nkzw/oxlint-config/quality/index.js")
@@ -250,7 +251,6 @@ export function createOxlintConfig(options: CreateOxlintConfigOptions = {}): Oxl
       "class-methods-use-this": "off",
       eqeqeq: ["error", "smart"],
       "func-style": "off",
-      // Conflicting or duplicate exports make a module's public surface ambiguous.
       "import/export": "error",
       "jsdoc-js/no-undefined-types": "error",
       "max-classes-per-file": "off",
@@ -265,7 +265,6 @@ export function createOxlintConfig(options: CreateOxlintConfigOptions = {}): Oxl
       "no-redeclare": "off",
       // Leave declaration order to the author. TypeScript checks direct access before initialization.
       "no-use-before-define": ["error", { classes: false, functions: false, variables: false }],
-      // A value overwritten before any read hides which assignment the code relies on.
       "no-useless-assignment": "error",
       "no-warning-comments": "off",
       // Read and validate environment variables through a centralized configuration boundary.
@@ -284,7 +283,6 @@ export function createOxlintConfig(options: CreateOxlintConfigOptions = {}): Oxl
       "perfectionist/sort-objects": ["error", { partitionByComment: true }],
       "prefer-regex-literals": "off",
       "promise/avoid-new": "off",
-      // A return in `finally` silently replaces the promise's result or rejection.
       "promise/no-return-in-finally": "error",
       "promise/prefer-await-to-callbacks": "off",
       "promise/prefer-await-to-then": "off",
