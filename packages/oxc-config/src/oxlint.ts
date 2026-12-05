@@ -1,6 +1,7 @@
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
+import nkzw from "@nkzw/oxlint-config";
 import type { DummyRuleMap, OxlintConfig, OxlintOverride } from "oxlint";
 import antiSlop from "ultracite/oxlint/anti-slop";
 import core from "ultracite/oxlint/core";
@@ -25,40 +26,24 @@ const perfectionistPlugin = {
   specifier: localRequire.resolve("eslint-plugin-perfectionist")
 } as const;
 
-// dmmulroy/anti-slop recommends cloudflare/oxlint-config, which depends on @nkzw/oxlint-config.
-// Ultracite still bundles dmmulroy/anti-slop with type-resolution bugs fixed in
-// @nkzw/oxlint-config's quality plugin. Load overlapping rules from quality and keep the rest
-// from Ultracite.
-const qualityPlugin = {
-  name: "quality",
-  specifier: localRequire.resolve("@nkzw/oxlint-config/quality/index.js")
-} as const;
-
-const qualityRules = {
-  // Bun runs the suggested flatMap and iterator-helper rewrites slower than filter().map().
-  "quality/no-array-filter-map": "off",
-  "quality/no-chained-type-assertions": "error",
-  // Conditional optional fields are idiomatic; this rule generates too much noise.
-  "quality/no-conditional-empty-object-spread": "off",
-  "quality/no-known-value-widening": "error",
-  "quality/no-object-parameters": "error",
-  "quality/no-reduce-accumulator-copy": "error",
-  "quality/no-reflect-apply": "error",
-  "quality/no-reflect-get": "error",
-  "quality/no-unknown-returns": "error",
-  "quality/no-unknown-type-aliases": "error",
-  "quality/no-unsafe-dictionary-type": "error",
-  "quality/no-widen-then-assert": "error"
-} as const satisfies OxlintConfig["rules"];
-
-const replacedAntiSlopRules = new Set(
-  Object.keys(qualityRules).map((rule) => rule.replace(/^quality\//u, "anti-slop/"))
-);
+// Ultracite bundles dmmulroy/anti-slop, whose rules carry type-resolution bugs that
+// @nkzw/oxlint-config's quality plugin fixes. Take every quality rule from @nkzw and keep only
+// the anti-slop rules quality lacks.
+const quality: OxlintConfig = {
+  jsPlugins: [
+    { name: "quality", specifier: localRequire.resolve("@nkzw/oxlint-config/quality/index.js") }
+  ],
+  rules: Object.fromEntries(
+    Object.entries(nkzw.rules ?? {}).filter(([rule]) => rule.startsWith("quality/"))
+  )
+};
 
 const antiSlopOnly: OxlintConfig = {
   ...antiSlop,
   rules: Object.fromEntries(
-    Object.entries(antiSlop.rules ?? {}).filter(([rule]) => !replacedAntiSlopRules.has(rule))
+    Object.entries(antiSlop.rules ?? {}).filter(
+      ([rule]) => !Object.hasOwn(quality.rules ?? {}, rule.replace("anti-slop/", "quality/"))
+    )
   )
 };
 
@@ -182,7 +167,7 @@ export function createOxlintConfig(options: CreateOxlintConfigOptions = {}): Oxl
 
   return {
     ...config,
-    extends: [core, antiSlopOnly, vitestConfig, ...framework.extends, ...extensions],
+    extends: [core, antiSlopOnly, quality, vitestConfig, ...framework.extends, ...extensions],
     ignorePatterns: [
       ...(core.ignorePatterns ?? []),
       ...generatedFileIgnorePatterns,
@@ -191,7 +176,6 @@ export function createOxlintConfig(options: CreateOxlintConfigOptions = {}): Oxl
     jsPlugins: [
       jsdocPlugin,
       perfectionistPlugin,
-      qualityPlugin,
       mtsPlugin,
       ...framework.jsPlugins,
       ...(jsPlugins ?? [])
@@ -247,7 +231,6 @@ export function createOxlintConfig(options: CreateOxlintConfigOptions = {}): Oxl
       ...overrides
     ],
     rules: {
-      ...qualityRules,
       "class-methods-use-this": "off",
       eqeqeq: ["error", "smart"],
       "func-style": "off",
@@ -288,6 +271,10 @@ export function createOxlintConfig(options: CreateOxlintConfigOptions = {}): Oxl
       "promise/prefer-await-to-then": "off",
       // `.then(ok, err)` and `.then(ok).catch(err)` differ: the catch also receives failures thrown by `ok`.
       "promise/prefer-catch": "off",
+      // Bun runs the suggested flatMap and iterator-helper rewrites slower than filter().map().
+      "quality/no-array-filter-map": "off",
+      // Conditional optional fields are idiomatic; this rule generates too much noise.
+      "quality/no-conditional-empty-object-spread": "off",
       "sort-keys": "off",
       // Allow a bare guard return in a function that otherwise returns a value.
       "typescript/consistent-return": "off",
