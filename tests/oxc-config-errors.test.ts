@@ -104,3 +104,21 @@ export function caught(): string {
     expect(result.output).toContain(diagnostic);
   });
 });
+
+describe("oxc-config quality rules", () => {
+  // Ultracite's bundled anti-slop copy misses this case. @nkzw/oxlint-config fixes it
+  // (nkzw-tech/oxlint-config#6).
+  it("reports an unknown value type passed to a generic dictionary interface", () => {
+    const result = lint(`interface Dict<T> {
+  [key: string]: T;
+}
+
+export declare const values: Dict<unknown>;
+`);
+
+    expect(result.exitCode).toBe(1);
+    expect(result.output).toMatch(
+      /^input\.ts:5:30: .*\[Error\/quality\(no-unsafe-dictionary-type\)\]\n\n1 problem/u
+    );
+  });
+});

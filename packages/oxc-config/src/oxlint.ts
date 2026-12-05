@@ -1,6 +1,7 @@
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
+import nkzw from "@nkzw/oxlint-config";
 import type { DummyRuleMap, OxlintConfig, OxlintOverride } from "oxlint";
 import antiSlop from "ultracite/oxlint/anti-slop";
 import core from "ultracite/oxlint/core";
@@ -24,6 +25,26 @@ const perfectionistPlugin = {
   name: "perfectionist",
   specifier: localRequire.resolve("eslint-plugin-perfectionist")
 } as const;
+
+// Ultracite bundles dmmulroy/anti-slop, whose rules carry type-resolution bugs that
+// @nkzw/oxlint-config's quality plugin fixes.
+const quality: OxlintConfig = {
+  jsPlugins: [
+    { name: "quality", specifier: localRequire.resolve("@nkzw/oxlint-config/quality/index.js") }
+  ],
+  rules: Object.fromEntries(
+    Object.entries(nkzw.rules ?? {}).filter(([rule]) => rule.startsWith("quality/"))
+  )
+};
+
+const antiSlopOnly: OxlintConfig = {
+  ...antiSlop,
+  rules: Object.fromEntries(
+    Object.entries(antiSlop.rules ?? {}).filter(
+      ([rule]) => !Object.hasOwn(quality.rules ?? {}, rule.replace("anti-slop/", "quality/"))
+    )
+  )
+};
 
 // The in-repo preset runs from TypeScript source; the published preset runs from `dist/`.
 const mtsPluginFile = import.meta.url.endsWith(".ts") ? "./mts-plugin.ts" : "./mts-plugin.mjs";
@@ -145,7 +166,7 @@ export function createOxlintConfig(options: CreateOxlintConfigOptions = {}): Oxl
 
   return {
     ...config,
-    extends: [core, antiSlop, vitestConfig, ...framework.extends, ...extensions],
+    extends: [core, antiSlopOnly, quality, vitestConfig, ...framework.extends, ...extensions],
     ignorePatterns: [
       ...(core.ignorePatterns ?? []),
       ...generatedFileIgnorePatterns,
@@ -209,13 +230,10 @@ export function createOxlintConfig(options: CreateOxlintConfigOptions = {}): Oxl
       ...overrides
     ],
     rules: {
-      // Bun runs the suggested flatMap and iterator-helper rewrites slower than filter().map().
-      "anti-slop/no-array-filter-map": "off",
-      // Conditional optional fields are idiomatic; this rule generates too much noise.
-      "anti-slop/no-conditional-empty-object-spread": "off",
       "class-methods-use-this": "off",
       eqeqeq: ["error", "smart"],
       "func-style": "off",
+      "import/export": "error",
       "jsdoc-js/no-undefined-types": "error",
       "max-classes-per-file": "off",
       // Every suppression states why; blanket disables would also hide the reason check.
@@ -229,6 +247,7 @@ export function createOxlintConfig(options: CreateOxlintConfigOptions = {}): Oxl
       "no-redeclare": "off",
       // Leave declaration order to the author. TypeScript checks direct access before initialization.
       "no-use-before-define": ["error", { classes: false, functions: false, variables: false }],
+      "no-useless-assignment": "error",
       "no-warning-comments": "off",
       // Read and validate environment variables through a centralized configuration boundary.
       "node/no-process-env": "error",
@@ -246,10 +265,15 @@ export function createOxlintConfig(options: CreateOxlintConfigOptions = {}): Oxl
       "perfectionist/sort-objects": ["error", { partitionByComment: true }],
       "prefer-regex-literals": "off",
       "promise/avoid-new": "off",
+      "promise/no-return-in-finally": "error",
       "promise/prefer-await-to-callbacks": "off",
       "promise/prefer-await-to-then": "off",
       // `.then(ok, err)` and `.then(ok).catch(err)` differ: the catch also receives failures thrown by `ok`.
       "promise/prefer-catch": "off",
+      // Bun runs the suggested flatMap and iterator-helper rewrites slower than filter().map().
+      "quality/no-array-filter-map": "off",
+      // Conditional optional fields are idiomatic; this rule generates too much noise.
+      "quality/no-conditional-empty-object-spread": "off",
       "sort-keys": "off",
       // Allow a bare guard return in a function that otherwise returns a value.
       "typescript/consistent-return": "off",

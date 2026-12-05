@@ -12,7 +12,7 @@ describe("@monke-together-strong/kit/temp", () => {
     writeFileSync(externalFile, "untouched", "utf-8");
     chmodSync(externalFile, 0o444);
 
-    let asyncDirPath = "";
+    let asyncDirPath: string;
     {
       await using dir = await createTempDir("kit-readonly-async");
       asyncDirPath = dir.path;
@@ -27,7 +27,7 @@ describe("@monke-together-strong/kit/temp", () => {
 
     expect(existsSync(asyncDirPath)).toBeFalsy();
 
-    let syncDirPath = "";
+    let syncDirPath: string;
     {
       using dir = createTempDirSync("kit-readonly-sync");
       syncDirPath = dir.path;

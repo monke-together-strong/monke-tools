@@ -126,7 +126,7 @@ describe("@monke-together-strong/kit/testing/run-temp-dir", () => {
     vi.stubEnv(MONKE_TEST_RUN_DIR_ENV, undefined);
     const originalTmpdir = process.env.TMPDIR;
 
-    let provisionedDir = "";
+    let provisionedDir: string;
 
     {
       await using outer = provisionRunTempDir({ baseDir: base.path });

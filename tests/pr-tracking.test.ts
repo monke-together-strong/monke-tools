@@ -253,7 +253,7 @@ printf '${prUrl(661)}\\n'`
       );
 
       let exitCode = 0;
-      let stdout = "";
+      let stdout: string;
       let stderr = "";
 
       if (mode === "stdin") {

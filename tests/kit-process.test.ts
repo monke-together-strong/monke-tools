@@ -69,7 +69,7 @@ describe("@monke-together-strong/kit/process", () => {
     await using dir = await createTempDir("kit-grandchild");
     const pidFile = path.join(dir.path, "grandchild.pid");
 
-    let grandchildPid = 0;
+    let grandchildPid: number;
 
     {
       await using proc = spawnManagedProcess(

@@ -121,7 +121,9 @@ The default Oxlint preset composes Ultracite's core, anti-slop, and Vitest prese
 - Enables type-aware linting and TypeScript type checking, and rejects console calls and direct environment access so environment variables are read and validated through a centralized configuration boundary.
 - Disables `no-redeclare` so companion value and type declarations (`Schema`, Zod, `as const` objects) are allowed while TypeScript checks real redeclarations.
 - Uses `eslint-plugin-perfectionist` to sort object literals, destructuring, object types, interfaces, JSX props, enums, and heritage clauses while treating comments as intentional object and enum partitions, and disables Ultracite's `sort-keys` rule.
-- Disables anti-slop's `no-array-filter-map` because its suggested `flatMap` and iterator-helper rewrites run slower than `filter().map()` on Bun.
+- Loads [`@nkzw/oxlint-config`](https://github.com/nkzw-tech/oxlint-config)'s `quality` rules instead of Ultracite's overlapping `anti-slop` rules, because Ultracite's bundled copy has type-resolution bugs fixed in `@nkzw/oxlint-config`. Those rules use `quality/*` names. Ultracite's remaining `anti-slop` rules, such as `no-unknown-parameters`, still report as `anti-slop/*`.
+- Disables `quality/no-array-filter-map` because its suggested `flatMap` and iterator-helper rewrites run slower than `filter().map()` on Bun, and `quality/no-conditional-empty-object-spread` because conditional optional fields are idiomatic.
+- Enables `no-useless-assignment`, `promise/no-return-in-finally`, and `import/export`.
 - Loads `eslint-plugin-jsdoc` through Oxlint's JavaScript-plugin compatibility layer to reject undefined JSDoc types that Oxlint does not yet implement natively.
 - Assumes Vitest for files named `*.test.*`, `*.spec.*`, `*.test-d.*`, `*.spec-d.*`, or stored under `__tests__/`.
 - Applies its framework-neutral test policy to those files plus files under `test/`, `tests/`, and `__mocks__/`, disabling `typescript/no-unsafe-type-assertion` because typed mock and fixture setup is not yet ergonomic enough to justify the churn.
