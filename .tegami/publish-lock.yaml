@@ -1,6 +1,6 @@
 core:changelogs:
-  - content: "---\npackages:\n  \"@monke-together-strong/oxc-config\":\n    type: minor\n---\n\n### Add better-result framework preset\n\nA package that depends on `better-result` now gets two rules at `\"error\"`:\n\n- `better-result/no-plain-result-error` rejects plain objects, arrays, literals, template literals, and built-in errors passed to `Result.err` or `new Err`. Inline `catch` handlers in `Result.try` and `Result.tryPromise` cannot return those values either.\n- `better-result/no-tagged-error-outside-errors-file` rejects a `class X extends TaggedError(\"X\")<Props> {}` declared outside `errors.ts`, a `<module>.errors.ts` file, or a test file.\n\nThe preset also disables `unicorn/throw-new-error`, which flags `class X extends TaggedError(\"X\")<Props> {}` as missing `new`. Remove any local override that turned it off for error files.\n\nWhen you upgrade, replace each flagged error with a `TaggedError` instance and move `TaggedError` classes into an errors file. To defer either migration, set its rule to `\"off\"` in `rules`.\n"
-    filename: 2026-12-04-better-result-preset.md
+  - content: "---\npackages:\n  \"@monke-together-strong/oxc-config\":\n    type: minor\n---\n\n## Load anti-slop rules from `@nkzw/oxlint-config`\n\n`createOxlintConfig` now loads 12 anti-slop rules from `@nkzw/oxlint-config`'s `quality` plugin instead of Ultracite's bundled `anti-slop` copy. `quality/no-array-filter-map` and `quality/no-conditional-empty-object-spread` remain disabled. The `quality` plugin fixes type-resolution bugs in `no-unsafe-dictionary-type` and `no-known-value-widening` that caused missed reports and false positives. The moved rules now use `quality/*` names instead of `anti-slop/*`, and the remaining Ultracite `anti-slop` rules keep their `anti-slop/*` names.\n\nThe preset also enables `no-useless-assignment`, `promise/no-return-in-finally`, and `import/export`.\n\nWhen you upgrade, rename `anti-slop/<rule>` to `quality/<rule>` in rule overrides and suppression comments for the moved rules. Expect new `quality/no-unsafe-dictionary-type` and `quality/no-known-value-widening` reports where Ultracite's copy missed them.\n"
+    filename: 2026-12-04-nkzw-quality-rules.md
     v: 0.0.0
 core:packages:
   - id: npm:monke-tools
@@ -8,7 +8,7 @@ core:packages:
   - id: npm:@monke-together-strong/kit
     updated: false
   - changelogIds:
-      - 2026-12-04-better-result-preset.md
+      - 2026-12-04-nkzw-quality-rules.md
     id: npm:@monke-together-strong/oxc-config
     updated: true
 npm:packages:
