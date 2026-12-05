@@ -27,8 +27,7 @@ const perfectionistPlugin = {
 } as const;
 
 // Ultracite bundles dmmulroy/anti-slop, whose rules carry type-resolution bugs that
-// @nkzw/oxlint-config's quality plugin fixes. Take every quality rule from @nkzw and keep only
-// the anti-slop rules quality lacks.
+// @nkzw/oxlint-config's quality plugin fixes.
 const quality: OxlintConfig = {
   jsPlugins: [
     { name: "quality", specifier: localRequire.resolve("@nkzw/oxlint-config/quality/index.js") }
