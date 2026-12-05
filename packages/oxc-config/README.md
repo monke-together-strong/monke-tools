@@ -150,6 +150,7 @@ Every file also gets `mts/require-suppression-reason` and `unicorn/no-abusive-es
 
 | Signal at the package root                                     | Preset                           |
 | -------------------------------------------------------------- | -------------------------------- |
+| `better-result` dependency                                     | better-result                    |
 | `effect` dependency                                            | Effect                           |
 | `react` dependency                                             | Ultracite React and React Doctor |
 | `@tanstack/react-router` or `@tanstack/react-start` dependency | Ultracite TanStack               |
@@ -181,6 +182,17 @@ It also bundles the `anti-slop-effect` Oxlint plugin vendored from [`dmmulroy/an
 - `anti-slop-effect/no-manual-tagged-construction` rejects literal `_tag` object construction (except `Match.when`, `Match.not`, `toMatchObject`, and `objectContaining` patterns) in favor of Schema, tagged class/error, or `Data.taggedEnum` constructors.
 - `anti-slop-effect/no-service-constructor-imports` rejects relative named `make<CapabilityName>` imports outside `*.test.*` and `*.spec.*` files so runtime callers yield services from Layers.
 - `anti-slop-effect/prefer-effect-match` rejects chained literal ternaries over the same value in favor of Effect's `Match`.
+
+The better-result preset enables `better-result/no-plain-result-error` at `"error"` inside its directories so callers can match every failure by its tag. The rule rejects plain objects, arrays, literals, template literals, and built-in errors such as `new Error(...)` in two places:
+
+- As the argument to `Result.err(...)` or `new Err(...)`.
+- As the return value of an inline `catch` handler in `Result.try` or `Result.tryPromise`.
+
+The rule checks `Result` and `Err` only when imported by name from `better-result`. It checks only values written directly at those sites, not variables or helper calls.
+
+The preset also enables `better-result/no-tagged-error-outside-errors-file` at `"error"`. A class that extends `TaggedError("...")` must be declared in `errors.ts` or a `<module>.errors.ts` file, so each module lists its expected failures in one file. Test files (`*.test.*`, `*.spec.*`) may declare the classes they exercise.
+
+The preset disables `unicorn/throw-new-error`, which flags `class NotFoundError extends TaggedError("NotFoundError")<Props> {}` as missing `new`.
 
 Detection scans `root`, which defaults to the nearest enclosing Git checkout or, outside Git, the working directory. If the config is in a subdirectory of the repository, pass its directory as `root`.
 

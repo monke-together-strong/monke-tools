@@ -22,7 +22,23 @@ const antiSlopEffectPlugin = {
   specifier: fileURLToPath(new URL(antiSlopEffectPluginFile, import.meta.url))
 } as const;
 
-const frameworkNames = ["effect", "react", "react-doctor", "shadcn", "tanstack"] as const;
+const betterResultPluginFile = import.meta.url.endsWith(".ts")
+  ? "./better-result-plugin.ts"
+  : "./better-result-plugin.mjs";
+
+const betterResultPlugin = {
+  name: "better-result",
+  specifier: fileURLToPath(new URL(betterResultPluginFile, import.meta.url))
+} as const;
+
+const frameworkNames = [
+  "better-result",
+  "effect",
+  "react",
+  "react-doctor",
+  "shadcn",
+  "tanstack"
+] as const;
 
 type Framework = (typeof frameworkNames)[number];
 
@@ -101,7 +117,21 @@ const effectPreset: OxlintConfig = {
   }
 };
 
+const betterResultPreset: OxlintConfig = {
+  jsPlugins: [betterResultPlugin],
+  rules: {
+    "better-result/no-plain-result-error": "error",
+    "better-result/no-tagged-error-outside-errors-file": "error",
+    // Flags `class X extends TaggedError("X")<Props> {}` as missing `new`.
+    "unicorn/throw-new-error": "off"
+  }
+};
+
 const frameworkPresets: Record<Framework, FrameworkPresets> = {
+  "better-result": {
+    jsPluginNamespaces: ["better-result"],
+    presets: (directories) => [{ directories, preset: betterResultPreset }]
+  },
   effect: {
     jsPluginNamespaces: ["anti-slop-effect"],
     overlayRootRules: true,
@@ -159,6 +189,7 @@ export function detectFrameworks(root: string): FrameworkScopes {
   const rootManifest = readManifest(root);
 
   const scopes: Omit<FrameworkScopes, "react-doctor"> = {
+    "better-result": [],
     effect: [],
     react: [],
     shadcn: [],
@@ -173,6 +204,10 @@ export function detectFrameworks(root: string): FrameworkScopes {
     const dependencies = new Set(
       dependencyNames(directory === "." ? rootManifest : readManifest(packageRoot))
     );
+
+    if (dependencies.has("better-result")) {
+      scopes["better-result"].push(directory);
+    }
 
     if (dependencies.has("effect")) {
       scopes.effect.push(directory);
