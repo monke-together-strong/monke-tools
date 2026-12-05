@@ -408,8 +408,7 @@ function replaceUrlPort(value: string, newPort: number, location: string) {
   const lastAt = authority.lastIndexOf("@");
   const hostPort = lastAt === -1 ? authority : authority.slice(lastAt + 1);
 
-  let portStartInHostPort = -1;
-  let currentPort = "";
+  let portStartInHostPort: number;
 
   if (hostPort.startsWith("[")) {
     const bracketIndex = hostPort.indexOf("]");
@@ -433,7 +432,7 @@ function replaceUrlPort(value: string, newPort: number, location: string) {
     portStartInHostPort = colonIndex + 1;
   }
 
-  currentPort = hostPort.slice(portStartInHostPort);
+  const currentPort = hostPort.slice(portStartInHostPort);
 
   if (!/^\d+$/u.test(currentPort)) {
     throw new MonkeError(`Malformed explicit port at ${location}: ${describeRedactedValue(value)}`);

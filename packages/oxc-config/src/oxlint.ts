@@ -25,6 +25,42 @@ const perfectionistPlugin = {
   specifier: localRequire.resolve("eslint-plugin-perfectionist")
 } as const;
 
+// dmmulroy/anti-slop is no longer developed and points users to configs built on @nkzw's
+// maintained fork of its rules. Ultracite still bundles the abandoned copy, so the rules that the
+// fork carries come from @nkzw; the rules only anti-slop has stay with Ultracite.
+const qualityPlugin = {
+  name: "quality",
+  specifier: localRequire.resolve("@nkzw/oxlint-config/quality/index.js")
+} as const;
+
+const qualityRules = {
+  // Bun runs the suggested flatMap and iterator-helper rewrites slower than filter().map().
+  "quality/no-array-filter-map": "off",
+  "quality/no-chained-type-assertions": "error",
+  // Conditional optional fields are idiomatic; this rule generates too much noise.
+  "quality/no-conditional-empty-object-spread": "off",
+  "quality/no-known-value-widening": "error",
+  "quality/no-object-parameters": "error",
+  "quality/no-reduce-accumulator-copy": "error",
+  "quality/no-reflect-apply": "error",
+  "quality/no-reflect-get": "error",
+  "quality/no-unknown-returns": "error",
+  "quality/no-unknown-type-aliases": "error",
+  "quality/no-unsafe-dictionary-type": "error",
+  "quality/no-widen-then-assert": "error"
+} as const satisfies OxlintConfig["rules"];
+
+const replacedAntiSlopRules = new Set(
+  Object.keys(qualityRules).map((rule) => rule.replace(/^quality\//u, "anti-slop/"))
+);
+
+const antiSlopOnly: OxlintConfig = {
+  ...antiSlop,
+  rules: Object.fromEntries(
+    Object.entries(antiSlop.rules ?? {}).filter(([rule]) => !replacedAntiSlopRules.has(rule))
+  )
+};
+
 // The in-repo preset runs from TypeScript source; the published preset runs from `dist/`.
 const mtsPluginFile = import.meta.url.endsWith(".ts") ? "./mts-plugin.ts" : "./mts-plugin.mjs";
 
@@ -145,7 +181,7 @@ export function createOxlintConfig(options: CreateOxlintConfigOptions = {}): Oxl
 
   return {
     ...config,
-    extends: [core, antiSlop, vitestConfig, ...framework.extends, ...extensions],
+    extends: [core, antiSlopOnly, vitestConfig, ...framework.extends, ...extensions],
     ignorePatterns: [
       ...(core.ignorePatterns ?? []),
       ...generatedFileIgnorePatterns,
@@ -154,6 +190,7 @@ export function createOxlintConfig(options: CreateOxlintConfigOptions = {}): Oxl
     jsPlugins: [
       jsdocPlugin,
       perfectionistPlugin,
+      qualityPlugin,
       mtsPlugin,
       ...framework.jsPlugins,
       ...(jsPlugins ?? [])
@@ -209,13 +246,12 @@ export function createOxlintConfig(options: CreateOxlintConfigOptions = {}): Oxl
       ...overrides
     ],
     rules: {
-      // Bun runs the suggested flatMap and iterator-helper rewrites slower than filter().map().
-      "anti-slop/no-array-filter-map": "off",
-      // Conditional optional fields are idiomatic; this rule generates too much noise.
-      "anti-slop/no-conditional-empty-object-spread": "off",
+      ...qualityRules,
       "class-methods-use-this": "off",
       eqeqeq: ["error", "smart"],
       "func-style": "off",
+      // Conflicting or duplicate exports make a module's public surface ambiguous.
+      "import/export": "error",
       "jsdoc-js/no-undefined-types": "error",
       "max-classes-per-file": "off",
       // Every suppression states why; blanket disables would also hide the reason check.
@@ -229,6 +265,8 @@ export function createOxlintConfig(options: CreateOxlintConfigOptions = {}): Oxl
       "no-redeclare": "off",
       // Leave declaration order to the author. TypeScript checks direct access before initialization.
       "no-use-before-define": ["error", { classes: false, functions: false, variables: false }],
+      // A value overwritten before any read hides which assignment the code relies on.
+      "no-useless-assignment": "error",
       "no-warning-comments": "off",
       // Read and validate environment variables through a centralized configuration boundary.
       "node/no-process-env": "error",
@@ -246,6 +284,8 @@ export function createOxlintConfig(options: CreateOxlintConfigOptions = {}): Oxl
       "perfectionist/sort-objects": ["error", { partitionByComment: true }],
       "prefer-regex-literals": "off",
       "promise/avoid-new": "off",
+      // A return in `finally` silently replaces the promise's result or rejection.
+      "promise/no-return-in-finally": "error",
       "promise/prefer-await-to-callbacks": "off",
       "promise/prefer-await-to-then": "off",
       // `.then(ok, err)` and `.then(ok).catch(err)` differ: the catch also receives failures thrown by `ok`.

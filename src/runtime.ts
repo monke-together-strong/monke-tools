@@ -1061,7 +1061,7 @@ function reclaimPathFor(lockPath: string) {
 function evictStaleLockUnderClaim(lockPath: string) {
   const staleSince = Date.now() - STALE_LOCK_AGE_MS;
 
-  let fileTimestamp = 0;
+  let fileTimestamp: number;
 
   try {
     fileTimestamp = statSync(lockPath).mtimeMs;
