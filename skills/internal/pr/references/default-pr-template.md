@@ -8,8 +8,9 @@ visuals or post-merge checks per [Choose the evidence](../SKILL.md#choose-the-ev
 
 <One or two sentences on the problem. Link the source issue.>
 
-<When a real case motivated the change: the motivating case, quoted exactly,
-and what it should do.>
+<When a specific system input motivated the change: that input, quoted
+verbatim, and what it should do. Omit if there is only bug-report or
+feature-request prose.>
 
 <The show-me view or consumer code blocks from Choose the explanation, when
 Choose the explanation calls for them. Otherwise, a separate paragraph on the
