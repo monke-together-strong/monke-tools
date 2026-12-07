@@ -10,9 +10,10 @@ converts retained skills that monke-tools made references.
 
 monke-tools' own guidance links to the references its Repo import recipes
 declare. When no retained recipe supplies one, the registry links the install's
-copy instead of adding the reference to a recipe. A narrowed, repinned, or
-removed source cannot break that guidance. A reference that a retained recipe
-supplies keeps the registry's copy.
+copy instead of adding the reference to a recipe, so a narrowed, repinned, or
+removed source cannot break those reference links. A reference that a retained
+recipe supplies keeps the registry's copy. Imported skills get no such fallback,
+because linking one would publish a skill the registry deselected.
 
 Personal and private guidance, including course-provided skills, must be usable
 without adding its content or import recipes to the public monke-tools

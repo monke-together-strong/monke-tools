@@ -42,9 +42,9 @@ import type { SkillPublicationScope } from "../src/skills.ts";
 import type { Runtime } from "../src/types.ts";
 import {
   assertManagedGuidanceRoots,
+  bundledReferenceFallbacks,
   copyStagedGuidanceToManagedRoots,
   importedGuidancePath,
-  bundledReferenceFallbacks,
   IMPORTED_REFERENCES_ROOT,
   IMPORTED_SKILLS_ROOT
 } from "./import-guidance.ts";

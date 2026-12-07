@@ -24,6 +24,7 @@ import {
   writeRepoImportRecipeStore
 } from "../scripts/skill-import-recipes.ts";
 import { pruneImportedGuidance, rememberRestoredRecipe } from "../scripts/skill-lock.ts";
+import { snapshotSkillGuidance } from "../scripts/skill-review.ts";
 import { errorMessage, ThrownValueSchema } from "../src/errors.ts";
 import { loadGlobalMonkeConfig, saveGlobalMonkeConfig } from "../src/global-config.ts";
 import { runInstallSkillsLocked } from "../src/guidance-installation.ts";
@@ -1595,12 +1596,16 @@ skillInstallPreference:
         readFileSync(path.join(home, ".claude/references/imported/retained/MAIN.md"), "utf-8")
       ).toBe("Retained.\n");
       expect(readImportRecipeStore(registry).recipes).toStrictEqual(retainedRecipes);
-      expect(() => {
-        pruneImportedGuidance(
-          registry,
-          retainedRecipes.flatMap((recipe) => recipe.skills)
-        );
-      }).not.toThrow();
+      pruneImportedGuidance(
+        registry,
+        retainedRecipes.flatMap((recipe) => recipe.skills)
+      );
+      expect(readFileSync(path.join(linked, "MAIN.md"), "utf-8")).toBe("Checklist.\n");
+      const snapshot = path.join(sandbox, "snapshot");
+      snapshotSkillGuidance(registry, snapshot);
+      expect(readdirSync(path.join(snapshot, "skills/references/imported"))).toStrictEqual([
+        "retained"
+      ]);
 
       rmSync(path.join(sourceCheckout, "skills/references/imported/checklist"), {
         recursive: true
