@@ -44,6 +44,7 @@ import {
   assertManagedGuidanceRoots,
   copyStagedGuidanceToManagedRoots,
   importedGuidancePath,
+  bundledReferenceFallbacks,
   IMPORTED_REFERENCES_ROOT,
   IMPORTED_SKILLS_ROOT
 } from "./import-guidance.ts";
@@ -851,9 +852,12 @@ function validateImportedGuidanceDirectoriesAreTracked(
   store: SkillImportRecipeStore,
   project: boolean
 ) {
-  const ownedGuidance = new Set(
-    store.recipes.flatMap((recipe) => recipe.skills.map((skill) => `${skill.kind}:${skill.slug}`))
-  );
+  const retained = store.recipes.flatMap((recipe) => recipe.skills);
+
+  const ownedGuidance = new Set([
+    ...retained.map((skill) => `${skill.kind}:${skill.slug}`),
+    ...[...bundledReferenceFallbacks(repoRoot, retained)].map((slug) => `reference:${slug}`)
+  ]);
 
   for (const kind of ["skill", "reference"] as const) {
     const root = kind === "skill" ? IMPORTED_SKILLS_ROOT : IMPORTED_REFERENCES_ROOT;

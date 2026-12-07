@@ -8,6 +8,11 @@ monke-tools' Import kind changes and, unless the registry narrowed that source's
 selection, adds newly declared skills and references. At another pin, it only
 converts retained skills that monke-tools made references.
 
+Owned guidance links the references monke-tools declares. When no retained
+recipe supplies one, the registry links the install's copy instead of recording
+it in a recipe, so a narrowed or repinned source cannot break owned guidance.
+A reference that a retained recipe supplies keeps the registry's copy.
+
 Personal and private guidance, including course-provided skills, must be usable
 without adding its content or import recipes to the public monke-tools
 repository. `mt skills add` registers these imports in a machine-local Skill

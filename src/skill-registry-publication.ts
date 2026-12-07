@@ -11,7 +11,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import {
+  bundledReferenceFallbacks,
   copyStagedGuidanceToManagedRoots,
+  IMPORTED_REFERENCES_ROOT,
   importedGuidancePath
 } from "../scripts/import-guidance.ts";
 import {
@@ -21,12 +23,13 @@ import {
   SKILL_LOCK_PATH,
   writeImportRecipeStore
 } from "../scripts/skill-import-recipes.ts";
-import type { SkillImportRecipe } from "../scripts/skill-import-recipes.ts";
+import type { SkillImportRecipe, SkillImportRecipeStore } from "../scripts/skill-import-recipes.ts";
 import { assertSkillRestoreMarker, rememberRestoredRecipe } from "../scripts/skill-lock.ts";
 import { rememberSkillGuidance } from "../scripts/skill-review.ts";
 import { MonkeError } from "./errors.ts";
 import { loadGlobalMonkeConfig } from "./global-config.ts";
 import { loadActiveToolInstall } from "./install-manifest.ts";
+import { samePath } from "./path-identity.ts";
 import { reconcileProjectSkillRegistry } from "./project-skills.ts";
 import { getHomeDirectory, getMonkeHome } from "./runtime.ts";
 import {
@@ -123,7 +126,11 @@ function planRegistryImports(root: string, guidance: string, includeNewSources: 
     ]
   });
 
-  return { imports, next, registryRoot: root };
+  const bundledReferences = bundledRecipes.recipes.flatMap((recipe) =>
+    recipe.skills.filter((item) => item.kind === "reference").map((item) => item.slug)
+  );
+
+  return { bundledReferences, imports, next, registryRoot: root };
 }
 
 interface BundledImport {
@@ -267,7 +274,7 @@ export function initializeSkillRegistry(
 ) {
   const root = path.join(getMonkeHome(runtime), "skill-registry");
   const plan = planRegistryImports(root, guidance, includeNewSources);
-  const { imports, next } = plan;
+  const { bundledReferences, imports, next } = plan;
 
   if (imports.length > 0) {
     assertSkillRestoreMarker(root);
@@ -303,6 +310,7 @@ export function initializeSkillRegistry(
     symlinkSync(source, target, "dir");
   }
 
+  linkBundledReferenceFallbacks(root, guidance, bundledReferences, next);
   mkdirSync(path.join(root, "skills", "imported"), { recursive: true });
 
   if (!existsSync(path.join(root, SKILL_LOCK_PATH))) {
@@ -319,6 +327,42 @@ export function initializeSkillRegistry(
   }
 
   return root;
+}
+
+/**
+ * Owned guidance links the references the active install declares. A retained recipe can narrow or
+ * repin their source, so link each one the registry lacks instead of copying bytes that would
+ * misstate the retained recipe.
+ */
+function linkBundledReferenceFallbacks(
+  root: string,
+  guidance: string,
+  bundledReferences: readonly string[],
+  store: SkillImportRecipeStore
+) {
+  const references = path.join(root, IMPORTED_REFERENCES_ROOT);
+  const bundled = path.join(guidance, IMPORTED_REFERENCES_ROOT);
+
+  for (const slug of bundledReferenceFallbacks(
+    root,
+    store.recipes.flatMap((recipe) => recipe.skills)
+  )) {
+    rmSync(path.join(references, slug), { force: true });
+  }
+
+  if (samePath(bundled, references)) {
+    return;
+  }
+
+  for (const slug of bundledReferences) {
+    const source = path.join(bundled, slug);
+    const target = path.join(references, slug);
+
+    if (existsSync(source) && !lstatSync(target, { throwIfNoEntry: false })) {
+      mkdirSync(references, { recursive: true });
+      symlinkSync(source, target, "dir");
+    }
+  }
 }
 
 export function distributeRegistry(runtime: Runtime, root: string, scope?: SkillPublicationScope) {

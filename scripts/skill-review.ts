@@ -19,6 +19,7 @@ import { sha256 } from "../src/sha256.ts";
 import { shellQuote } from "../src/shell-quote.ts";
 import type { Runtime } from "../src/types.ts";
 import {
+  bundledReferenceFallbacks,
   importedGuidancePath,
   IMPORTED_REFERENCES_ROOT,
   IMPORTED_SKILLS_ROOT
@@ -101,11 +102,20 @@ export function snapshotSkillGuidance(
 ) {
   mkdirSync(destination, { recursive: true });
 
+  const fallbacks = bundledReferenceFallbacks(
+    repoRoot,
+    store.recipes.flatMap((recipe) => recipe.skills)
+  );
+
   for (const root of [IMPORTED_SKILLS_ROOT, IMPORTED_REFERENCES_ROOT]) {
     if (existsSync(path.join(repoRoot, root))) {
       mkdirSync(path.dirname(path.join(destination, root)), { recursive: true });
       copyGuidanceSnapshot(path.join(repoRoot, root), path.join(destination, root), false);
     }
+  }
+
+  for (const slug of fallbacks) {
+    rmSync(path.join(destination, IMPORTED_REFERENCES_ROOT, slug), { force: true });
   }
 
   replaceSnapshotGuidance(

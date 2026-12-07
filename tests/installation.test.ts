@@ -23,7 +23,7 @@ import {
   writeImportRecipeStore,
   writeRepoImportRecipeStore
 } from "../scripts/skill-import-recipes.ts";
-import { rememberRestoredRecipe } from "../scripts/skill-lock.ts";
+import { pruneImportedGuidance, rememberRestoredRecipe } from "../scripts/skill-lock.ts";
 import { errorMessage, ThrownValueSchema } from "../src/errors.ts";
 import { loadGlobalMonkeConfig, saveGlobalMonkeConfig } from "../src/global-config.ts";
 import { runInstallSkillsLocked } from "../src/guidance-installation.ts";
@@ -1508,6 +1508,116 @@ skillInstallPreference:
         readFileSync(path.join(home, ".claude/references/imported/diagnose/MAIN.md"), "utf-8")
       ).toBe(repinned ? "Upstream.\n" : "Bundled.\n");
       expect(existsSync(path.join(home, ".claude/skills/teach"))).toBe(retained === "unnarrowed");
+    }
+  );
+
+  it.each(["narrowed", "repinned"] as const)(
+    "links bundled references that a %s retained source lacks during Local install refresh",
+    async (retained) => {
+      const sandbox = makeTempDir("local-install-bundled-reference-fallback");
+      const home = path.join(sandbox, "home");
+      const monkeHome = path.join(sandbox, "monke-home");
+      const sourceCheckout = path.join(sandbox, "source");
+      const source = "https://example.com/bundled";
+      const tidy = { kind: "skill" as const, selector: "tidy", slug: "tidy" };
+      const reference = (slug: string) => ({ kind: "reference" as const, selector: slug, slug });
+      prepareSource(sourceCheckout);
+
+      const publish = (
+        skills: { kind: "reference" | "skill"; selector: string; slug: string }[]
+      ) => {
+        writeRepoImportRecipeStore(sourceCheckout, {
+          recipes: [{ commit: (retained === "repinned" ? "1" : "0").repeat(40), skills, source }],
+          version: 4
+        });
+
+        for (const recipe of readImportRecipeStore(sourceCheckout).recipes) {
+          rememberRestoredRecipe(sourceCheckout, recipe);
+        }
+      };
+
+      write(sourceCheckout, "skills/imported/tidy/SKILL.md", "---\nname: tidy\n---\nTidy.\n");
+      write(sourceCheckout, "skills/references/imported/retained/MAIN.md", "Retained.\n");
+      publish([tidy, reference("retained")]);
+      await activateLocal({
+        home,
+        installId: "local-first",
+        monkeHome,
+        sourceCheckout,
+        targetKinds: ["claude"]
+      });
+      await runCliAsync(
+        ["skills", "list"],
+        createTestRuntime({
+          cwd: sandbox,
+          env: { HOME: home, MONKE_HOME: monkeHome },
+          onStderr() {},
+          onStdout() {}
+        })
+      );
+      const registry = path.join(monkeHome, "skill-registry");
+      const store = readImportRecipeStore(registry);
+
+      writeImportRecipeStore(registry, {
+        ...store,
+        recipes: store.recipes.map((recipe) =>
+          retained === "narrowed"
+            ? { ...recipe, selection: ["tidy", "retained"] }
+            : { ...recipe, commit: "0".repeat(40) }
+        )
+      });
+      const retainedRecipes = readImportRecipeStore(registry).recipes;
+
+      // The publisher adds a reference that owned guidance links and changes a retained one, which
+      // keeps its registry copy.
+      write(sourceCheckout, "skills/references/imported/checklist/MAIN.md", "Checklist.\n");
+      write(sourceCheckout, "skills/references/imported/retained/MAIN.md", "Publisher.\n");
+      write(
+        sourceCheckout,
+        "skills/internal/review/SKILL.md",
+        "---\nname: review\n---\nUse [the checklist](../../references/imported/checklist/MAIN.md).\n"
+      );
+      publish([tidy, reference("retained"), reference("checklist")]);
+      await activateLocal({
+        home,
+        installId: "local-second",
+        monkeHome,
+        sourceCheckout,
+        targetKinds: ["claude"]
+      });
+
+      const linked = path.join(
+        home,
+        ".claude/skills/review",
+        "../../references/imported/checklist"
+      );
+
+      expect(readFileSync(path.join(linked, "MAIN.md"), "utf-8")).toBe("Checklist.\n");
+      expect(
+        readFileSync(path.join(home, ".claude/references/imported/retained/MAIN.md"), "utf-8")
+      ).toBe("Retained.\n");
+      expect(readImportRecipeStore(registry).recipes).toStrictEqual(retainedRecipes);
+      expect(() => {
+        pruneImportedGuidance(
+          registry,
+          retainedRecipes.flatMap((recipe) => recipe.skills)
+        );
+      }).not.toThrow();
+
+      rmSync(path.join(sourceCheckout, "skills/references/imported/checklist"), {
+        recursive: true
+      });
+      rmSync(path.join(sourceCheckout, "skills/internal/review"), { recursive: true });
+      publish([tidy, reference("retained")]);
+      await activateLocal({
+        home,
+        installId: "local-third",
+        monkeHome,
+        sourceCheckout,
+        targetKinds: ["claude"]
+      });
+
+      expect(existsSync(path.join(registry, "skills/references/imported/checklist"))).toBeFalsy();
     }
   );
 

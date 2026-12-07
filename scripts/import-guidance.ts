@@ -29,6 +29,28 @@ import type { SkillImportRecipeSkill } from "./skill-import-recipes.ts";
 export const IMPORTED_SKILLS_ROOT = path.join("skills", "imported");
 export const IMPORTED_REFERENCES_ROOT = path.join("skills", "references", "imported");
 
+/**
+ * Bundled reference fallbacks are the links the Skill registry adds to the active install's
+ * references that no retained recipe supplies, so owned guidance can resolve them. They are not
+ * imports, so pruning, tracking checks, and update reviews skip them.
+ */
+export function bundledReferenceFallbacks(
+  repoRoot: string,
+  guidance: readonly Pick<SkillImportRecipeSkill, "kind" | "slug">[]
+) {
+  const root = path.join(repoRoot, IMPORTED_REFERENCES_ROOT);
+
+  const retained = new Set(
+    guidance.filter((item) => item.kind === "reference").map((item) => item.slug)
+  );
+
+  return new Set(
+    (existsSync(root) ? readdirSync(root, { withFileTypes: true }) : [])
+      .filter((entry) => entry.isSymbolicLink() && !retained.has(entry.name))
+      .map((entry) => entry.name)
+  );
+}
+
 /** Reject aliases before any publication or pruning can reach outside managed roots. */
 export function assertManagedGuidanceRoots(repoRoot: string) {
   for (const relative of [
