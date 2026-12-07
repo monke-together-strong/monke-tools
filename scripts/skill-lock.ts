@@ -1504,7 +1504,10 @@ function obsoleteImportedGuidance(repoRoot: string, guidance: readonly SkillImpo
   });
 }
 
-/** Remove guidance outside the selection after checking for consumers of obsolete references. */
+/**
+ * Remove imported guidance outside the selection, keeping bundled reference fallbacks, after
+ * checking for consumers of obsolete references.
+ */
 export function pruneImportedGuidance(repoRoot: string, guidance: SkillImportRecipeSkill[]) {
   const obsolete = obsoleteImportedGuidance(repoRoot, guidance);
   assertObsoleteReferencesAreUnconsumed(

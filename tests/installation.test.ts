@@ -1568,8 +1568,6 @@ skillInstallPreference:
       });
       const retainedRecipes = readImportRecipeStore(registry).recipes;
 
-      // The publisher adds a reference that owned guidance links and changes a retained one, which
-      // keeps its registry copy.
       write(sourceCheckout, "skills/references/imported/checklist/MAIN.md", "Checklist.\n");
       write(sourceCheckout, "skills/references/imported/retained/MAIN.md", "Publisher.\n");
       write(

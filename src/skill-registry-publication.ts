@@ -330,9 +330,8 @@ export function initializeSkillRegistry(
 }
 
 /**
- * Owned guidance links the references the active install declares. A retained recipe can narrow or
- * repin their source, so link each one the registry lacks instead of copying bytes that would
- * misstate the retained recipe.
+ * Symlink bundled references the registry lacks so owned guidance resolves them without importing
+ * them or altering retained recipes.
  */
 function linkBundledReferenceFallbacks(
   root: string,

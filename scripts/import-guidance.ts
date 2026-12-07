@@ -30,9 +30,8 @@ export const IMPORTED_SKILLS_ROOT = path.join("skills", "imported");
 export const IMPORTED_REFERENCES_ROOT = path.join("skills", "references", "imported");
 
 /**
- * Bundled reference fallbacks are the links the Skill registry adds to the active install's
- * references that no retained recipe supplies, so owned guidance can resolve them. They are not
- * imports, so pruning, tracking checks, and update reviews skip them.
+ * Imported references are copied directories, so symlinks outside retained recipes are Skill
+ * registry fallbacks rather than imports.
  */
 export function bundledReferenceFallbacks(
   repoRoot: string,
