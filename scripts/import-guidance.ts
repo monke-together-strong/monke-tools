@@ -29,6 +29,27 @@ import type { SkillImportRecipeSkill } from "./skill-import-recipes.ts";
 export const IMPORTED_SKILLS_ROOT = path.join("skills", "imported");
 export const IMPORTED_REFERENCES_ROOT = path.join("skills", "references", "imported");
 
+/**
+ * Imported references are copied directories, so symlinks outside retained recipes are Skill
+ * registry fallbacks rather than imports.
+ */
+export function bundledReferenceFallbacks(
+  repoRoot: string,
+  guidance: readonly Pick<SkillImportRecipeSkill, "kind" | "slug">[]
+) {
+  const root = path.join(repoRoot, IMPORTED_REFERENCES_ROOT);
+
+  const retained = new Set(
+    guidance.filter((item) => item.kind === "reference").map((item) => item.slug)
+  );
+
+  return new Set(
+    (existsSync(root) ? readdirSync(root, { withFileTypes: true }) : [])
+      .filter((entry) => entry.isSymbolicLink() && !retained.has(entry.name))
+      .map((entry) => entry.name)
+  );
+}
+
 /** Reject aliases before any publication or pruning can reach outside managed roots. */
 export function assertManagedGuidanceRoots(repoRoot: string) {
   for (const relative of [

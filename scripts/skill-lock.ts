@@ -27,6 +27,7 @@ import { parseOwnedYamlText, unwrapBoundaryResult } from "../src/validation.ts";
 import {
   assertManagedGuidanceRoots,
   assertObsoleteReferencesAreUnconsumed,
+  bundledReferenceFallbacks,
   copyStagedGuidanceToManagedRoots,
   importedGuidancePath,
   IMPORTED_REFERENCES_ROOT,
@@ -1489,8 +1490,13 @@ function obsoleteImportedGuidance(repoRoot: string, guidance: readonly SkillImpo
     { kind: "reference", root: path.join(repoRoot, IMPORTED_REFERENCES_ROOT) }
   ] as const;
 
+  const fallbacks = bundledReferenceFallbacks(repoRoot, guidance);
+
   return managedRoots.flatMap(({ kind, root }) => {
-    const owned = new Set(guidance.filter((item) => item.kind === kind).map((item) => item.slug));
+    const owned = new Set([
+      ...guidance.filter((item) => item.kind === kind).map((item) => item.slug),
+      ...(kind === "reference" ? fallbacks : [])
+    ]);
 
     return (existsSync(root) ? readdirSync(root) : [])
       .filter((slug) => !owned.has(slug))
@@ -1498,7 +1504,10 @@ function obsoleteImportedGuidance(repoRoot: string, guidance: readonly SkillImpo
   });
 }
 
-/** Remove guidance outside the selection after checking for consumers of obsolete references. */
+/**
+ * Remove imported guidance outside the selection, keeping bundled reference fallbacks, after
+ * checking for consumers of obsolete references.
+ */
 export function pruneImportedGuidance(repoRoot: string, guidance: SkillImportRecipeSkill[]) {
   const obsolete = obsoleteImportedGuidance(repoRoot, guidance);
   assertObsoleteReferencesAreUnconsumed(
