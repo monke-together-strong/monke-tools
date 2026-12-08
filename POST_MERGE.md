@@ -6,12 +6,13 @@
 - **Authority:** a change in scope authorizes refreshing the Active tool install
   on this machine and on every reachable linked host. Stop for the user only for
   a Customized release install, an Installed source checkout that has uncommitted
-  changes or is not on `main`, or a concrete risk this contract misses.
+  changes, is not on `main`, or has commits missing from `origin/main` after the
+  pull, or a concrete risk this contract misses.
 - **Hosts:** this machine and each reachable environment from
   `t3_environment_links`. On a linked host, pipe each command below to
-  `ssh <label> '$SHELL -lis'` on stdin, which returns the command's exit status.
-  A non-interactive ssh `PATH` can miss `~/.local/bin/mt` or find an unrelated
-  `mt`. Report an unreachable host or a host without `mt` as pending.
+  `ssh <label> '$SHELL -lis'`. A non-interactive ssh `PATH` can miss
+  `~/.local/bin/mt` or find an unrelated `mt`. Report an unreachable host or a
+  host without `mt` as pending.
 
 ## Refresh each host
 
@@ -40,12 +41,10 @@ Each item is a check. A host that fails one fails post-merge verification.
    `sourceCommit` from `$(mt home)/current/install-manifest.json`:
    `git -C <sourceCheckout> merge-base --is-ancestor <mergeCommit> <sourceCommit>`.
    On a Release install that updated, `mt --version` prints the release the gate
-   published.
+   published or a later one.
 2. Every relative link in Markdown that `mt` installed resolves from its installed
-   path whenever it resolves from its source. This covers files under each
-   agent's `skills` and `references` folders whose real path is inside
-   `$(mt home)` or the Installed source checkout. On a Release install without
-   `bun`, report this check as pending.
+   path whenever it resolves from its source. On a Release install without `bun`,
+   report this check as pending.
 
    ```sh
    bun -e '

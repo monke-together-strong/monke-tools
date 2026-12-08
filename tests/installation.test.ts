@@ -1620,7 +1620,11 @@ skillInstallPreference:
         targetKinds: ["claude"]
       });
 
-      expect(existsSync(path.join(registry, "skills/references/imported/checklist"))).toBeFalsy();
+      expect(
+        lstatSync(path.join(registry, "skills/references/imported/checklist"), {
+          throwIfNoEntry: false
+        })
+      ).toBeUndefined();
     }
   );
 
