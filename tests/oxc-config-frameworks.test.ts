@@ -919,4 +919,106 @@ export default config;
 
     expect(lintCodes(resultRoot, "src/result.ts")).toContain(plainResultErrorCode);
   });
+
+  it("auto-detects @playwright/test, scopes playwright rules away from Vitest, and isolates caller overrides", () => {
+    const root = makeTempDir("oxc-playwright-scope");
+
+    write(
+      root,
+      "package.json",
+      JSON.stringify({ devDependencies: { "@playwright/test": "^1.60.0" } })
+    );
+
+    write(
+      root,
+      "tests/e2e/login.spec.ts",
+      `import { expect, test } from "@playwright/test";
+
+test("loads dashboard", async ({ page }) => {
+  await page.waitForTimeout(50);
+  await page.waitForLoadState("networkidle");
+  await page.getByRole("button").click({ force: true });
+  expect(await page.getByRole("heading").getAttribute("data-ready")).toBe("true");
+});
+`
+    );
+
+    write(
+      root,
+      "tests/e2e/helpers/login.ts",
+      `import type { Page } from "@playwright/test";
+
+export async function waitAfterLogin(page: Page) {
+  await page.waitForTimeout(50);
+}
+`
+    );
+
+    write(
+      root,
+      "tests/unit/math.test.ts",
+      `import { expect, it } from "vitest";
+
+it("adds numbers", () => {
+  expect(1 + 1).toBe(2);
+});
+`
+    );
+
+    write(
+      root,
+      "src/app.ts",
+      `export function greet(name: string) {
+  return \`hello \${name}\`;
+}
+`
+    );
+
+    const config = createOxlintConfig({
+      options: { typeAware: false, typeCheck: false },
+      root,
+      rules: { "no-empty-pattern": "error", "playwright/no-force-option": "off" }
+    });
+
+    write(root, "oxlint.config.mjs", `export default ${JSON.stringify(config)};\n`);
+
+    const e2eCodes = lintCodes(root, "tests/e2e/login.spec.ts");
+    const helperCodes = lintCodes(root, "tests/e2e/helpers/login.ts");
+    const unitCodes = lintCodes(root, "tests/unit/math.test.ts");
+    const srcCodes = lintCodes(root, "src/app.ts");
+
+    expect(e2eCodes).toContain("mts(no-test-sleep)");
+    expect(e2eCodes).not.toContain("playwright(no-wait-for-timeout)");
+    expect(e2eCodes).toContain("playwright(no-networkidle)");
+    expect(e2eCodes).toContain("playwright(prefer-web-first-assertions)");
+    expect(e2eCodes).not.toContain("playwright(no-force-option)");
+    expect([...e2eCodes].filter((code) => code.startsWith("vitest("))).toHaveLength(0);
+
+    expect(helperCodes).toContain("playwright(no-wait-for-timeout)");
+    expect(helperCodes).not.toContain("mts(no-test-sleep)");
+
+    expect([...unitCodes].filter((code) => code.startsWith("playwright("))).toHaveLength(0);
+    expect([...srcCodes].filter((code) => code.startsWith("playwright("))).toHaveLength(0);
+
+    write(
+      root,
+      "tests/e2e/empty-pattern.spec.ts",
+      `import { expect, test } from "@playwright/test";
+
+export const customTest = test.extend<{ value: number }>({
+  value: async ({}, use) => {
+    await use(1);
+  }
+});
+
+test("uses expect", () => {
+  expect(1).toBe(1);
+});
+`
+    );
+
+    expect(lintCodes(root, "tests/e2e/empty-pattern.spec.ts")).toContain(
+      "eslint(no-empty-pattern)"
+    );
+  });
 });

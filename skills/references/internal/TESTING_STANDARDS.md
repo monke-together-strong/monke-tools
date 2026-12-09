@@ -5,11 +5,12 @@
 - Apply [principle-test-behavior-not-implementation](../imported/principle-test-behavior-not-implementation/MAIN.md)
   to every candidate.
 - Before adding a test, look for existing coverage, including tests that reach the code through its callers. Extend an existing test or table instead of adding a near-duplicate.
-- Test through the owner's public boundary in the cheapest runtime that proves the contract. Keep one keeper layer per contract; default to no new browser E2E test unless lower layers cannot prove the behavior.
+- Test through the owner's public boundary in the cheapest runtime that proves the contract. Keep one keeper layer per contract. Add a browser E2E test only when lower layers cannot prove the behavior.
 - Match the structure, helpers, and fixtures of similar tests in the codebase.
 - Negative controls must fail at the intended guard, next to a case the guard accepts. Assert absence only where the absent value or effect could otherwise appear.
-- No test-only production code: `*ForTests`/`*ForTesting` exports, `NODE_ENV === "test"` or `VITEST` branches, test-only routes, or injection parameters with no production role. Normal factory or config options with production defaults are fine. For module state, prefer a factory first, then the state's real lifecycle operation (such as `close()` or `dispose()`), and only then a resettable registry — never `vi.resetModules()` in `beforeEach`/`afterEach`.
+- No test-only production code: `*ForTests` or `*ForTesting` exports, `NODE_ENV === "test"` or `VITEST` branches, test-only routes, or injection parameters with no production role. Normal factory or config options with production defaults are fine. For module state, prefer a factory first, then the state's real lifecycle operation (such as `close()` or `dispose()`), and only then a resettable registry. Never call `vi.resetModules()` in `beforeEach` or `afterEach`.
 - Skip a test rather than write a weak one. Weak tests check mocks, freeze implementation details, depend on timing, or need heavy setup to cover a small fix.
+- Configure Vitest's `slowTestThreshold` and Playwright's `reportSlowTests` to surface slow tests.
 
 ## Cleanup
 
@@ -19,7 +20,7 @@ A test that fails halfway must still remove what it created. Leaked temp directo
 - Spawn managed child processes with `spawnManagedProcess` instead of raw `detached` spawns so disposal stops the whole process group. For helpers that must exit even if the parent dies from `SIGKILL`, pass `ownerPipe: true` and call `watchOwnerPipe()` in the helper.
 - Run suites through `mts-test-run -- <test command>`. The wrapper gives the run its own `TMPDIR`, reaps processes left in the run, deletes that directory, and exits non-zero if it had to reap any process.
 - Start test servers and fixtures from Playwright `globalSetup` or `webServer`, not at config load time.
-- `@monke-together-strong/oxc-config` enforces cleanup rules (`mts/no-raw-temp-dir`, `mts/require-disposable-using`, `mts/no-raw-detached-spawn`), test guardrails (`mts/no-test-hooks-in-production`, `mts/no-test-imports-in-production`, `mts/no-test-sleep`, `mts/no-reset-modules-in-hooks`), `mts/require-suppression-reason`, and `options.reportUnusedDisableDirectives`. Use Vitest's `slowTestThreshold` and Playwright's `reportSlowTests` to surface slow outliers.
+- `@monke-together-strong/oxc-config` enforces cleanup rules, test guardrails, unused-disable checks, and Playwright rules when `@playwright/test` is installed. Every `eslint-disable` or `oxlint-disable` directive needs a reason after `--`.
 
 ## Junk patterns
 
@@ -35,9 +36,9 @@ Reject new matches unless the [retention bar](#retention-bar) identifies an inde
 - Test names that promise behavior the inputs and assertions never exercise.
 - Cosmetic DOM or CSS probes (`toHaveCSS`, `getComputedStyle`, pixel-geometry, skeleton-shimmer, or `requestAnimationFrame` checks) unless guarding a documented visual or theming contract.
 - Browser E2E tests duplicating lower-layer coverage (mocked HTTP error matrices, repeated viewport matrices, or deep unit edge cases replayed in a browser).
-- Fixed sleeps (`waitForTimeout`, real-time timers) and wall-clock rate or latency assertions; poll observable conditions (`expect.poll`, `vi.waitFor`) or inject deadlines and fake clocks instead.
+- Fixed sleeps (`waitForTimeout`, real-time timers), hand-rolled `while` or `for` polling loops that sleep, and wall-clock rate or latency assertions. Inside tests, use built-in runner polling (`expect.poll`, `vi.waitFor`, `vi.waitUntil`, or Playwright web-first assertions), or coordinate with injected deadlines, `Promise.withResolvers()` barriers, or fake clocks. For non-assertion retries or readiness polling in helpers and scripts, use `p-retry`.
 - Per-test runtime boots, per-test module resets, large fixture directory copies for read-only tests, or multi-MiB payloads when an injected limit proves the same boundary.
-- Capture, video, or manual diagnostic specs left in PR suite globs behind env-gated `test.skip`; keep them in a separate script or non-PR glob.
+- Capture, video, or manual diagnostic specs left in PR suite globs behind env-gated `test.skip`. Keep them in a separate script or non-PR glob.
 
 ## Retention bar
 

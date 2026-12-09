@@ -41,6 +41,7 @@ When the base workflow identifies coding-standards sources, include:
 
 - [Team coding baseline](../../references/internal/CODING_STANDARDS.md)
 - [Testing standards](../../references/internal/TESTING_STANDARDS.md), for changes that add or modify tests
+- [Preferred libraries](../preferred-libraries/SKILL.md), for changes that add dependencies or custom utility helpers
 - [principle-fix-root-causes](../../references/imported/principle-fix-root-causes/MAIN.md), for changes that fix a defect
 - Repo coding standards discovered by the base workflow
 

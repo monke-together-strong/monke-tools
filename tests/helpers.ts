@@ -123,6 +123,9 @@ export function createRepo(root: string, files: Record<string, string>) {
   git(root, ["init", "-b", "main"]);
   git(root, ["config", "user.email", "test@example.com"]);
   git(root, ["config", "user.name", "Test User"]);
+  // Disable background git maintenance and gc so `.git/objects/maintenance.lock` cannot race fixture tree snapshots.
+  git(root, ["config", "gc.auto", "0"]);
+  git(root, ["config", "maintenance.auto", "false"]);
 
   for (const [relativePath, contents] of Object.entries(files)) {
     write(root, relativePath, contents);

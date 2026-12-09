@@ -154,6 +154,7 @@ export { a, b, c, customMode, d, e, f, g, h, i, j, k, prod };
   it.each([
     "tests/store.test.ts",
     "tests/helpers/store.ts",
+    "e2e/helpers/store.ts",
     "vitest.config.ts",
     "playwright.config.ts",
     "scripts/ci/check.ts",
@@ -283,6 +284,181 @@ export async function allowed() {
     ).toHaveLength(0);
   });
 
+  it("respects lexical shadowing and memoizes repeated const references", () => {
+    const chainLines = [
+      "const d0 = 1;",
+      ...Array.from({ length: 30 }, (_, index) => {
+        const prev = `d${String(index)}`;
+
+        return `const d${String(index + 1)} = ${prev} + ${prev};`;
+      })
+    ].join("\n");
+
+    const diagnostics = lintDiagnostics(
+      "tests/shadowing.test.ts",
+      `declare const Bun: { sleep(ms: number): Promise<void> };
+const WAIT_MS = 2_000;
+${chainLines}
+
+export async function shadowedLet() {
+  let WAIT_MS = 5;
+  await Bun.sleep(WAIT_MS);
+  WAIT_MS = 10;
+  return WAIT_MS;
+}
+
+export async function shadowedParam(WAIT_MS: number) {
+  await Bun.sleep(WAIT_MS);
+}
+
+export async function shadowedDestructuring(options: { WAIT_MS: number }) {
+  const { WAIT_MS } = options;
+  await Bun.sleep(WAIT_MS);
+}
+
+export async function shadowedLoop(delays: number[]) {
+  const runners: (() => Promise<void>)[] = [];
+
+  for (const WAIT_MS of delays) {
+    runners.push(() => Bun.sleep(WAIT_MS));
+  }
+
+  return runners;
+}
+
+export async function shadowedInnerConst() {
+  const WAIT_MS = 50;
+  await Bun.sleep(WAIT_MS);
+}
+
+export async function exponentialChain() {
+  await Bun.sleep(d30);
+}
+
+export async function unshadowed() {
+  await Bun.sleep(WAIT_MS);
+}
+`
+    );
+
+    expect(reportedLines(diagnostics, "mts(no-test-sleep)")).toStrictEqual([
+      "await Bun.sleep(d30);",
+      "await Bun.sleep(WAIT_MS);"
+    ]);
+  });
+
+  it("allows resolving global setTimeout promises under fake timers without exempting real sleeps", () => {
+    const diagnostics = lintDiagnostics(
+      "tests/fake-timers.test.ts",
+      `import { beforeEach, describe, it, vi } from "vitest";
+declare const Bun: { sleep(ms: number): Promise<void> };
+declare const page: { waitForTimeout(ms: number): Promise<void> };
+
+describe("mixed suite", () => {
+  it("allows a fake-timer latency stub defined before vi.useFakeTimers", async () => {
+    const response = () =>
+      new Promise<void>((resolve) => {
+        setTimeout(() => {
+          resolve();
+        }, 2_000);
+      });
+    vi.useFakeTimers().setSystemTime(new Date(0));
+    await response();
+  });
+
+  it("still flags real sleeps in a sibling test without fake timers", async () => {
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+  });
+
+  it("still flags setTimeout promises when toFake excludes setTimeout", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    await new Promise((resolve) => setTimeout(resolve, 1_500));
+  });
+
+  it("still flags non-intercepted sleeps even under fake timers", async () => {
+    vi.useFakeTimers();
+    await Bun.sleep(1_000);
+    await page.waitForTimeout(50);
+  });
+});
+
+describe("suite with fake timers in beforeEach", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  it("allows global setTimeout latency stubs", async () => {
+    await new Promise((resolve) => setTimeout(resolve, 3_000));
+  });
+});
+`
+    );
+
+    expect(reportedLines(diagnostics, "mts(no-test-sleep)")).toStrictEqual([
+      "await new Promise((resolve) => setTimeout(resolve, 1_000));",
+      "await new Promise((resolve) => setTimeout(resolve, 1_500));",
+      "await Bun.sleep(1_000);",
+      "await page.waitForTimeout(50);"
+    ]);
+  });
+
+  it("flags sleeps inside polling loops at any duration without flagging tests registered inside loops", () => {
+    const diagnostics = lintDiagnostics(
+      "tests/polling-loops.test.ts",
+      `import { setTimeout as delay } from "node:timers/promises";
+import { describe, it, vi } from "vitest";
+declare const Bun: { sleep(ms: number): Promise<void>; sleepSync(ms: number): void };
+declare function check(): Promise<boolean>;
+
+export async function waitWhileLoop(intervalMs: number) {
+  while (!(await check())) {
+    await delay(25);
+  }
+
+  while (!(await check())) {
+    await delay(intervalMs);
+  }
+
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    await Bun.sleep(10);
+  }
+
+  do {
+    Bun.sleepSync(5);
+  } while (!(await check()));
+
+  while (!(await check())) {
+    await new Promise((resolve) => setTimeout(resolve, 1));
+  }
+}
+
+describe("non-polling cases", () => {
+  for (const label of ["a", "b"]) {
+    it(label, async () => {
+      await delay(50);
+    });
+  }
+
+  it("allows fake-timer setTimeout promises in a loop", async () => {
+    vi.useFakeTimers();
+
+    for (let i = 0; i < 3; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  });
+});
+`
+    );
+
+    expect(reportedLines(diagnostics, "mts(no-test-sleep)")).toStrictEqual([
+      "await delay(25);",
+      "await delay(intervalMs);",
+      "await Bun.sleep(10);",
+      "Bun.sleepSync(5);",
+      "await new Promise((resolve) => setTimeout(resolve, 1));"
+    ]);
+  });
+
   it("supports custom maxMs via root rules without leaking onto production files", () => {
     const source = `export async function run() {
   await Bun.sleep(100);
@@ -387,7 +563,7 @@ describe("mts/no-test-imports-in-production", () => {
       "src/feature.ts",
       `${flagged.join("\n")}
 
-// Allowed: type-only imports/exports and non-test paths.
+// Allowed: type-only imports and exports and non-test paths.
 import type { TestContext } from "vitest";
 import { type ExpectStatic } from "vitest";
 export type { Foo } from "./foo.test.ts";
@@ -407,6 +583,7 @@ export type UsedTypes = [TestContext, ExpectStatic];
   it.each([
     "tests/feature.test.ts",
     "tests/helpers/setup.ts",
+    "e2e/helpers/login.ts",
     "vitest.config.ts",
     "playwright.config.ts",
     "scripts/benchmark.ts",

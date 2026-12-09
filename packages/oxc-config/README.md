@@ -118,7 +118,8 @@ The Oxfmt preset formats JSDoc and uses a print width of 100. It formats first-p
 
 The default Oxlint preset composes Ultracite's core, anti-slop, and Vitest presets and adds these shared rules:
 
-- Enables type-aware linting, TypeScript type checking, and `options.reportUnusedDisableDirectives: "error"` so stale suppressions fail lint, and rejects console calls and direct environment access so environment variables are read and validated through a centralized configuration boundary. Note that disable directives for type-aware rules report as unused if you disable `typeAware`.
+- Enables type-aware linting, TypeScript type checking, and `options.reportUnusedDisableDirectives: "error"` so stale suppressions fail lint. If you set `typeAware: false`, also override `options.reportUnusedDisableDirectives` so suppressions for type-aware rules do not report as unused.
+- Rejects console calls and direct environment access so environment variables are read and validated through a centralized configuration boundary.
 - Disables `no-redeclare` so companion value and type declarations (`Schema`, Zod, `as const` objects) are allowed while TypeScript checks real redeclarations.
 - Uses `eslint-plugin-perfectionist` to sort object literals, destructuring, object types, interfaces, JSX props, enums, and heritage clauses while treating comments as intentional object and enum partitions, and disables Ultracite's `sort-keys` rule.
 - Loads [`@nkzw/oxlint-config`](https://github.com/nkzw-tech/oxlint-config)'s `quality` rules instead of Ultracite's overlapping `anti-slop` rules, because Ultracite's bundled copy has type-resolution bugs fixed in `@nkzw/oxlint-config`. Those rules use `quality/*` names. Ultracite's remaining `anti-slop` rules, such as `no-unknown-parameters`, still report as `anti-slop/*`.
@@ -148,26 +149,27 @@ Every file also gets `mts/require-suppression-reason` and `unicorn/no-abusive-es
 
 ### Test guardrail rules
 
-The `mts` plugin also guards test-production boundaries and common suite-speed anti-patterns:
+The `mts` plugin also guards test-production boundaries and rejects slow-test patterns:
 
-- `mts/no-test-hooks-in-production` runs on production files (exempting `testFiles`, `*.config.*`, `scripts/**`, and `*.{bench,spec-d,test-d}.*`). It rejects test-only declarations (`*ForTest`, `*ForTests`, `*ForTesting`, `_forTesting*`, `__forTesting*`, `_testOnly*`, `__testOnly*`) and test-runner environment checks (`*.NODE_ENV` or `import.meta.env.MODE` compared to `"test"`, `import.meta.vitest`, `VITEST`, `VITEST_WORKER_ID`, and `JEST_WORKER_ID`).
-- `mts/no-test-imports-in-production` runs on the same production scope and rejects runtime imports, re-exports, and dynamic `import()` of test runner packages (`vitest`, `@vitest/*`, `vite-plus/test`, `@effect/vitest`, `bun:test`, `node:test`, `@playwright/test`, `@testing-library/*`, `msw`) or relative/alias paths pointing into `test/`, `tests/`, `__tests__/`, `__mocks__/`, or `*.test.*` / `*.spec.*` files. Type-only imports and exports (`import type`, `export type`) are allowed.
-- `mts/no-test-sleep` runs on `*.test.*` and `*.spec.*` files (excluding non-test helper scripts). It rejects `*.waitForTimeout(...)` at any duration, `Bun.sleepSync(ms)`, and awaited or returned fixed sleeps (`Bun.sleep`, `timers/promises` `setTimeout`, `delay`, `sleep`, and resolving `new Promise((resolve) => setTimeout(resolve, ms))`) exceeding `maxMs` (default `500`). Tune or disable it in `rules`, for example `"mts/no-test-sleep": ["error", { maxMs: 100 }]`.
+- `mts/no-test-hooks-in-production` runs on production files, exempting `testFiles`, `*.config.*`, `scripts/**`, `e2e/**`, and `*.{bench,spec-d,test-d}.*`. It rejects test-only declarations, properties, and re-exports matching `*ForTest`, `*ForTests`, `*ForTesting`, `_forTesting*`, `__forTesting*`, `_testOnly*`, or `__testOnly*`. It also rejects test-runner checks (`*.NODE_ENV` or `import.meta.env.MODE` compared to `"test"`, `import.meta.vitest`, `*.VITEST`, `*.VITEST_WORKER_ID`, and `*.JEST_WORKER_ID`).
+- `mts/no-test-imports-in-production` runs on the same production scope. It rejects runtime imports, re-exports, and dynamic `import()` calls targeting test packages (`vitest`, `@vitest/*`, `vite-plus/test`, `@effect/vitest`, `bun:test`, `node:test`, `@playwright/test`, `@testing-library/*`, and `msw`) or relative and alias paths (`@/`, `~/`) into `test/`, `tests/`, `__tests__/`, `__mocks__/`, `*.test.*`, or `*.spec.*` files. Type-only imports and exports are allowed.
+- `mts/no-test-sleep` runs on `*.test.*` and `*.spec.*` files, not helper files in `testFiles`. It rejects `*.waitForTimeout(...)` and sleeps inside `while`, `do`, or `for` loops at any duration. Outside loops, it rejects `Bun.sleepSync` and awaited or returned fixed sleeps (`Bun.sleep`, `timers/promises` `setTimeout`, `delay`, `sleep`, and resolving `new Promise((resolve) => setTimeout(resolve, ms))`) above `maxMs` (default `500`). `new Promise` sleeps using callback `setTimeout` remain allowed inside a test or suite that enables `vi.useFakeTimers()` or `jest.useFakeTimers()` with `setTimeout` faked. Tune or disable it in `rules`, for example `"mts/no-test-sleep": ["error", { maxMs: 100 }]`.
 - `mts/no-reset-modules-in-hooks` runs on `testFiles` and rejects `vi.resetModules()` and `jest.resetModules()` inside `beforeEach` and `afterEach` hooks (including direct references such as `beforeEach(vi.resetModules)`). `beforeAll`, `afterAll`, and individual test bodies remain allowed.
 
 ### Framework presets
 
 `createOxlintConfig` detects presets at the repository root and in workspace packages from `workspaces` in `package.json` or `packages` in `pnpm-workspace.yaml`. Each preset covers the matching directory and its descendants. A match at the root covers the whole repository.
 
-| Signal at the package root                                     | Preset                           |
-| -------------------------------------------------------------- | -------------------------------- |
-| `better-result` dependency                                     | better-result                    |
-| `effect` dependency                                            | Effect                           |
-| `react` dependency                                             | Ultracite React and React Doctor |
-| `@tanstack/react-router` or `@tanstack/react-start` dependency | Ultracite TanStack               |
-| `components.json` file                                         | Ultracite shadcn                 |
+| Signal at the package root                                     | Preset                                  |
+| -------------------------------------------------------------- | --------------------------------------- |
+| `better-result` dependency                                     | better-result                           |
+| `effect` dependency                                            | Effect                                  |
+| `@playwright/test` dependency                                  | Playwright (`eslint-plugin-playwright`) |
+| `react` dependency                                             | Ultracite React and React Doctor        |
+| `@tanstack/react-router` or `@tanstack/react-start` dependency | Ultracite TanStack                      |
+| `components.json` file                                         | Ultracite shadcn                        |
 
-Detection checks `dependencies`, `devDependencies`, and `peerDependencies`. React Doctor's TanStack rules apply where the React and TanStack scopes overlap. The package includes `@shadcn/lint` and `oxlint-plugin-react-doctor` as dependencies.
+Detection checks `dependencies`, `devDependencies`, and `peerDependencies`. React Doctor's TanStack rules apply where the React and TanStack scopes overlap. The package includes `@shadcn/lint`, `eslint-plugin-playwright`, and `oxlint-plugin-react-doctor` as dependencies.
 
 Detected presets are mandatory. Tune individual rules with `rules` or file-specific `overrides`:
 
@@ -204,6 +206,8 @@ The rule checks `Result` and `Err` only when imported by name from `better-resul
 The preset also enables `better-result/no-tagged-error-outside-errors-file` at `"error"`. A class that extends `TaggedError("...")` must be declared in `errors.ts` or a `<module>.errors.ts` file, so each module lists its expected failures in one file. Test files (`*.test.*`, `*.spec.*`) may declare the classes they exercise.
 
 The preset disables `unicorn/throw-new-error`, which flags `class NotFoundError extends TaggedError("NotFoundError")<Props> {}` as missing `new`.
+
+The Playwright preset activates when `@playwright/test` is installed. It scopes `eslint-plugin-playwright` to `playwrightFiles`, which defaults to `vitestExcludeFiles` when non-empty, or `**/*.spec.*` and `**/e2e/**` within detected packages. Matching files are excluded from the Vitest preset so Playwright and Vitest rules do not collide. `playwright/no-wait-for-timeout` runs on non-spec Playwright helper files while `mts/no-test-sleep` covers `*.test.*` and `*.spec.*` files without duplicate diagnostics. `playwright/no-skipped-test` allows conditional `test.skip(...)` guards, and `playwright/expect-expect` accepts camelCase `expect*` and `assert*` helpers (`^expect[A-Z]`, `^assert[A-Z]`). Register custom `test.extend(...)` aliases such as `isolatedTest` under `settings: { playwright: { globalAliases: { test: ["isolatedTest"] } } }`.
 
 Detection scans `root`, which defaults to the nearest enclosing Git checkout or, outside Git, the working directory. If the config is in a subdirectory of the repository, pass its directory as `root`.
 
