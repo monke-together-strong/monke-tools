@@ -66,6 +66,12 @@ const executableTestFiles = ["**/*.{test,spec}.{ts,tsx,js,jsx,mts,cts,mjs,cjs}"]
 // Playwright configs can start servers or create temp dirs at load time, so they get the test cleanup rules.
 const playwrightConfigFiles = ["**/playwright*.config.{ts,js,mts,cts,mjs,cjs}"];
 
+const configFiles = ["**/*.config.{ts,tsx,js,jsx,mts,cts,mjs,cjs}"];
+const scriptFiles = ["**/scripts/**/*.{ts,tsx,js,jsx,mts,cts,mjs,cjs}"];
+const nonProductionExtraFiles = ["**/*.{bench,spec-d,test-d}.{ts,tsx,js,jsx,mts,cts,mjs,cjs}"];
+
+const testScopedMtsRules = new Set(["mts/no-reset-modules-in-hooks", "mts/no-test-sleep"]);
+
 const generatedFileIgnorePatterns = [
   // TanStack Router owns this file and explicitly requires linters and formatters to ignore it.
   "**/routeTree.gen.ts"
@@ -101,68 +107,17 @@ export function createOxlintConfig(options: CreateOxlintConfigOptions = {}): Oxl
 
   const frameworks = detectFrameworks(root);
   const framework = resolveFrameworks(frameworks, rules);
-  const effectDirectories = frameworks.effect;
-  const effectCoversRoot = effectDirectories.includes(".");
 
-  // @effect/vitest exposes `it.effect` rather than `test.effect`, and Ultracite's default
-  // `consistent-test-it` auto-fix rewrites `it(...)` to `test(...)` without importing `test`.
-  const effectVitestRule: DummyRuleMap["vitest/consistent-test-it"] = [
-    "error",
-    { fn: "it", withinDescribe: "it" }
-  ];
+  const { effectVitestOverrides, vitestConfig } = buildVitestConfig(
+    frameworks.effect,
+    vitestExcludeFiles
+  );
 
-  const vitestOverrides = (vitest.overrides ?? []).map<OxlintOverride>((override) => {
-    const excludeFiles = [...(override.excludeFiles ?? []), ...vitestExcludeFiles];
+  const mergedSettings = mergeSettings(framework.settings, settings);
 
-    const resolvedOverride: OxlintOverride = {
-      ...override,
-      rules: {
-        ...override.rules,
-        ...(effectCoversRoot ? { "vitest/consistent-test-it": effectVitestRule } : {}),
-        "vitest/max-expects": "off"
-      }
-    };
-
-    if (excludeFiles.length > 0) {
-      resolvedOverride.excludeFiles = excludeFiles;
-    }
-
-    return resolvedOverride;
-  });
-
-  const effectVitestOverrides: OxlintOverride[] =
-    effectDirectories.length > 0 && !effectCoversRoot
-      ? vitestOverrides.map<OxlintOverride>((override) => {
-          const scoped: OxlintOverride = {
-            files: withinDirectories(effectDirectories, override.files),
-            plugins: ["vitest"],
-            rules: {
-              "vitest/consistent-test-it": effectVitestRule
-            }
-          };
-
-          if (override.excludeFiles) {
-            scoped.excludeFiles = override.excludeFiles;
-          }
-
-          return scoped;
-        })
-      : [];
-
-  const vitestConfig: OxlintConfig = {
-    ...vitest,
-    overrides: vitestOverrides
-  };
-
-  const mergedSettings = { ...framework.settings, ...settings };
-
-  for (const [plugin, defaults] of Object.entries(framework.settings)) {
-    const custom = settings[plugin];
-
-    if (isSettingsObject(defaults) && isSettingsObject(custom)) {
-      mergedSettings[plugin] = { ...defaults, ...custom };
-    }
-  }
+  const rootCallerRules = Object.fromEntries(
+    Object.entries(framework.callerRules).filter(([rule]) => !testScopedMtsRules.has(rule))
+  );
 
   return {
     ...config,
@@ -180,6 +135,7 @@ export function createOxlintConfig(options: CreateOxlintConfigOptions = {}): Oxl
       ...(jsPlugins ?? [])
     ],
     options: {
+      reportUnusedDisableDirectives: "error",
       typeAware: true,
       typeCheck: true,
       ...lintOptions
@@ -189,12 +145,14 @@ export function createOxlintConfig(options: CreateOxlintConfigOptions = {}): Oxl
         files: executableTestFiles,
         rules: {
           // Branching assertions and optional-chain probes inflate complexity without obscuring production control flow.
-          complexity: "off"
+          complexity: "off",
+          "mts/no-test-sleep": rules["mts/no-test-sleep"] ?? "error"
         }
       },
       {
         files: [...testFiles],
         rules: {
+          "mts/no-reset-modules-in-hooks": rules["mts/no-reset-modules-in-hooks"] ?? "error",
           "no-await-in-loop": "off",
           "no-console": "off",
           "no-inline-comments": "off",
@@ -220,6 +178,19 @@ export function createOxlintConfig(options: CreateOxlintConfigOptions = {}): Oxl
         }
       },
       {
+        files: [
+          ...testFiles,
+          ...playwrightConfigFiles,
+          ...configFiles,
+          ...scriptFiles,
+          ...nonProductionExtraFiles
+        ],
+        rules: {
+          "mts/no-test-hooks-in-production": "off",
+          "mts/no-test-imports-in-production": "off"
+        }
+      },
+      {
         files: ["**/skills/**"],
         rules: {
           "node/no-process-env": "off"
@@ -236,6 +207,8 @@ export function createOxlintConfig(options: CreateOxlintConfigOptions = {}): Oxl
       "import/export": "error",
       "jsdoc-js/no-undefined-types": "error",
       "max-classes-per-file": "off",
+      "mts/no-test-hooks-in-production": "error",
+      "mts/no-test-imports-in-production": "error",
       // Every suppression states why; blanket disables would also hide the reason check.
       "mts/require-suppression-reason": "error",
       "no-console": "error",
@@ -308,10 +281,87 @@ export function createOxlintConfig(options: CreateOxlintConfigOptions = {}): Oxl
       // explicit return, and `no-useless-return` rejects a final bare `return`.
       "unicorn/no-useless-undefined": "off",
       ...framework.rules,
-      ...framework.callerRules
+      ...rootCallerRules
     },
     settings: mergedSettings
   };
+}
+
+function buildVitestConfig(
+  effectDirectories: readonly string[],
+  vitestExcludeFiles: readonly string[]
+) {
+  const effectCoversRoot = effectDirectories.includes(".");
+
+  // @effect/vitest exposes `it.effect` rather than `test.effect`, and Ultracite's default
+  // `consistent-test-it` auto-fix rewrites `it(...)` to `test(...)` without importing `test`.
+  const effectVitestRule: DummyRuleMap["vitest/consistent-test-it"] = [
+    "error",
+    { fn: "it", withinDescribe: "it" }
+  ];
+
+  const vitestOverrides = (vitest.overrides ?? []).map<OxlintOverride>((override) => {
+    const excludeFiles = [...(override.excludeFiles ?? []), ...vitestExcludeFiles];
+
+    const resolvedOverride: OxlintOverride = {
+      ...override,
+      rules: {
+        ...override.rules,
+        ...(effectCoversRoot ? { "vitest/consistent-test-it": effectVitestRule } : {}),
+        "vitest/max-expects": "off"
+      }
+    };
+
+    if (excludeFiles.length > 0) {
+      resolvedOverride.excludeFiles = excludeFiles;
+    }
+
+    return resolvedOverride;
+  });
+
+  const effectVitestOverrides: OxlintOverride[] =
+    effectDirectories.length > 0 && !effectCoversRoot
+      ? vitestOverrides.map<OxlintOverride>((override) => {
+          const scoped: OxlintOverride = {
+            files: withinDirectories(effectDirectories, override.files),
+            plugins: ["vitest"],
+            rules: {
+              "vitest/consistent-test-it": effectVitestRule
+            }
+          };
+
+          if (override.excludeFiles) {
+            scoped.excludeFiles = override.excludeFiles;
+          }
+
+          return scoped;
+        })
+      : [];
+
+  return {
+    effectVitestOverrides,
+    vitestConfig: {
+      ...vitest,
+      overrides: vitestOverrides
+    }
+  };
+}
+
+function mergeSettings(
+  defaultsByPlugin: NonNullable<OxlintConfig["settings"]>,
+  customByPlugin: NonNullable<OxlintConfig["settings"]>
+): NonNullable<OxlintConfig["settings"]> {
+  const merged = { ...defaultsByPlugin, ...customByPlugin };
+
+  for (const [plugin, defaults] of Object.entries(defaultsByPlugin)) {
+    const custom = customByPlugin[plugin];
+
+    if (isSettingsObject(defaults) && isSettingsObject(custom)) {
+      merged[plugin] = { ...defaults, ...custom };
+    }
+  }
+
+  return merged;
 }
 
 function isSettingsObject(value: unknown): value is object {

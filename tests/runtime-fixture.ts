@@ -35,7 +35,7 @@ export function createTestRuntime(options: TestRuntimeOptions = {}): Runtime {
   const runtime = createRuntime({
     cwd: options.cwd,
     env: {
-      // oxlint-disable-next-line node/no-process-env -- Test runtimes inherit host PATH after the no-op docker stub.
+      // Test runtimes inherit host PATH after the no-op docker stub.
       PATH: [NO_OP_DOCKER_BIN_DIR, process.env.PATH ?? ""].filter(Boolean).join(path.delimiter),
       ...options.env
     }

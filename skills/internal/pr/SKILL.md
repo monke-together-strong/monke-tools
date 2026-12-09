@@ -13,7 +13,7 @@ Name this skill in the brief, pass facts instead of drafted sections, and allow 
 
 Rebase onto the existing PR base, specified base, or repository default before analyzing or verifying. Exclude exploration artifacts, including `docs/research/` and `docs/explorations/`, unless requested.
 
-- **Changed tests.** When creating a PR whose diff adds or changes tests, run [test audit](../test-audit/SKILL.md) in cleanup mode on those files.
+- **Changed tests.** When a PR adds or modifies tests, verify them against [testing standards](../../references/internal/TESTING_STANDARDS.md); include a per-layer test delta and a one-line justification for any new browser E2E test when browser specs change. Run [test audit](../test-audit/SKILL.md) in cleanup mode for dedicated test cleanups, deletions, or consolidations.
 - **Documentation review.** Run [documentation review](../../references/internal/DOC_REVIEW.md) before verification and publishing, and again before pushing later edits to docs, comments, or user-facing messages.
 
 ## Load PR requirements

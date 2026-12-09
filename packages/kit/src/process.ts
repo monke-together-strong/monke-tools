@@ -359,7 +359,7 @@ function noop(): void {
  * variable keeps descendants that do not inherit FD 3 from seeing it.
  */
 function claimOwnerPipeFd(): number | undefined {
-  // oxlint-disable-next-line node/no-process-env -- The marker must leave this process's environment so its children do not inherit it.
+  // The marker must leave this process's environment so its children do not inherit it.
   const { env } = process;
   const value = env.MONKE_OWNER_PIPE_FD;
   delete env.MONKE_OWNER_PIPE_FD;

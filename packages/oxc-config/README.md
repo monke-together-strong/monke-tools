@@ -118,7 +118,7 @@ The Oxfmt preset formats JSDoc and uses a print width of 100. It formats first-p
 
 The default Oxlint preset composes Ultracite's core, anti-slop, and Vitest presets and adds these shared rules:
 
-- Enables type-aware linting and TypeScript type checking, and rejects console calls and direct environment access so environment variables are read and validated through a centralized configuration boundary.
+- Enables type-aware linting, TypeScript type checking, and `options.reportUnusedDisableDirectives: "error"` so stale suppressions fail lint, and rejects console calls and direct environment access so environment variables are read and validated through a centralized configuration boundary. Note that disable directives for type-aware rules report as unused if you disable `typeAware`.
 - Disables `no-redeclare` so companion value and type declarations (`Schema`, Zod, `as const` objects) are allowed while TypeScript checks real redeclarations.
 - Uses `eslint-plugin-perfectionist` to sort object literals, destructuring, object types, interfaces, JSX props, enums, and heritage clauses while treating comments as intentional object and enum partitions, and disables Ultracite's `sort-keys` rule.
 - Loads [`@nkzw/oxlint-config`](https://github.com/nkzw-tech/oxlint-config)'s `quality` rules instead of Ultracite's overlapping `anti-slop` rules, because Ultracite's bundled copy has type-resolution bugs fixed in `@nkzw/oxlint-config`. Those rules use `quality/*` names. Ultracite's remaining `anti-slop` rules, such as `no-unknown-parameters`, still report as `anti-slop/*`.
@@ -145,6 +145,15 @@ The preset bundles a first-party `mts` Oxlint plugin. Tests that fail halfway mu
 Every file also gets `mts/require-suppression-reason` and `unicorn/no-abusive-eslint-disable`. Every `eslint-disable*` and `oxlint-disable*` directive must state a reason after `--`, and `unicorn/no-abusive-eslint-disable` rejects blanket disables that would hide that check.
 
 `using` requires `"ESNext.Disposable"` in `compilerOptions.lib` unless `lib` includes `ESNext` or the program loads `@types/node`. No `ES20xx` lib declares `Disposable`.
+
+### Test guardrail rules
+
+The `mts` plugin also guards test-production boundaries and common suite-speed anti-patterns:
+
+- `mts/no-test-hooks-in-production` runs on production files (exempting `testFiles`, `*.config.*`, `scripts/**`, and `*.{bench,spec-d,test-d}.*`). It rejects test-only declarations (`*ForTest`, `*ForTests`, `*ForTesting`, `_forTesting*`, `__forTesting*`, `_testOnly*`, `__testOnly*`) and test-runner environment checks (`*.NODE_ENV` or `import.meta.env.MODE` compared to `"test"`, `import.meta.vitest`, `VITEST`, `VITEST_WORKER_ID`, and `JEST_WORKER_ID`).
+- `mts/no-test-imports-in-production` runs on the same production scope and rejects runtime imports, re-exports, and dynamic `import()` of test runner packages (`vitest`, `@vitest/*`, `vite-plus/test`, `@effect/vitest`, `bun:test`, `node:test`, `@playwright/test`, `@testing-library/*`, `msw`) or relative/alias paths pointing into `test/`, `tests/`, `__tests__/`, `__mocks__/`, or `*.test.*` / `*.spec.*` files. Type-only imports and exports (`import type`, `export type`) are allowed.
+- `mts/no-test-sleep` runs on `*.test.*` and `*.spec.*` files (excluding non-test helper scripts). It rejects `*.waitForTimeout(...)` at any duration, `Bun.sleepSync(ms)`, and awaited or returned fixed sleeps (`Bun.sleep`, `timers/promises` `setTimeout`, `delay`, `sleep`, and resolving `new Promise((resolve) => setTimeout(resolve, ms))`) exceeding `maxMs` (default `500`). Tune or disable it in `rules`, for example `"mts/no-test-sleep": ["error", { maxMs: 100 }]`.
+- `mts/no-reset-modules-in-hooks` runs on `testFiles` and rejects `vi.resetModules()` and `jest.resetModules()` inside `beforeEach` and `afterEach` hooks (including direct references such as `beforeEach(vi.resetModules)`). `beforeAll`, `afterAll`, and individual test bodies remain allowed.
 
 ### Framework presets
 

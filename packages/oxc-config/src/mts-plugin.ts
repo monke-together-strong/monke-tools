@@ -1,5 +1,6 @@
 /**
- * First-party Oxlint JavaScript plugin that enforces test cleanup and suppression reasons.
+ * First-party Oxlint JavaScript plugin that enforces test cleanup, test guardrails, and suppression
+ * reasons.
  *
  * Oxlint loads this file directly. Keep it free of runtime dependencies and of TypeScript syntax
  * that Node's type stripping cannot erase.
@@ -53,10 +54,12 @@ interface Property extends AstNode {
 
 interface ImportSpecifierNode extends AstNode {
   readonly imported?: AstNode;
+  readonly importKind?: "type" | "value";
   readonly local: Identifier;
 }
 
 interface ImportDeclaration extends AstNode {
+  readonly importKind?: "type" | "value";
   readonly source: Literal;
   readonly specifiers: readonly ImportSpecifierNode[];
   readonly type: "ImportDeclaration";
@@ -68,11 +71,13 @@ interface Program extends AstNode {
 }
 
 interface VariableDeclarator extends AstNode {
+  readonly id: AstNode;
   readonly init: AstNode | null;
   readonly type: "VariableDeclarator";
 }
 
 interface VariableDeclaration extends AstNode {
+  readonly declarations: readonly VariableDeclarator[];
   readonly kind: string;
   readonly type: "VariableDeclaration";
 }
@@ -84,7 +89,101 @@ interface AwaitExpression extends AstNode {
 
 interface ArrowFunctionExpression extends AstNode {
   readonly body: AstNode;
+  readonly params: readonly AstNode[];
   readonly type: "ArrowFunctionExpression";
+}
+
+interface BinaryExpression extends AstNode {
+  readonly left: AstNode;
+  readonly operator: string;
+  readonly right: AstNode;
+  readonly type: "BinaryExpression";
+}
+
+interface BlockStatement extends AstNode {
+  readonly body: readonly AstNode[];
+  readonly type: "BlockStatement";
+}
+
+interface ExportAllDeclaration extends AstNode {
+  readonly exportKind?: "type" | "value";
+  readonly source: Literal;
+  readonly type: "ExportAllDeclaration";
+}
+
+interface ExportSpecifier extends AstNode {
+  readonly exported: AstNode;
+  readonly exportKind?: "type" | "value";
+  readonly local: AstNode;
+  readonly type: "ExportSpecifier";
+}
+
+interface ExportNamedDeclaration extends AstNode {
+  readonly declaration?: AstNode | null;
+  readonly exportKind?: "type" | "value";
+  readonly source?: Literal | null;
+  readonly specifiers: readonly ExportSpecifier[];
+  readonly type: "ExportNamedDeclaration";
+}
+
+interface ExpressionStatement extends AstNode {
+  readonly expression: AstNode;
+  readonly type: "ExpressionStatement";
+}
+
+interface ExpressionWrapper extends AstNode {
+  readonly expression: AstNode;
+}
+
+interface FunctionDeclaration extends AstNode {
+  readonly id: Identifier | null;
+  readonly type: "FunctionDeclaration";
+}
+
+interface FunctionExpression extends AstNode {
+  readonly body: AstNode;
+  readonly params: readonly AstNode[];
+  readonly type: "FunctionExpression";
+}
+
+interface ImportExpression extends AstNode {
+  readonly source: AstNode;
+  readonly type: "ImportExpression";
+}
+
+interface MetaProperty extends AstNode {
+  readonly meta: Identifier;
+  readonly property: Identifier;
+  readonly type: "MetaProperty";
+}
+
+interface MethodDefinition extends AstNode {
+  readonly computed: boolean;
+  readonly key: AstNode;
+  readonly type: "MethodDefinition";
+}
+
+interface NewExpression extends AstNode {
+  readonly arguments: readonly AstNode[];
+  readonly callee: AstNode;
+  readonly type: "NewExpression";
+}
+
+interface PropertyDefinition extends AstNode {
+  readonly computed: boolean;
+  readonly key: AstNode;
+  readonly type: "PropertyDefinition";
+}
+
+interface ReturnStatement extends AstNode {
+  readonly argument: AstNode | null;
+  readonly type: "ReturnStatement";
+}
+
+interface UnaryExpression extends AstNode {
+  readonly argument: AstNode;
+  readonly operator: string;
+  readonly type: "UnaryExpression";
 }
 
 interface Comment {
@@ -104,8 +203,21 @@ interface RuleContext {
 }
 
 interface RuleVisitor {
+  readonly BinaryExpression?: (node: BinaryExpression) => void;
   readonly CallExpression?: (node: CallExpression) => void;
+  readonly ExportAllDeclaration?: (node: ExportAllDeclaration) => void;
+  readonly ExportNamedDeclaration?: (node: ExportNamedDeclaration) => void;
+  readonly ExportSpecifier?: (node: ExportSpecifier) => void;
+  readonly FunctionDeclaration?: (node: FunctionDeclaration) => void;
+  readonly ImportDeclaration?: (node: ImportDeclaration) => void;
+  readonly ImportExpression?: (node: ImportExpression) => void;
+  readonly MemberExpression?: (node: MemberExpression) => void;
+  readonly MethodDefinition?: (node: MethodDefinition) => void;
+  readonly NewExpression?: (node: NewExpression) => void;
   readonly Program?: (node: Program) => void;
+  readonly Property?: (node: Property) => void;
+  readonly PropertyDefinition?: (node: PropertyDefinition) => void;
+  readonly VariableDeclarator?: (node: VariableDeclarator) => void;
 }
 
 interface Rule {
@@ -137,9 +249,54 @@ const KIT_MODULE = "@monke-together-strong/kit";
 const SUPPRESSION_DIRECTIVE = /^\s*(?:eslint|oxlint)-disable(?:-next-line|-line)?(?=\s|$)/u;
 const SUPPRESSION_REASON = /\s--\s*\S/u;
 
+const TIMERS_MODULES = new Set(["node:timers", "timers"]);
+const TIMERS_PROMISES_MODULES = new Set(["node:timers/promises", "timers/promises"]);
+const DIRECT_SLEEP_NAMES = new Set(["delay", "sleep"]);
+const PER_TEST_HOOK_NAMES = new Set(["afterEach", "beforeEach"]);
+const RESET_MODULES_OWNERS = new Set(["jest", "vi"]);
+const EQUALITY_OPERATORS = new Set(["!=", "!==", "==", "==="]);
+const TEST_RUNNER_ENV_PROPERTIES = new Set(["JEST_WORKER_ID", "VITEST", "VITEST_WORKER_ID"]);
+const TEST_HOOK_NAME = /(?:ForTests?|ForTesting)$|^__?(?:forTesting|testOnly)(?=$|[A-Z0-9_])/u;
+const DEFAULT_MAX_SLEEP_MS = 500;
+
+const EXPRESSION_WRAPPERS = new Set([
+  "ChainExpression",
+  "ParenthesizedExpression",
+  "TSAsExpression",
+  "TSNonNullExpression",
+  "TSSatisfiesExpression",
+  "TSTypeAssertion"
+]);
+
+const TEST_IMPORT_EXACT_PACKAGES = new Set([
+  "@effect/vitest",
+  "@playwright/test",
+  "bun:test",
+  "msw",
+  "node:test",
+  "vite-plus/test",
+  "vitest"
+]);
+
+const TEST_IMPORT_PACKAGE_PREFIXES = [
+  "@effect/vitest/",
+  "@playwright/test/",
+  "@testing-library/",
+  "@vitest/",
+  "msw/",
+  "vite-plus/test/",
+  "vitest/"
+];
+
+const TEST_FILE_SUFFIX = /\.(?:test|spec)(?:\.[^/]+)?$/u;
+const TEST_DIRECTORY_SEGMENT = /(?:^|\/)(?:__mocks__|__tests__|test|tests)(?:\/|$)/u;
+
 function isString(value: unknown): value is string {
-  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- AST literal values and rule options arrive untyped from Oxlint.
   return typeof value === "string";
+}
+
+function isNumber(value: unknown): value is number {
+  return typeof value === "number";
 }
 
 function isIdentifier(node: AstNode | null | undefined): node is Identifier {
@@ -186,6 +343,69 @@ function isArrowFunctionExpression(
   node: AstNode | null | undefined
 ): node is ArrowFunctionExpression {
   return node?.type === "ArrowFunctionExpression";
+}
+
+function isBinaryExpression(node: AstNode | null | undefined): node is BinaryExpression {
+  return node?.type === "BinaryExpression";
+}
+
+function isBlockStatement(node: AstNode | null | undefined): node is BlockStatement {
+  return node?.type === "BlockStatement";
+}
+
+function isExportNamedDeclaration(
+  node: AstNode | null | undefined
+): node is ExportNamedDeclaration {
+  return node?.type === "ExportNamedDeclaration";
+}
+
+function isExpressionStatement(node: AstNode | null | undefined): node is ExpressionStatement {
+  return node?.type === "ExpressionStatement";
+}
+
+function isExpressionWrapper(node: AstNode | null | undefined): node is ExpressionWrapper {
+  return (
+    node !== null &&
+    node !== undefined &&
+    EXPRESSION_WRAPPERS.has(node.type) &&
+    "expression" in node
+  );
+}
+
+function isFunctionExpression(node: AstNode | null | undefined): node is FunctionExpression {
+  return node?.type === "FunctionExpression";
+}
+
+function isFunctionNode(
+  node: AstNode | null | undefined
+): node is ArrowFunctionExpression | FunctionExpression {
+  return isArrowFunctionExpression(node) || isFunctionExpression(node);
+}
+
+function isMetaProperty(node: AstNode | null | undefined): node is MetaProperty {
+  return node?.type === "MetaProperty";
+}
+
+function isProgram(node: AstNode | null | undefined): node is Program {
+  return node?.type === "Program";
+}
+
+function isReturnStatement(node: AstNode | null | undefined): node is ReturnStatement {
+  return node?.type === "ReturnStatement";
+}
+
+function isUnaryExpression(node: AstNode | null | undefined): node is UnaryExpression {
+  return node?.type === "UnaryExpression";
+}
+
+function unwrapExpression(node: AstNode): AstNode {
+  let current = node;
+
+  while (isExpressionWrapper(current)) {
+    current = current.expression;
+  }
+
+  return current;
 }
 
 function staticName(node: AstNode | null | undefined): string | undefined {
@@ -567,11 +787,721 @@ const requireSuppressionReason: Rule = {
   }
 };
 
+function staticKeyName(node: {
+  readonly computed: boolean;
+  readonly key: AstNode;
+}): string | undefined {
+  return node.computed && !isLiteral(node.key) ? undefined : staticName(node.key);
+}
+
+function isImportMeta(node: AstNode): boolean {
+  const unwrapped = unwrapExpression(node);
+
+  return (
+    isMetaProperty(unwrapped) &&
+    unwrapped.meta.name === "import" &&
+    unwrapped.property.name === "meta"
+  );
+}
+
+function isTestEnvModeExpression(node: AstNode): boolean {
+  const unwrapped = unwrapExpression(node);
+
+  if (!isMemberExpression(unwrapped)) {
+    return false;
+  }
+
+  const prop = memberPropertyName(unwrapped);
+
+  if (prop === "NODE_ENV") {
+    return true;
+  }
+
+  if (prop === "MODE") {
+    const object = unwrapExpression(unwrapped.object);
+
+    return (
+      isMemberExpression(object) &&
+      memberPropertyName(object) === "env" &&
+      isImportMeta(object.object)
+    );
+  }
+
+  return false;
+}
+
+function isTestModeLiteral(node: AstNode): boolean {
+  const unwrapped = unwrapExpression(node);
+
+  return isLiteral(unwrapped) && unwrapped.value === "test";
+}
+
+function reportTestHookName(context: RuleContext, node: AstNode, name: string | undefined): void {
+  if (name !== undefined && TEST_HOOK_NAME.test(name)) {
+    context.report({
+      message: `Do not declare test-only hook \`${name}\` in production code. Test through the public boundary or pass configuration with production defaults instead.`,
+      node
+    });
+  }
+}
+
+const noTestHooksInProduction: Rule = {
+  create(context) {
+    return {
+      BinaryExpression(node) {
+        if (!EQUALITY_OPERATORS.has(node.operator)) {
+          return;
+        }
+
+        if (
+          (isTestEnvModeExpression(node.left) && isTestModeLiteral(node.right)) ||
+          (isTestEnvModeExpression(node.right) && isTestModeLiteral(node.left))
+        ) {
+          context.report({
+            message:
+              "Do not branch on test-runner environment variables or modes in production code. Keep production behavior independent of the test runner.",
+            node
+          });
+        }
+      },
+      ExportSpecifier(node) {
+        if (
+          node.exportKind === "type" ||
+          (isExportNamedDeclaration(node.parent) && node.parent.exportKind === "type")
+        ) {
+          return;
+        }
+
+        const exportedName = staticName(node.exported);
+        const localName = staticName(node.local);
+
+        const isReExport =
+          isExportNamedDeclaration(node.parent) &&
+          node.parent.source !== null &&
+          node.parent.source !== undefined;
+
+        if (exportedName !== localName || isReExport) {
+          reportTestHookName(context, node, exportedName);
+        }
+      },
+      FunctionDeclaration(node) {
+        if (isIdentifier(node.id)) {
+          reportTestHookName(context, node.id, node.id.name);
+        }
+      },
+      MemberExpression(node) {
+        const prop = memberPropertyName(node);
+
+        if (
+          (prop === "vitest" && isImportMeta(node.object)) ||
+          (prop !== undefined && TEST_RUNNER_ENV_PROPERTIES.has(prop))
+        ) {
+          context.report({
+            message:
+              "Do not branch on test-runner environment variables or modes in production code. Keep production behavior independent of the test runner.",
+            node
+          });
+        }
+      },
+      MethodDefinition(node) {
+        reportTestHookName(context, node.key, staticKeyName(node));
+      },
+      Property(node) {
+        if (node.parent?.type === "ObjectExpression") {
+          reportTestHookName(context, node.key, staticKeyName(node));
+        }
+      },
+      PropertyDefinition(node) {
+        reportTestHookName(context, node.key, staticKeyName(node));
+      },
+      VariableDeclarator(node) {
+        if (isIdentifier(node.id)) {
+          reportTestHookName(context, node.id, node.id.name);
+        }
+      }
+    };
+  },
+  meta: {
+    docs: {
+      description:
+        "Disallow test-only hook declarations and test-runner environment checks in production code."
+    },
+    schema: [],
+    type: "problem"
+  }
+};
+
+function readMaxSleepMs(options: readonly unknown[]): number {
+  const [first] = options;
+
+  if (
+    first instanceof Object &&
+    "maxMs" in first &&
+    isNumber(first.maxMs) &&
+    Number.isFinite(first.maxMs) &&
+    first.maxMs >= 0
+  ) {
+    return first.maxMs;
+  }
+
+  return DEFAULT_MAX_SLEEP_MS;
+}
+
+function findConstInitializer(name: string, fromNode: AstNode): AstNode | undefined {
+  let current: AstNode | null | undefined = fromNode.parent;
+
+  while (current !== null && current !== undefined) {
+    const statements = isBlockStatement(current) || isProgram(current) ? current.body : undefined;
+
+    if (statements !== undefined) {
+      for (const statement of statements) {
+        const declaration = isVariableDeclaration(statement)
+          ? statement
+          : isExportNamedDeclaration(statement) && isVariableDeclaration(statement.declaration)
+            ? statement.declaration
+            : undefined;
+
+        if (declaration?.kind !== "const") {
+          continue;
+        }
+
+        for (const declarator of declaration.declarations) {
+          if (isIdentifier(declarator.id) && declarator.id.name === name && declarator.init) {
+            return declarator.init;
+          }
+        }
+      }
+    }
+
+    current = current.parent;
+  }
+
+  return undefined;
+}
+
+function evaluateBinaryNumber(operator: string, left: number, right: number): number | undefined {
+  switch (operator) {
+    case "*": {
+      return left * right;
+    }
+
+    case "**": {
+      return left ** right;
+    }
+
+    case "+": {
+      return left + right;
+    }
+
+    case "-": {
+      return left - right;
+    }
+
+    case "/": {
+      return right === 0 ? undefined : left / right;
+    }
+
+    default: {
+      return undefined;
+    }
+  }
+}
+
+function evaluateStaticNumber(
+  node: AstNode | undefined,
+  contextNode: AstNode,
+  visited = new Set<string>()
+): number | undefined {
+  if (node === undefined) {
+    return undefined;
+  }
+
+  const unwrapped = unwrapExpression(node);
+
+  if (isLiteral(unwrapped) && isNumber(unwrapped.value) && Number.isFinite(unwrapped.value)) {
+    return unwrapped.value;
+  }
+
+  if (isIdentifier(unwrapped)) {
+    if (visited.has(unwrapped.name)) {
+      return undefined;
+    }
+
+    const initializer = findConstInitializer(unwrapped.name, contextNode);
+
+    if (initializer === undefined) {
+      return undefined;
+    }
+
+    const nextVisited = new Set(visited);
+    nextVisited.add(unwrapped.name);
+
+    return evaluateStaticNumber(initializer, initializer, nextVisited);
+  }
+
+  if (isUnaryExpression(unwrapped) && (unwrapped.operator === "+" || unwrapped.operator === "-")) {
+    const operand = evaluateStaticNumber(unwrapped.argument, contextNode, visited);
+
+    return operand === undefined ? undefined : unwrapped.operator === "-" ? -operand : operand;
+  }
+
+  if (isBinaryExpression(unwrapped)) {
+    const left = evaluateStaticNumber(unwrapped.left, contextNode, visited);
+    const right = evaluateStaticNumber(unwrapped.right, contextNode, visited);
+
+    if (left === undefined || right === undefined) {
+      return undefined;
+    }
+
+    const result = evaluateBinaryNumber(unwrapped.operator, left, right);
+
+    return result !== undefined && Number.isFinite(result) ? result : undefined;
+  }
+
+  return undefined;
+}
+
+function isAwaitedOrReturned(node: AstNode): boolean {
+  let current = node;
+  let { parent } = node;
+
+  while (isExpressionWrapper(parent)) {
+    current = parent;
+    ({ parent } = parent);
+  }
+
+  if (isAwaitExpression(parent) && parent.argument === current) {
+    return true;
+  }
+
+  if (isReturnStatement(parent) && parent.argument === current) {
+    return true;
+  }
+
+  return isArrowFunctionExpression(parent) && parent.body === current;
+}
+
+function singleBodyExpression(body: AstNode): AstNode | undefined {
+  if (!isBlockStatement(body)) {
+    return body;
+  }
+
+  if (body.body.length !== 1) {
+    return undefined;
+  }
+
+  const [statement] = body.body;
+
+  if (isExpressionStatement(statement)) {
+    return statement.expression;
+  }
+
+  if (isReturnStatement(statement) && statement.argument !== null) {
+    return statement.argument;
+  }
+
+  return undefined;
+}
+
+function stripVoid(node: AstNode): AstNode {
+  const unwrapped = unwrapExpression(node);
+
+  return isUnaryExpression(unwrapped) && unwrapped.operator === "void"
+    ? unwrapExpression(unwrapped.argument)
+    : unwrapped;
+}
+
+function isTimersPromisesSetTimeout(
+  callee: AstNode,
+  timersPromisesBindings: ModuleBindings,
+  timersBindings: ModuleBindings
+): boolean {
+  if (resolveImportedCallee(callee, timersPromisesBindings) === "setTimeout") {
+    return true;
+  }
+
+  if (!isMemberExpression(callee) || memberPropertyName(callee) !== "setTimeout") {
+    return false;
+  }
+
+  const object = unwrapExpression(callee.object);
+
+  return (
+    isMemberExpression(object) &&
+    memberPropertyName(object) === "promises" &&
+    isIdentifier(object.object) &&
+    timersBindings.namespaces.has(object.object.name)
+  );
+}
+
+function isGlobalSetTimeoutCallee(
+  callee: AstNode,
+  timersBindings: ModuleBindings,
+  timersPromisesBindings: ModuleBindings
+): boolean {
+  const unwrapped = unwrapExpression(callee);
+
+  if (isIdentifier(unwrapped)) {
+    return (
+      (unwrapped.name === "setTimeout" && !timersPromisesBindings.named.has(unwrapped.name)) ||
+      timersBindings.named.get(unwrapped.name) === "setTimeout"
+    );
+  }
+
+  if (!isMemberExpression(unwrapped) || memberPropertyName(unwrapped) !== "setTimeout") {
+    return false;
+  }
+
+  const object = unwrapExpression(unwrapped.object);
+
+  return (
+    isIdentifier(object) &&
+    (object.name === "globalThis" ||
+      object.name === "window" ||
+      timersBindings.namespaces.has(object.name))
+  );
+}
+
+function invokesResolve(callback: AstNode, resolveName: string): boolean {
+  const unwrapped = unwrapExpression(callback);
+
+  if (isIdentifier(unwrapped)) {
+    return unwrapped.name === resolveName;
+  }
+
+  if (!isFunctionNode(unwrapped)) {
+    return false;
+  }
+
+  const bodyExpression = singleBodyExpression(unwrapped.body);
+
+  if (bodyExpression === undefined) {
+    return false;
+  }
+
+  const inner = stripVoid(bodyExpression);
+
+  return isCallExpression(inner) && isIdentifier(inner.callee) && inner.callee.name === resolveName;
+}
+
+function promiseSleepDelayMs(
+  node: NewExpression,
+  timersBindings: ModuleBindings,
+  timersPromisesBindings: ModuleBindings
+): number | undefined {
+  if (!isIdentifier(node.callee) || node.callee.name !== "Promise") {
+    return undefined;
+  }
+
+  const [executor] = node.arguments;
+
+  if (!isFunctionNode(executor)) {
+    return undefined;
+  }
+
+  const [firstParam] = executor.params;
+
+  if (!isIdentifier(firstParam)) {
+    return undefined;
+  }
+
+  const bodyExpression = singleBodyExpression(executor.body);
+
+  if (bodyExpression === undefined) {
+    return undefined;
+  }
+
+  const inner = stripVoid(bodyExpression);
+
+  if (
+    !isCallExpression(inner) ||
+    !isGlobalSetTimeoutCallee(inner.callee, timersBindings, timersPromisesBindings)
+  ) {
+    return undefined;
+  }
+
+  const [callback, delayArgument] = inner.arguments;
+
+  if (callback === undefined || !invokesResolve(callback, firstParam.name)) {
+    return undefined;
+  }
+
+  return evaluateStaticNumber(delayArgument, inner);
+}
+
+function reportFixedSleep(context: RuleContext, node: AstNode, ms: number, maxMs: number): void {
+  context.report({
+    message: `Avoid fixed ${String(ms)}ms sleep in tests (limit: ${String(maxMs)}ms); wait on an observable condition with \`expect.poll(...)\` or \`vi.waitFor(...)\` instead.`,
+    node
+  });
+}
+
+const noTestSleep: Rule = {
+  create(context) {
+    const maxMs = readMaxSleepMs(context.options);
+    let timersBindings: ModuleBindings = { named: new Map(), namespaces: new Set() };
+    let timersPromisesBindings: ModuleBindings = { named: new Map(), namespaces: new Set() };
+
+    return {
+      CallExpression(node) {
+        const { callee } = node;
+
+        if (isMemberExpression(callee) && memberPropertyName(callee) === "waitForTimeout") {
+          context.report({
+            message:
+              "Avoid `waitForTimeout(...)` in tests; wait on a condition with `expect.poll(...)`, locator auto-waiting, or `expect(...).toBeVisible()` instead.",
+            node
+          });
+
+          return;
+        }
+
+        if (
+          isMemberExpression(callee) &&
+          isIdentifier(callee.object) &&
+          callee.object.name === "Bun" &&
+          memberPropertyName(callee) === "sleepSync"
+        ) {
+          const ms = evaluateStaticNumber(node.arguments[0], node);
+
+          if (ms !== undefined && ms > maxMs) {
+            reportFixedSleep(context, node, ms, maxMs);
+          }
+
+          return;
+        }
+
+        if (!isAwaitedOrReturned(node)) {
+          return;
+        }
+
+        const isBunSleep =
+          isMemberExpression(callee) &&
+          isIdentifier(callee.object) &&
+          callee.object.name === "Bun" &&
+          memberPropertyName(callee) === "sleep";
+
+        const isAsyncSleepCall =
+          isBunSleep ||
+          isTimersPromisesSetTimeout(callee, timersPromisesBindings, timersBindings) ||
+          (isIdentifier(callee) && DIRECT_SLEEP_NAMES.has(callee.name));
+
+        if (!isAsyncSleepCall) {
+          return;
+        }
+
+        const ms = evaluateStaticNumber(node.arguments[0], node);
+
+        if (ms !== undefined && ms > maxMs) {
+          reportFixedSleep(context, node, ms, maxMs);
+        }
+      },
+      NewExpression(node) {
+        if (!isAwaitedOrReturned(node)) {
+          return;
+        }
+
+        const ms = promiseSleepDelayMs(node, timersBindings, timersPromisesBindings);
+
+        if (ms !== undefined && ms > maxMs) {
+          reportFixedSleep(context, node, ms, maxMs);
+        }
+      },
+      Program(node) {
+        timersBindings = collectModuleBindings(node, (source) => TIMERS_MODULES.has(source));
+        timersPromisesBindings = collectModuleBindings(node, (source) =>
+          TIMERS_PROMISES_MODULES.has(source)
+        );
+      }
+    };
+  },
+  meta: {
+    docs: {
+      description:
+        "Disallow `waitForTimeout` and long fixed sleeps in test files in favor of condition polling."
+    },
+    schema: [
+      {
+        additionalProperties: false,
+        properties: {
+          maxMs: { minimum: 0, type: "number" }
+        },
+        type: "object"
+      }
+    ],
+    type: "problem"
+  }
+};
+
+function isResetModulesMember(node: AstNode): boolean {
+  const unwrapped = unwrapExpression(node);
+
+  return (
+    isMemberExpression(unwrapped) &&
+    isIdentifier(unwrapped.object) &&
+    RESET_MODULES_OWNERS.has(unwrapped.object.name) &&
+    memberPropertyName(unwrapped) === "resetModules"
+  );
+}
+
+function isPerTestHookCall(node: CallExpression): boolean {
+  const name = calleeName(node.callee);
+
+  return name !== undefined && PER_TEST_HOOK_NAMES.has(name);
+}
+
+function isInsidePerTestHook(node: AstNode): boolean {
+  let current = node;
+  let { parent } = node;
+
+  while (parent !== null && parent !== undefined) {
+    if (
+      isFunctionNode(current) &&
+      isCallExpression(parent) &&
+      isPerTestHookCall(parent) &&
+      parent.arguments.includes(current)
+    ) {
+      return true;
+    }
+
+    current = parent;
+    ({ parent } = parent);
+  }
+
+  return false;
+}
+
+const RESET_MODULES_MESSAGE =
+  "Avoid `resetModules()` in `beforeEach`/`afterEach`; re-importing the module graph per test slows suites down. Reset state through factories or explicit lifecycle methods instead.";
+
+const noResetModulesInHooks: Rule = {
+  create(context) {
+    return {
+      CallExpression(node) {
+        if (isPerTestHookCall(node)) {
+          for (const argument of node.arguments) {
+            if (isResetModulesMember(argument)) {
+              context.report({ message: RESET_MODULES_MESSAGE, node: argument });
+            }
+          }
+
+          return;
+        }
+
+        if (isResetModulesMember(node.callee) && isInsidePerTestHook(node)) {
+          context.report({ message: RESET_MODULES_MESSAGE, node });
+        }
+      }
+    };
+  },
+  meta: {
+    docs: {
+      description: "Disallow `vi.resetModules()` and `jest.resetModules()` inside per-test hooks."
+    },
+    schema: [],
+    type: "problem"
+  }
+};
+
+function isRelativeOrAliasPath(source: string): boolean {
+  return (
+    source.startsWith(".") ||
+    source.startsWith("/") ||
+    source.startsWith("@/") ||
+    source.startsWith("~/")
+  );
+}
+
+function isTestImportSpecifier(source: string): boolean {
+  const clean = source.split(/[?#]/u)[0] ?? source;
+
+  if (TEST_IMPORT_EXACT_PACKAGES.has(clean)) {
+    return true;
+  }
+
+  if (TEST_IMPORT_PACKAGE_PREFIXES.some((prefix) => clean.startsWith(prefix))) {
+    return true;
+  }
+
+  if (isRelativeOrAliasPath(clean)) {
+    return TEST_FILE_SUFFIX.test(clean) || TEST_DIRECTORY_SEGMENT.test(clean);
+  }
+
+  return false;
+}
+
+function reportIfTestImport(context: RuleContext, node: AstNode, source: string | undefined): void {
+  if (source !== undefined && isTestImportSpecifier(source)) {
+    context.report({
+      message: `Do not import test module \`${source}\` in production code.`,
+      node
+    });
+  }
+}
+
+const noTestImportsInProduction: Rule = {
+  create(context) {
+    return {
+      ExportAllDeclaration(node) {
+        if (node.exportKind === "type") {
+          return;
+        }
+
+        reportIfTestImport(context, node, staticName(node.source));
+      },
+      ExportNamedDeclaration(node) {
+        if (node.source === null || node.source === undefined || node.exportKind === "type") {
+          return;
+        }
+
+        if (
+          node.specifiers.length > 0 &&
+          node.specifiers.every((specifier) => specifier.exportKind === "type")
+        ) {
+          return;
+        }
+
+        reportIfTestImport(context, node, staticName(node.source));
+      },
+      ImportDeclaration(node) {
+        if (node.importKind === "type") {
+          return;
+        }
+
+        if (
+          node.specifiers.length > 0 &&
+          node.specifiers.every(
+            (specifier) => specifier.type === "ImportSpecifier" && specifier.importKind === "type"
+          )
+        ) {
+          return;
+        }
+
+        reportIfTestImport(context, node, staticName(node.source));
+      },
+      ImportExpression(node) {
+        reportIfTestImport(context, node, staticName(node.source));
+      }
+    };
+  },
+  meta: {
+    docs: {
+      description: "Disallow runtime imports of test frameworks or test files in production code."
+    },
+    schema: [],
+    type: "problem"
+  }
+};
+
 const mtsPlugin = {
   meta: { name: "mts" },
   rules: {
     "no-raw-detached-spawn": noRawDetachedSpawn,
     "no-raw-temp-dir": noRawTempDir,
+    "no-reset-modules-in-hooks": noResetModulesInHooks,
+    "no-test-hooks-in-production": noTestHooksInProduction,
+    "no-test-imports-in-production": noTestImportsInProduction,
+    "no-test-sleep": noTestSleep,
     "require-disposable-using": requireDisposableUsing,
     "require-suppression-reason": requireSuppressionReason
   }

@@ -45,7 +45,7 @@ interface PreviousEnv {
 }
 
 function applyRunDir(dir: string): PreviousEnv {
-  // oxlint-disable-next-line node/no-process-env -- Point this process and its children at the run directory.
+  // Point this process and its children at the run directory.
   const { env } = process;
   const previous = { runDir: env.MONKE_TEST_RUN_DIR, tmpdir: env.TMPDIR };
   env.MONKE_TEST_RUN_DIR = dir;
@@ -55,7 +55,7 @@ function applyRunDir(dir: string): PreviousEnv {
 }
 
 function restoreEnv(previous: PreviousEnv): void {
-  // oxlint-disable-next-line node/no-process-env -- Restore the caller's environment once the run directory is gone.
+  // Restore the caller's environment once the run directory is gone.
   const { env } = process;
 
   if (previous.runDir === undefined) {
