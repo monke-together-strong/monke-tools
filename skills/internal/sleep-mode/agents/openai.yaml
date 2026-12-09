@@ -1,0 +1,5 @@
+interface:
+  display_name: "Sleep Mode"
+  short_description: "Put active threads into unattended mode with hourly unblock checks"
+policy:
+  allow_implicit_invocation: false
