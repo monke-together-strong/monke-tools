@@ -1418,32 +1418,46 @@ function isTimersPromisesSetTimeout(
   );
 }
 
-function isGlobalSetTimeoutCallee(
+type CallbackSetTimeoutKind = "global" | "timers-module";
+
+function classifyCallbackSetTimeout(
   callee: AstNode,
   timersBindings: ModuleBindings,
   timersPromisesBindings: ModuleBindings
-): boolean {
+): CallbackSetTimeoutKind | undefined {
   const unwrapped = unwrapExpression(callee);
 
   if (isIdentifier(unwrapped)) {
-    return (
-      (unwrapped.name === "setTimeout" && !timersPromisesBindings.named.has(unwrapped.name)) ||
-      timersBindings.named.get(unwrapped.name) === "setTimeout"
-    );
+    if (timersBindings.named.get(unwrapped.name) === "setTimeout") {
+      return "timers-module";
+    }
+
+    if (unwrapped.name === "setTimeout" && !timersPromisesBindings.named.has(unwrapped.name)) {
+      return "global";
+    }
+
+    return undefined;
   }
 
   if (!isMemberExpression(unwrapped) || memberPropertyName(unwrapped) !== "setTimeout") {
-    return false;
+    return undefined;
   }
 
   const object = unwrapExpression(unwrapped.object);
 
-  return (
-    isIdentifier(object) &&
-    (object.name === "globalThis" ||
-      object.name === "window" ||
-      timersBindings.namespaces.has(object.name))
-  );
+  if (!isIdentifier(object)) {
+    return undefined;
+  }
+
+  if (timersBindings.namespaces.has(object.name)) {
+    return "timers-module";
+  }
+
+  if (object.name === "globalThis" || object.name === "window") {
+    return "global";
+  }
+
+  return undefined;
 }
 
 function invokesResolve(callback: AstNode, resolveName: string): boolean {
@@ -1501,6 +1515,18 @@ function isUseFakeTimersMember(node: AstNode): boolean {
   );
 }
 
+function arrayIncludesLiteral(array: ArrayExpression, expected: string): boolean {
+  return array.elements.some((element) => {
+    if (element === null) {
+      return false;
+    }
+
+    const unwrappedElement = unwrapExpression(element);
+
+    return isLiteral(unwrappedElement) && unwrappedElement.value === expected;
+  });
+}
+
 function fakeTimersCallFakesSetTimeout(node: CallExpression): boolean {
   if (!isUseFakeTimersMember(node.callee)) {
     return false;
@@ -1518,29 +1544,33 @@ function fakeTimersCallFakesSetTimeout(node: CallExpression): boolean {
     return true;
   }
 
+  let fakesSetTimeout = true;
+
   for (const property of unwrappedConfig.properties) {
-    if (!isProperty(property) || staticKeyName(property) !== "toFake") {
+    if (!isProperty(property)) {
+      continue;
+    }
+
+    const key = staticKeyName(property);
+
+    if (key !== "toFake" && key !== "toNotFake") {
       continue;
     }
 
     const value = unwrapExpression(property.value);
 
     if (!isArrayExpression(value)) {
-      return true;
+      continue;
     }
 
-    return value.elements.some((element) => {
-      if (element === null) {
-        return false;
-      }
-
-      const unwrappedElement = unwrapExpression(element);
-
-      return isLiteral(unwrappedElement) && unwrappedElement.value === "setTimeout";
-    });
+    if (key === "toFake") {
+      fakesSetTimeout = arrayIncludesLiteral(value, "setTimeout");
+    } else if (arrayIncludesLiteral(value, "setTimeout")) {
+      fakesSetTimeout = false;
+    }
   }
 
-  return true;
+  return fakesSetTimeout;
 }
 
 function expressionEnablesFakeSetTimeout(node: AstNode | null | undefined): boolean {
@@ -1672,7 +1702,37 @@ function suiteStatementsEnableFakeSetTimeout(statements: readonly AstNode[]): bo
   );
 }
 
-function isUnderFakeSetTimeout(node: AstNode): boolean {
+function cachedBodyFakeSetTimeout(body: AstNode, cache: Map<AstNode, boolean>): boolean {
+  const cached = cache.get(body);
+
+  if (cached !== undefined) {
+    return cached;
+  }
+
+  const value = functionBodyEnablesFakeSetTimeout(body);
+  cache.set(body, value);
+
+  return value;
+}
+
+function cachedSuiteFakeSetTimeout(
+  scopeNode: AstNode,
+  statements: readonly AstNode[],
+  cache: Map<AstNode, boolean>
+): boolean {
+  const cached = cache.get(scopeNode);
+
+  if (cached !== undefined) {
+    return cached;
+  }
+
+  const value = suiteStatementsEnableFakeSetTimeout(statements);
+  cache.set(scopeNode, value);
+
+  return value;
+}
+
+function isUnderFakeSetTimeout(node: AstNode, cache: Map<AstNode, boolean>): boolean {
   let current = node;
   let { parent } = node;
 
@@ -1683,7 +1743,7 @@ function isUnderFakeSetTimeout(node: AstNode): boolean {
       if (
         name !== undefined &&
         TEST_CASE_CALL_NAMES.has(name) &&
-        functionBodyEnablesFakeSetTimeout(current.body)
+        cachedBodyFakeSetTimeout(current.body, cache)
       ) {
         return true;
       }
@@ -1692,11 +1752,11 @@ function isUnderFakeSetTimeout(node: AstNode): boolean {
         name !== undefined &&
         SUITE_CALL_NAMES.has(name) &&
         isBlockStatement(current.body) &&
-        suiteStatementsEnableFakeSetTimeout(current.body.body)
+        cachedSuiteFakeSetTimeout(current.body, current.body.body, cache)
       ) {
         return true;
       }
-    } else if (isProgram(parent) && suiteStatementsEnableFakeSetTimeout(parent.body)) {
+    } else if (isProgram(parent) && cachedSuiteFakeSetTimeout(parent, parent.body, cache)) {
       return true;
     }
 
@@ -1708,6 +1768,7 @@ function isUnderFakeSetTimeout(node: AstNode): boolean {
 }
 
 function isInsideLoop(node: AstNode): boolean {
+  let child = node;
   let current = node.parent;
 
   while (current !== null && current !== undefined) {
@@ -1715,15 +1776,19 @@ function isInsideLoop(node: AstNode): boolean {
       return false;
     }
 
-    if (
-      isWhileStatement(current) ||
-      isDoWhileStatement(current) ||
-      isForStatement(current) ||
-      isForInOrOfStatement(current)
-    ) {
+    if (isWhileStatement(current) || isDoWhileStatement(current)) {
       return true;
     }
 
+    if (isForStatement(current) && child !== current.init) {
+      return true;
+    }
+
+    if (isForInOrOfStatement(current) && child === current.body) {
+      return true;
+    }
+
+    child = current;
     current = current.parent;
   }
 
@@ -1732,6 +1797,7 @@ function isInsideLoop(node: AstNode): boolean {
 
 interface PromiseSleepMatch {
   readonly delayArgument: AstNode | undefined;
+  readonly isGlobalTimer: boolean;
   readonly timerCall: CallExpression;
 }
 
@@ -1764,10 +1830,17 @@ function matchPromiseSleep(
 
   const inner = stripVoid(bodyExpression);
 
-  if (
-    !isCallExpression(inner) ||
-    !isGlobalSetTimeoutCallee(inner.callee, timersBindings, timersPromisesBindings)
-  ) {
+  if (!isCallExpression(inner)) {
+    return undefined;
+  }
+
+  const timerKind = classifyCallbackSetTimeout(
+    inner.callee,
+    timersBindings,
+    timersPromisesBindings
+  );
+
+  if (timerKind === undefined) {
     return undefined;
   }
 
@@ -1777,7 +1850,7 @@ function matchPromiseSleep(
     return undefined;
   }
 
-  return { delayArgument, timerCall: inner };
+  return { delayArgument, isGlobalTimer: timerKind === "global", timerCall: inner };
 }
 
 function reportLoopSleep(context: RuleContext, node: AstNode): void {
@@ -1828,6 +1901,7 @@ const noTestSleep: Rule = {
   create(context) {
     const maxMs = readMaxSleepMs(context.options);
     const constValueCache = new Map<VariableDeclarator, number | undefined>();
+    const fakeTimersCache = new Map<AstNode, boolean>();
     let timersBindings: ModuleBindings = { named: new Map(), namespaces: new Set() };
     let timersPromisesBindings: ModuleBindings = { named: new Map(), namespaces: new Set() };
 
@@ -1865,13 +1939,17 @@ const noTestSleep: Rule = {
         }
       },
       NewExpression(node) {
-        if (!isAwaitedOrReturned(node) || isUnderFakeSetTimeout(node)) {
+        if (!isAwaitedOrReturned(node)) {
           return;
         }
 
         const match = matchPromiseSleep(node, timersBindings, timersPromisesBindings);
 
         if (match === undefined) {
+          return;
+        }
+
+        if (match.isGlobalTimer && isUnderFakeSetTimeout(node, fakeTimersCache)) {
           return;
         }
 
@@ -2034,26 +2112,10 @@ const noTestImportsInProduction: Rule = {
           return;
         }
 
-        if (
-          node.specifiers.length > 0 &&
-          node.specifiers.every((specifier) => specifier.exportKind === "type")
-        ) {
-          return;
-        }
-
         reportIfTestImport(context, node, staticName(node.source));
       },
       ImportDeclaration(node) {
         if (node.importKind === "type") {
-          return;
-        }
-
-        if (
-          node.specifiers.length > 0 &&
-          node.specifiers.every(
-            (specifier) => specifier.type === "ImportSpecifier" && specifier.importKind === "type"
-          )
-        ) {
           return;
         }
 

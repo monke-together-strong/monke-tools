@@ -20,7 +20,7 @@ A test that fails halfway must still remove what it created. Leaked temp directo
 - Spawn managed child processes with `spawnManagedProcess` instead of raw `detached` spawns so disposal stops the whole process group. For helpers that must exit even if the parent dies from `SIGKILL`, pass `ownerPipe: true` and call `watchOwnerPipe()` in the helper.
 - Run suites through `mts-test-run -- <test command>`. The wrapper gives the run its own `TMPDIR`, reaps processes left in the run, deletes that directory, and exits non-zero if it had to reap any process.
 - Start test servers and fixtures from Playwright `globalSetup` or `webServer`, not at config load time.
-- `@monke-together-strong/oxc-config` enforces cleanup rules, test guardrails, unused-disable checks, and Playwright rules when `@playwright/test` is installed. Every `eslint-disable` or `oxlint-disable` directive needs a reason after `--`.
+- `@monke-together-strong/oxc-config` enforces cleanup rules, test guardrails, unused-disable checks, and Playwright rules when a manifest declares `@playwright/test`. Every `eslint-disable` or `oxlint-disable` directive needs a reason after `--`.
 
 ## Junk patterns
 

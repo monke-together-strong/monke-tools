@@ -956,10 +956,10 @@ export async function waitAfterLogin(page: Page) {
 
     write(
       root,
-      "tests/unit/math.test.ts",
+      "tests/unit/math.spec.ts",
       `import { expect, it } from "vitest";
 
-it("adds numbers", () => {
+it.only("adds numbers", () => {
   expect(1 + 1).toBe(2);
 });
 `
@@ -977,14 +977,15 @@ it("adds numbers", () => {
     const config = createOxlintConfig({
       options: { typeAware: false, typeCheck: false },
       root,
-      rules: { "no-empty-pattern": "error", "playwright/no-force-option": "off" }
+      rules: { "no-empty-pattern": "error", "playwright/no-force-option": "off" },
+      vitestExcludeFiles: ["tests/node/**"]
     });
 
     write(root, "oxlint.config.mjs", `export default ${JSON.stringify(config)};\n`);
 
     const e2eCodes = lintCodes(root, "tests/e2e/login.spec.ts");
     const helperCodes = lintCodes(root, "tests/e2e/helpers/login.ts");
-    const unitCodes = lintCodes(root, "tests/unit/math.test.ts");
+    const unitCodes = lintCodes(root, "tests/unit/math.spec.ts");
     const srcCodes = lintCodes(root, "src/app.ts");
 
     expect(e2eCodes).toContain("mts(no-test-sleep)");
@@ -997,6 +998,8 @@ it("adds numbers", () => {
     expect(helperCodes).toContain("playwright(no-wait-for-timeout)");
     expect(helperCodes).not.toContain("mts(no-test-sleep)");
 
+    // Unit `*.spec.ts` files outside `e2e/**` stay in the Vitest preset by default.
+    expect(unitCodes).toContain("vitest(no-focused-tests)");
     expect([...unitCodes].filter((code) => code.startsWith("playwright("))).toHaveLength(0);
     expect([...srcCodes].filter((code) => code.startsWith("playwright("))).toHaveLength(0);
 
@@ -1020,5 +1023,49 @@ test("uses expect", () => {
     expect(lintCodes(root, "tests/e2e/empty-pattern.spec.ts")).toContain(
       "eslint(no-empty-pattern)"
     );
+  });
+
+  it("exempts custom playwrightFiles from production guards and preserves manual playwright plugins when inactive", () => {
+    const customRoot = makeTempDir("oxc-playwright-custom-files");
+
+    write(
+      customRoot,
+      "package.json",
+      JSON.stringify({ devDependencies: { "@playwright/test": "^1.60.0" } })
+    );
+
+    write(
+      customRoot,
+      "browser/login.pw.ts",
+      `import { expect, test } from "@playwright/test";
+
+test("signs in", async ({ page }) => {
+  await expect(page.getByRole("main")).toBeVisible();
+});
+`
+    );
+
+    const customConfig = createOxlintConfig({
+      options: { typeAware: false, typeCheck: false },
+      playwrightFiles: ["browser/**/*.pw.ts"],
+      root: customRoot
+    });
+
+    write(customRoot, "oxlint.config.mjs", `export default ${JSON.stringify(customConfig)};\n`);
+    const customCodes = lintCodes(customRoot, "browser/login.pw.ts");
+    expect(customCodes).not.toContain("mts(no-test-imports-in-production)");
+    expect(customCodes).not.toContain("mts(no-test-hooks-in-production)");
+
+    // Without `@playwright/test` declared, caller-supplied `playwright/*` rules stay intact.
+    const manualRoot = makeTempDir("oxc-playwright-manual");
+    write(manualRoot, "package.json", JSON.stringify({ devDependencies: {} }));
+
+    const manualConfig = createOxlintConfig({
+      options: { typeAware: false, typeCheck: false },
+      root: manualRoot,
+      rules: { "playwright/no-focused-test": "error" }
+    });
+
+    expect(manualConfig.rules?.["playwright/no-focused-test"]).toBe("error");
   });
 });

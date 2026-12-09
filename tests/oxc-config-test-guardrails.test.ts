@@ -350,7 +350,8 @@ export async function unshadowed() {
   it("allows resolving global setTimeout promises under fake timers without exempting real sleeps", () => {
     const diagnostics = lintDiagnostics(
       "tests/fake-timers.test.ts",
-      `import { beforeEach, describe, it, vi } from "vitest";
+      `import { setTimeout as schedule } from "node:timers";
+import { beforeEach, describe, it, vi } from "vitest";
 declare const Bun: { sleep(ms: number): Promise<void> };
 declare const page: { waitForTimeout(ms: number): Promise<void> };
 
@@ -375,8 +376,14 @@ describe("mixed suite", () => {
     await new Promise((resolve) => setTimeout(resolve, 1_500));
   });
 
+  it("still flags setTimeout promises when toNotFake excludes setTimeout", async () => {
+    vi.useFakeTimers({ toNotFake: ["setTimeout"] });
+    await new Promise((resolve) => setTimeout(resolve, 1_600));
+  });
+
   it("still flags non-intercepted sleeps even under fake timers", async () => {
     vi.useFakeTimers();
+    await new Promise((resolve) => schedule(resolve, 1_200));
     await Bun.sleep(1_000);
     await page.waitForTimeout(50);
   });
@@ -397,12 +404,14 @@ describe("suite with fake timers in beforeEach", () => {
     expect(reportedLines(diagnostics, "mts(no-test-sleep)")).toStrictEqual([
       "await new Promise((resolve) => setTimeout(resolve, 1_000));",
       "await new Promise((resolve) => setTimeout(resolve, 1_500));",
+      "await new Promise((resolve) => setTimeout(resolve, 1_600));",
+      "await new Promise((resolve) => schedule(resolve, 1_200));",
       "await Bun.sleep(1_000);",
       "await page.waitForTimeout(50);"
     ]);
   });
 
-  it("flags sleeps inside polling loops at any duration without flagging tests registered inside loops", () => {
+  it("flags sleeps inside repeated loop execution without flagging one-time loop setup or tests registered inside loops", () => {
     const diagnostics = lintDiagnostics(
       "tests/polling-loops.test.ts",
       `import { setTimeout as delay } from "node:timers/promises";
@@ -430,6 +439,18 @@ export async function waitWhileLoop(intervalMs: number) {
   while (!(await check())) {
     await new Promise((resolve) => setTimeout(resolve, 1));
   }
+
+  for (const item of await delay(1, ["a", "b"])) {
+    void item;
+  }
+
+  for (let i = await delay(1, 0); i < 2; i += 1) {
+    void i;
+  }
+
+  for (const item of await delay(1_000, ["a"])) {
+    void item;
+  }
 }
 
 describe("non-polling cases", () => {
@@ -455,7 +476,8 @@ describe("non-polling cases", () => {
       "await delay(intervalMs);",
       "await Bun.sleep(10);",
       "Bun.sleepSync(5);",
-      "await new Promise((resolve) => setTimeout(resolve, 1));"
+      "await new Promise((resolve) => setTimeout(resolve, 1));",
+      'for (const item of await delay(1_000, ["a"])) {'
     ]);
   });
 
@@ -556,18 +578,18 @@ describe("mts/no-test-imports-in-production", () => {
       'import { fixture } from "./foo.test.ts";',
       'export { specFixture } from "./bar.spec.ts";',
       'export * from "./__tests__/shared.ts";',
-      'export const loaded = import("./baz.test.ts");'
+      'export const loaded = import("./baz.test.ts");',
+      'import { type ExpectStatic } from "vitest";',
+      'export { type Bar } from "./bar.spec.ts";'
     ];
 
     const diagnostics = lintDiagnostics(
       "src/feature.ts",
       `${flagged.join("\n")}
 
-// Allowed: type-only imports and exports and non-test paths.
+// Allowed: statement-level type-only imports and exports and non-test paths.
 import type { TestContext } from "vitest";
-import { type ExpectStatic } from "vitest";
 export type { Foo } from "./foo.test.ts";
-export { type Bar } from "./bar.spec.ts";
 import { run } from "./backtest/engine.ts";
 import { latest } from "./latest/index.ts";
 import { harness } from "./testing/utils.ts";

@@ -120,10 +120,7 @@ const defaultTestFiles = [
 
 const executableTestFiles = ["**/*.{test,spec}.{ts,tsx,js,jsx,mts,cts,mjs,cjs}"];
 
-const defaultPlaywrightFiles = [
-  "**/*.spec.{ts,tsx,js,jsx,mts,cts,mjs,cjs}",
-  "**/e2e/**/*.{ts,tsx,js,jsx,mts,cts,mjs,cjs}"
-];
+const defaultPlaywrightFiles = ["**/e2e/**/*.{ts,tsx,js,jsx,mts,cts,mjs,cjs}"];
 
 // Playwright configs can start servers or create temp dirs at load time, so they get the test cleanup rules.
 const playwrightConfigFiles = ["**/playwright*.config.{ts,js,mts,cts,mjs,cjs}"];
@@ -145,9 +142,9 @@ const generatedFileIgnorePatterns = [
 
 export interface CreateOxlintConfigOptions extends OxlintConfig {
   /**
-   * Files receiving Playwright lint rules when `@playwright/test` is detected. Defaults to
-   * `vitestExcludeFiles` when non-empty, or `*.spec.*` and `e2e/**` within detected packages.
-   * Matching files are also excluded from the Vitest preset.
+   * Files receiving Playwright lint rules when a scanned manifest declares `@playwright/test`.
+   * Defaults to `e2e/**` within detected packages. Matching files are excluded from the Vitest
+   * preset and exempt from production-only test guards.
    */
   playwrightFiles?: readonly string[];
   /**
@@ -184,7 +181,6 @@ export function createOxlintConfig(options: CreateOxlintConfigOptions = {}): Oxl
   const { playwrightExcludeFromVitest, playwrightOverrides } = buildPlaywrightConfig(
     frameworks.playwright,
     playwrightFiles,
-    vitestExcludeFiles,
     rules
   );
 
@@ -193,10 +189,13 @@ export function createOxlintConfig(options: CreateOxlintConfigOptions = {}): Oxl
   ]);
 
   const mergedSettings = mergeSettings(framework.settings, settings);
+  const playwrightPresetActive = playwrightOverrides.length > 0;
 
   const rootCallerRules = Object.fromEntries(
     Object.entries(framework.callerRules).filter(
-      ([rule]) => !testScopedMtsRules.has(rule) && !rule.startsWith("playwright/")
+      ([rule]) =>
+        !testScopedMtsRules.has(rule) &&
+        (!playwrightPresetActive || !rule.startsWith("playwright/"))
     )
   );
 
@@ -261,6 +260,7 @@ export function createOxlintConfig(options: CreateOxlintConfigOptions = {}): Oxl
       {
         files: [
           ...testFiles,
+          ...playwrightExcludeFromVitest,
           ...playwrightConfigFiles,
           ...configFiles,
           ...scriptFiles,
@@ -380,10 +380,24 @@ function normalizeRuleName(rule: string): string {
 
 const playwrightOverriddenRuleNames = new Set(Object.keys(playwrightRules).map(normalizeRuleName));
 
+function resolvePlaywrightFiles(
+  playwrightDirectories: readonly string[],
+  playwrightFilesOption: readonly string[] | undefined
+): string[] {
+  if (playwrightFilesOption !== undefined) {
+    return [...playwrightFilesOption];
+  }
+
+  if (playwrightDirectories.includes(".")) {
+    return [...defaultPlaywrightFiles];
+  }
+
+  return withinDirectories(playwrightDirectories, defaultPlaywrightFiles);
+}
+
 function buildPlaywrightConfig(
   playwrightDirectories: readonly string[],
   playwrightFilesOption: readonly string[] | undefined,
-  vitestExcludeFiles: readonly string[],
   rules: DummyRuleMap
 ): PlaywrightConfigResult {
   if (playwrightDirectories.length === 0) {
@@ -393,14 +407,7 @@ function buildPlaywrightConfig(
     };
   }
 
-  const files =
-    playwrightFilesOption !== undefined
-      ? [...playwrightFilesOption]
-      : vitestExcludeFiles.length > 0
-        ? [...vitestExcludeFiles]
-        : playwrightDirectories.includes(".")
-          ? [...defaultPlaywrightFiles]
-          : withinDirectories(playwrightDirectories, defaultPlaywrightFiles);
+  const files = resolvePlaywrightFiles(playwrightDirectories, playwrightFilesOption);
 
   if (files.length === 0) {
     return {
