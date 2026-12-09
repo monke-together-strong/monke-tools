@@ -3,8 +3,7 @@
 - Be empirical: ground proposed changes in actual callers, data, and behavior. Before adding complexity beyond what the request requires, show a concrete case that requires it and compare the simpler existing solution. If the requirement is uncertain, run a focused experiment. Delegate to a subagent when it can investigate independently.
 - Prefer designs that make a case impossible over code that handles it.
 - Propose broad or unconventional changes when they clearly improve maintainability or outcomes.
-- Write focused behavioral tests. Skip repetitive smoke tests and regression tests for deleted features.
-- Tests must remove their temp directories and stop their child processes even on failure. Follow the Cleanup section of `references/internal/TESTING_STANDARDS.md` from your Monke guidance installation.
+- For test changes, follow `references/internal/TESTING_STANDARDS.md` from your Monke guidance installation. Write focused behavioral tests at the lowest layer that proves the contract, and add a browser E2E test only when lower layers cannot prove it. Remove temp directories and child processes even on failure.
 
 ## General preferences
 

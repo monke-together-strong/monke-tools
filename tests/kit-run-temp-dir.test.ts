@@ -59,49 +59,42 @@ function isPidAlive(pid: number): boolean {
 }
 
 async function waitForFileContent(filePath: string, timeoutMs = 5000): Promise<string> {
-  const deadline = Date.now() + timeoutMs;
+  try {
+    return await vi.waitUntil(
+      () => {
+        if (!existsSync(filePath)) {
+          return false;
+        }
 
-  while (Date.now() < deadline) {
-    if (existsSync(filePath)) {
-      const text = readFileSync(filePath, "utf-8").trim();
+        const text = readFileSync(filePath, "utf-8").trim();
 
-      if (text.length > 0) {
-        return text;
-      }
-    }
-
-    await delay(25);
+        return text.length > 0 ? text : false;
+      },
+      { interval: 25, timeout: timeoutMs }
+    );
+  } catch {
+    throw new Error(`Timed out waiting for non-empty file: ${filePath}`);
   }
-
-  throw new Error(`Timed out waiting for non-empty file: ${filePath}`);
 }
 
 async function waitForPidExit(pid: number, timeoutMs = 5000): Promise<boolean> {
-  const deadline = Date.now() + timeoutMs;
+  try {
+    await vi.waitUntil(() => !isPidAlive(pid), { interval: 25, timeout: timeoutMs });
 
-  while (Date.now() < deadline) {
-    if (!isPidAlive(pid)) {
-      return true;
-    }
-
-    await delay(25);
+    return true;
+  } catch {
+    return !isPidAlive(pid);
   }
-
-  return !isPidAlive(pid);
 }
 
 async function waitForRemoval(targetPath: string, timeoutMs = 8000): Promise<boolean> {
-  const deadline = Date.now() + timeoutMs;
+  try {
+    await vi.waitUntil(() => !existsSync(targetPath), { interval: 25, timeout: timeoutMs });
 
-  while (Date.now() < deadline) {
-    if (!existsSync(targetPath)) {
-      return true;
-    }
-
-    await delay(25);
+    return true;
+  } catch {
+    return !existsSync(targetPath);
   }
-
-  return !existsSync(targetPath);
 }
 
 /** Environment with `MONKE_TEST_RUN_DIR` cleared so a child does not adopt the outer test run. */

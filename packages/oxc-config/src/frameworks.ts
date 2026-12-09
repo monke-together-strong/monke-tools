@@ -44,6 +44,10 @@ type Framework = (typeof frameworkNames)[number];
 
 type FrameworkScopes = Record<Framework, string[]>;
 
+export interface DetectedFrameworks extends FrameworkScopes {
+  playwright: string[];
+}
+
 const localRequire = createRequire(import.meta.url);
 
 const reactDoctorPlugin = {
@@ -185,12 +189,13 @@ export function findRepositoryRoot(start = process.cwd()): string {
   }
 }
 
-export function detectFrameworks(root: string): FrameworkScopes {
+export function detectFrameworks(root: string): DetectedFrameworks {
   const rootManifest = readManifest(root);
 
-  const scopes: Omit<FrameworkScopes, "react-doctor"> = {
+  const scopes: Omit<DetectedFrameworks, "react-doctor"> = {
     "better-result": [],
     effect: [],
+    playwright: [],
     react: [],
     shadcn: [],
     tanstack: []
@@ -211,6 +216,10 @@ export function detectFrameworks(root: string): FrameworkScopes {
 
     if (dependencies.has("effect")) {
       scopes.effect.push(directory);
+    }
+
+    if (dependencies.has("@playwright/test")) {
+      scopes.playwright.push(directory);
     }
 
     if (dependencies.has("react")) {

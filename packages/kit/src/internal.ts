@@ -1,5 +1,4 @@
 export function isString(value: unknown): value is string {
-  // oxlint-disable-next-line anti-slop/no-runtime-typeof -- Zero-dependency primitive check for string overloads and I/O boundaries.
   return typeof value === "string";
 }
 

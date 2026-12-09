@@ -320,7 +320,6 @@ function resolveGate(options: {
 function sanitizeOutputLine(value: string): string {
   return (
     Bun.stripANSI(value)
-      // oxlint-disable-next-line no-control-regex -- Collapse line breaks and tabs so external GitHub text stays on one line.
       .replaceAll(/[\t\n\r]+/gu, " ")
       // oxlint-disable-next-line no-control-regex -- Strip remaining C0 and C1 control characters from external GitHub text.
       .replaceAll(/[\u0000-\u001F\u007F-\u009F]/gu, "")

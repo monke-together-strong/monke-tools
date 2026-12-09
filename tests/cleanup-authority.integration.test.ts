@@ -1,7 +1,7 @@
 import { readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import { CheckoutResourceStore, resourceOwner } from "../src/checkout-resource-store.ts";
 import { getExpectedWorktreePath } from "../src/git.ts";
@@ -9,7 +9,7 @@ import { hashKey } from "../src/runtime.ts";
 import { loadSessionState, saveSessionState } from "../src/session-state-store.ts";
 import { createRepo, git, makeTempDir, runMonke, spawnMonkeWorker, write } from "./helpers.ts";
 
-const STATE_POLL_ATTEMPTS = 200;
+const STATE_POLL_TIMEOUT_MS = 2000;
 const STATE_POLL_DELAY_MS = 10;
 
 describe("Cleanup authority", () => {
@@ -286,15 +286,12 @@ function cleanupCommand(label: string, cleanupLog: string) {
 }
 
 async function waitForState(predicate: () => boolean) {
-  for (let attempt = 0; attempt < STATE_POLL_ATTEMPTS; attempt += 1) {
-    if (predicate()) {
-      return;
-    }
-
-    await new Promise<void>((resolve) => {
-      setTimeout(resolve, STATE_POLL_DELAY_MS);
+  try {
+    await vi.waitUntil(predicate, {
+      interval: STATE_POLL_DELAY_MS,
+      timeout: STATE_POLL_TIMEOUT_MS
     });
+  } catch {
+    throw new Error("Timed out waiting for Session state");
   }
-
-  throw new Error("Timed out waiting for Session state");
 }

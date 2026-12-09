@@ -59,3 +59,4 @@ Default to the listed library. Finish with one of these outcomes: use the listed
 - `ts-extras`: Use for strongly typed standard-library helpers, property and collection narrowing, nullish guards, and exhaustiveness checks when they improve inference or remove casts, such as `objectKeys`, `objectEntries`, `objectHasOwn`, `arrayIncludes`, and `assertNever`.
 - `date-fns`: Use for date arithmetic, formatting, parsing, comparison, and small date utilities.
 - `es-toolkit`: Use for general-purpose JavaScript utility helpers when the standard library would make the implementation noisy.
+- `p-retry`: Use for async retries, exponential backoff, and non-assertion readiness or polling loops in helpers, scripts, and runtime code instead of hand-rolled sleep loops. Inside Vitest or Playwright tests, use `expect.poll`, `vi.waitFor`, `vi.waitUntil`, or Playwright web-first assertions instead.

@@ -1,4 +1,6 @@
+import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import nkzw from "@nkzw/oxlint-config";
@@ -25,6 +27,61 @@ const perfectionistPlugin = {
   name: "perfectionist",
   specifier: localRequire.resolve("eslint-plugin-perfectionist")
 } as const;
+
+// Resolve the ESM entry (`index.js`) beside the CJS entry so Oxlint loads the plugin cleanly
+// without hitting Vite's `import.meta.resolve` config-loader transform.
+function resolvePlaywrightPlugin(): string {
+  const cjsEntry = localRequire.resolve("eslint-plugin-playwright");
+  const esmEntry = path.join(path.dirname(cjsEntry), "index.js");
+
+  return existsSync(esmEntry) ? esmEntry : cjsEntry;
+}
+
+const playwrightPlugin = {
+  name: "playwright",
+  specifier: resolvePlaywrightPlugin()
+} as const;
+
+const playwrightRules: DummyRuleMap = {
+  // Playwright fixtures require empty object destructuring (`async ({}, use) => ...`).
+  "no-empty-pattern": "off",
+  "playwright/expect-expect": [
+    "error",
+    { assertFunctionPatterns: ["^expect[A-Z]", "^assert[A-Z]"] }
+  ],
+  "playwright/max-nested-describe": "error",
+  "playwright/missing-playwright-await": "error",
+  "playwright/no-conditional-expect": "error",
+  "playwright/no-duplicate-hooks": "error",
+  "playwright/no-duplicate-slow": "error",
+  "playwright/no-element-handle": "error",
+  "playwright/no-eval": "error",
+  "playwright/no-focused-test": "error",
+  "playwright/no-force-option": "error",
+  "playwright/no-identical-title": "error",
+  "playwright/no-nested-step": "error",
+  "playwright/no-networkidle": "error",
+  "playwright/no-page-pause": "error",
+  "playwright/no-skipped-test": ["error", { allowConditional: true }],
+  "playwright/no-standalone-expect": "error",
+  "playwright/no-unnecessary-assertions": "error",
+  "playwright/no-unused-locators": "error",
+  "playwright/no-useless-await": "error",
+  "playwright/no-useless-not": "error",
+  "playwright/no-wait-for-navigation": "error",
+  "playwright/no-wait-for-selector": "error",
+  "playwright/prefer-hooks-in-order": "error",
+  "playwright/prefer-hooks-on-top": "error",
+  "playwright/prefer-locator": "error",
+  "playwright/prefer-to-have-count": "error",
+  "playwright/prefer-to-have-length": "error",
+  "playwright/prefer-web-first-assertions": "error",
+  "playwright/valid-describe-callback": "error",
+  "playwright/valid-expect": "error",
+  "playwright/valid-expect-in-promise": "error",
+  "playwright/valid-test-tags": "error",
+  "playwright/valid-title": "error"
+};
 
 // Ultracite bundles dmmulroy/anti-slop, whose rules carry type-resolution bugs that
 // @nkzw/oxlint-config's quality plugin fixes.
@@ -63,8 +120,20 @@ const defaultTestFiles = [
 
 const executableTestFiles = ["**/*.{test,spec}.{ts,tsx,js,jsx,mts,cts,mjs,cjs}"];
 
+const defaultPlaywrightFiles = ["**/e2e/**/*.{ts,tsx,js,jsx,mts,cts,mjs,cjs}"];
+
 // Playwright configs can start servers or create temp dirs at load time, so they get the test cleanup rules.
 const playwrightConfigFiles = ["**/playwright*.config.{ts,js,mts,cts,mjs,cjs}"];
+
+const configFiles = ["**/*.config.{ts,tsx,js,jsx,mts,cts,mjs,cjs}"];
+const scriptFiles = ["**/scripts/**/*.{ts,tsx,js,jsx,mts,cts,mjs,cjs}"];
+
+const nonProductionExtraFiles = [
+  "**/e2e/**/*.{ts,tsx,js,jsx,mts,cts,mjs,cjs}",
+  "**/*.{bench,spec-d,test-d}.{ts,tsx,js,jsx,mts,cts,mjs,cjs}"
+];
+
+const testScopedMtsRules = new Set(["mts/no-reset-modules-in-hooks", "mts/no-test-sleep"]);
 
 const generatedFileIgnorePatterns = [
   // TanStack Router owns this file and explicitly requires linters and formatters to ignore it.
@@ -72,6 +141,12 @@ const generatedFileIgnorePatterns = [
 ];
 
 export interface CreateOxlintConfigOptions extends OxlintConfig {
+  /**
+   * Files receiving Playwright lint rules when a scanned manifest declares `@playwright/test`.
+   * Defaults to `e2e/**` within detected packages. Matching files are excluded from the Vitest
+   * preset and exempt from production-only test guards.
+   */
+  playwrightFiles?: readonly string[];
   /**
    * Config directory to scan with its workspace packages for framework presets. Defaults to the
    * closest directory at or above the working directory that contains `.git`, or the working
@@ -91,6 +166,7 @@ export function createOxlintConfig(options: CreateOxlintConfigOptions = {}): Oxl
     jsPlugins = [],
     options: lintOptions = {},
     overrides = [],
+    playwrightFiles,
     root = findRepositoryRoot(),
     rules = {},
     settings = {},
@@ -101,68 +177,27 @@ export function createOxlintConfig(options: CreateOxlintConfigOptions = {}): Oxl
 
   const frameworks = detectFrameworks(root);
   const framework = resolveFrameworks(frameworks, rules);
-  const effectDirectories = frameworks.effect;
-  const effectCoversRoot = effectDirectories.includes(".");
 
-  // @effect/vitest exposes `it.effect` rather than `test.effect`, and Ultracite's default
-  // `consistent-test-it` auto-fix rewrites `it(...)` to `test(...)` without importing `test`.
-  const effectVitestRule: DummyRuleMap["vitest/consistent-test-it"] = [
-    "error",
-    { fn: "it", withinDescribe: "it" }
-  ];
+  const { playwrightExcludeFromVitest, playwrightOverrides } = buildPlaywrightConfig(
+    frameworks.playwright,
+    playwrightFiles,
+    rules
+  );
 
-  const vitestOverrides = (vitest.overrides ?? []).map<OxlintOverride>((override) => {
-    const excludeFiles = [...(override.excludeFiles ?? []), ...vitestExcludeFiles];
+  const { effectVitestOverrides, vitestConfig } = buildVitestConfig(frameworks.effect, [
+    ...new Set([...vitestExcludeFiles, ...playwrightExcludeFromVitest])
+  ]);
 
-    const resolvedOverride: OxlintOverride = {
-      ...override,
-      rules: {
-        ...override.rules,
-        ...(effectCoversRoot ? { "vitest/consistent-test-it": effectVitestRule } : {}),
-        "vitest/max-expects": "off"
-      }
-    };
+  const mergedSettings = mergeSettings(framework.settings, settings);
+  const playwrightPresetActive = playwrightOverrides.length > 0;
 
-    if (excludeFiles.length > 0) {
-      resolvedOverride.excludeFiles = excludeFiles;
-    }
-
-    return resolvedOverride;
-  });
-
-  const effectVitestOverrides: OxlintOverride[] =
-    effectDirectories.length > 0 && !effectCoversRoot
-      ? vitestOverrides.map<OxlintOverride>((override) => {
-          const scoped: OxlintOverride = {
-            files: withinDirectories(effectDirectories, override.files),
-            plugins: ["vitest"],
-            rules: {
-              "vitest/consistent-test-it": effectVitestRule
-            }
-          };
-
-          if (override.excludeFiles) {
-            scoped.excludeFiles = override.excludeFiles;
-          }
-
-          return scoped;
-        })
-      : [];
-
-  const vitestConfig: OxlintConfig = {
-    ...vitest,
-    overrides: vitestOverrides
-  };
-
-  const mergedSettings = { ...framework.settings, ...settings };
-
-  for (const [plugin, defaults] of Object.entries(framework.settings)) {
-    const custom = settings[plugin];
-
-    if (isSettingsObject(defaults) && isSettingsObject(custom)) {
-      mergedSettings[plugin] = { ...defaults, ...custom };
-    }
-  }
+  const rootCallerRules = Object.fromEntries(
+    Object.entries(framework.callerRules).filter(
+      ([rule]) =>
+        !testScopedMtsRules.has(rule) &&
+        (!playwrightPresetActive || !rule.startsWith("playwright/"))
+    )
+  );
 
   return {
     ...config,
@@ -180,6 +215,7 @@ export function createOxlintConfig(options: CreateOxlintConfigOptions = {}): Oxl
       ...(jsPlugins ?? [])
     ],
     options: {
+      reportUnusedDisableDirectives: "error",
       typeAware: true,
       typeCheck: true,
       ...lintOptions
@@ -189,12 +225,14 @@ export function createOxlintConfig(options: CreateOxlintConfigOptions = {}): Oxl
         files: executableTestFiles,
         rules: {
           // Branching assertions and optional-chain probes inflate complexity without obscuring production control flow.
-          complexity: "off"
+          complexity: "off",
+          "mts/no-test-sleep": rules["mts/no-test-sleep"] ?? "error"
         }
       },
       {
         files: [...testFiles],
         rules: {
+          "mts/no-reset-modules-in-hooks": rules["mts/no-reset-modules-in-hooks"] ?? "error",
           "no-await-in-loop": "off",
           "no-console": "off",
           "no-inline-comments": "off",
@@ -220,12 +258,27 @@ export function createOxlintConfig(options: CreateOxlintConfigOptions = {}): Oxl
         }
       },
       {
+        files: [
+          ...testFiles,
+          ...playwrightExcludeFromVitest,
+          ...playwrightConfigFiles,
+          ...configFiles,
+          ...scriptFiles,
+          ...nonProductionExtraFiles
+        ],
+        rules: {
+          "mts/no-test-hooks-in-production": "off",
+          "mts/no-test-imports-in-production": "off"
+        }
+      },
+      {
         files: ["**/skills/**"],
         rules: {
           "node/no-process-env": "off"
         }
       },
       ...effectVitestOverrides,
+      ...playwrightOverrides,
       ...framework.overrides,
       ...overrides
     ],
@@ -236,6 +289,8 @@ export function createOxlintConfig(options: CreateOxlintConfigOptions = {}): Oxl
       "import/export": "error",
       "jsdoc-js/no-undefined-types": "error",
       "max-classes-per-file": "off",
+      "mts/no-test-hooks-in-production": "error",
+      "mts/no-test-imports-in-production": "error",
       // Every suppression states why; blanket disables would also hide the reason check.
       "mts/require-suppression-reason": "error",
       "no-console": "error",
@@ -308,10 +363,165 @@ export function createOxlintConfig(options: CreateOxlintConfigOptions = {}): Oxl
       // explicit return, and `no-useless-return` rejects a final bare `return`.
       "unicorn/no-useless-undefined": "off",
       ...framework.rules,
-      ...framework.callerRules
+      ...rootCallerRules
     },
     settings: mergedSettings
   };
+}
+
+interface PlaywrightConfigResult {
+  playwrightExcludeFromVitest: string[];
+  playwrightOverrides: OxlintOverride[];
+}
+
+function normalizeRuleName(rule: string): string {
+  return rule.startsWith("eslint/") ? rule.slice("eslint/".length) : rule;
+}
+
+const playwrightOverriddenRuleNames = new Set(Object.keys(playwrightRules).map(normalizeRuleName));
+
+function resolvePlaywrightFiles(
+  playwrightDirectories: readonly string[],
+  playwrightFilesOption: readonly string[] | undefined
+): string[] {
+  if (playwrightFilesOption !== undefined) {
+    return [...playwrightFilesOption];
+  }
+
+  if (playwrightDirectories.includes(".")) {
+    return [...defaultPlaywrightFiles];
+  }
+
+  return withinDirectories(playwrightDirectories, defaultPlaywrightFiles);
+}
+
+function buildPlaywrightConfig(
+  playwrightDirectories: readonly string[],
+  playwrightFilesOption: readonly string[] | undefined,
+  rules: DummyRuleMap
+): PlaywrightConfigResult {
+  if (playwrightDirectories.length === 0) {
+    return {
+      playwrightExcludeFromVitest: [],
+      playwrightOverrides: []
+    };
+  }
+
+  const files = resolvePlaywrightFiles(playwrightDirectories, playwrightFilesOption);
+
+  if (files.length === 0) {
+    return {
+      playwrightExcludeFromVitest: [],
+      playwrightOverrides: []
+    };
+  }
+
+  const callerPlaywrightRules = Object.fromEntries(
+    Object.entries(rules).filter(
+      ([rule]) =>
+        (rule.startsWith("playwright/") && rule !== "playwright/no-wait-for-timeout") ||
+        playwrightOverriddenRuleNames.has(normalizeRuleName(rule))
+    )
+  );
+
+  return {
+    playwrightExcludeFromVitest: files,
+    playwrightOverrides: [
+      {
+        files,
+        jsPlugins: [playwrightPlugin],
+        rules: {
+          ...playwrightRules,
+          ...callerPlaywrightRules
+        }
+      },
+      {
+        // Executable test files already get `mts/no-test-sleep` for `waitForTimeout`; cover helper modules here without duplicate diagnostics.
+        excludeFiles: executableTestFiles,
+        files,
+        rules: {
+          "playwright/no-wait-for-timeout": rules["playwright/no-wait-for-timeout"] ?? "error"
+        }
+      }
+    ]
+  };
+}
+
+function buildVitestConfig(
+  effectDirectories: readonly string[],
+  vitestExcludeFiles: readonly string[]
+) {
+  const effectCoversRoot = effectDirectories.includes(".");
+
+  // @effect/vitest exposes `it.effect` rather than `test.effect`, and Ultracite's default
+  // `consistent-test-it` auto-fix rewrites `it(...)` to `test(...)` without importing `test`.
+  const effectVitestRule: DummyRuleMap["vitest/consistent-test-it"] = [
+    "error",
+    { fn: "it", withinDescribe: "it" }
+  ];
+
+  const vitestOverrides = (vitest.overrides ?? []).map<OxlintOverride>((override) => {
+    const excludeFiles = [...(override.excludeFiles ?? []), ...vitestExcludeFiles];
+
+    const resolvedOverride: OxlintOverride = {
+      ...override,
+      rules: {
+        ...override.rules,
+        ...(effectCoversRoot ? { "vitest/consistent-test-it": effectVitestRule } : {}),
+        "vitest/max-expects": "off"
+      }
+    };
+
+    if (excludeFiles.length > 0) {
+      resolvedOverride.excludeFiles = excludeFiles;
+    }
+
+    return resolvedOverride;
+  });
+
+  const effectVitestOverrides: OxlintOverride[] =
+    effectDirectories.length > 0 && !effectCoversRoot
+      ? vitestOverrides.map<OxlintOverride>((override) => {
+          const scoped: OxlintOverride = {
+            files: withinDirectories(effectDirectories, override.files),
+            plugins: ["vitest"],
+            rules: {
+              "vitest/consistent-test-it": effectVitestRule
+            }
+          };
+
+          if (override.excludeFiles) {
+            scoped.excludeFiles = override.excludeFiles;
+          }
+
+          return scoped;
+        })
+      : [];
+
+  return {
+    effectVitestOverrides,
+    vitestConfig: {
+      ...vitest,
+      overrides: vitestOverrides
+    }
+  };
+}
+
+function mergeSettings(
+  defaultsByPlugin: NonNullable<OxlintConfig["settings"]>,
+  customByPlugin: NonNullable<OxlintConfig["settings"]>
+): NonNullable<OxlintConfig["settings"]> {
+  const merged = { ...defaultsByPlugin, ...customByPlugin };
+
+  for (const [plugin, defaults] of Object.entries(defaultsByPlugin)) {
+    const custom = customByPlugin[plugin];
+
+    if (isSettingsObject(defaults) && isSettingsObject(custom)) {
+      merged[plugin] = { ...defaults, ...custom };
+    }
+  }
+
+  return merged;
 }
 
 function isSettingsObject(value: unknown): value is object {
