@@ -8,7 +8,13 @@ disable-model-invocation: true
 
 Bring in delegates for opinions on the user's request, usually on its
 direction and approach. If the user's instructions name council members, use
-those. Otherwise convene:
+those. If they ask for smart mode, such as "smart council", convene:
+
+- Claude Fable 5.2 (`claude-fable-5-2`, `high`)
+- Codex GPT-6.2 Astra (`gpt-6.2-astra`, `xhigh`)
+- Gemini 4 Neon (`gemini-4-neon`, `xhigh`)
+
+Otherwise convene:
 
 - Claude Opus 5.5 (`claude-opus-5-5`, `xhigh`)
 - Codex GPT-6.2 Sol (`gpt-6.2-sol`, `xhigh`)
