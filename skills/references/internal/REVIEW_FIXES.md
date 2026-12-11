@@ -50,11 +50,11 @@ follow the PR workflow's own rules.
 Autonomous review loops share a **10-round cap per task**:
 
 - Count one round per `$code-review` pass (both axes on one candidate), per
-  `$ship-spec` independent review pass (`$autoreview` and any concurrent
-  `$behavior-validator`), and per `$shepherd-pr` automated bot fix push.
+  `$ship-spec` behavior-validation pass (`$behavior-validator`), and per
+  `$shepherd-pr` automated bot fix push.
 - Human PR reviews, required PR reviews, and CI fixes are uncapped.
-- In multi-ticket Spec orchestration, each ticket gets its own 10-round cap and
-  the Spec's shipping phase starts at round 0.
+- In multi-ticket Spec orchestration, each ticket gets its own 10-round cap;
+  the Spec-level cap starts at Round 1 with the combined Spec review.
 
 At **10 rounds**, stop before another autonomous fix batch or review round and
 hand off to the human user with the [Review handoff](#review-handoff) fields.
@@ -127,7 +127,8 @@ base and required reviews:
 
 1. After fixing any loop-worthy finding below the 10-round cap, rerun required
    reviews against the same review base, passing separate context from
-   [Requirements](#requirements) and the compact triage ledger, then repeat
+   [Requirements](#requirements) and the compact triage ledger (omit the ledger
+   for source-blind `$behavior-validator`), then repeat
    [Triage and fix](#triage-and-fix).
 2. After non-loop-worthy cleanups only, finish without another review round. If
    those edits break a check or introduce a loop-worthy defect, return to

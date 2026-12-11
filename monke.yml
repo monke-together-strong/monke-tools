@@ -72,5 +72,4 @@ skills:
     commit: 966eda5d1c937f05a46ecaa5838d13f6e358e324
     source: openclaw/agent-skills
     skills:
-      - autoreview
       - behavior-validator

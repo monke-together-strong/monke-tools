@@ -34,8 +34,8 @@ prepares it with [$monke-worktrees](../monke-worktrees/SKILL.md).
 2. (Optional) Use an exploration subagent for codebase or documentation research
    shared by the tickets. Save its notes outside the repo, accessible to future
    implementers, and pass a pointer to them.
-3. Record the integration review base before any ticket starts, for the final
-   shipping review.
+3. Record the integration review base before any ticket starts, for the
+   combined Spec review.
    Use the user-supplied review base, or the branch point from the intended PR
    base branch. Resolve and record its full commit SHA with
    `git rev-parse <review base>^{commit}`. Stop to ask if none can be identified.
@@ -63,12 +63,19 @@ prepares it with [$monke-worktrees](../monke-worktrees/SKILL.md).
    reassigned.
 8. Complete remaining Spec acceptance and integration work using scoped checks.
    Assign code fixes to an implementer. Resolve each deferred finding through
-   a fix, verification, or explicit user acceptance of exclusion from scope.
-   Return the integration branch, final `HEAD` SHA, recorded review base SHA,
-   concise verification summary, merged compact triage ledger, merged scope
-   notes, and any open escalations. Each ticket carries its own 10-round cap per
-   [Shared round cap](../../references/internal/REVIEW_FIXES.md#shared-round-cap),
-   so the Spec's shipping phase starts at round 0.
+   a fix, verification, or explicit user acceptance of exclusion from scope, and
+   commit any remaining changes.
+9. Run a combined-branch `$code-review <review base> <Spec>` against the
+   recorded integration review base from the coordinator, giving reviewers the
+   absolute checkout path plus the merged compact triage ledger and scope notes
+   from the tickets. Follow
+   [Review fixes](../../references/internal/REVIEW_FIXES.md), starting the
+   Spec-level
+   [Shared round cap](../../references/internal/REVIEW_FIXES.md#shared-round-cap)
+   at Round 1 and assigning code fixes to an implementer. Return the integration
+   branch, the
+   [Review handoff](../../references/internal/REVIEW_FIXES.md#review-handoff)
+   fields, and a concise verification summary.
 
 ## Delegation prompt
 

@@ -52,7 +52,7 @@ monke-tools redistributes the guidance listed below under its upstream licenses.
 ### OpenClaw agent skills
 
 - Source: <https://github.com/openclaw/agent-skills>
-- Included skills: `skills/imported/autoreview`, `skills/imported/behavior-validator`
+- Included skills: `skills/imported/behavior-validator`
 - Copyright: Copyright (c) 2026 openclaw
 - License: [MIT](https://github.com/openclaw/agent-skills/blob/3d3034af58d4c0a137b8ffe42b4c190fcd5bdd38/LICENSE)
 

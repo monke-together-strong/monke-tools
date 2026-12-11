@@ -1,6 +1,6 @@
 ---
 name: ship-spec
-description: Ship an agreed Spec, given as its URL or the thread that agreed it, through implementation, independent review, PR creation, and shepherding. Use when asked to ship a Spec or the work agreed in a thread.
+description: Ship an agreed Spec, given as its URL or the thread that agreed it, through implementation, behavior validation, PR creation, and shepherding. Use when asked to ship a Spec or the work agreed in a thread.
 ---
 
 # Ship a Spec
@@ -17,27 +17,19 @@ description: Ship an agreed Spec, given as its URL or the thread that agreed it,
    - If `$implement` stops after setup, planning, or branch creation without
      commits and verification, treat it as incomplete and resume or report the
      blocker.
-4. After implementation, code review, and fixes finish, delegate
-   [$autoreview](../../imported/autoreview/SKILL.md) on the committed HEAD from
-   this thread to a subagent on the reviewer model (`mt models get reviewer`),
-   passing the recorded review base and the compact triage ledger from
-   `$implement`. Keep the `autoreview` CLI's default engine, model, and effort
-   instead of overriding them with the reviewer model. Always run AutoReview. Do
-   not treat `$implement`, `$code-review`, tests, or lint as a substitute.
-
-   When the Spec changes observable user, CLI, API, UI, or generated-artifact
-   behavior, delegate
-   [$behavior-validator](../../imported/behavior-validator/SKILL.md)
-   concurrently from this thread to a fresh source-blind subagent on the
-   reviewer model, using the Spec as the behavior contract (do not pass the
-   triage ledger). Skip behavior validation for pure internal refactors,
-   doc-only Specs, or config-only Specs, and note the skip reason. Freshness
-   applies to agent context. Select and own the validation environment in this
-   thread, reuse suitable runtimes and fixtures, and confirm the code version
-   under test. Create new environments only when the contract or isolation
-   requires them, and clean up temporary resources after validation. Do not
-   treat tests or implementation screenshots as a substitute when behavior
-   validation applies.
+4. After implementation, code review, and fixes finish, when the Spec changes
+   observable user, CLI, API, UI, or generated-artifact behavior, delegate
+   [$behavior-validator](../../imported/behavior-validator/SKILL.md) on the
+   committed `HEAD` from this thread to a fresh source-blind subagent on the
+   reviewer model (`mt models get reviewer`), using the Spec as the behavior
+   contract (do not pass the triage ledger). Skip behavior validation for pure
+   internal refactors, doc-only Specs, or config-only Specs, and note the skip
+   reason. Freshness applies to agent context. Select and own the validation
+   environment in this thread, reuse suitable runtimes and fixtures, and confirm
+   the code version under test. Create new environments only when the contract
+   or isolation requires them, and clean up temporary resources after
+   validation. Do not treat tests or implementation screenshots as a substitute
+   when behavior validation applies.
 
    Resolve findings and verify completion using
    [Review fixes](../../references/internal/REVIEW_FIXES.md), continuing the
