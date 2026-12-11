@@ -22,7 +22,7 @@ Broadcast one concise message to every active thread so each thread owns its own
 5. Send each remaining target thread (not held on a hard boundary) one concise message, adapting this template with any standing approvals:
 
    > Sleep mode: the user is away. Proceed unattended on your working branch.
-   > - Follow `$show-me-your-work` to log autonomous decisions, audit against the transcript, and run its cross-model review before handing back.
+   > - Follow `$show-me-your-work` for the log format, transcript audit, and cross-model review before handing back, but log only calls you would otherwise ask the user (open product/scope/judgment calls—skip routine execution checkpoints).
    > - Decide reversible calls without asking the user. When a call is ambiguous, consult one read-only second opinion on Claude or Gemini from the other vendor (Gemini if you're Claude, Claude if you're Gemini or another vendor; set explicit effort when naming a model), log the takeaway, and proceed.
    > - Hold for the user unless pre-authorized: irreversible/external actions (merging to `main`/release, prod deploys, spend, external comms, secrets/permissions). If one branch hits that boundary, record what's needed and continue independent work.
 
