@@ -84,6 +84,32 @@ describe("@monke-together-strong/kit/process", () => {
     await expect(waitForPidExit(grandchildPid, 3000)).resolves.toBeTruthy();
   });
 
+  it.skipIf(process.platform !== "darwin")(
+    "does not send termination signals to an inaccessible group after its leader exits",
+    async () => {
+      await using proc = spawnManagedProcess("/bin/sh", ["-c", "exit 0"], { stdio: "ignore" });
+      await expect(proc.exited).resolves.toMatchObject({ code: 0 });
+
+      // On Darwin a group containing only zombies can answer a signal probe with EPERM.
+      const signals: (string | number | undefined)[] = [];
+
+      const kill = vi.spyOn(process, "kill").mockImplementation((_pid, signal) => {
+        if (signal !== 0) {
+          signals.push(signal);
+        }
+
+        throw Object.assign(new Error("Operation not permitted"), { code: "EPERM" });
+      });
+
+      try {
+        await proc.stop(0);
+        expect(signals).toStrictEqual([]);
+      } finally {
+        kill.mockRestore();
+      }
+    }
+  );
+
   it("escalates to SIGKILL when a child traps SIGTERM and cleans up on thrown errors", async () => {
     await using dir = await createTempDir("kit-stubborn");
     const readyFile = path.join(dir.path, "ready");

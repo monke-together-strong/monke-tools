@@ -151,9 +151,9 @@ export function git(cwd: string, args: string[], env?: Record<string, string>) {
   return result.stdout.trim();
 }
 
-export function readSpawnHintArguments(command: string | undefined) {
-  if (!command?.startsWith("mt spawn ")) {
-    throw new Error("Expected an mt spawn command in the hint");
+export function readMtHintArguments(command: string | undefined) {
+  if (!command?.startsWith("mt ")) {
+    throw new Error("Expected an mt command in the hint");
   }
 
   const result = spawnSync("/bin/sh", ["-c", `mt() { printf '%s\\n' "$@"; }\n${command}`], {
@@ -161,7 +161,7 @@ export function readSpawnHintArguments(command: string | undefined) {
   });
 
   if (result.status !== 0) {
-    throw new Error(`Could not run Spawn hint: ${result.stderr}`);
+    throw new Error(`Could not run mt hint: ${result.stderr}`);
   }
 
   return result.stdout.trimEnd().split("\n");
@@ -336,57 +336,19 @@ export function installFakeCodiff(
   binDirectory: string,
   options: {
     capabilities?: string;
-    delayByBase?: Record<string, number>;
     exitCode?: number;
     help?: string;
     /** Environment variable whose launch value is logged before the arguments. */
     logEnv?: string;
     version?: string;
-    versionCoordination?: { discovery: string; started: string };
-    waitForBases?: string[];
   } = {}
 ) {
   const logPath = path.join(binDirectory, "codiff.log");
-  const coordinationDirectory = path.join(binDirectory, "codiff-coordination");
-  const coordinatedBases = options.waitForBases ?? [];
-
-  const markLaunch = coordinatedBases
-    .map(
-      (base, index) =>
-        `[ "\${2:-}" = ${shellQuote(base)} ] && touch ${shellQuote(path.join(coordinationDirectory, `started-${index}`))}`
-    )
-    .join("\n");
-
-  const waitForLaunches = coordinatedBases
-    .map(
-      (_base, index) =>
-        `while [ ! -f ${shellQuote(path.join(coordinationDirectory, `started-${index}`))} ]; do /bin/sleep 0.02; done`
-    )
-    .join("\n");
-
-  const delays = Object.entries(options.delayByBase ?? {})
-    .map(
-      ([base, seconds]) =>
-        `[ "\${2:-}" = ${shellQuote(base)} ] && /bin/sleep ${shellQuote(String(seconds))}`
-    )
-    .join("\n");
-
   writeExecutable(
     path.join(binDirectory, "codiff"),
     `#!/bin/sh
 set -eu
 if [ "\${1:-}" = "--version" ]; then
-  ${
-    options.versionCoordination === undefined
-      ? ""
-      : `touch ${shellQuote(options.versionCoordination.started)}
-  count=0
-  while [ ! -f ${shellQuote(options.versionCoordination.discovery)} ]; do
-    count=$((count + 1))
-    [ "$count" -lt 200 ] || exit 91
-    /bin/sleep 0.01
-  done`
-  }
   printf '%s\\n' ${shellQuote(options.version ?? "codiff v1.14.0")}
   exit 0
 fi
@@ -398,10 +360,6 @@ if [ "\${1:-}" = "--capabilities" ]; then
   printf '%s\\n' ${shellQuote(options.capabilities ?? '{"version":1,"sources":["working-tree","commit","branch-working-tree","range","pull-request"]}')}
   exit 0
 fi
-mkdir -p ${shellQuote(coordinationDirectory)}
-${markLaunch}
-${waitForLaunches}
-${delays}
 ${options.logEnv === undefined ? "" : `printf '%s\\n' "${options.logEnv}=\${${options.logEnv}-unset}" >> ${shellQuote(logPath)}`}
 printf '%s\\n' "$@" >> ${shellQuote(logPath)}
 exit ${String(options.exitCode ?? 0)}
@@ -610,4 +568,14 @@ function findExecutableOnPath(command: string) {
   }
 
   return realpathSync.native(executable);
+}
+
+export function captureThrowMessage(action: () => void) {
+  try {
+    action();
+  } catch (cause) {
+    return cause instanceof Error ? cause.message : String(cause);
+  }
+
+  throw new Error("Expected action to throw");
 }

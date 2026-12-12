@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmdirSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -14,7 +14,7 @@ import {
 import { makeTempDir, write, writeExecutable } from "./helpers.ts";
 
 describe(findExecutable, () => {
-  it("uses the supplied PATH in order", () => {
+  it("looks up available commands only in the supplied PATH, in order", () => {
     const sandbox = makeTempDir("runtime-which-order");
     const firstBin = path.join(sandbox, "first");
     const secondBin = path.join(sandbox, "second");
@@ -22,17 +22,14 @@ describe(findExecutable, () => {
     writeExecutable(firstExecutable, "#!/bin/sh\n");
     writeExecutable(path.join(secondBin, "example"), "#!/bin/sh\n");
 
-    expect(findExecutable("example", { PATH: [firstBin, secondBin].join(path.delimiter) })).toBe(
-      firstExecutable
-    );
+    const env = { PATH: [firstBin, secondBin].join(path.delimiter) };
+    expect(findExecutable("example", env)).toBe(firstExecutable);
+    expect(findExecutable("sh", env)).toBeNull();
   });
 
-  it.each([undefined, ""])("treats PATH %j as unavailable", (pathValue) => {
-    expect(findExecutable("sh", { PATH: pathValue })).toBeNull();
-  });
-
-  it("returns null for a missing executable", () => {
-    expect(findExecutable("missing", { PATH: makeTempDir("runtime-which-missing") })).toBeNull();
+  it("never falls back to the host PATH when PATH is empty or absent", () => {
+    expect(findExecutable("sh", { PATH: "" })).toBeNull();
+    expect(findExecutable("sh", {})).toBeNull();
   });
 
   it.skipIf(process.platform === "win32")("rejects a non-executable file", () => {
@@ -64,48 +61,50 @@ describe("runtime", () => {
     expect(result.stdout.toString()).toBe('First: Next: ["café/日本語","second/🍌",""]\n');
   });
 
-  it("executes through createRuntime with its cwd, environment, and stdin", () => {
-    const sandbox = makeTempDir("runtime-sync-input");
+  it.each(["exec", "execAsync"] as const)(
+    "%s delivers input and preserves command output on success and allowed failure",
+    async (method) => {
+      const sandbox = makeTempDir("runtime-command");
 
-    const runtime = createRuntime({
-      cwd: sandbox,
-      env: { MONKE_SHELL_DIR_DIRECTIVE: "parent-only", MONKE_VALUE: "value" }
-    });
+      const runtime = createRuntime({
+        cwd: sandbox,
+        env: { MONKE_SHELL_DIR_DIRECTIVE: "parent-only", MONKE_VALUE: "value" }
+      });
 
-    expect(
-      runtime.exec(
-        "sh",
-        [
-          "-c",
-          `printf "%s|%s|" "$PWD" "$MONKE_VALUE"; if [ "\${MONKE_SHELL_DIR_DIRECTIVE+x}" = x ]; then printf set; else printf unset; fi; printf "|"; cat`
-        ],
-        { stdin: "input" }
-      )
-    ).toStrictEqual({
-      exitCode: 0,
-      stderr: "",
-      stdout: `${sandbox}|value|unset|input`
-    });
-  });
+      const command = `printf "%s|%s|%s|" "$PWD" "$MONKE_VALUE" "\${MONKE_SHELL_DIR_DIRECTIVE-unset}"; cat`;
+      const stdout = `${sandbox}|value|unset|input`;
+      await expect(
+        Promise.try(runtime[method], "sh", ["-c", command], { stdin: "input" })
+      ).resolves.toStrictEqual({
+        exitCode: 0,
+        stderr: "",
+        stdout
+      });
 
-  it("preserves output from allowed command failures in createRuntime", () => {
-    const runtime = createRuntime();
+      const args = ["-c", "printf output; printf error >&2; exit 7"];
+      await expect(
+        Promise.try(runtime[method], "sh", args, { allowFailure: true })
+      ).resolves.toStrictEqual({
+        exitCode: 7,
+        stderr: "error",
+        stdout: "output"
+      });
+      await expect(Promise.try(runtime[method], "sh", args)).rejects.toThrow(
+        /^Command failed:.*\nerror$/u
+      );
+    }
+  );
 
-    expect(
-      runtime.exec("sh", ["-c", "printf output; printf error >&2; exit 7"], {
-        allowFailure: true
-      })
-    ).toStrictEqual({ exitCode: 7, stderr: "error", stdout: "output" });
-    expect(() => runtime.exec("sh", ["-c", "printf output; printf error >&2; exit 7"])).toThrow(
-      /^Command failed:.*\nerror$/u
-    );
-  });
-
-  it("reports createRuntime commands that cannot be started", () => {
-    expect(() => createRuntime().exec("definitely-missing-monke-command")).toThrow(
-      /Failed to run definitely-missing-monke-command/u
-    );
-  });
+  it.each(["exec", "execAsync"] as const)(
+    "%s reports launch failures without leaking a termination listener",
+    async (method) => {
+      const signalListenerCount = process.listenerCount("SIGTERM");
+      await expect(
+        Promise.try(createRuntime()[method], "definitely-missing-monke-command")
+      ).rejects.toThrow(/Failed to run definitely-missing-monke-command/u);
+      expect(process.listenerCount("SIGTERM")).toBe(signalListenerCount);
+    }
+  );
 
   it("normalizes allowed synchronous timeouts in createRuntime", () => {
     expect(
@@ -114,62 +113,6 @@ describe("runtime", () => {
         timeoutSeconds: 0.05
       })
     ).toStrictEqual({ exitCode: -1, stderr: "", stdout: "started", timedOut: true });
-  });
-
-  it("executes asynchronously through createRuntime with its cwd, environment, and stdin", async () => {
-    const sandbox = makeTempDir("runtime-async-input");
-
-    const runtime = createRuntime({
-      cwd: sandbox,
-      env: { MONKE_SHELL_DIR_DIRECTIVE: "parent-only", MONKE_VALUE: "value" }
-    });
-
-    await expect(
-      runtime.execAsync(
-        "sh",
-        [
-          "-c",
-          `printf "%s|%s|%s|" "$PWD" "$MONKE_VALUE" "\${MONKE_SHELL_DIR_DIRECTIVE-unset}"; cat`
-        ],
-        {
-          stdin: "input"
-        }
-      )
-    ).resolves.toStrictEqual({
-      exitCode: 0,
-      stderr: "",
-      stdout: `${sandbox}|value|unset|input`
-    });
-  });
-
-  it("preserves output from allowed asynchronous failures in createRuntime", async () => {
-    const runtime = createRuntime();
-
-    await expect(
-      runtime.execAsync("sh", ["-c", "printf output; printf error >&2; exit 7"], {
-        allowFailure: true
-      })
-    ).resolves.toStrictEqual({ exitCode: 7, stderr: "error", stdout: "output" });
-    await expect(
-      runtime.execAsync("sh", ["-c", "printf output; printf error >&2; exit 7"])
-    ).rejects.toThrow(/^Command failed:.*\nerror$/u);
-  });
-
-  it("reports asynchronous createRuntime commands that cannot be started", async () => {
-    const signalListenerCount = process.listenerCount("SIGTERM");
-    await expect(createRuntime().execAsync("definitely-missing-monke-command")).rejects.toThrow(
-      /Failed to run definitely-missing-monke-command/u
-    );
-    expect(process.listenerCount("SIGTERM")).toBe(signalListenerCount);
-  });
-
-  it("preserves output from allowed asynchronous timeouts in createRuntime", async () => {
-    await expect(
-      createRuntime().execAsync("sh", ["-c", "printf started; trap '' TERM; sleep 10"], {
-        allowFailure: true,
-        timeoutSeconds: 0.05
-      })
-    ).resolves.toStrictEqual({ exitCode: -1, stderr: "", stdout: "started", timedOut: true });
   });
 
   it("rejects successful createRuntime commands that did not consume stdin", async () => {
@@ -265,7 +208,7 @@ await runtime.execAsync("sh", ["-c", ${JSON.stringify(`touch "${unexpectedComman
     }
   );
 
-  it("kills createRuntime command descendants before a timeout settles", async () => {
+  it("preserves output and kills command descendants on timeout", async () => {
     const sandbox = makeTempDir("runtime-timeout-descendant");
     const childPidPath = path.join(sandbox, "child.pid");
     const descendantPidPath = path.join(sandbox, "descendant.pid");
@@ -275,7 +218,7 @@ await runtime.execAsync("sh", ["-c", ${JSON.stringify(`touch "${unexpectedComman
       "sh",
       [
         "-c",
-        `trap 'exit 0' TERM; sh -c 'trap "" TERM; printf "%s" "$$" > "${descendantPidPath}"; exec sleep 60' </dev/null >/dev/null 2>&1 & printf '%s' "$$" > "${childPidPath}"; wait`
+        `printf started; trap 'exit 0' TERM; sh -c 'trap "" TERM; printf "%s" "$$" > "${descendantPidPath}"; exec sleep 60' </dev/null >/dev/null 2>&1 & printf '%s' "$$" > "${childPidPath}"; wait`
       ],
       { allowFailure: true, timeoutSeconds: 0.5 }
     );
@@ -290,7 +233,12 @@ await runtime.execAsync("sh", ["-c", ${JSON.stringify(`touch "${unexpectedComman
 
         return childPid !== undefined && descendantPid !== undefined;
       });
-      await expect(resultPromise).resolves.toMatchObject({ timedOut: true });
+      await expect(resultPromise).resolves.toStrictEqual({
+        exitCode: -1,
+        stderr: "",
+        stdout: "started",
+        timedOut: true
+      });
       await expect.poll(() => processStopped(descendantPid)).toBeTruthy();
     } finally {
       killRetainedDescendant(childPid, descendantPid);
@@ -432,39 +380,28 @@ await runtime.execAsync(
     }
   });
 
-  it("evicts stale locks left by dead processes in withGlobalLock", () => {
-    const sandbox = makeTempDir("runtime-stale-lock");
-    const home = path.join(sandbox, "home");
+  it("waits for an in-progress reclaim before evicting a dead lock and releases its claim", () => {
+    const home = makeTempDir("runtime-stale-lock");
     const lockPath = path.join(home, "lock");
+    const reclaimPath = `${lockPath}.reclaim`;
+    const contents = JSON.stringify({ acquiredAt: Date.now() - 86_400_000, pid: 999_999 });
+    mkdirSync(reclaimPath);
 
-    mkdirSync(home, { recursive: true });
-    writeFileSync(
-      lockPath,
-      JSON.stringify({ acquiredAt: Date.now() - 86_400_000, pid: 999_999 }),
-      "utf-8"
-    );
+    // Finish the other reclaim while the caller is blocked.
+    const wait = vi.spyOn(Atomics, "wait").mockImplementationOnce(() => {
+      writeFileSync(lockPath, contents);
+      rmdirSync(reclaimPath);
 
-    const result = withGlobalLock(home, () => "acquired");
-
-    expect(result).toBe("acquired");
-    expect(existsSync(lockPath)).toBeFalsy();
-    expect(existsSync(`${lockPath}.reclaim`)).toBeFalsy();
-  });
-
-  it("waits in withGlobalLock for an in-progress stale-lock reclaim", async () => {
-    const sandbox = makeTempDir("runtime-lock-reclaim");
-    const home = path.join(sandbox, "home");
-    const reclaimPath = path.join(home, "lock.reclaim");
-    mkdirSync(reclaimPath, { recursive: true });
-
-    const reclaimer = Bun.spawn({
-      cmd: ["sh", "-c", 'sleep 0.1; rmdir "$1"', "sh", reclaimPath],
-      stderr: "pipe",
-      stdout: "pipe"
+      return "timed-out";
     });
 
-    expect(withGlobalLock(home, () => existsSync(reclaimPath))).toBeFalsy();
-    await expect(reclaimer.exited).resolves.toBe(0);
+    try {
+      expect(withGlobalLock(home, () => existsSync(reclaimPath))).toBeFalsy();
+    } finally {
+      wait.mockRestore();
+    }
+
+    expect(existsSync(lockPath)).toBeFalsy();
     expect(existsSync(reclaimPath)).toBeFalsy();
   });
 
@@ -483,22 +420,32 @@ await runtime.execAsync(
   });
 
   it("does not evict stale locks held by a live process in withGlobalLock", () => {
-    const sandbox = makeTempDir("runtime-live-stale-lock");
-    const home = path.join(sandbox, "home");
+    const home = makeTempDir("runtime-live-stale-lock");
     const lockPath = path.join(home, "lock");
+    const contents = JSON.stringify({ acquiredAt: Date.now() - 86_400_000, pid: process.ppid });
+    writeFileSync(lockPath, contents);
 
-    mkdirSync(home, { recursive: true });
-    writeFileSync(
-      lockPath,
-      JSON.stringify({ acquiredAt: Date.now() - 86_400_000, pid: process.ppid }),
-      "utf-8"
-    );
-
+    // The sync API blocks the event loop. Advance the clock by the requested wait instead.
     const started = Date.now();
-    expect(() => withGlobalLock(home, () => "acquired")).toThrow(/Timed out waiting for lock/u);
-    expect(Date.now() - started).toBeGreaterThanOrEqual(5000);
-    expect(existsSync(lockPath)).toBeTruthy();
-  }, 7000);
+    const realNow = Date.now;
+    let elapsed = 0;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => realNow() + elapsed);
+
+    const wait = vi.spyOn(Atomics, "wait").mockImplementation((_buffer, _index, _value, ms) => {
+      elapsed += ms ?? 0;
+
+      return "timed-out";
+    });
+
+    try {
+      expect(() => withGlobalLock(home, () => "acquired")).toThrow(/Timed out waiting for lock/u);
+      expect(Date.now() - started).toBeGreaterThanOrEqual(5000);
+      expect(readFileSync(lockPath, "utf-8")).toBe(contents);
+    } finally {
+      wait.mockRestore();
+      clock.mockRestore();
+    }
+  });
 
   it("withGlobalLockAsync preserves a live process's lock when acquiredAt is invalid", async () => {
     const sandbox = makeTempDir("runtime-live-mixed-lock");
@@ -546,15 +493,7 @@ function processStopped(pid: number | undefined) {
 }
 
 async function waitFor(predicate: () => boolean) {
-  const deadline = Date.now() + 3000;
-
-  while (!predicate()) {
-    if (Date.now() >= deadline) {
-      throw new Error("Timed out waiting for subprocess state");
-    }
-
-    await wait(10);
-  }
+  await vi.waitUntil(predicate, { interval: 10, timeout: 3000 });
 }
 
 function killRetainedDescendant(
@@ -580,10 +519,4 @@ function killRetainedDescendant(
       // The descendant exited between the liveness check and cleanup.
     }
   }
-}
-
-async function wait(milliseconds: number) {
-  await new Promise<void>((resolve) => {
-    setTimeout(resolve, milliseconds);
-  });
 }

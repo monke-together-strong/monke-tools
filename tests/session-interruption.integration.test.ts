@@ -6,7 +6,6 @@ import { describe, expect, it } from "vite-plus/test";
 import { CheckoutResourceStore, resourceOwner } from "../src/checkout-resource-store.ts";
 import { getExpectedWorktreePath } from "../src/git.ts";
 import { getSessionStateFilePath, loadSessionState } from "../src/session-state-store.ts";
-import type { SessionMaterializationCheckpoint } from "../src/types.ts";
 import {
   createRepo,
   git,
@@ -17,7 +16,7 @@ import {
 } from "./helpers.ts";
 
 interface InterruptionCase {
-  checkpoint: SessionMaterializationCheckpoint;
+  checkpoint: string;
   expectedCleanupObligated: boolean;
   expectedGeneration: "complete" | "incomplete";
   expectedMaterialization: "materialized" | "pending";
@@ -101,6 +100,8 @@ describe("abrupt Session interruption recovery", () => {
       "monke.yml": `bootstrapCommand: printf b >> bootstrap-runs
 cleanupCommand: printf c >> cleanup-runs
 resources:
+  values:
+    REGION: west
   commands:
     identity:
       run: ./resource.ts
@@ -126,17 +127,21 @@ export default function () {
     });
 
     expect(interrupted.signal).toBe("SIGKILL");
+    const worktreeRoot = getExpectedWorktreePath(home, repoRoot, "interrupted");
+    expect(existsSync(worktreeRoot)).toBe(interruption.checkpoint !== "generation-start");
     const partial = loadSessionState(home, repoRoot, "interrupted");
     const [partialRepo] = partial.repos;
     expect(partial.generation.status).toBe(interruption.expectedGeneration);
     expect(partialRepo?.materializationStatus).toBe(interruption.expectedMaterialization);
     expect(partialRepo?.preparationStatus).toBe(interruption.expectedPreparation);
     expect(partialRepo?.cleanupObligated).toBe(interruption.expectedCleanupObligated);
-    expect(
-      new CheckoutResourceStore(home).get(
-        resourceOwner(repoRoot, getExpectedWorktreePath(home, repoRoot, "interrupted"))
-      ).resourceCommandOutputs
-    ).toMatchObject(
+    const resources = new CheckoutResourceStore(home).read(resourceOwner(repoRoot, worktreeRoot));
+    expect(resources?.resourceValues).toStrictEqual(
+      ["generation-start", "worktree-ready", "preparation"].includes(interruption.checkpoint)
+        ? undefined
+        : [{ env: "REGION", value: "west" }]
+    );
+    expect(resources?.resourceCommandOutputs ?? []).toMatchObject(
       interruption.expectedResourceOutputs
         ? [
             {
@@ -153,7 +158,6 @@ export default function () {
       monkeHome: home
     });
 
-    const worktreeRoot = getExpectedWorktreePath(home, repoRoot, "interrupted");
     const recovered = loadSessionState(home, repoRoot, "interrupted");
     expect(retried.stdout).toBe(`${worktreeRoot}\n`);
     expect(recovered.generation.status).toBe("complete");
@@ -186,6 +190,9 @@ apps: {}
       repoRoot,
       "monke.yml",
       `bootstrapCommand: touch "${newEffectMarker}"
+resources:
+  values:
+    REGION: west
 cleanupCommand: touch "${newCleanupMarker}"
 apps: {}
 `

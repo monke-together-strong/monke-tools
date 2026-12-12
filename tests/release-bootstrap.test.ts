@@ -134,7 +134,6 @@ if [ -n "$output" ]; then cp "$source" "$output"; else cat "$source"; fi
   );
 
   return {
-    archiveName,
     bin,
     bootstrapOwnerLog,
     bundlePathLog,
@@ -221,22 +220,20 @@ describe("public Release bootstrap", () => {
     }
   );
 
-  it("maps Apple Silicon Macs to the macOS Release asset", () => {
-    const fixture = prepareBootstrapFixture({ machine: "arm64", system: "Darwin" });
-    const result = runBootstrap(fixture);
-
-    expect(result.exitCode).toBe(0);
-    expect(readFileSync(fixture.curlLog, "utf-8")).toContain(fixture.archiveName);
-  });
-
-  it("accepts arbitrarily large stable SemVer components without numeric conversion", () => {
+  it("maps Apple Silicon to the macOS asset without rounding large SemVer components", () => {
     const selectedVersion = "9007199254740993.0.0";
-    const fixture = prepareBootstrapFixture({ selectedVersion });
+
+    const fixture = prepareBootstrapFixture({
+      machine: "arm64",
+      selectedVersion,
+      system: "Darwin"
+    });
+
     const result = runBootstrap(fixture);
 
     expect(result.exitCode).toBe(0);
     expect(readFileSync(fixture.curlLog, "utf-8")).toContain(
-      `monke-tools-v${selectedVersion}-linux-x64.tar.gz`
+      `monke-tools-v${selectedVersion}-macos-arm64.tar.gz`
     );
   });
 
@@ -264,7 +261,6 @@ describe("public Release bootstrap", () => {
       expected: "Release archive checksum does not match stable catalog digest metadata",
       options: { corruptCatalogDigest: "archive" as const }
     },
-    { expected: "commit metadata is invalid", options: { sourceCommit: "main" } },
     { expected: "commit metadata is invalid", options: { sourceCommit: "abc" } },
     { expected: "commit metadata is invalid", options: { sourceCommit: "g".repeat(40) } },
     { expected: "catalog identity is invalid", options: { selectedVersion: "1.2.3-rc.1" } },

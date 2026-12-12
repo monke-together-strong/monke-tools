@@ -75,7 +75,6 @@ const RELEASE_INPUTS = [
 ] as const;
 
 interface BuildReleaseBundleOptions {
-  createdAt?: string;
   outputDirectory: string;
   platform: output<typeof ReleasePlatformSchema>;
   sourceCommit: string;
@@ -134,7 +133,7 @@ export async function buildReleaseBundle(options: BuildReleaseBundleOptions) {
     const manifest: ReleaseInstallManifest = ReleaseInstallManifestSchema.parse({
       artifactDigest: await sha256File(path.join(bundleRoot, "mt")),
       artifactName: archiveName,
-      createdAt: options.createdAt ?? new Date().toISOString(),
+      createdAt: new Date().toISOString(),
       guidanceHashes: hashReleaseGuidance(bundleRoot),
       installKind: "release",
       minimumCodiffVersion: MINIMUM_CODIFF_VERSION_TEXT,

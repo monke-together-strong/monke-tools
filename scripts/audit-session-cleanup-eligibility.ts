@@ -2,6 +2,7 @@ import path from "node:path";
 
 import * as z from "zod";
 
+import { samePath } from "../src/path-identity.ts";
 import { createRuntime, getMonkeHome } from "../src/runtime.ts";
 import { inspectSessionCleanup } from "../src/session-cleanup-eligibility.ts";
 import {
@@ -65,9 +66,28 @@ const summary = {
 
 const explanations = report.sessions.map((result) => createSessionCleanupReport(result));
 
+const sessions = report.sessions.map(({ snapshot, ...result }) => {
+  const members = snapshot.members.map((member) => {
+    const { evidence } = member;
+
+    if (!evidence) {
+      return member;
+    }
+
+    const role =
+      snapshot.rootSourceRoot && samePath(member.sourceRoot, snapshot.rootSourceRoot)
+        ? "root"
+        : "dependency";
+
+    return { ...member, evidence: { ...evidence, candidate: { role, ...evidence.candidate } } };
+  });
+
+  return { ...result, snapshot: { ...snapshot, members } };
+});
+
 await Bun.write(
   output,
-  `${JSON.stringify({ expectedCapturedAt: inventory.capturedAt, explanations, summary, ...report }, null, 2)}\n`
+  `${JSON.stringify({ expectedCapturedAt: inventory.capturedAt, explanations, summary, ...report, sessions }, null, 2)}\n`
 );
 
 if (textOutput) {

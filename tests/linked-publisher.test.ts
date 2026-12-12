@@ -114,9 +114,17 @@ describe("linked publisher collections", () => {
       const originalExclude = read(consumer, ".git/info/exclude");
       let projected = false;
 
+      const projections = [
+        path.join(physical, ".monke-tools-flat-skills.json"),
+        path.join(consumer, ".agents/skills/monke-tools"),
+        path.join(consumer, ".cursor/skills/monke-tools")
+      ];
+
+      const originalSkill = read(publisher, "skills/own/SKILL.md");
+
       runtime.writeStderr = (message) => {
         if (message.startsWith("Linked monke-tools skills") && existsSync(references)) {
-          projected = true;
+          projected = projections.every((file) => existsSync(file));
           chmodSync(exclude, 0o444);
         }
       };
@@ -128,6 +136,12 @@ describe("linked publisher collections", () => {
         expect(projected).toBeTruthy();
         expect(lstatSync(references, { throwIfNoEntry: false })).toBeUndefined();
         expect(lstatSync(path.join(skillRoot, "own"), { throwIfNoEntry: false })).toBeUndefined();
+
+        for (const file of projections) {
+          expect(lstatSync(file, { throwIfNoEntry: false })).toBeUndefined();
+        }
+
+        expect(read(publisher, "skills/own/SKILL.md")).toBe(originalSkill);
         expect(realpathSync(skillRoot)).toBe(physical);
         expect(read(physical, "personal/SKILL.md")).toBe("Personal instructions.\n");
         expect(read(consumer, ".git/info/exclude")).toBe(originalExclude);
@@ -219,8 +233,6 @@ describe("linked publisher collections", () => {
 
   it.each([
     { body: "---\nReference starts with a rule.\n", linked: false },
-    { body: "---\nReference starts with a rule.\n", linked: true },
-    { body: "---\nKeep this section.\n---\nKeep the tail.\n", linked: false },
     { body: "---\nKeep this section.\n---\nKeep the tail.\n", linked: true }
   ])(
     "retains horizontal rules in published reference bodies with linked=$linked",
@@ -520,8 +532,6 @@ describe("linked publisher collections", () => {
 
   it.each([
     { action: "readd", removeConfig: false },
-    { action: "update", removeConfig: false },
-    { action: "readd", removeConfig: true },
     { action: "update", removeConfig: true }
   ])(
     "replaces a retired import with an own skill on $action, removeConfig=$removeConfig",

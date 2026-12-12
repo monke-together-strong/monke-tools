@@ -120,65 +120,16 @@ describe("mt prs wait-for-gate on a Railway service", () => {
   it.each<{ expected: Expected; name: string; responses: unknown[] }>([
     {
       expected: {
-        detail: `${context}: Railway reported success without a matching pending status. Check the deployment and required checks. ${deployUrl("d1")}`,
-        status: "failed"
-      },
-      name: "fails when Railway reports success without a pending status",
-      responses: [[status("success", "Success - crypto-trading-demo.up.railway.app")]]
-    },
-    {
-      expected: {
-        detail: `${context}: Success - crypto-trading-demo.up.railway.app: ${deployUrl("d1")}`,
-        status: "passed"
-      },
-      name: "passes once the deploy Railway started succeeds",
-      responses: [
-        [],
-        [status("pending", "Railway is deploying the service")],
-        [
-          status("success", "Success - crypto-trading-demo.up.railway.app"),
-          status("pending", "Railway is deploying the service")
-        ]
-      ]
-    },
-    {
-      expected: {
-        detail: `${context}: Success - crypto-trading-demo.up.railway.app: ${deployUrl("d2")}`,
-        status: "passed"
-      },
-      name: "passes when only the latest success has a matching pending status",
-      responses: [
-        [
-          status("success", "Success - crypto-trading-demo.up.railway.app", "d2"),
-          status("pending", "Railway is deploying the service", "d2"),
-          status("success", "Success - crypto-trading-demo.up.railway.app")
-        ]
-      ]
-    },
-    {
-      expected: {
         detail: `${context}: Railway reported success without a matching pending status. Check the deployment and required checks. ${deployUrl("d2")}`,
         status: "failed"
       },
-      name: "rejects a pending status for a different deployment URL",
+      name: "rejects unrelated pending statuses for other deployments or contexts",
       responses: [
         [
           status("success", "Success - crypto-trading-demo.up.railway.app", "d2"),
+          { ...status("pending", "Deploying", "d2"), context: "preview" },
           status("success", "Success - crypto-trading-demo.up.railway.app"),
           status("pending", "Railway is deploying the service")
-        ]
-      ]
-    },
-    {
-      expected: {
-        detail: `${context}: Railway reported success without a matching pending status. Check the deployment and required checks. ${deployUrl("d1")}`,
-        status: "failed"
-      },
-      name: "rejects pending evidence from another context with the same deployment URL",
-      responses: [
-        [
-          status("success", "Success - crypto-trading-demo.up.railway.app"),
-          { ...status("pending", "Deploying"), context: "preview" }
         ]
       ]
     },
@@ -189,16 +140,6 @@ describe("mt prs wait-for-gate on a Railway service", () => {
       },
       name: "skips a service whose watched paths did not change",
       responses: [[status("success", "No deployment needed - watched paths not modified")]]
-    },
-    {
-      expected: { detail: `${context}: Deployment failed: ${deployUrl("d1")}`, status: "failed" },
-      name: "fails when the deploy fails",
-      responses: [
-        [
-          status("failure", "Deployment failed"),
-          status("pending", "Railway is deploying the service")
-        ]
-      ]
     },
     {
       expected: {
@@ -225,23 +166,27 @@ describe("mt prs wait-for-gate on a Railway service", () => {
       target_url: null
     };
 
-    await expect(
-      waitForGate(gate, {
-        status: [
-          [
-            other,
-            status("success", "Success - crypto-trading-demo.up.railway.app"),
-            ...Array.from({ length: 98 }, () => other),
-            status("pending", "Railway is deploying the service")
-          ]
+    const waited = await waitForGate(gate, {
+      status: [
+        [],
+        [status("pending", "Deploying")],
+        [
+          other,
+          status("success", "Success - crypto-trading-demo.up.railway.app", "d2"),
+          ...Array.from({ length: 98 }, () => other),
+          status("pending", "Deploying", "d2"),
+          status("success", "Older deployment")
         ]
-      })
-    ).resolves.toMatchObject(
-      result({
-        detail: `${context}: Success - crypto-trading-demo.up.railway.app: ${deployUrl("d1")}`,
+      ]
+    });
+
+    expect(waited).toStrictEqual({
+      ...result({
+        detail: `${context}: Success - crypto-trading-demo.up.railway.app: ${deployUrl("d2")}`,
         status: "passed"
-      })
-    );
+      }),
+      now: 30_000
+    });
   });
 });
 
@@ -283,22 +228,6 @@ describe("mt prs wait-for-gate on a deploy job within a pipeline", () => {
     },
     {
       expected: {
-        detail: `Deploy skipped. Other failed jobs: Test, Build: ${url}`,
-        status: "failed"
-      },
-      jobs: [
-        jobs(
-          ["Test", "completed", "failure"],
-          ["Build", "completed", "timed_out"],
-          ["Deploy", "completed", "skipped"],
-          ["Lint", "in_progress", null]
-        )
-      ],
-      name: "fails a skipped deploy job when other jobs fail before the run ends",
-      runs: [run("in_progress")]
-    },
-    {
-      expected: {
         detail: `Deploy never ran; CI concluded failure (failed: Test): ${url}`,
         status: "failed"
       },
@@ -319,18 +248,20 @@ describe("mt prs wait-for-gate on a deploy job within a pipeline", () => {
       runs: [run("completed", "success")]
     },
     {
-      expected: { detail: `Deploy skipped. Other failed jobs: Test: ${url}`, status: "failed" },
+      expected: {
+        detail: `Deploy skipped. Other failed jobs: Test, Build: ${url}`,
+        status: "failed"
+      },
       jobs: [
         jobs(["Test", "in_progress", null], ["Deploy", "completed", "skipped"]),
-        jobs(["Test", "completed", "failure"], ["Deploy", "completed", "skipped"])
+        jobs(
+          ["Test", "completed", "failure"],
+          ["Build", "completed", "timed_out"],
+          ["Deploy", "completed", "skipped"],
+          ["Lint", "in_progress", null]
+        )
       ],
       name: "rechecks a skipped deploy job until another job fails",
-      runs: [run("in_progress")]
-    },
-    {
-      expected: { detail: `Deploy is not started: ${url}`, status: "timed_out" },
-      jobs: [jobs(["Test", "in_progress", null])],
-      name: "times out while the pipeline is still running",
       runs: [run("in_progress")]
     }
   ])("$name", async ({ expected, jobs: jobResponses, runs }) => {
@@ -346,6 +277,9 @@ describe("mt prs wait-for-gate on a deploy job within a pipeline", () => {
       ["--interval", "5m", "--timeout", "1m"]
     );
 
-    expect([waited.exitCode, waited.now]).toStrictEqual([exitCodes.timed_out, 60_000]);
+    expect(waited).toStrictEqual({
+      ...result({ detail: `Deploy is not started: ${url}`, status: "timed_out" }),
+      now: 60_000
+    });
   });
 });

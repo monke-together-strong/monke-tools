@@ -240,7 +240,7 @@ apps: {}
       monkeHome: home
     });
 
-    expect(spawn.error).not.toBeNull();
+    expect(spawn.error?.message).toContain(`Bootstrap command failed for ${root}: exit 9`);
     expect(
       loadSessionState(home, root, "failed-materialization").repos[0]?.cleanupObligated
     ).toBeTruthy();
@@ -259,11 +259,14 @@ apps: {}
     const home = path.join(sandbox, "home");
 
     const root = createRepo(path.join(sandbox, "root"), {
+      ".gitignore": "ignored/\n",
       "README.md": "source\n"
     });
 
     runMonke({ args: ["spawn", "banana"], cwd: root, monkeHome: home });
     const worktree = getExpectedWorktreePath(home, root, "banana");
+
+    write(worktree, "ignored/artifact.txt", "generated\n");
 
     const result = runMonke({
       args: ["chop"],
@@ -278,30 +281,7 @@ apps: {}
     expect(result.stderr).toContain("Chopped Session banana");
   });
 
-  it("discards a current Session with modified files under --force and preserves its branch", () => {
-    const sandbox = makeTempDir("chop-force-current-session");
-    const home = path.join(sandbox, "home");
-
-    const root = createRepo(path.join(sandbox, "root"), {
-      "README.md": "source\n"
-    });
-
-    runMonke({ args: ["spawn", "banana"], cwd: root, monkeHome: home });
-    const worktree = getExpectedWorktreePath(home, root, "banana");
-    dirtyWorktree(worktree, "modified");
-
-    runMonke({
-      args: ["chop", "--force"],
-      cwd: worktree,
-      monkeHome: home
-    });
-
-    expect(existsSync(worktree)).toBeFalsy();
-    expect(existsSync(getSessionStateFilePath(home, root, "banana"))).toBeFalsy();
-    expect(git(root, ["rev-parse", "--verify", "refs/heads/banana"])).not.toBe("");
-  });
-
-  it("rejects a Session with modified files without --force", () => {
+  it("requires --force for modified files under the current Session and preserves its branch", () => {
     const sandbox = makeTempDir("chop-dirty-session");
     const home = path.join(sandbox, "home");
 
@@ -323,31 +303,15 @@ apps: {}
 
     expect(existsSync(worktree)).toBeTruthy();
     expect(existsSync(getSessionStateFilePath(home, root, "banana"))).toBeTruthy();
-  });
-
-  it("prefers an explicit Session target over the invoking Session", () => {
-    const sandbox = makeTempDir("chop-explicit-session");
-    const home = path.join(sandbox, "home");
-
-    const root = createRepo(path.join(sandbox, "root"), {
-      "README.md": "source\n"
-    });
-
-    runMonke({ args: ["spawn", "alpha"], cwd: root, monkeHome: home });
-    runMonke({ args: ["spawn", "beta"], cwd: root, monkeHome: home });
-    const alpha = getExpectedWorktreePath(home, root, "alpha");
-    const beta = getExpectedWorktreePath(home, root, "beta");
-
     runMonke({
-      args: ["chop", "beta"],
-      cwd: alpha,
+      args: ["chop", "--force"],
+      cwd: worktree,
       monkeHome: home
     });
 
-    expect(existsSync(alpha)).toBeTruthy();
-    expect(existsSync(beta)).toBeFalsy();
-    expect(existsSync(getSessionStateFilePath(home, root, "alpha"))).toBeTruthy();
-    expect(existsSync(getSessionStateFilePath(home, root, "beta"))).toBeFalsy();
+    expect(existsSync(worktree)).toBeFalsy();
+    expect(existsSync(getSessionStateFilePath(home, root, "banana"))).toBeFalsy();
+    expect(git(root, ["rev-parse", "--verify", "refs/heads/banana"])).not.toBe("");
   });
 
   it("prefers an explicit Ordinary target over the invoking Session", () => {
@@ -376,37 +340,29 @@ apps: {}
     expect(git(root, ["rev-parse", "--verify", "refs/heads/ordinary"])).not.toBe("");
   });
 
-  it("prefers a Session name over an Ordinary branch with the same name", () => {
-    const fixture = createOrdinaryFixture("chop-session-name-precedence");
-    saveSessionState(fixture.home, {
-      generation: { number: 1, status: "complete" },
-      repos: [
-        {
-          assignedPorts: [],
-          cleanupObligated: false,
-          materializationStatus: "materialized",
-          preparationStatus: "prepared",
-          sourceRoot: fixture.sourceRoot,
-          worktreePath: getExpectedWorktreePath(fixture.home, fixture.sourceRoot, "feature")
-        }
-      ],
-      rootSourceRoot: fixture.sourceRoot,
-      session: "feature",
-      version: 3
+  it("prefers the Session name over a relocated branch even under --force", () => {
+    const sandbox = makeTempDir("chop-session-unexpected-live-branch");
+    const home = path.join(sandbox, "home");
+
+    const root = createRepo(path.join(sandbox, "root"), {
+      "README.md": "root\n"
     });
 
-    expect(() =>
-      runMonke({
-        args: ["chop", "feature"],
-        cwd: fixture.sourceRoot,
-        monkeHome: fixture.home
-      })
-    ).toThrow(/Cannot remove Session feature.*registered at unexpected path/su);
+    runMonke({ args: ["spawn", "banana"], cwd: root, monkeHome: home });
+    const worktree = getExpectedWorktreePath(home, root, "banana");
+    const unexpected = path.join(sandbox, "unexpected");
+    git(root, ["worktree", "move", worktree, unexpected]);
 
-    expect(existsSync(fixture.worktreePath)).toBeTruthy();
-    expect(
-      existsSync(getSessionStateFilePath(fixture.home, fixture.sourceRoot, "feature"))
-    ).toBeTruthy();
+    expect(() => {
+      runMonke({
+        args: ["chop", "banana", "--force"],
+        cwd: root,
+        monkeHome: home
+      });
+    }).toThrow(/Cannot remove Session banana.*registered at unexpected path/su);
+
+    expect(existsSync(unexpected)).toBeTruthy();
+    expect(existsSync(getSessionStateFilePath(home, root, "banana"))).toBeTruthy();
   });
 
   it("removes the invoker last and finalizes Root first for dependency-invoked Session Chop", () => {
@@ -529,6 +485,20 @@ apps: {}
     expect(existsSync(fixture.statePath)).toBeTruthy();
     expect(existsSync(fixture.cleanupLog)).toBeFalsy();
     expect(readFileSync(gitLog, "utf-8")).not.toContain("worktree remove");
+
+    expect(() => {
+      runMonke({
+        args: ["chop", fixture.session, "--force"],
+        binDirectory: fixture.binDirectory,
+        cwd: fixture.root,
+        monkeHome: fixture.home
+      });
+    }).toThrow(/locked.*dependency in use/u);
+
+    expect(existsSync(fixture.depWorktree)).toBeTruthy();
+    expect(existsSync(fixture.rootWorktree)).toBeTruthy();
+    expect(existsSync(fixture.statePath)).toBeTruthy();
+    expect(readFileSync(gitLog, "utf-8")).not.toContain("worktree remove");
   });
 
   it("discards dirty files across a multi-repo Session with --force", () => {
@@ -552,56 +522,6 @@ apps: {}
     expect(git(fixture.root, ["rev-parse", "--verify", `refs/heads/${fixture.session}`])).not.toBe(
       ""
     );
-  });
-
-  it("does not bypass whole-Session structural preflight with --force", () => {
-    const fixture = createMultiRepoSessionFixture("chop-force-structural");
-    const gitLog = installGitShim(fixture.binDirectory);
-    write(fixture.rootWorktree, "scratch.txt", "untracked\n");
-    git(fixture.depRoot, [
-      "worktree",
-      "lock",
-      "--reason",
-      "dependency in use",
-      fixture.depWorktree
-    ]);
-
-    expect(() => {
-      runMonke({
-        args: ["chop", fixture.session, "--force"],
-        binDirectory: fixture.binDirectory,
-        cwd: fixture.root,
-        monkeHome: fixture.home
-      });
-    }).toThrow(/locked.*dependency in use/u);
-
-    expect(existsSync(fixture.depWorktree)).toBeTruthy();
-    expect(existsSync(fixture.rootWorktree)).toBeTruthy();
-    expect(existsSync(fixture.statePath)).toBeTruthy();
-    expect(readFileSync(gitLog, "utf-8")).not.toContain("worktree remove");
-  });
-
-  it("removes an exact unlocked stale Session registration and finalizes the Session", () => {
-    const sandbox = makeTempDir("chop-stale-session");
-    const home = path.join(sandbox, "home");
-
-    const root = createRepo(path.join(sandbox, "root"), {
-      "README.md": "root\n"
-    });
-
-    runMonke({ args: ["spawn", "banana"], cwd: root, monkeHome: home });
-    const worktree = getExpectedWorktreePath(home, root, "banana");
-    rmSync(worktree, { recursive: true });
-
-    runMonke({
-      args: ["chop", "banana"],
-      cwd: root,
-      monkeHome: home
-    });
-
-    expect(git(root, ["worktree", "list", "--porcelain"])).not.toContain(worktree);
-    expect(existsSync(getSessionStateFilePath(home, root, "banana"))).toBeFalsy();
-    expect(git(root, ["rev-parse", "--verify", "refs/heads/banana"])).not.toBe("");
   });
 
   it("preserves a stale Session member's staged work before any teardown", () => {
@@ -647,6 +567,17 @@ apps: {}
 
     expect(git(root, ["worktree", "list", "--porcelain"])).toContain(worktree);
     expect(existsSync(getSessionStateFilePath(home, root, "banana"))).toBeTruthy();
+
+    git(root, ["worktree", "unlock", worktree]);
+    runMonke({
+      args: ["chop", "banana"],
+      cwd: root,
+      monkeHome: home
+    });
+
+    expect(git(root, ["worktree", "list", "--porcelain"])).not.toContain(worktree);
+    expect(existsSync(getSessionStateFilePath(home, root, "banana"))).toBeFalsy();
+    expect(git(root, ["rev-parse", "--verify", "refs/heads/banana"])).not.toBe("");
   });
 
   it("retains a worktree that reappears during cleanup in source recovery", () => {
@@ -716,31 +647,6 @@ apps: {}
       expect(existsSync(fixture.statePath)).toBeTruthy();
     }
   );
-
-  it("rejects a Session branch live at an unexpected path", () => {
-    const sandbox = makeTempDir("chop-session-unexpected-live-branch");
-    const home = path.join(sandbox, "home");
-
-    const root = createRepo(path.join(sandbox, "root"), {
-      "README.md": "root\n"
-    });
-
-    runMonke({ args: ["spawn", "banana"], cwd: root, monkeHome: home });
-    const worktree = getExpectedWorktreePath(home, root, "banana");
-    const unexpected = path.join(sandbox, "unexpected");
-    git(root, ["worktree", "move", worktree, unexpected]);
-
-    expect(() => {
-      runMonke({
-        args: ["chop", "banana", "--force"],
-        cwd: root,
-        monkeHome: home
-      });
-    }).toThrow(/registered at unexpected path/u);
-
-    expect(existsSync(unexpected)).toBeTruthy();
-    expect(existsSync(getSessionStateFilePath(home, root, "banana"))).toBeTruthy();
-  });
 
   it("blocks Session removal on a just-in-time modified race and retains all Session worktrees", () => {
     const fixture = createMultiRepoSessionFixture("chop-session-modified-race");
@@ -1330,6 +1236,13 @@ repos:
     expect(existsSync(invokingWorktree)).toBeTruthy();
     expect(existsSync(selectedWorktree)).toBeTruthy();
     expect(existsSync(selectedStatePath)).toBeTruthy();
+
+    rmSync(path.join(home, "sessions/relevant-selected-corrupt.yml"));
+    runMonke({ args: ["chop", "selected"], cwd: invokingWorktree, monkeHome: home });
+    expect(existsSync(invokingWorktree)).toBeTruthy();
+    expect(existsSync(getSessionStateFilePath(home, root, "invoking"))).toBeTruthy();
+    expect(existsSync(selectedWorktree)).toBeFalsy();
+    expect(existsSync(selectedStatePath)).toBeFalsy();
   });
 
   it("validates corrupt state against every member of the current multi-repo Session", () => {
@@ -1438,37 +1351,13 @@ apps: {}
     );
   });
 
-  it.each(["branch", "absolute path", "relative path"] as const)(
-    "selects an Ordinary worktree by %s",
-    (selector) => {
-      const fixture = createOrdinaryFixture(`chop-select-${selector.replace(" ", "-")}`);
-
-      const target =
-        selector === "branch"
-          ? "feature"
-          : selector === "absolute path"
-            ? fixture.worktreePath
-            : path.relative(fixture.sourceRoot, fixture.worktreePath);
-
-      runMonke({
-        args: ["chop", target],
-        cwd: fixture.sourceRoot,
-        monkeHome: fixture.home
-      });
-
-      expect(existsSync(fixture.worktreePath)).toBeFalsy();
-      expect(existsSync(fixture.sourceRoot)).toBeTruthy();
-      expect(git(fixture.sourceRoot, ["rev-parse", "--verify", "refs/heads/feature"])).not.toBe("");
-    }
-  );
-
   it("selects an Ordinary worktree through a canonical-equivalent path", () => {
     const fixture = createOrdinaryFixture("chop-ordinary-canonical-path");
     const aliasPath = path.join(fixture.sandbox, "ordinary-alias");
     symlinkSync(fixture.worktreePath, aliasPath, process.platform === "win32" ? "junction" : "dir");
 
     runMonke({
-      args: ["chop", aliasPath],
+      args: ["chop", path.relative(fixture.sourceRoot, aliasPath)],
       cwd: fixture.sourceRoot,
       monkeHome: fixture.home
     });
@@ -1551,9 +1440,43 @@ apps: {}
     git(fixture.sourceRoot, ["worktree", "add", otherWorktree, "other"]);
     const unrelatedStale = path.join(fixture.sandbox, "unrelated-stale");
     git(fixture.sourceRoot, ["worktree", "add", "--detach", unrelatedStale]);
+    const aliasPath = path.join(fixture.sandbox, "ordinary-alias");
+    symlinkSync(fixture.worktreePath, aliasPath, process.platform === "win32" ? "junction" : "dir");
+    git(fixture.sourceRoot, [
+      "worktree",
+      "lock",
+      "--reason",
+      "still reserved",
+      fixture.worktreePath
+    ]);
     rmSync(unrelatedStale, { recursive: true });
     rmSync(fixture.worktreePath, { recursive: true });
 
+    expect(() => {
+      runMonke({
+        args: ["chop", aliasPath],
+        cwd: fixture.sourceRoot,
+        monkeHome: fixture.home
+      });
+    }).toThrow(/target not found/u);
+
+    expect(git(fixture.sourceRoot, ["worktree", "list", "--porcelain"])).toContain(
+      fixture.worktreePath
+    );
+
+    expect(() => {
+      runMonke({
+        args: ["chop", fixture.worktreePath, "--force"],
+        cwd: fixture.sourceRoot,
+        monkeHome: fixture.home
+      });
+    }).toThrow(`Cannot remove locked worktree ${fixture.worktreePath}: still reserved`);
+
+    expect(git(fixture.sourceRoot, ["worktree", "list", "--porcelain"])).toContain(
+      fixture.worktreePath
+    );
+
+    git(fixture.sourceRoot, ["worktree", "unlock", fixture.worktreePath]);
     runMonke({
       args: ["chop", fixture.worktreePath],
       cwd: fixture.sourceRoot,
@@ -1581,49 +1504,6 @@ apps: {}
 
     runMonke({ args: ["chop", worktreePath, "--force"], cwd: sourceRoot, monkeHome: home });
     expect(git(sourceRoot, ["worktree", "list", "--porcelain"])).not.toContain(worktreePath);
-  });
-
-  it("requires an exact registered path for stale Ordinary recovery", () => {
-    const fixture = createOrdinaryFixture("chop-stale-ordinary-exact");
-    const aliasPath = path.join(fixture.sandbox, "ordinary-alias");
-    symlinkSync(fixture.worktreePath, aliasPath, process.platform === "win32" ? "junction" : "dir");
-    rmSync(fixture.worktreePath, { recursive: true });
-
-    expect(() => {
-      runMonke({
-        args: ["chop", aliasPath],
-        cwd: fixture.sourceRoot,
-        monkeHome: fixture.home
-      });
-    }).toThrow(/target not found/u);
-
-    expect(git(fixture.sourceRoot, ["worktree", "list", "--porcelain"])).toContain(
-      fixture.worktreePath
-    );
-  });
-
-  it("rejects a locked stale Ordinary registration even with --force", () => {
-    const fixture = createOrdinaryFixture("chop-stale-ordinary-locked");
-    git(fixture.sourceRoot, [
-      "worktree",
-      "lock",
-      "--reason",
-      "still reserved",
-      fixture.worktreePath
-    ]);
-    rmSync(fixture.worktreePath, { recursive: true });
-
-    expect(() => {
-      runMonke({
-        args: ["chop", fixture.worktreePath, "--force"],
-        cwd: fixture.sourceRoot,
-        monkeHome: fixture.home
-      });
-    }).toThrow(/locked.*still reserved/u);
-
-    expect(git(fixture.sourceRoot, ["worktree", "list", "--porcelain"])).toContain(
-      fixture.worktreePath
-    );
   });
 
   it("revalidates an Ordinary worktree immediately before removal", () => {
@@ -1679,7 +1559,7 @@ apps: {}
   });
 
   it.each(["staged", "modified", "untracked"] as const)(
-    "rejects an Ordinary worktree with %s files",
+    "requires --force to discard an Ordinary worktree with %s files",
     (dirtyKind) => {
       const fixture = createOrdinaryFixture(`chop-dirty-${dirtyKind}`);
       dirtyWorktree(fixture.worktreePath, dirtyKind);
@@ -1692,14 +1572,6 @@ apps: {}
         });
       }).toThrow(/dirty worktree/u);
       expect(existsSync(fixture.worktreePath)).toBeTruthy();
-    }
-  );
-
-  it.each(["staged", "modified", "untracked"] as const)(
-    "discards an Ordinary worktree with %s files under explicit --force and preserves its branch",
-    (dirtyKind) => {
-      const fixture = createOrdinaryFixture(`chop-force-ordinary-${dirtyKind}`);
-      dirtyWorktree(fixture.worktreePath, dirtyKind);
 
       runMonke({
         args: ["chop", "feature", "--force"],
@@ -1953,13 +1825,6 @@ apps: {}
       });
     }).toThrow(/Ordinary worktree because it is inside Monke home/u);
     expect(existsSync(fixture.worktreePath)).toBeTruthy();
-  });
-
-  it("fails closed on corrupt managed Session state", () => {
-    const fixture = createOrdinaryFixture("chop-corrupt-managed-state", {
-      worktreePath: ({ home }) => path.join(home, "worktrees", "root", "feature")
-    });
-
     write(fixture.home, "sessions/corrupt.yml", "version: nope\n");
 
     expect(() => {
@@ -2022,49 +1887,6 @@ apps: {}
     expect(existsSync(otherWorktree)).toBeTruthy();
   });
 
-  it("deletes ignored files with the Ordinary worktree", () => {
-    const fixture = createOrdinaryFixture("chop-ignored", {
-      files: {
-        ".gitignore": "ignored/\n",
-        "README.md": "source\n"
-      }
-    });
-
-    write(fixture.worktreePath, "ignored/artifact.txt", "generated\n");
-
-    runMonke({
-      args: ["chop", "feature"],
-      cwd: fixture.sourceRoot,
-      monkeHome: fixture.home
-    });
-
-    expect(existsSync(fixture.worktreePath)).toBeFalsy();
-    expect(git(fixture.sourceRoot, ["rev-parse", "--verify", "refs/heads/feature"])).not.toBe("");
-  });
-
-  it("deletes ignored files with the Session worktree", () => {
-    const sandbox = makeTempDir("chop-session-ignored");
-    const home = path.join(sandbox, "home");
-
-    const sourceRoot = createRepo(path.join(sandbox, "root"), {
-      ".gitignore": "ignored/\n",
-      "README.md": "source\n"
-    });
-
-    runMonke({ args: ["spawn", "banana"], cwd: sourceRoot, monkeHome: home });
-    const worktreePath = getExpectedWorktreePath(home, sourceRoot, "banana");
-    write(worktreePath, "ignored/artifact.txt", "generated\n");
-
-    runMonke({
-      args: ["chop", "banana"],
-      cwd: sourceRoot,
-      monkeHome: home
-    });
-
-    expect(existsSync(worktreePath)).toBeFalsy();
-    expect(git(sourceRoot, ["rev-parse", "--verify", "refs/heads/banana"])).not.toBe("");
-  });
-
   it("writes the Source checkout to the Shell directory directive on self-removal", () => {
     const fixture = createOrdinaryFixture("chop-active-shell");
     const directivePath = path.join(fixture.sandbox, "directive");
@@ -2087,10 +1909,13 @@ apps: {}
   it("does not run Cleanup commands or mutate Session state for Ordinary Chop", () => {
     const fixture = createOrdinaryFixture("chop-no-session-state", {
       files: {
+        ".gitignore": "ignored/\n",
         "monke.yml": "cleanupCommand: 'touch ../cleanup-ran'\n",
         "README.md": "source\n"
       }
     });
+
+    write(fixture.worktreePath, "ignored/artifact.txt", "generated\n");
 
     const statePath = path.join(fixture.home, "sessions", "sentinel.yml");
     write(fixture.home, "sessions/sentinel.yml", "untouched\n");
@@ -2101,6 +1926,9 @@ apps: {}
       monkeHome: fixture.home
     });
 
+    expect(existsSync(fixture.worktreePath)).toBeFalsy();
+    expect(existsSync(fixture.sourceRoot)).toBeTruthy();
+    expect(git(fixture.sourceRoot, ["rev-parse", "--verify", "refs/heads/feature"])).not.toBe("");
     expect(readFileSync(statePath, "utf-8")).toBe("untouched\n");
     expect(existsSync(path.join(fixture.sandbox, "cleanup-ran"))).toBeFalsy();
   });

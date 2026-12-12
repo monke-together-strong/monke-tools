@@ -6,24 +6,15 @@ import { describe, expect, it } from "vite-plus/test";
 import { CheckoutResourceStore } from "../src/checkout-resource-store.ts";
 import { resolveResourceCommands } from "../src/resources.ts";
 import { createRuntime, hashKey } from "../src/runtime.ts";
-import type { RepoConfig, ResourceCommandConfig, Runtime } from "../src/types.ts";
+import type { RepoConfig, ResourceCommandConfig } from "../src/types.ts";
 import { makeTempDir } from "./helpers.ts";
-import { createTestRuntime } from "./runtime-fixture.ts";
 
 describe("resources", () => {
   it("treats resource runner output with a BOM as a protocol violation", async () => {
     const sourceRoot = makeTempDir("resources-output-bom");
+    const module = path.join(sourceRoot, "example.ts");
 
-    const runtime: Runtime = {
-      ...createTestRuntime({ cwd: sourceRoot, env: {}, onStderr() {}, onStdout() {} }),
-      async execAsync(_command, args) {
-        await Bun.write(args?.[5] ?? "", '\uFEFF{"value":{"VALUE":"allocated"}}');
-
-        return { exitCode: 0, stderr: "", stdout: "" };
-      }
-    };
-
-    await expect(
+    const resolve = () =>
       resolveResourceCommands({
         existingRepoState: undefined,
         onResolvedCommandOutputs() {},
@@ -32,12 +23,26 @@ describe("resources", () => {
         ]),
         resourceValues: [],
         rootSourceRoot: sourceRoot,
-        runtime,
+        runtime: createRuntime({ cwd: sourceRoot }),
         session: "",
         store: new CheckoutResourceStore(path.join(sourceRoot, "home")),
         worktreePath: sourceRoot
-      })
-    ).rejects.toThrow("runner protocol violation");
+      });
+
+    // Exit after writing the envelope so the normal runner cannot overwrite these bytes.
+    const publish = (prefix: string) => {
+      writeFileSync(
+        module,
+        `await Bun.write(process.argv.at(-1), ${JSON.stringify(`${prefix}{"value":{"VALUE":"allocated"}}`)}); process.exit(0);`
+      );
+    };
+
+    publish("");
+    await expect(resolve()).resolves.toMatchObject({
+      commands: [{ outputs: [{ env: "VALUE", value: "allocated" }] }]
+    });
+    publish("\uFEFF");
+    await expect(resolve()).rejects.toThrow("runner protocol violation");
   });
 
   it("covers command execution and immediate persistence with the resource command lock", async () => {

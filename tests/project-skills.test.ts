@@ -108,7 +108,7 @@ function writeSkill(source: string, slug: string, body: string) {
 }
 
 describe("project skill installation", () => {
-  it("preserves YAML anchors and comments used by other metadata when overriding descriptions", async () => {
+  it("applies project description overrides while preserving YAML metadata and refreshing every target", async () => {
     const f = fixture();
     write(
       f.source,
@@ -135,23 +135,6 @@ describe("project skill installation", () => {
     });
     expect(markdown).toContain("# Keep this comment");
     expect(markdown.split("---")[2]).toBe("\nInstructions.\n");
-  });
-
-  it("applies project description overrides to every target and keeps them across source refresh", async () => {
-    const f = fixture();
-    await runCliAsync(["skills", "add", f.source, "--project", "--name", "ms"], f.runtime);
-    await runCliAsync(
-      [
-        "skills",
-        "policy",
-        "ms",
-        "ms-view",
-        "--project",
-        "--description",
-        "Use to view local files."
-      ],
-      f.runtime
-    );
     writeSkill(f.source, "ms-view", "Updated instructions.\n");
     await runCliAsync(["skills", "update", "--project"], f.runtime);
 
@@ -272,46 +255,6 @@ describe("project skill installation", () => {
     }
   );
 
-  it.each([false, true])(
-    "restores project projections after a failed exclusion write with an internal alias=%s",
-    async (alias) => {
-      const f = fixture();
-      const physical = path.join(f.repo, alias ? "local-skills" : ".claude/skills");
-      mkdirSync(physical, { recursive: true });
-
-      if (alias) {
-        symlinkSync(physical, path.join(f.repo, ".claude/skills"), "dir");
-      }
-
-      const exclude = path.join(f.repo, ".git/info/exclude");
-      const original = read(f.repo, ".git/info/exclude");
-      f.runtime.writeStderr = (message) => {
-        if (message.startsWith("Linked monke-tools skills")) {
-          chmodSync(exclude, 0o444);
-        }
-      };
-
-      try {
-        await expect(
-          runCliAsync(["skills", "add", f.source, "--project"], f.runtime)
-        ).rejects.toThrow(/not writable/u);
-        expect(readImportRecipeStore(f.registry).recipes).toStrictEqual([]);
-
-        for (const destination of f.installedAt(f.repo, "ms-view")) {
-          expect(existsSync(destination)).toBeFalsy();
-        }
-
-        expect(realpathSync(path.join(f.repo, ".claude/skills"))).toBe(physical);
-        expect(existsSync(path.join(physical, "ms-view"))).toBeFalsy();
-        expect(existsSync(path.join(physical, ".monke-tools-flat-skills.json"))).toBeFalsy();
-        expect(read(f.repo, ".git/info/exclude")).toBe(original);
-        expect(read(f.source, "ms-view/SKILL.md")).toContain("First version.");
-      } finally {
-        chmodSync(exclude, 0o644);
-      }
-    }
-  );
-
   it("preserves the source, unrelated project skills, and Git exclusions on removal", async () => {
     const f = fixture();
     write(f.repo, ".git/info/exclude", "# User exclusions\nlocal-notes\n");
@@ -332,25 +275,19 @@ describe("project skill installation", () => {
     expect(readImportRecipeStore(f.registry).recipes).toStrictEqual([]);
   });
 
-  it("upgrades a pre-manifest project Skill namespace on the next project update", async () => {
+  it("rediscovers added and removed folders on project update", async () => {
     const f = fixture();
-    await runCliAsync(["skills", "add", f.source, "--project"], f.runtime);
+    await runCliAsync(["skills", "add", f.source, "--name", "ms", "--project"], f.runtime);
     const namespace = path.join(f.repo, ".agents/skills/monke-tools");
     rmSync(path.join(namespace, ".monke-tools-namespace.json"));
+    rmSync(path.join(f.source, "ms-share"), { recursive: true });
+    writeSkill(f.source, "ms-ops", "New skill.\n");
     await runCliAsync(["skills", "update", "--project"], f.runtime);
     expect(JSON.parse(read(namespace, ".monke-tools-namespace.json"))).toMatchObject({
       links: [{ name: "imported", sourcePath: path.join(f.registry, "skills/imported") }],
       managedBy: "monke-tools",
       version: 1
     });
-  });
-
-  it("rediscovers added and removed folders on project update", async () => {
-    const f = fixture();
-    await runCliAsync(["skills", "add", f.source, "--name", "ms", "--project"], f.runtime);
-    rmSync(path.join(f.source, "ms-share"), { recursive: true });
-    writeSkill(f.source, "ms-ops", "New skill.\n");
-    await runCliAsync(["skills", "update", "--project"], f.runtime);
 
     for (const destination of f.installedAt(f.repo, "ms-ops")) {
       expect(realpathSync(destination)).toBe(path.join(f.source, "ms-ops"));

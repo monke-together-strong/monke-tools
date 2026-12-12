@@ -139,10 +139,7 @@ export const SETTLED_BLOCKERS: ReadonlySet<SessionCleanupBlocker> = new Set([
 export function decideSessionCleanupEligibility(
   snapshot: SessionCleanupEvidence
 ): SessionCleanupDecision {
-  const members = snapshot.members.map((member) =>
-    decideSessionCleanupMember(snapshot.rootSourceRoot, member)
-  );
-
+  const members = snapshot.members.map(decideSessionCleanupMember);
   const session = decideSession(snapshot, members);
 
   return { ...session, members, readiness: cleanupReadiness(snapshot, members, session.eligible) };
@@ -236,10 +233,7 @@ function decideSession(
   };
 }
 
-export function decideSessionCleanupMember(
-  rootSourceRoot: string | null,
-  member: SessionCleanupMember
-): SessionCleanupMemberDecision {
+function decideSessionCleanupMember(member: SessionCleanupMember): SessionCleanupMemberDecision {
   if (member.mode === "gone" || member.mode === "stale") {
     return { code: "owned-worktree-gone", eligible: true, evidence: [], status: "eligible" };
   }
@@ -261,7 +255,6 @@ export function decideSessionCleanupMember(
   return decideCleanupEligibility({
     ...member.evidence,
     candidate: {
-      role: samePath(member.sourceRoot, rootSourceRoot ?? "") ? "root" : "dependency",
       sessionBranch: member.evidence.candidate.sessionBranch,
       sourceRoot: member.sourceRoot,
       worktreePath: member.worktreePath
@@ -432,7 +425,6 @@ export async function inspectSessionCleanup(
                   collector,
                   {
                     archiveUntracked: options.archiveUntracked,
-                    role: samePath(repo.sourceRoot, state.rootSourceRoot) ? "root" : "dependency",
                     sessionBranch: state.session,
                     sourceRoot: repo.sourceRoot,
                     worktreePath: repo.worktreePath

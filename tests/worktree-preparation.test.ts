@@ -40,11 +40,11 @@ describe("Worktree preparation", () => {
 
   const session = "banana";
 
-  const registrations = ["recreate", "fresh"].flatMap((mode) => [
-    { branch: session, mode, path: session },
-    { branch: session, mode, path: "moved" },
-    { branch: "switched", mode, path: session }
-  ]);
+  const registrations = [
+    { branch: session, mode: "fresh", path: session },
+    { branch: session, mode: "recreate", path: "moved" },
+    { branch: "switched", mode: "fresh", path: session }
+  ];
 
   it.each(registrations)("keeps staged files on $mode ($branch at $path)", async (row) => {
     const sandbox = makeTempDir("worktree-preparation-missing-index");

@@ -107,6 +107,15 @@ describe("adopting an Ordinary worktree", () => {
     expect(rematerialized.stderr).not.toContain("Adopting ");
 
     runMonke({ args: ["resources", "acquire"], cwd: foreignPath, monkeHome: home });
+
+    const fromDep = runMonkeCapturingFailure({
+      args: ["materialize"],
+      cwd: depWorktree,
+      monkeHome: home
+    });
+
+    expect(fromDep.error?.message).toContain(`belongs to Session ${SESSION} as a dependency`);
+    expect(fromDep.error?.message).toContain(foreignPath);
   });
 
   it("creates missing dependency branches from Source HEAD when the dependency Source checkout is dirty", () => {
@@ -146,21 +155,6 @@ describe("adopting an Ordinary worktree", () => {
     expect(git(secondDepWorktree, ["rev-parse", "HEAD"])).toBe(depHeadFull);
     expect(second.stderr).toContain(`detached@${headSha}; 1 uncommitted entry in `);
     expect(second.stderr).toContain(" was not carried.");
-  });
-
-  it("directs materialize from an owned dependency worktree to the Session Root worktree", () => {
-    const { foreignPath, home } = createAdoptionFixture("adopt-from-dep");
-    runMonke({ args: ["materialize"], cwd: foreignPath, monkeHome: home });
-    const depWorktree = path.join(home, "worktrees", "dep", SESSION);
-
-    const fromDep = runMonkeCapturingFailure({
-      args: ["materialize"],
-      cwd: depWorktree,
-      monkeHome: home
-    });
-
-    expect(fromDep.error?.message).toContain(`belongs to Session ${SESSION} as a dependency`);
-    expect(fromDep.error?.message).toContain(foreignPath);
   });
 
   it("refuses materialize when a retained Session still has a pending dirty carry", () => {

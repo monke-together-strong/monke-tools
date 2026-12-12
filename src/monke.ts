@@ -186,7 +186,6 @@ export async function spawnSessionLocked(request: {
 
   await runSessionMaterialization({
     nodes: createSpawnMaterializationNodes(execution),
-    onCheckpoint: execution.runtime.sessionMaterializationBoundary,
     retryCommand: formatSpawnRetryCommand(execution.session, execution.sourcePlan),
     rootSourceRoot: execution.rootSourceRoot,
     state: execution.sessionState,
@@ -905,7 +904,6 @@ export async function runMaterialize(runtime: Runtime) {
 
     await runSessionMaterialization({
       nodes: createMaterializeNodes(execution),
-      onCheckpoint: runtime.sessionMaterializationBoundary,
       retryCommand: "mt materialize",
       rootSourceRoot: execution.context.sourceRoot,
       state: execution.sessionState,

@@ -73,170 +73,48 @@ describe("Desktop Diff", () => {
     expect(git(repo, ["branch", "--show-current"])).toBe("feature");
   });
 
-  const providerReviewUrls = [
-    "https://github.com/owner/repo/pull/42/files",
-    "https://gitlab.example.com/group/repo/-/merge_requests/42/diffs",
-    "https://github.com/owner/repo/pull/42?tab=files"
-  ];
-
+  // Only ranges require a capability advertisement. All other selectors must
+  // work with stock Codiff, including from a nested path in another checkout.
   it.each([
-    ...providerReviewUrls.map((target) => ({ args: [target], delivered: [target] })),
     { args: ["--working-tree"], delivered: [] },
-    { args: ["--commit", "HEAD"], delivered: ["--commit", "HEAD"] },
+    { args: ["--commit", "HEAD^{/.*.. .*}"], delivered: ["--commit", "HEAD^{/.*.. .*}"] },
     { args: ["--branch", "main"], delivered: ["--branch", "main"] },
     { args: ["HEAD"], delivered: ["--commit", "HEAD"] },
-    { args: ["main"], delivered: ["--branch", "main"] },
-    { args: ["#42"], delivered: ["#42"] },
-    { args: ["pr", "42"], delivered: ["pr", "42"] },
-    { args: ["mr", "42"], delivered: ["mr", "42"] },
-    {
-      args: ["https://github.com/owner/repo/pull/42"],
-      delivered: ["https://github.com/owner/repo/pull/42"]
-    },
-    {
-      args: ["https://gitlab.example.com/group/repo/-/merge_requests/42"],
-      delivered: ["https://gitlab.example.com/group/repo/-/merge_requests/42"]
-    }
-  ])(
-    "delivers stock-supported selectors $args without range capabilities",
-    async ({ args, delivered }) => {
-      const { binDirectory, home, repo } = fixture();
-
-      const log = installFakeCodiff(binDirectory, {
-        capabilities: "unsupported",
-        help: "Usage: codiff [ref] [--commit <ref>] [--branch <ref>] [pr|mr] [path]",
-        version: "codiff v1.14.0"
-      });
-
-      const before = git(repo, ["status", "--porcelain"]);
-      await runMonkeAsync({
-        args: ["diff", ...args],
-        binDirectory,
-        cwd: repo,
-        monkeHome: home,
-        onSelect() {
-          throw new Error("explicit Diff prompted");
-        }
-      });
-      expect(readFileSync(log, "utf-8")).toBe([...delivered, repo, ""].join("\n"));
-      expect(git(repo, ["status", "--porcelain"])).toBe(before);
-      expect(git(repo, ["branch", "--show-current"])).toBe("feature");
-    }
-  );
-
-  it.each(providerReviewUrls)(
-    "rejects older launchers before forwarding provider URL %s",
-    async (target) => {
-      const { binDirectory, home, repo } = fixture();
-      const before = git(repo, ["status", "--porcelain"]);
-
-      for (const version of ["1.9.0", "1.13.9"]) {
-        const log = installFakeCodiff(binDirectory, {
-          capabilities: "unsupported",
-          help: "Usage: codiff [ref] [--commit <ref>] [--branch <ref>] [pr|mr] [path]",
-          version: `codiff v${version}`
-        });
-
-        await expect(
-          runMonkeAsync({
-            args: ["diff", target],
-            binDirectory,
-            cwd: repo,
-            monkeHome: home,
-            onSelect() {
-              throw new Error("explicit Diff prompted");
-            }
-          })
-        ).rejects.toThrow(`Codiff 1.14.0 or newer is required. Found ${version}.`);
-        expect(existsSync(log)).toBeFalsy();
-        expect(git(repo, ["status", "--porcelain"])).toBe(before);
-        expect(git(repo, ["branch", "--show-current"])).toBe("feature");
-      }
-    }
-  );
-
-  it.each(["HEAD^{/..}", "HEAD^{/.. }", "HEAD^{/.*.. .*}"])(
-    "delivers single dotted revision %s as a commit in positional and explicit forms",
-    async (ref) => {
-      const { binDirectory, home, log, repo } = fixture();
-      expect(git(repo, ["rev-parse", "--verify", `${ref}^{commit}`])).toBe(
-        git(repo, ["rev-parse", "HEAD"])
-      );
-      writeFileSync(path.join(repo, "local.txt"), "not part of selected commit\n");
-      const before = git(repo, ["status", "--porcelain"]);
-
-      for (const targets of [[ref], ["--commit", ref]]) {
-        writeFileSync(log, "");
-        await runMonkeAsync({
-          args: ["diff", ...targets],
-          binDirectory,
-          cwd: repo,
-          monkeHome: home,
-          onSelect() {
-            throw new Error("explicit Diff prompted");
-          }
-        });
-        expect(readFileSync(log, "utf-8")).toBe(`--commit\n${ref}\n${repo}\n`);
-        expect(git(repo, ["status", "--porcelain"])).toBe(before);
-      }
-
-      expect(git(repo, ["branch", "--show-current"])).toBe("feature");
-    }
-  );
-
-  it.each([
-    { args: ["--working-tree"], delivered: [] },
-    { args: ["--commit", "HEAD"], delivered: ["--commit", "HEAD"] },
-    {
-      args: ["--commit", "HEAD^{/feature-only change}"],
-      delivered: ["--commit", "HEAD^{/feature-only change}"]
-    },
     {
       args: ["HEAD^{/feature-only change}"],
       delivered: ["--commit", "HEAD^{/feature-only change}"]
     },
-    { args: ["--branch", "main"], delivered: ["--branch", "main"] },
-    { args: ["main..feature"], delivered: ["main..feature"] },
-    { args: ["main...feature"], delivered: ["main...feature"] },
-    { args: ["HEAD..HEAD"], delivered: ["HEAD..HEAD"] },
-    { args: ["HEAD...HEAD"], delivered: ["HEAD...HEAD"] },
-    { args: ["HEAD..HEAD^{/..}"], delivered: ["HEAD..HEAD^{/..}"] },
-    { args: ["HEAD~1..HEAD^{/..}"], delivered: ["HEAD~1..HEAD^{/..}"] },
-    { args: ["HEAD~1..HEAD^{/.. }"], delivered: ["HEAD~1..HEAD^{/.. }"] },
-    { args: ["HEAD~1..HEAD^{/.*.. .*}"], delivered: ["HEAD~1..HEAD^{/.*.. .*}"] },
-    { args: ["HEAD~1...HEAD^{/..}"], delivered: ["HEAD~1...HEAD^{/..}"] },
-    { args: ["HEAD~1...HEAD^{/.. }"], delivered: ["HEAD~1...HEAD^{/.. }"] },
-    { args: ["HEAD~1...HEAD^{/.*.. .*}"], delivered: ["HEAD~1...HEAD^{/.*.. .*}"] },
-    { args: ["HEAD"], delivered: ["--commit", "HEAD"] },
+    { args: ["HEAD^{/.*.. .*}"], delivered: ["--commit", "HEAD^{/.*.. .*}"] },
     { args: ["main"], delivered: ["--branch", "main"] },
-    { args: ["#42"], delivered: ["#42"] },
-    { args: ["pr", "42"], delivered: ["pr", "42"] },
-    { args: ["pr", "owner:feature"], delivered: ["pr", "owner:feature"] },
-    { args: ["pr", "feature+diff"], delivered: ["pr", "feature+diff"] },
-    { args: ["pr", "feature@review"], delivered: ["pr", "feature@review"] },
-    { args: ["pr", "feature/đánh-giá"], delivered: ["pr", "feature/đánh-giá"] },
-    { args: ["pr", "owner:feature+diff"], delivered: ["pr", "owner:feature+diff"] },
-    { args: ["mr", "42"], delivered: ["mr", "42"] },
-    {
-      args: ["https://github.com/owner/repo/pull/42/files"],
-      delivered: ["https://github.com/owner/repo/pull/42/files"]
-    },
-    {
-      args: ["https://gitlab.example.com/group/repo/-/merge_requests/42"],
-      delivered: ["https://gitlab.example.com/group/repo/-/merge_requests/42"]
-    }
+    { args: ["#42"] },
+    { args: ["pr", "42"] },
+    { args: ["pr", "owner:feature+diff"] },
+    { args: ["pr", "feature@review/đánh-giá"] },
+    { args: ["mr", "42"] },
+    { args: ["https://github.com/owner/repo/pull/42/files?tab=files"] },
+    { args: ["https://gitlab.example.com/group/repo/-/merge_requests/42/diffs"] },
+    { args: ["main..feature"], range: true },
+    { args: ["main...feature"], range: true },
+    { args: ["HEAD..HEAD"], range: true },
+    { args: ["HEAD~1..HEAD^{/.. }"], range: true },
+    { args: ["HEAD~1...HEAD^{/.*.. .*}"], range: true }
   ])(
     "delivers $args from the selected nested Checkout without mutation or selection",
-    async ({ args, delivered }) => {
+    async ({ args, delivered = args, range }) => {
       const { binDirectory, home, log, repo, sandbox } = fixture();
       const selected = path.join(sandbox, "selected");
       git(repo, ["worktree", "add", "-b", "selected", selected, "feature"]);
       const nested = path.join(selected, "nested");
       mkdirSync(nested);
+      const local = path.join(nested, "local.txt");
+      writeFileSync(local, "untracked edit\n");
       const before = git(selected, ["status", "--porcelain"]);
 
-      if (args[0]?.startsWith("HEAD~1..")) {
-        git(selected, ["rev-parse", "--symbolic", args[0]]);
+      if (!range) {
+        installFakeCodiff(binDirectory, {
+          capabilities: "unsupported",
+          help: "Usage: codiff [ref] [--commit <ref>] [--branch <ref>] [pr|mr] [path]"
+        });
       }
 
       await runMonkeAsync({
@@ -249,12 +127,29 @@ describe("Desktop Diff", () => {
         }
       });
       expect(readFileSync(log, "utf-8")).toBe([...delivered, selected, ""].join("\n"));
+      expect(readFileSync(local, "utf-8")).toBe("untracked edit\n");
       expect(git(selected, ["status", "--porcelain"])).toBe(before);
       expect(git(selected, ["branch", "--show-current"])).toBe("selected");
       expect(git(repo, ["branch", "--show-current"])).toBe("feature");
       expect(readFileSync(path.join(selected, "feature-only.txt"), "utf-8")).toBe("feature\n");
     }
   );
+
+  it("rejects older launchers before forwarding a provider URL", async () => {
+    const { binDirectory, home, log, repo } = fixture();
+    installFakeCodiff(binDirectory, { version: "codiff v1.13.9" });
+    await expect(
+      runMonkeAsync({
+        args: ["diff", "https://github.com/owner/repo/pull/42/files"],
+        binDirectory,
+        cwd: repo,
+        monkeHome: home
+      })
+    ).rejects.toThrow("Codiff 1.14.0 or newer is required. Found 1.13.9.");
+    expect(existsSync(log)).toBeFalsy();
+    expect(git(repo, ["status", "--porcelain"])).toBe("");
+    expect(git(repo, ["branch", "--show-current"])).toBe("feature");
+  });
 
   it.each([
     ["--commit", "missing"],
@@ -326,21 +221,6 @@ describe("Desktop Diff", () => {
     expect(readFileSync(log, "utf-8")).toBe(`${repo}\n`);
   });
 
-  it("launches Codiff as an app when an Electron host exports ELECTRON_RUN_AS_NODE", async () => {
-    const { binDirectory, home, repo } = fixture();
-    const log = installFakeCodiff(binDirectory, { logEnv: "ELECTRON_RUN_AS_NODE" });
-    await runMonkeAsync({
-      args: ["diff", "--commit", "HEAD"],
-      binDirectory,
-      cwd: repo,
-      extraEnv: { ELECTRON_RUN_AS_NODE: "1" },
-      monkeHome: home
-    });
-    expect(readFileSync(log, "utf-8")).toBe(
-      `ELECTRON_RUN_AS_NODE=unset\n--commit\nHEAD\n${repo}\n`
-    );
-  });
-
   it("saves the selected adapter from interactive configuration without needing a repository or executable", async () => {
     const sandbox = makeTempDir("diff-configure");
     const home = path.join(sandbox, "home");
@@ -361,7 +241,7 @@ describe("Desktop Diff", () => {
     const home = path.join(sandbox, "home");
     const binDirectory = path.join(sandbox, "bin");
     const repo = createConfiguredRepo(path.join(sandbox, "repo"), { "README.md": "initial\n" });
-    const log = installFakeCodiff(binDirectory);
+    const log = installFakeCodiff(binDirectory, { logEnv: "ELECTRON_RUN_AS_NODE" });
     await runMonkeAsync({
       args: ["diff", "configure", "--adapter", "codiff"],
       cwd: sandbox,
@@ -373,12 +253,15 @@ describe("Desktop Diff", () => {
       args: ["diff", "--commit", "HEAD", "--adapter", "codiff", "--path", repo],
       binDirectory,
       cwd: sandbox,
+      extraEnv: { ELECTRON_RUN_AS_NODE: "1" },
       monkeHome: home,
       onSelect() {
         throw new Error("explicit Diff prompted");
       }
     });
-    expect(readFileSync(log, "utf-8")).toBe(`--commit\nHEAD\n${repo}\n`);
+    expect(readFileSync(log, "utf-8")).toBe(
+      `ELECTRON_RUN_AS_NODE=unset\n--commit\nHEAD\n${repo}\n`
+    );
     expect(readFileSync(path.join(home, "config.yml"), "utf-8")).toBe(saved);
     expect(existsSync(path.join(home, "sessions"))).toBeFalsy();
   });

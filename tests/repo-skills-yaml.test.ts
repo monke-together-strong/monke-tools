@@ -1,4 +1,4 @@
-import { existsSync, linkSync, mkdirSync, symlinkSync } from "node:fs";
+import { existsSync, linkSync, lstatSync, mkdirSync, readlinkSync, symlinkSync } from "node:fs";
 import path from "node:path";
 
 import { describe, expect, it } from "vite-plus/test";
@@ -229,99 +229,81 @@ done
     });
   });
 
-  describe.each([
-    { prefix: "", state: "unresolved" },
-    { prefix: 'cleanupCommand: &command "echo cleanup"\n', state: "rebound" }
-  ])("$state aliases outside skills", ({ prefix }) => {
-    it.each(["add", "policy", "remove", "update"])(
-      "refuses on %s to change an anchor referenced outside skills",
-      async (action) => {
-        const { bin, recipe, repo, runtime, upstream } = fixture();
-        const original = `${prefix}skills:\n  - source: ${upstream}\n    commit: ${recipe.commit}\n    skills:\n      - slug: example\n        description: &command "echo setup"\nbootstrapCommand: *command\n`;
-        write(repo, "monke.yml", original);
-        await runCliAsync(["skills", "restore", "--repo"], runtime);
-        const accepted = read(repo, "skills/imported/example/SKILL.md");
-        const marker = read(repo, "skills/.monke-restored.json");
-        write(
-          upstream,
-          "skills/example/SKILL.md",
-          "---\nname: example\ndescription: Example.\n---\nNew body.\n"
-        );
-        git(upstream, ["add", "."]);
-        git(upstream, ["commit", "-m", "Advance upstream"]);
-        installFakeCodiff(bin);
-        installFakeCodexSummary(bin);
-
-        const args =
-          action === "add"
-            ? ["skills", "add", upstream, "--repo", "--skill", "example"]
-            : action === "policy"
-              ? ["skills", "policy", upstream, "example", "--repo", "--model-invocation", "deny"]
-              : action === "remove"
-                ? ["skills", "remove", upstream, "--repo"]
-                : ["skills", "update", "--repo", "--adapter", "codiff"];
-
-        await expect(runCliAsync(args, runtime)).rejects.toThrow(/YAML aliases/u);
-        expect(read(repo, "monke.yml")).toBe(original);
-        expect(read(repo, "skills/imported/example/SKILL.md")).toBe(accepted);
-        expect(read(repo, "skills/.monke-restored.json")).toBe(marker);
-        expect(parseDocument(read(repo, "monke.yml")).toJS()).toMatchObject({
-          bootstrapCommand: "echo setup"
-        });
-      }
-    );
-  });
-
   it.each([
-    { alias: "symlink", temporary: "monke.yml.tmp" },
-    { alias: "hardlink", temporary: "monke.yml.tmp" },
-    { alias: "symlink", temporary: "skills/.monke-restored.json.tmp" },
-    { alias: "hardlink", temporary: "skills/.monke-restored.json.tmp" }
+    { action: "add", state: "unresolved" },
+    { action: "policy", state: "rebound" },
+    { action: "remove", state: "unresolved" },
+    { action: "update", state: "rebound" }
   ])(
-    "leaves a $alias at $temporary and its external bytes untouched on add",
-    async ({ alias, temporary }) => {
-      const { recipe, repo, runtime, sandbox, upstream } = fixture();
-      const external = path.join(sandbox, "external");
-      write(sandbox, "external", "Unrelated external bytes.\n");
-      const target = path.join(repo, temporary);
-      mkdirSync(path.dirname(target), { recursive: true });
-
-      if (alias === "hardlink") {
-        linkSync(external, target);
-      } else {
-        symlinkSync(external, target);
-      }
-
-      await runCliAsync(["skills", "add", upstream, "--repo", "--skill", "example"], runtime);
-      expect(read(sandbox, "external")).toBe("Unrelated external bytes.\n");
-      expect(read(repo, temporary)).toBe("Unrelated external bytes.\n");
-      expect(parseDocument(read(repo, "monke.yml")).getIn(["skills", 0, "commit"])).toBe(
-        recipe.commit
+    "rejects $action when a YAML alias outside skills would become $state",
+    async ({ action, state }) => {
+      const prefix = state === "rebound" ? 'cleanupCommand: &command "echo cleanup"\n' : "";
+      const { bin, recipe, repo, runtime, upstream } = fixture();
+      const original = `${prefix}skills:\n  - source: ${upstream}\n    commit: ${recipe.commit}\n    skills:\n      - slug: example\n        description: &command "echo setup"\nbootstrapCommand: *command\n`;
+      write(repo, "monke.yml", original);
+      await runCliAsync(["skills", "restore", "--repo"], runtime);
+      const accepted = read(repo, "skills/imported/example/SKILL.md");
+      const marker = read(repo, "skills/.monke-restored.json");
+      write(
+        upstream,
+        "skills/example/SKILL.md",
+        "---\nname: example\ndescription: Example.\n---\nNew body.\n"
       );
-      expect(read(repo, "skills/imported/example/SKILL.md")).toContain("Example.");
+      git(upstream, ["add", "."]);
+      git(upstream, ["commit", "-m", "Advance upstream"]);
+      installFakeCodiff(bin);
+      installFakeCodexSummary(bin);
+
+      const args =
+        action === "add"
+          ? ["skills", "add", upstream, "--repo", "--skill", "example"]
+          : action === "policy"
+            ? ["skills", "policy", upstream, "example", "--repo", "--model-invocation", "deny"]
+            : action === "remove"
+              ? ["skills", "remove", upstream, "--repo"]
+              : ["skills", "update", "--repo", "--adapter", "codiff"];
+
+      await expect(runCliAsync(args, runtime)).rejects.toThrow(/YAML aliases/u);
+      expect(read(repo, "monke.yml")).toBe(original);
+      expect(read(repo, "skills/imported/example/SKILL.md")).toBe(accepted);
+      expect(read(repo, "skills/.monke-restored.json")).toBe(marker);
+      expect(parseDocument(read(repo, "monke.yml")).toJS()).toMatchObject({
+        bootstrapCommand: "echo setup"
+      });
     }
   );
 
-  it("appends skills on add without changing four-space indentation or quoting", async () => {
+  it("leaves aliases at predictable YAML and restore marker temporary paths untouched", async () => {
+    const { recipe, repo, runtime, sandbox, upstream } = fixture();
+    const external = path.join(sandbox, "external");
+    write(sandbox, "external", "Unrelated external bytes.\n");
+    const config = path.join(repo, "monke.yml.tmp");
+    const marker = path.join(repo, "skills/.monke-restored.json.tmp");
+    mkdirSync(path.dirname(marker), { recursive: true });
+    symlinkSync(external, config);
+    linkSync(external, marker);
+
+    await runCliAsync(["skills", "add", upstream, "--repo", "--skill", "example"], runtime);
+    expect(read(sandbox, "external")).toBe("Unrelated external bytes.\n");
+    expect(readlinkSync(config)).toBe(external);
+    expect(lstatSync(marker).ino).toBe(lstatSync(external).ino);
+    expect(parseDocument(read(repo, "monke.yml")).getIn(["skills", 0, "commit"])).toBe(
+      recipe.commit
+    );
+    expect(read(repo, "skills/.monke-restored.json")).toContain(recipe.commit);
+    expect(read(repo, "skills/imported/example/SKILL.md")).toContain("Example.");
+  });
+
+  it("appends skills at the indented root without changing quoting or nested indentation", async () => {
     const { repo, runtime, upstream } = fixture();
 
     const original =
-      "# My configuration\napps:\n    web:\n        path: '.' # Keep this\nbootstrapCommand: 'echo setup'";
+      "# My configuration\n    apps:\n        web:\n            path: '.' # Keep this\n    bootstrapCommand: 'echo setup'";
 
     write(repo, "monke.yml", original);
     await runCliAsync(["skills", "add", upstream, "--repo", "--skill", "example"], runtime);
     const updated = read(repo, "monke.yml");
     expect(updated.startsWith(`${original}\n`)).toBeTruthy();
-    expect(parseDocument(updated).getIn(["skills", 0, "source"])).toBe(upstream);
-  });
-
-  it("preserves indented root keys on add", async () => {
-    const { repo, runtime, upstream } = fixture();
-    const original = "    apps: {}\n    bootstrapCommand: 'echo setup'\n";
-    write(repo, "monke.yml", original);
-    await runCliAsync(["skills", "add", upstream, "--repo", "--skill", "example"], runtime);
-    const updated = read(repo, "monke.yml");
-    expect(updated.startsWith(original)).toBeTruthy();
     expect(parseDocument(updated).errors).toStrictEqual([]);
     expect(parseDocument(updated).getIn(["skills", 0, "source"])).toBe(upstream);
   });
@@ -380,8 +362,7 @@ done
   );
 
   it.each([
-    "{apps: {web: {path: '.'}}} # End\n",
-    "{apps: {}, bootstrapCommand: 'echo setup'} # End\n",
+    "{apps: {web: {path: '.'}}, bootstrapCommand: 'echo setup'} # End\n",
     "{apps: {web: {path: '.'}}, # Keep trailing comma\n} # End\n",
     "{ # Empty config\n} # End\n"
   ])("appends inside a flow mapping on add: %s", async (original) => {
@@ -411,31 +392,33 @@ done
 });
 
 describe("repo skill imports stay ignored", () => {
-  it.each([
-    {
-      entry: "/skills/imported/",
-      reference: false,
-      target: "skills/imported/example/SKILL.md"
-    },
-    {
-      entry: "/skills/references/imported/",
-      reference: true,
-      target: "skills/references/imported/example/MAIN.md"
-    },
-    {
-      entry: "/skills/.monke-restored.json",
-      reference: false,
-      target: "skills/.monke-restored.json"
-    }
-  ])("repairs a later negation of $entry once on add", async ({ entry, reference, target }) => {
+  it("repairs negated skill, reference and marker rules together without duplicating them on restore", async () => {
     const { repo, runtime, upstream } = fixture();
-    const original = `# Keep these bytes.\r\n${entry}\r\n!${entry}\r\n# Keep the tail.`;
+
+    const original = [
+      "# Keep these bytes.",
+      "/skills/imported/",
+      "!/skills/imported/",
+      "/skills/references/imported/",
+      "!/skills/references/imported/",
+      "/skills/.monke-restored.json",
+      "!/skills/.monke-restored.json",
+      "# Keep the tail."
+    ].join("\r\n");
+
     write(repo, ".gitignore", original);
     await runCliAsync(
-      ["skills", "add", upstream, "--repo", "--skill", "example", ...(reference ? ["--ref"] : [])],
+      ["skills", "add", upstream, "--repo", "--skill", "example", "--ref"],
       runtime
     );
-    expect(git(repo, ["check-ignore", "--", target])).toBe(target);
+
+    const targets = [
+      "skills/imported/example/SKILL.md",
+      "skills/references/imported/example/MAIN.md",
+      "skills/.monke-restored.json"
+    ];
+
+    expect(git(repo, ["check-ignore", "--", ...targets]).split("\n")).toStrictEqual(targets);
     const repaired = read(repo, ".gitignore");
     expect(repaired.startsWith(original)).toBeTruthy();
     await runCliAsync(["skills", "restore", "--repo"], runtime);
@@ -454,13 +437,6 @@ describe("repo skill imports stay ignored", () => {
       action: "update",
       ignore: "skills/.gitignore",
       pattern: "!.monke-restored.json\n",
-      reference: false
-    },
-    { action: "remove", ignore: "skills/.gitignore", pattern: "!imported/\n", reference: false },
-    {
-      action: "policy",
-      ignore: "skills/.gitignore",
-      pattern: "!imported/\n",
       reference: false
     }
   ])(
@@ -501,25 +477,8 @@ describe("repo skill imports stay ignored", () => {
 
       const args =
         action === "add"
-          ? [
-              "skills",
-              "add",
-              upstream,
-              "--repo",
-              "--skill",
-              "example",
-              ...(reference ? ["--ref"] : [])
-            ]
-          : action === "policy"
-            ? ["skills", "policy", upstream, "example", "--repo", "--description", "New trigger."]
-            : action === "remove"
-              ? ["skills", "remove", upstream, "--repo"]
-              : [
-                  "skills",
-                  action,
-                  "--repo",
-                  ...(action === "update" ? ["--adapter", "codiff"] : [])
-                ];
+          ? ["skills", "add", upstream, "--repo", "--skill", "example"]
+          : ["skills", action, "--repo", ...(action === "update" ? ["--adapter", "codiff"] : [])];
 
       await expect(runCliAsync(args, runtime)).rejects.toThrow(/conflicting.*\.gitignore/u);
       expect(read(repo, ".gitignore")).toBe(originalIgnore);

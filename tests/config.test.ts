@@ -4,10 +4,10 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { loadResolvedGraph } from "../src/config.ts";
 import { createRuntime } from "../src/runtime.ts";
-import { createFiles, createRepo, makeTempDir, write } from "./helpers.ts";
+import { captureThrowMessage, createFiles, createRepo, makeTempDir, write } from "./helpers.ts";
 
 describe("configuration", () => {
-  it("accepts valid local and external config in loadResolvedGraph", () => {
+  it("resolves ordered Seed paths and local and external port mappings in dependency order", () => {
     const sandbox = makeTempDir("config-valid");
 
     const depRoot = createRepo(path.join(sandbox, "dep"), {
@@ -22,16 +22,27 @@ describe("configuration", () => {
       "services/db/.env.local": "PORT=5432\n"
     });
 
-    const root = createRepo(path.join(sandbox, "root"), {
-      "apps/api/.env.local": "PORT=3000\nDATABASE_URL=postgres://localhost:5432/app\n",
+    const root = createFiles(path.join(sandbox, "root"), {
+      "..api/..env": "PORT=3000\n",
       "apps/consumer/.env.local": "DATABASE_URL=postgres://localhost:5432/app\n",
-      "monke.yml": `apps:
+      "apps/web/.env.local": "API_URL=http://localhost:3000\n",
+      "monke.yml": `seedPaths:
+  - scripts/bootstrap.sh
+  - ..seed
+  - apps/frostbite-crawler/data/sessions
+apps:
   api:
-    path: apps/api
-    envFile: .env.local
+    path: ..api
+    envFile: ..env
     mappings:
       - port: API_PORT
         env: PORT
+  web:
+    path: apps/web
+    envFile: .env.local
+    mappings:
+      - port: API_PORT
+        env: API_URL
   consumer:
     path: apps/consumer
     envFile: .env.local
@@ -53,41 +64,19 @@ external:
       depRoot,
       root
     ]);
-    expect(graph.reposByRoot.get(root)?.localPortOrder).toStrictEqual(["API_PORT"]);
-    expect(graph.reposByRoot.get(root)?.externalMappingsInOrder).toStrictEqual([
+    const repo = graph.reposByRoot.get(root);
+    expect(repo?.localPortOrder).toStrictEqual(["API_PORT"]);
+    expect(repo?.appsInOrder.flatMap((app) => app.localMappings)).toStrictEqual([
+      { portKey: "API_PORT", targetApp: "api", targetEnv: "PORT" },
+      { portKey: "API_PORT", targetApp: "web", targetEnv: "API_URL" }
+    ]);
+    expect(repo?.externalMappingsInOrder).toStrictEqual([
       { portKey: "DEP_POSTGRES_PORT", targetApp: "consumer", targetEnv: "DATABASE_URL" }
     ]);
-    expect(graph.reposByRoot.get(root)?.externalInOrder[0]?.pathEnv).toBe("DEP_DIR");
-    expect(graph.reposByRoot.get(root)?.bootstrapCommand).toBeUndefined();
-  });
-
-  it("preserves Seed path order and accepts in-repo names beginning with two dots", () => {
-    const sandbox = makeTempDir("config-dotdot-prefix");
-
-    const root = createFiles(path.join(sandbox, "root"), {
-      "..app/..env": "PORT=3000\n",
-      "..seed": "seeded\n",
-      "apps/frostbite-crawler/data/sessions/hoangbn/Preferences": "{}\n",
-      "monke.yml": `seedPaths:
-  - scripts/bootstrap.sh
-  - ..seed
-  - apps/frostbite-crawler/data/sessions
-apps:
-  api:
-    path: ..app
-    envFile: ..env
-    mappings:
-      - port: API_PORT
-        env: PORT
-`,
-      "scripts/bootstrap.sh": "#!/bin/sh\n"
-    });
-
-    const graph = loadResolvedGraph(createRuntime({ cwd: root }), root);
-    const repo = graph.reposByRoot.get(root);
-
+    expect(repo?.externalInOrder[0]?.pathEnv).toBe("DEP_DIR");
+    expect(repo?.bootstrapCommand).toBeUndefined();
     expect(repo?.appsInOrder.find((app) => app.label === "api")?.absoluteAppPath).toBe(
-      path.join(root, "..app")
+      path.join(root, "..api")
     );
     expect(repo?.appsInOrder.find((app) => app.label === "api")?.relativeEnvFile).toBe("..env");
     expect(repo?.seedPaths).toStrictEqual([
@@ -97,26 +86,41 @@ apps:
     ]);
   });
 
+  it("reports invalid commands, Seed list and dependency pathEnv fields together", () => {
+    const root = makeTempDir("config-invalid-fields");
+    write(
+      root,
+      "monke.yml",
+      `bootstrapCommand: { nested: nope }
+cleanupCommand: ""
+seedPaths: not-a-list
+external:
+  missing:
+    path: ../db
+    mappings: [{ port: DB_PORT, app: api, env: DB_URL }]
+  lowercase:
+    path: ../web
+    pathEnv: web_dir
+    mappings: [{ port: WEB_PORT, app: api, env: WEB_URL }]
+`
+    );
+
+    const message = captureThrowMessage(() => {
+      loadResolvedGraph(createRuntime(), root);
+    });
+
+    expect(message).toContain("bootstrapCommand: must be a non-empty string");
+    expect(message).toContain("cleanupCommand: must be a non-empty string");
+    expect(message).toContain("seedPaths: must be an array");
+    expect(message).toContain("external.missing.pathEnv: must be an uppercase env name");
+    expect(message).toContain("external.lowercase.pathEnv: must be an uppercase env name");
+  });
+
   it.each([
-    {
-      expected: /bootstrapCommand.*non-empty string/u,
-      name: "non-string bootstrapCommand",
-      prefix: "bootstrapCommand:\n  nested: nope"
-    },
     {
       expected: /bootstrapCommand.*non-empty string/u,
       name: "empty bootstrapCommand",
       prefix: 'bootstrapCommand: "   "'
-    },
-    {
-      expected: /cleanupCommand.*non-empty string/u,
-      name: "empty cleanupCommand",
-      prefix: 'cleanupCommand: ""'
-    },
-    {
-      expected: /seedPaths.*must be an array/u,
-      name: "non-array seedPaths",
-      prefix: "seedPaths: apps/frostbite-crawler/data/sessions"
     },
     {
       expected: /seedPaths\[0\].*must resolve inside/u,
@@ -140,91 +144,9 @@ apps:
       prefix: "seedPaths:\n  - apps/.."
     }
   ])("rejects $name in loadResolvedGraph", ({ expected, prefix }) => {
-    const root = createFiles(path.join(makeTempDir("config-invalid-repo"), "root"), {
-      "apps/api/.env.local": "PORT=3000\n",
-      "monke.yml": `${prefix}
-apps:
-  api:
-    path: apps/api
-    envFile: .env.local
-    mappings:
-      - port: API_PORT
-        env: PORT
-`
-    });
-
-    expect(() => loadResolvedGraph(createRuntime({ cwd: root }), root)).toThrow(expected);
-  });
-
-  it("rejects missing external pathEnv in loadResolvedGraph", () => {
-    const sandbox = makeTempDir("config-missing-pathenv");
-    createRepo(path.join(sandbox, "dep"), {
-      "monke.yml": `apps:
-  db:
-    path: services/db
-    envFile: .env.local
-    mappings:
-      - port: DEP_POSTGRES_PORT
-        env: PORT
-`,
-      "services/db/.env.local": "PORT=5432\n"
-    });
-
-    const root = createRepo(path.join(sandbox, "root"), {
-      "apps/api/.env.local": "DATABASE_URL=postgres://localhost:5432/app\n",
-      "monke.yml": `apps:
-  api:
-    path: apps/api
-    envFile: .env.local
-    mappings: []
-external:
-  dep:
-    path: ../dep
-    mappings:
-      - port: DEP_POSTGRES_PORT
-        app: api
-        env: DATABASE_URL
-`
-    });
-
-    expect(() => loadResolvedGraph(createRuntime({ cwd: root }), root)).toThrow(/pathEnv/u);
-  });
-
-  it("rejects invalid external pathEnv in loadResolvedGraph", () => {
-    const sandbox = makeTempDir("config-invalid-pathenv");
-    createRepo(path.join(sandbox, "dep"), {
-      "monke.yml": `apps:
-  db:
-    path: services/db
-    envFile: .env.local
-    mappings:
-      - port: DEP_POSTGRES_PORT
-        env: PORT
-`,
-      "services/db/.env.local": "PORT=5432\n"
-    });
-
-    const root = createRepo(path.join(sandbox, "root"), {
-      "apps/api/.env.local": "DATABASE_URL=postgres://localhost:5432/app\n",
-      "monke.yml": `apps:
-  api:
-    path: apps/api
-    envFile: .env.local
-    mappings: []
-external:
-  dep:
-    path: ../dep
-    pathEnv: dep_dir
-    mappings:
-      - port: DEP_POSTGRES_PORT
-        app: api
-        env: DATABASE_URL
-`
-    });
-
-    expect(() => loadResolvedGraph(createRuntime({ cwd: root }), root)).toThrow(
-      /must be an uppercase env name/u
-    );
+    const root = makeTempDir("config-invalid-repo");
+    write(root, "monke.yml", prefix);
+    expect(() => loadResolvedGraph(createRuntime(), root)).toThrow(expected);
   });
 
   it("rejects duplicate external pathEnv names in loadResolvedGraph", () => {
@@ -252,7 +174,7 @@ external:
       "services/b/.env.local": "PORT=6432\n"
     });
 
-    const root = createRepo(path.join(sandbox, "root"), {
+    const root = createFiles(path.join(sandbox, "root"), {
       "apps/api/.env.local":
         "DATABASE_URL=postgres://localhost:5432/app\nCACHE_URL=redis://localhost:6432/0\n",
       "monke.yml": `apps:
@@ -298,7 +220,7 @@ external:
       "services/db/.env.local": "PORT=5432\n"
     });
 
-    const root = createRepo(path.join(sandbox, "root"), {
+    const root = createFiles(path.join(sandbox, "root"), {
       "apps/api/.env.local": "PORT=3000\nDATABASE_URL=postgres://localhost:5432/app\n",
       "monke.yml": `apps:
   api:
@@ -358,7 +280,7 @@ external:
       "services/dep/.env.local": "PORT=5432\nLEAF_URL=http://localhost:9000\n"
     });
 
-    const root = createRepo(path.join(sandbox, "root"), {
+    const root = createFiles(path.join(sandbox, "root"), {
       "apps/api/.env.local": "DATABASE_URL=postgres://localhost:5432/app\n",
       "monke.yml": `apps:
   api:
@@ -401,8 +323,6 @@ external:
 `
     });
 
-    write(root, "apps/consumer/.keep", "");
-
     expect(() => loadResolvedGraph(createRuntime({ cwd: root }), root)).toThrow(
       /has no Local mappings/u
     );
@@ -422,7 +342,7 @@ external:
       "services/db/.env.local": "PORT=5432\n"
     });
 
-    const root = createRepo(path.join(sandbox, "root"), {
+    const root = createFiles(path.join(sandbox, "root"), {
       "apps/api/.env.local": "PORT=3000\n",
       "apps/consumer/.env.local": "DATABASE_URL=postgres://localhost:5432/app\n",
       "monke.yml": `apps:
@@ -448,37 +368,6 @@ external:
     });
 
     expect(() => loadResolvedGraph(createRuntime({ cwd: root }), root)).toThrow(/owned by both/u);
-  });
-
-  it("allows one local port key to rewrite multiple same-repo app envs in loadResolvedGraph", () => {
-    const sandbox = makeTempDir("config-shared-local-port");
-
-    const root = createFiles(path.join(sandbox, "root"), {
-      "apps/api/.env.local": "PORT=3000\n",
-      "apps/web/.env.local": "API_URL=http://localhost:3000\n",
-      "monke.yml": `apps:
-  api:
-    path: apps/api
-    envFile: .env.local
-    mappings:
-      - port: SHARED_PORT
-        env: PORT
-  web:
-    path: apps/web
-    envFile: .env.local
-    mappings:
-      - port: SHARED_PORT
-        env: API_URL
-`
-    });
-
-    const graph = loadResolvedGraph(createRuntime({ cwd: root }), root);
-    const repo = graph.reposByRoot.get(root);
-    expect(repo?.localPortOrder).toStrictEqual(["SHARED_PORT"]);
-    expect(repo?.appsInOrder.flatMap((app) => app.localMappings)).toStrictEqual([
-      { portKey: "SHARED_PORT", targetApp: "api", targetEnv: "PORT" },
-      { portKey: "SHARED_PORT", targetApp: "web", targetEnv: "API_URL" }
-    ]);
   });
 
   it("rejects dependency cycles in loadResolvedGraph instead of returning cached partial config", () => {

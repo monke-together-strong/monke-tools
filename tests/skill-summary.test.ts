@@ -95,14 +95,14 @@ describe("skill update summaries", () => {
     expect(stdout).toContain(read(after, "SKILL_UPDATE_SUMMARY.md"));
   });
 
-  it("summarizes a change shared by collections once and labels distinct checkout changes", async () => {
+  it("summarizes a change shared by collections once and keeps distinct changes when a summary times out", async () => {
     const root = makeTempDir("skill-summary-shared");
     const before = path.join(root, "before");
     const after = path.join(root, "after");
 
     for (const collection of ["", "repositories/publisher"]) {
       snapshot(path.join(before, collection), ["shared", "own", "converged"]);
-      snapshot(path.join(after, collection), ["shared", "own", "converged"]);
+      snapshot(path.join(after, collection), ["shared", "own", "converged", "slow"]);
       write(
         before,
         path.join(collection, "skills/imported/converged/SKILL.md"),
@@ -116,14 +116,14 @@ describe("skill update summaries", () => {
     const consumerRoot = path.join(root, "consumer-checkout");
     const publisherRoot = path.join(root, "publisher-checkout");
     const runtime = createTestRuntime({ cwd: root, onStdout() {} });
-    let running = 0;
-    let overlapped = false;
+    const release = Promise.withResolvers<undefined>();
 
     const exec = vi.fn<typeof runtime.execAsync>(async (_command, args, options) => {
-      running += 1;
-      overlapped ||= running > 1;
-      await Bun.sleep(20);
-      running -= 1;
+      await release.promise;
+
+      if (options?.stdin?.includes("skill slow.") && options.timeoutSeconds !== undefined) {
+        return { exitCode: 1, stderr: "", stdout: "", timedOut: true };
+      }
 
       const publisher = options?.stdin?.includes(path.join(after, "repositories/publisher"));
 
@@ -132,7 +132,7 @@ describe("skill update summaries", () => {
 
     runtime.execAsync = exec;
 
-    await summarizeSkillChanges({
+    const summary = summarizeSkillChanges({
       after,
       before,
       collections: new Map([
@@ -141,8 +141,17 @@ describe("skill update summaries", () => {
       ]),
       runtime
     });
-    expect(exec).toHaveBeenCalledTimes(5);
-    expect(overlapped).toBeTruthy();
+
+    try {
+      await vi.waitFor(() => {
+        expect(exec.mock.calls.length).toBeGreaterThan(1);
+      });
+    } finally {
+      release.resolve(undefined);
+      await summary;
+    }
+
+    expect(exec).toHaveBeenCalledTimes(6);
     const prompts = exec.mock.calls.map((call) => call[2]?.stdin ?? "");
     const shared = prompts.find((prompt) => prompt.includes("skill shared."));
     expect(shared).toContain(consumerRoot);
@@ -153,26 +162,7 @@ describe("skill update summaries", () => {
     expect(distinct[1]).toContain(publisherRoot);
     expect(distinct[1]).not.toContain(consumerRoot);
     expect(read(after, "SKILL_UPDATE_SUMMARY.md")).toBe(
-      "# Skill update summary\n\n## converged\n\n- Changed.\n\n## own\n\n- Changed.\n\n## shared\n\n- Changed.\n\n## converged in publisher\n\n- Publisher change.\n\n## own in publisher\n\n- Publisher change.\n"
-    );
-  });
-
-  it("keeps successful skill summaries when another skill's summary times out", async () => {
-    const root = makeTempDir("skill-summary-partial");
-    const before = path.join(root, "before");
-    const after = path.join(root, "after");
-    snapshot(before, []);
-    snapshot(after, ["fast", "slow"]);
-    const runtime = createTestRuntime({ cwd: root, onStdout() {} });
-
-    runtime.execAsync = async (_command, args, options) =>
-      options?.stdin?.includes("skill slow.") && options.timeoutSeconds !== undefined
-        ? { exitCode: 1, stderr: "", stdout: "", timedOut: true }
-        : respond(args, "- Added fast guidance.");
-
-    await summarizeSkillChanges({ after, before, collections: new Map([["", root]]), runtime });
-    expect(read(after, "SKILL_UPDATE_SUMMARY.md")).toBe(
-      "# Skill update summary\n\n## fast\n\n- Added fast guidance.\n\n## slow\n\nSummary unavailable: Codex timed out\n"
+      "# Skill update summary\n\n## converged\n\n- Changed.\n\n## own\n\n- Changed.\n\n## shared\n\n- Changed.\n\n## slow\n\nSummary unavailable: Codex timed out\n\n## converged in publisher\n\n- Publisher change.\n\n## own in publisher\n\n- Publisher change.\n"
     );
   });
 

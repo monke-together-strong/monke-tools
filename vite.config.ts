@@ -36,6 +36,8 @@ export default defineConfig({
     "*": "vp check --fix"
   },
   test: {
+    // Bun shadows node in the runner. Let Vite+ resolve npm and npx against Node again.
+    env: { VP_PATH_INJECTED_TOOLS: "" },
     fileParallelism: true,
     include: ["tests/**/*.test.ts"],
     maxConcurrency: 1,

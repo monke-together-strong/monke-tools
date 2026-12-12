@@ -42,12 +42,6 @@ const bunSpawnObservedSchema = z.object({
   tmpdir: z.string()
 });
 
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => {
-    setTimeout(resolve, ms);
-  });
-}
-
 function isPidAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
@@ -419,122 +413,62 @@ writeFileSync(${JSON.stringify(markerFile)}, JSON.stringify({
   });
 
   it.each(CLI_RUNTIMES)(
-    "mts-test-run reaps leaked detached children and exits 1 unless --allow-leaked-processes is set ($label)",
+    "mts-test-run reaps detached and unmarked group leaks and applies the exit policy ($label)",
     async ({ cli, runtime }) => {
       await using base = await createTempDir("kit-cli-leak");
-      const pidFile = path.join(base.path, "leaked.pid");
 
+      // One child escapes the command group. The other has no environment marker.
       const leakScript = `const { spawn } = require("node:child_process");
-const fs = require("node:fs");
-const childCode = "require('node:fs').writeFileSync(" + JSON.stringify(${JSON.stringify(pidFile)}) + ", String(process.pid)); setInterval(() => {}, 60000);";
-const c = spawn(process.execPath, ["-e", childCode], { detached: true, stdio: "ignore" });
-c.unref();
-const deadline = Date.now() + 3000;
-while (!fs.existsSync(${JSON.stringify(pidFile)}) && Date.now() < deadline) {}
-process.exit(0);`;
+const detached = spawn(process.execPath, ["-e", ${JSON.stringify(IDLE_SCRIPT)}], { detached: true, stdio: "ignore" });
+const unmarked = spawn("/bin/sleep", ["300"], { env: {}, stdio: "ignore" });
+detached.unref();
+unmarked.unref();
+process.stdout.write(JSON.stringify([detached.pid, unmarked.pid]));`;
 
-      const strictResult = spawnSync(
-        runtime,
-        [
-          cli,
-          "--base-dir",
-          base.path,
-          "--graceful-timeout-ms=300",
-          "--",
+      const run = (options: string[]) => {
+        const result = spawnSync(
           runtime,
-          "-e",
-          leakScript
-        ],
-        {
-          encoding: "utf-8",
-          env: {
-            ...process.env,
-            [MONKE_TEST_RUN_DIR_ENV]: undefined,
-            SECRET_CHECK_VALUE: "never-print-this"
+          [
+            cli,
+            ...options,
+            "--base-dir",
+            base.path,
+            "--graceful-timeout-ms=300",
+            "--",
+            runtime,
+            "-e",
+            leakScript
+          ],
+          { encoding: "utf-8", env: outsideAnyRun({ SECRET_CHECK_VALUE: "never-print-this" }) }
+        );
+
+        const pid = z.int32().positive();
+        const pids = z.tuple([pid, pid]).parse(JSON.parse(result.stdout));
+
+        onTestFinished(() => {
+          for (const child of pids) {
+            if (isPidAlive(child)) {
+              process.kill(child, "SIGKILL");
+            }
           }
-        }
-      );
+        });
 
-      const leakedPid = Number(readFileSync(pidFile, "utf-8").trim());
-      expect(strictResult.status).toBe(1);
-      expect(strictResult.stderr).toContain("detected 1 leaked process");
-      expect(strictResult.stderr).not.toContain("never-print-this");
-      await expect(waitForPidExit(leakedPid, 3000)).resolves.toBeTruthy();
+        return { pids, result };
+      };
 
-      const pidFileAllowed = path.join(base.path, "leaked-allowed.pid");
-      const allowScript = leakScript.replaceAll(pidFile, pidFileAllowed);
+      const strict = run([]);
+      expect(strict.result.status).toBe(1);
+      expect(strict.result.stderr).toContain("detected 2 leaked process");
+      expect(strict.result.stderr).toContain("sleep 300");
+      expect(strict.result.stderr).not.toContain("never-print-this");
+      await expect(waitForPidExit(strict.pids[0], 3000)).resolves.toBeTruthy();
+      await expect(waitForPidExit(strict.pids[1], 3000)).resolves.toBeTruthy();
 
-      const allowResult = spawnSync(
-        runtime,
-        [
-          cli,
-          "--allow-leaked-processes",
-          "--base-dir",
-          base.path,
-          "--graceful-timeout-ms=300",
-          "--",
-          runtime,
-          "-e",
-          allowScript
-        ],
-        {
-          encoding: "utf-8",
-          env: {
-            ...process.env,
-            [MONKE_TEST_RUN_DIR_ENV]: undefined
-          }
-        }
-      );
-
-      const allowedLeakedPid = Number(readFileSync(pidFileAllowed, "utf-8").trim());
-      expect(allowResult.status).toBe(0);
-      expect(allowResult.stderr).toContain("detected 1 leaked process");
-      await expect(waitForPidExit(allowedLeakedPid, 3000)).resolves.toBeTruthy();
-    }
-  );
-
-  it.each(CLI_RUNTIMES)(
-    "mts-test-run reaps a leaked system binary without the run environment marker ($label)",
-    async ({ cli, runtime }) => {
-      await using base = await createTempDir("kit-cli-system-leak");
-      const pidFile = path.join(base.path, "sleep.pid");
-
-      const result = spawnSync(
-        runtime,
-        [
-          cli,
-          "--base-dir",
-          base.path,
-          "--graceful-timeout-ms=300",
-          "--",
-          "/bin/sh",
-          "-c",
-          `env -i /bin/sleep 300 >/dev/null 2>&1 & echo $! > ${JSON.stringify(pidFile)}; exit 0`
-        ],
-        {
-          encoding: "utf-8",
-          env: {
-            ...process.env,
-            [MONKE_TEST_RUN_DIR_ENV]: undefined
-          }
-        }
-      );
-
-      const sleepPid = z
-        .int32()
-        .positive()
-        .parse(Number(readFileSync(pidFile, "utf-8").trim()));
-
-      onTestFinished(() => {
-        if (isPidAlive(sleepPid)) {
-          process.kill(sleepPid, "SIGKILL");
-        }
-      });
-
-      expect(result.status).toBe(1);
-      expect(result.stderr).toContain("detected 1 leaked process");
-      expect(result.stderr).toContain("sleep 300");
-      await expect(waitForPidExit(sleepPid, 3000)).resolves.toBeTruthy();
+      const allowed = run(["--allow-leaked-processes"]);
+      expect(allowed.result.status).toBe(0);
+      expect(allowed.result.stderr).toContain("detected 2 leaked process");
+      await expect(waitForPidExit(allowed.pids[0], 3000)).resolves.toBeTruthy();
+      await expect(waitForPidExit(allowed.pids[1], 3000)).resolves.toBeTruthy();
     }
   );
 
@@ -591,7 +525,7 @@ process.exit(0);`;
           "--",
           "/bin/sh",
           "-c",
-          `sleep 300 >/dev/null 2>&1 & echo $! > ${JSON.stringify(pidFile)}; exit 0`
+          `sleep 300 >/dev/null 2>&1 & echo "$! $$" > ${JSON.stringify(pidFile)}; exit 0`
         ],
         {
           env: {
@@ -602,7 +536,10 @@ process.exit(0);`;
         }
       );
 
-      const sleepPid = Number(await waitForFileContent(pidFile));
+      const pid = z.coerce.number().int().positive();
+
+      const report = await waitForFileContent(pidFile);
+      const [sleepPid, commandPid] = z.tuple([pid, pid]).parse(report.split(" "));
 
       // The leaked sleep is outside the wrapper's own process group, so stop it if the wrapper fails to.
       onTestFinished(() => {
@@ -612,8 +549,8 @@ process.exit(0);`;
       });
 
       // Let the command exit so the signal lands while the wrapper waits for the group to drain.
-      await delay(150);
-      process.kill(wrapper.pid ?? 0, "SIGTERM");
+      await vi.waitUntil(() => !isPidAlive(commandPid), { interval: 10, timeout: 3000 });
+      process.kill(pid.parse(wrapper.pid), "SIGTERM");
       await wrapper.exited;
 
       await expect(waitForPidExit(sleepPid, 3000)).resolves.toBeTruthy();

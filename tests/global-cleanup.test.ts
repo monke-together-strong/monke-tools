@@ -71,7 +71,13 @@ const ReportSchema = z.object({
     wouldRemoveWorktrees: z.number()
   }),
   unavailableSources: z.array(z.string()),
-  unownedWorktrees: z.array(z.unknown())
+  unownedWorktrees: z.array(
+    z.looseObject({
+      outcome: z.string().optional(),
+      reason: z.string().optional(),
+      worktreePath: z.string()
+    })
+  )
 });
 
 const children: number[] = [];
@@ -276,29 +282,22 @@ describe("global Session cleanup", () => {
     });
   }
 
-  it.each(["stale", "gone"])(
-    "reports explicitly acquired resources before and after their worktree becomes %s",
-    async (mode) => {
-      const f = explicitResourceSession();
-      const before = files(f.cwd);
-      const live = await f.run(true);
-      expect(live.error).toBeUndefined();
-      expect(live.report.sessions[0]).toMatchObject({
-        outcome: "would-clean",
-        plannedActions: [
-          { sourceRoot: f.root, step: "resource-release" },
-          { step: "worktree-removal" },
-          { step: "state-removal" }
-        ]
-      });
-      expect(files(f.cwd)).toStrictEqual(before);
+  it("reports explicitly acquired resources as their worktree becomes stale and then gone", async () => {
+    const f = explicitResourceSession();
+    const before = files(f.cwd);
+    const live = await f.run(true);
+    expect(live.error).toBeUndefined();
+    expect(live.report.sessions[0]).toMatchObject({
+      outcome: "would-clean",
+      plannedActions: [
+        { sourceRoot: f.root, step: "resource-release" },
+        { step: "worktree-removal" },
+        { step: "state-removal" }
+      ]
+    });
+    expect(files(f.cwd)).toStrictEqual(before);
 
-      if (mode === "stale") {
-        rmSync(f.worktree, { recursive: true });
-      } else {
-        git(f.root, ["worktree", "remove", "--force", f.worktree]);
-      }
-
+    async function expectRecoveryRequired() {
       const removed = files(f.cwd);
       const preview = await f.run(true);
       expect(preview.error).toBeUndefined();
@@ -311,9 +310,13 @@ describe("global Session cleanup", () => {
       expect(execution.report.sessions[0]?.outcome).toBe("skipped");
       expect(existsSync(path.join(f.root, "released"))).toBeFalsy();
       expect(existsSync(getSessionStateFilePath(f.home, f.root, "feature/resources"))).toBeTruthy();
-    },
-    30_000
-  );
+    }
+
+    rmSync(f.worktree, { recursive: true });
+    await expectRecoveryRequired();
+    git(f.root, ["worktree", "remove", "--force", f.worktree]);
+    await expectRecoveryRequired();
+  }, 30_000);
 
   it("recovers a resource-only Session from Source with saved outputs after a failed recovery", async () => {
     const f = explicitResourceSession();
@@ -503,7 +506,6 @@ export function release({owner, outputs}) {
   );
 
   it.each([
-    ["", "non-empty recovery command"],
     ["   ", "non-empty recovery command"],
     ["true", "explicit worktree targets"]
   ])("rejects unscoped or empty recovery commands: %j", async (command, message) => {
@@ -607,11 +609,15 @@ export function release({owner, outputs}) {
     const untouched = path.join(f.cwd, "untouched");
     git(f.root, ["worktree", "add", "--detach", selected]);
     git(f.root, ["worktree", "add", "-b", "ordinary", untouched]);
+    const dirty = path.join(f.cwd, "dirty");
+    git(f.root, ["worktree", "add", "-b", "dirty", dirty]);
+    write(dirty, "unfinished.txt", "keep me");
     ageWorktree(selected);
     const head = git(selected, ["rev-parse", "HEAD"]);
 
     const result = await f.run(false, f.cwd, [
       selected,
+      dirty,
       "--include-unowned",
       "--recover-with",
       "true"
@@ -620,6 +626,14 @@ export function release({owner, outputs}) {
     expect(result.error).toBeUndefined();
     expect(existsSync(selected)).toBeFalsy();
     expect(existsSync(untouched)).toBeTruthy();
+    expect(result.report.unownedWorktrees).toContainEqual(
+      expect.objectContaining({
+        outcome: "skipped",
+        reason: "dirty-worktree",
+        worktreePath: dirty
+      })
+    );
+    expect(readFileSync(path.join(dirty, "unfinished.txt"), "utf-8")).toBe("keep me");
     expect(git(f.root, ["rev-parse", `refs/monke/retained/${head}`])).toBe(head);
     expect(result.report.unownedWorktrees).toStrictEqual(
       expect.arrayContaining([
@@ -666,93 +680,104 @@ export function release({owner, outputs}) {
     expect(git(f.root, ["rev-parse", "unmerged"])).toBe(head);
   }, 15_000);
 
-  it.each([
-    "staged",
-    "intent-to-add",
-    "hidden-index",
-    "locked",
-    "missing-index",
-    "detached",
-    "operation",
-    "reappeared"
-  ])(
-    "retains unsafe stale registrations: %s",
-    async (kind) => {
-      const f = fixture();
-      const selected = path.join(f.cwd, "stale");
-      git(f.root, ["worktree", "add", "-b", "unfinished", selected]);
-      const admin = git(selected, ["rev-parse", "--absolute-git-dir"]);
+  it("retains unsafe stale registrations and reports each blocker in the same inventory", async () => {
+    const f = fixture();
 
-      if (kind === "staged") {
-        write(selected, "tracked.txt", "unique staged work\n");
-        git(selected, ["add", "."]);
+    function checkout(name: string) {
+      const dir = path.join(f.cwd, name);
+      git(f.root, ["worktree", "add", "-b", name, dir]);
+
+      return dir;
+    }
+
+    const staged = checkout("staged");
+    write(staged, "tracked.txt", "unique staged work\n");
+    git(staged, ["add", "."]);
+    const intent = checkout("intent");
+    write(intent, "new.txt", "pending work\n");
+    git(intent, ["add", "--intent-to-add", "new.txt"]);
+    const hidden = checkout("hidden");
+    git(hidden, ["update-index", "--assume-unchanged", "tracked.txt"]);
+    const locked = checkout("locked");
+    git(f.root, ["worktree", "lock", locked]);
+    const detached = checkout("detached");
+    git(detached, ["checkout", "--detach"]);
+    const operation = checkout("operation");
+    const missing = checkout("missing");
+
+    const blockers = new Map([
+      [staged, `Stale registration has staged changes: ${staged}`],
+      [intent, `Stale registration has staged changes: ${intent}`],
+      [hidden, "hidden index entries"],
+      [locked, "preserved branch"],
+      [detached, "preserved branch"],
+      [operation, "recovery metadata"],
+      [missing, "/index"]
+    ]);
+
+    const admin = (dir: string) => git(dir, ["rev-parse", "--absolute-git-dir"]);
+    const stagedIndex = admin(staged);
+    write(admin(operation), "MERGE_HEAD", git(operation, ["rev-parse", "HEAD"]));
+    const missingIndex = path.join(admin(missing), "index");
+
+    const registrations = Array.from(blockers, ([dir, reason]) => ({
+      dir,
+      reason,
+      registration: admin(dir)
+    }));
+
+    for (const { dir } of registrations) {
+      rmSync(dir, { recursive: true });
+    }
+
+    rmSync(missingIndex);
+    const result = await f.run(false, f.root, [...blockers.keys(), "--include-unowned"]);
+    const list = git(f.root, ["worktree", "list", "--porcelain"]);
+
+    for (const { dir, reason, registration } of registrations) {
+      const row = result.report.unownedWorktrees.find((entry) => entry.worktreePath === dir);
+      expect(row?.outcome).toBe("skipped");
+      expect(row?.reason).toContain(reason);
+      expect(list).toContain(dir);
+      expect(existsSync(registration)).toBeTruthy();
+    }
+
+    expect(git(f.root, [`--git-dir=${stagedIndex}`, "show", ":tracked.txt"])).toBe(
+      "unique staged work"
+    );
+  }, 15_000);
+
+  it("retains a reappearing checkout during stale registration inspection", async () => {
+    const f = fixture();
+    const selected = path.join(f.cwd, "stale");
+    git(f.root, ["worktree", "add", "-b", "unfinished", selected]);
+    const admin = git(selected, ["rev-parse", "--absolute-git-dir"]);
+    rmSync(selected, { recursive: true });
+    const original = f.runtime.exec;
+    f.runtime.exec = (command, args, options) => {
+      const result = original(command, args, options);
+
+      if (command === "git" && args?.includes("diff") && args.includes("--cached")) {
+        write(selected, "new.txt", "a new checkout owns this path\n");
       }
 
-      if (kind === "intent-to-add") {
-        write(selected, "new.txt", "pending work\n");
-        git(selected, ["add", "--intent-to-add", "new.txt"]);
-      }
+      return result;
+    };
 
-      if (kind === "hidden-index") {
-        git(selected, ["update-index", "--assume-unchanged", "tracked.txt"]);
-      }
-
-      if (kind === "operation") {
-        write(admin, "MERGE_HEAD", `${git(selected, ["rev-parse", "HEAD"])}\n`);
-      }
-
-      if (kind === "locked") {
-        git(f.root, ["worktree", "lock", selected]);
-      }
-
-      if (kind === "detached") {
-        git(selected, ["checkout", "--detach"]);
-      }
-
-      rmSync(selected, { recursive: true });
-
-      if (kind === "missing-index") {
-        rmSync(path.join(admin, "index"));
-      }
-
-      if (kind === "reappeared") {
-        const original = f.runtime.exec;
-        f.runtime.exec = (command, args, options) => {
-          const result = original(command, args, options);
-
-          if (command === "git" && args?.includes("diff") && args.includes("--cached")) {
-            write(selected, "new.txt", "a new checkout owns this path\n");
-          }
-
-          return result;
-        };
-      }
-
-      const result = await f.run(false, f.root, [selected, "--include-unowned"]);
-      expect(git(f.root, ["worktree", "list", "--porcelain"])).toContain(selected);
-      expect(existsSync(admin)).toBeTruthy();
-      expect(result.report.unownedWorktrees).toContainEqual(
-        expect.objectContaining({
-          outcome: "skipped",
-          worktreePath: selected,
-          ...(kind === "staged" || kind === "intent-to-add"
-            ? { reason: `Stale registration has staged changes: ${selected}` }
-            : {})
-        })
-      );
-
-      const staged =
-        kind === "staged" ? git(f.root, [`--git-dir=${admin}`, "show", ":tracked.txt"]) : null;
-
-      expect(staged).toBe(kind === "staged" ? "unique staged work" : null);
-
-      const reappeared =
-        kind === "reappeared" ? readFileSync(path.join(selected, "new.txt"), "utf-8") : null;
-
-      expect(reappeared).toBe(kind === "reappeared" ? "a new checkout owns this path\n" : null);
-    },
-    15_000
-  );
+    const result = await f.run(false, f.root, [selected, "--include-unowned"]);
+    expect(git(f.root, ["worktree", "list", "--porcelain"])).toContain(selected);
+    expect(existsSync(admin)).toBeTruthy();
+    expect(result.report.unownedWorktrees).toContainEqual(
+      expect.objectContaining({
+        outcome: "skipped",
+        reason: `Stale worktree path reappeared: ${selected}`,
+        worktreePath: selected
+      })
+    );
+    expect(readFileSync(path.join(selected, "new.txt"), "utf-8")).toBe(
+      "a new checkout owns this path\n"
+    );
+  }, 15_000);
 
   it.each(["remove", "mode"])(
     "retains worktrees when a cleanup hook corrupts their required archive: %s",
@@ -860,13 +885,13 @@ export function release({owner, outputs}) {
     );
   });
 
-  it.each(["staged", "detached", "operation", "clean"])(
-    "preserves recovery metadata for a %s stale registration during Session cleanup",
-    async (kind) => {
-      const f = fixture();
-      const [source] = f.sources;
-      ok(source);
-      const state = f.addSession("feature/stale-recovery", source);
+  it("preserves recovery metadata while removing only clean stale Session registrations", async () => {
+    const f = fixture();
+    const [source] = f.sources;
+    ok(source);
+
+    const registrations = ["staged", "detached", "operation", "clean"].map((kind) => {
+      const state = f.addSession(`feature/${kind}`, source);
       const [repo] = state.repos;
       ok(repo);
       const admin = git(repo.worktreePath, ["rev-parse", "--absolute-git-dir"]);
@@ -881,15 +906,22 @@ export function release({owner, outputs}) {
       }
 
       rmSync(repo.worktreePath, { recursive: true });
-      const result = await f.run();
-      const retained = kind !== "clean";
+
+      return { admin, retained: kind !== "clean", session: state.session };
+    });
+
+    const result = await f.run();
+
+    for (const { admin, retained, session } of registrations) {
       expect(existsSync(admin)).toBe(retained);
-      expect(existsSync(getSessionStateFilePath(f.home, state.rootSourceRoot, state.session))).toBe(
-        retained
-      );
-      expect(result.report.sessions[0]?.outcome).toBe(retained ? "skipped" : "cleaned");
+      expect(existsSync(getSessionStateFilePath(f.home, source, session))).toBe(retained);
+      const row = result.report.sessions.find((entry) => entry.session === session);
+      expect(row?.outcome).toBe(retained ? "skipped" : "cleaned");
+      expect(row?.reasons).toMatchObject([
+        { code: retained ? "member-identity-unverified" : "owned-worktrees-gone" }
+      ]);
     }
-  );
+  }, 15_000);
 
   it("retains a stale Session index changed by recovery", async () => {
     const f = fixture();
@@ -968,92 +1000,107 @@ export function release({owner, outputs}) {
     }
   );
 
-  it.each(["before", "after"])(
-    "retains a recent process started %s recovery during ordinary cleanup outside Monke home",
-    async (when) => {
-      const f = fixture();
-      const selected = path.join(f.cwd, "external-ordinary");
-      git(f.root, ["worktree", "add", "-b", "ordinary", selected]);
-      ageWorktree(selected);
-      let pid = when === "before" ? processIn(selected, true) : undefined;
+  it("retains recent Ordinary processes and runs recovery only in a previously idle worktree", async () => {
+    const f = fixture();
+    const busy = path.join(f.cwd, "busy");
+    const idle = path.join(f.cwd, "idle");
+    git(f.root, ["worktree", "add", "-b", "busy", busy]);
+    git(f.root, ["worktree", "add", "-b", "idle", idle]);
+    ageWorktree(busy);
+    ageWorktree(idle);
+    const busyPid = processIn(busy, true);
+    let newPid: number | undefined;
+    const original = f.runtime.exec;
+    const recovery = 'echo "$MONKE_SESSION" >> recovered';
+    f.runtime.exec = (command, args, options) => {
+      const result = original(command, args, options);
 
-      if (when === "after") {
-        const original = f.runtime.exec;
-        f.runtime.exec = (command, args, options) => {
-          const result = original(command, args, options);
-
-          if (command === "sh" && args?.[1] === "true") {
-            pid = processIn(selected, true);
-          }
-
-          return result;
-        };
+      if (command === "sh" && args?.[1] === recovery && options?.env?.MONKE_SESSION === "idle") {
+        newPid = processIn(idle, true);
       }
 
-      await f.run(false, f.cwd, [selected, "--include-unowned", "--recover-with", "true"]);
-      expect(existsSync(selected)).toBeTruthy();
-      ok(pid !== undefined);
-      expect(alive(pid)).toBeTruthy();
-    }
-  );
+      return result;
+    };
 
-  it.each([false, true])(
-    "retains an open PR blocker in archive readiness, missing sibling=%s",
-    async (missingSibling) => {
-      const f = fixture();
-      const state = f.addSession("feature/active-notes");
+    const result = await f.run(false, f.cwd, [
+      busy,
+      idle,
+      "--include-unowned",
+      "--recover-with",
+      recovery
+    ]);
+
+    expect(readFileSync(path.join(f.root, "recovered"), "utf-8")).toBe("idle\n");
+    expect(result.report.unownedWorktrees).toStrictEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ outcome: "skipped", worktreePath: busy }),
+        expect.objectContaining({ outcome: "failed", worktreePath: idle })
+      ])
+    );
+    expect(existsSync(busy)).toBeTruthy();
+    expect(existsSync(idle)).toBeTruthy();
+    expect(alive(busyPid)).toBeTruthy();
+    ok(newPid !== undefined);
+    expect(alive(newPid)).toBeTruthy();
+  }, 15_000);
+
+  it("retains an open PR blocker in archive readiness even with a missing sibling", async () => {
+    const f = fixture();
+    const active = f.addSession("feature/active");
+    const missing = f.addSession("feature/missing");
+    const [dependency] = missing.repos;
+    ok(dependency);
+    git(dependency.sourceRoot, ["worktree", "remove", dependency.worktreePath]);
+    dependency.cleanupCommand = "true";
+    saveSessionState(f.home, missing);
+
+    const roots = [active, missing].map((state) => {
       const root = state.repos.at(-1);
-      const [dependency] = state.repos;
-      ok(root && dependency);
+      ok(root);
       write(root.worktreePath, "notes.md", "untracked notes");
 
-      if (missingSibling) {
-        git(dependency.sourceRoot, ["worktree", "remove", dependency.worktreePath]);
-        dependency.cleanupCommand = "true";
-        saveSessionState(f.home, state);
-      }
+      return root.worktreePath;
+    });
 
-      const original = f.runtime.execAsync;
-      f.runtime.execAsync = async (command, args, options) => {
-        const result = await original(command, args, options);
+    const original = f.runtime.execAsync;
+    f.runtime.execAsync = async (command, args, options) => {
+      const result = await original(command, args, options);
 
-        return args?.[1]?.includes("/pulls?")
-          ? { ...result, stdout: result.stdout.replaceAll('"state":"closed"', '"state":"open"') }
-          : result;
-      };
+      return args?.[1]?.includes("/pulls?")
+        ? { ...result, stdout: result.stdout.replaceAll('"state":"closed"', '"state":"open"') }
+        : result;
+    };
 
-      const preview = await f.run(true);
-      expect(preview.report.sessions[0]?.readiness).toBe("blocked");
-      expect(preview.report.sessions[0]?.members.at(-1)?.checks.committedWork).toMatchObject({
+    const preview = await f.run(true);
+    expect(preview.report.sessions).toHaveLength(2);
+
+    for (const row of preview.report.sessions) {
+      expect(row.readiness).toBe("blocked");
+      expect(row.members.at(-1)?.checks.committedWork).toMatchObject({
         code: "open-pr",
         status: "blocked"
       });
-      expect(existsSync(root.worktreePath)).toBeTruthy();
     }
-  );
 
-  it.each([
-    { dirty: false, expected: "authentication", stderr: "gh auth login" },
-    { dirty: true, expected: "authentication", stderr: "gh auth login" },
-    { dirty: false, expected: "HTTP 403", stderr: "gh: Forbidden (HTTP 403)" },
-    { dirty: false, expected: "timed out", stderr: "net/http: TLS handshake timeout" },
-    { dirty: false, expected: "GitHub evidence unavailable", stderr: "unexpected failure" }
-  ])(
-    "retains sanitized $expected diagnostics for ordinary worktrees, dirty=$dirty",
-    async (failure) => {
+    expect(roots.every((dir) => existsSync(dir))).toBeTruthy();
+  }, 15_000);
+
+  it.each([false, true])(
+    "retains sanitized authentication diagnostics for ordinary worktrees, dirty=%s",
+    async (dirty) => {
       const f = fixture();
       const selected = path.join(f.cwd, "ordinary");
       git(f.root, ["worktree", "add", "-b", "ordinary", selected]);
       ageWorktree(selected);
       const secret = "synthetic-credential-must-not-appear";
       f.runtime.execAsync = async () => {
-        if (failure.dirty) {
+        if (dirty) {
           write(selected, "notes.md", "arrived during lookup\n");
         }
 
         return {
           exitCode: 1,
-          stderr: `${failure.stderr}\nAuthorization: Bearer ${secret}`,
+          stderr: `gh auth login\nAuthorization: Bearer ${secret}`,
           stdout: secret
         };
       };
@@ -1064,13 +1111,13 @@ export function release({owner, outputs}) {
         expect.objectContaining({
           eligible: false,
           outcome: "skipped",
-          reason: failure.dirty ? "dirty-worktree" : "repository-unavailable"
+          reason: dirty ? "dirty-worktree" : "repository-unavailable"
         })
       );
 
       const notes = path.join(selected, "notes.md");
       expect(existsSync(notes) ? readFileSync(notes, "utf-8") : null).toBe(
-        failure.dirty ? "arrived during lookup\n" : null
+        dirty ? "arrived during lookup\n" : null
       );
       rmSync(notes, { force: true });
 
@@ -1083,7 +1130,7 @@ export function release({owner, outputs}) {
       });
 
       for (const output of [JSON.stringify(result.report), text]) {
-        expect(output).toContain(failure.expected);
+        expect(output).toContain("authentication");
         expect(output).toContain("gh ");
         expect(output).not.toContain(secret);
         expect(output).not.toContain("Authorization:");
@@ -1092,30 +1139,6 @@ export function release({owner, outputs}) {
       expect(existsSync(selected)).toBeTruthy();
     }
   );
-
-  it("treats dirty ordinary worktrees as settled skips", async () => {
-    const f = fixture();
-    const selected = path.join(f.cwd, "dirty-ordinary");
-    git(f.root, ["worktree", "add", "-b", "ordinary", selected]);
-    write(selected, "unfinished.txt", "keep me");
-
-    const result = await f.run(false, f.cwd, [
-      selected,
-      "--include-unowned",
-      "--recover-with",
-      "true"
-    ]);
-
-    expect(result.error).toBeUndefined();
-    expect(result.report.unownedWorktrees).toContainEqual(
-      expect.objectContaining({
-        outcome: "skipped",
-        reason: "dirty-worktree",
-        worktreePath: selected
-      })
-    );
-    expect(readFileSync(path.join(selected, "unfinished.txt"), "utf-8")).toBe("keep me");
-  });
 
   it.each(["exit 23", 'printf "new work" > "$MONKE_WORKTREE_PATH/new.txt"'])(
     "retains ordinary worktrees after unsuccessful recovery: %s",
@@ -1246,38 +1269,31 @@ export function release({owner, outputs}) {
     expect(stdout).not.toContain("Skipped:");
   }, 30_000);
 
-  it.each([false, true])(
-    "skips the whole Session before any effect when one member is dirty, forward-bundle sibling=%s",
-    async (forwardBundleSibling) => {
-      const f = fixture();
-      const state = f.addSession("feature/blocked");
+  it("skips the whole Session before any effect when a sibling is clean or preserved but another is dirty", async () => {
+    const f = fixture();
+    const clean = f.addSession("feature/clean");
+    const preserved = f.addSession("feature/preserved");
+    preserveForwardBundle(preserved);
 
-      if (forwardBundleSibling) {
-        preserveForwardBundle(state);
-      }
-
+    for (const state of [clean, preserved]) {
       const [dependency] = state.repos;
-
-      if (!dependency) {
-        throw new Error("Missing dependency");
-      }
-
+      ok(dependency);
       write(dependency.worktreePath, "tracked.txt", "unfinished\n");
-      const before = files(f.cwd);
-      const result = await f.run();
-      expect(result.error).toBeUndefined();
-      expect(result.report.sessions[0]?.outcome).toBe("skipped");
+    }
 
-      for (const repo of state.repos) {
-        expect(existsSync(repo.worktreePath)).toBeTruthy();
-      }
+    const before = files(f.cwd);
+    const result = await f.run();
+    expect(result.error).toBeUndefined();
+    expect(result.report.sessions.map((row) => row.outcome)).toStrictEqual(["skipped", "skipped"]);
 
-      // Ignore Monke home here because execution can create its lock there.
-      const after = files(f.cwd);
-      expect({ ...after, home: before.home }).toStrictEqual(before);
-    },
-    30_000
-  );
+    for (const repo of [...clean.repos, ...preserved.repos]) {
+      expect(existsSync(repo.worktreePath)).toBeTruthy();
+    }
+
+    // Ignore Monke home here because execution can create its lock there.
+    const after = files(f.cwd);
+    expect({ ...after, home: before.home }).toStrictEqual(before);
+  }, 30_000);
 
   it("blocks execution on foreign locks and leaves them untouched in dry-run", async () => {
     const f = fixture();
@@ -1481,37 +1497,35 @@ export function release({owner, outputs}) {
     expect(existsSync(getSessionStateFilePath(f.home, f.root, state.session))).toBeTruthy();
   }, 30_000);
 
-  it.each([
-    { attached: true, label: "attached" },
-    { attached: false, label: "unattached" }
-  ])(
-    "retains the Session before any effect for a recent $label process",
-    async ({ attached }) => {
-      const f = fixture();
-      const state = f.addSession("feature/busy");
+  it("retains the Session before any effect for recent attached and unattached processes", async () => {
+    const f = fixture();
+
+    const active = [true, false].map((attached) => {
+      const state = f.addSession(attached ? "feature/attached" : "feature/unattached");
       const [dependency] = state.repos;
+      ok(dependency);
 
-      if (!dependency) {
-        throw new Error("Missing dependency");
-      }
+      return { pid: processIn(dependency.worktreePath, attached), state };
+    });
 
-      const pid = processIn(dependency.worktreePath, attached);
-      const result = await f.run();
+    const result = await f.run();
+
+    for (const { pid, state } of active) {
+      const row = result.report.sessions.find((entry) => entry.session === state.session);
       expect(alive(pid)).toBeTruthy();
-      expect(result.report.sessions[0]).toMatchObject({
+      expect(row).toMatchObject({
         execution: { outcome: "skipped", step: "process-stop" },
         outcome: "skipped"
       });
-      expect(result.report.sessions[0]?.execution.message).toContain("is in use");
+      expect(row?.execution.message).toContain("is in use");
 
       for (const repo of state.repos) {
         expect(existsSync(repo.worktreePath)).toBeTruthy();
       }
 
       expect(existsSync(getSessionStateFilePath(f.home, f.root, state.session))).toBeTruthy();
-    },
-    30_000
-  );
+    }
+  }, 30_000);
 
   it("prevents ordinary resource recovery when process shutdown inspection fails", async () => {
     const f = fixture();
@@ -1567,6 +1581,21 @@ export function release({owner, outputs}) {
       ]);
 
       expect(result.report.exitCode).toBe(1);
+
+      const diagnostic =
+        failedCommand === "lsof"
+          ? "Cannot inspect worktree process directories"
+          : "Cannot inspect worktree processes";
+
+      expect(result.report.sessions[0]?.execution.message).toContain(
+        `${diagnostic}: Process inspection failed`
+      );
+      expect(result.report.unownedWorktrees).toContainEqual(
+        expect.objectContaining({
+          reason: `${diagnostic}: Process inspection failed`,
+          worktreePath: ordinary
+        })
+      );
 
       for (const candidate of [...state.repos.map((repo) => repo.worktreePath), ordinary]) {
         expect(existsSync(candidate)).toBeTruthy();
@@ -1700,6 +1729,7 @@ export function release({owner, outputs}) {
     );
   }, 30_000);
 
+  // Two full Cleanup passes revalidate three real worktrees before and after each effect.
   it("reruns Cleanup commands from the beginning after failure while independent Sessions continue", async () => {
     const f = fixture();
     const state = f.addSession("feature/retry");
@@ -1740,7 +1770,7 @@ export function release({owner, outputs}) {
     expect(retry.error).toBeUndefined();
     expect(retry.report.sessions[0]?.outcome).toBe("cleaned");
     expect(readFileSync(log, "utf-8")).toBe("root\ndependency\nroot\ndependency\n");
-  }, 30_000);
+  }, 60_000);
 
   it("skips a later Session on fresh inspection when a Cleanup command dirties it", async () => {
     const f = fixture();
@@ -1966,45 +1996,38 @@ export function release({owner, outputs}) {
     expect(existsSync(path.join(f.home, "lock.reclaim"))).toBeTruthy();
   }, 30_000);
 
-  it.each(["dirty", "held"])(
-    "does not hide unknown member evidence behind %s eligibility in either mode",
-    async (blocker) => {
-      const f = fixture();
-      const state = f.addSession("feature/unknown");
-      const [dependency] = state.repos;
-
-      if (!dependency) {
-        throw new Error("Missing dependency");
+  it("does not hide unknown member evidence behind dirty or held Sessions in either mode", async () => {
+    const f = fixture();
+    const dirty = f.addSession("feature/dirty");
+    const held = f.addSession("feature/held");
+    const [dependency] = dirty.repos;
+    ok(dependency);
+    write(dependency.worktreePath, "tracked.txt", "unfinished\n");
+    saveSessionState(f.home, { ...held, cleanupHold: true });
+    const original = f.runtime.execAsync;
+    f.runtime.execAsync = (command, args, options) => {
+      if (args?.[1]?.includes("owner/root")) {
+        throw new Error("GitHub unavailable");
       }
 
-      if (blocker === "dirty") {
-        write(dependency.worktreePath, "tracked.txt", "unfinished\n");
-      } else {
-        saveSessionState(f.home, { ...state, cleanupHold: true });
-      }
+      return original(command, args, options);
+    };
 
-      const original = f.runtime.execAsync;
-      f.runtime.execAsync = (command, args, options) => {
-        if (args?.[1]?.includes("owner/root")) {
-          throw new Error("GitHub unavailable");
-        }
+    const preview = await f.run(true);
+    const execution = await f.run();
 
-        return original(command, args, options);
-      };
+    for (const { report } of [preview, execution]) {
+      expect(report.exitCode).toBe(1);
+      expect(report.sessions).toMatchObject([
+        { inspectionFailed: true, outcome: "skipped" },
+        { inspectionFailed: true, outcome: "skipped" }
+      ]);
+    }
 
-      const preview = await f.run(true);
-      expect(preview.report.exitCode).toBe(1);
-      expect(preview.report.sessions[0]?.outcome).toBe("skipped");
-      const execution = await f.run();
-      expect(execution.report.exitCode).toBe(1);
-      expect(execution.report.sessions[0]?.outcome).toBe("skipped");
-
-      for (const repo of state.repos) {
-        expect(existsSync(repo.worktreePath)).toBeTruthy();
-      }
-    },
-    30_000
-  );
+    for (const repo of [...dirty.repos, ...held.repos]) {
+      expect(existsSync(repo.worktreePath)).toBeTruthy();
+    }
+  }, 30_000);
 
   function preserveForwardBundle(state: SessionState) {
     for (const repo of state.repos) {

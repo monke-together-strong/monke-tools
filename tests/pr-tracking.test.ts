@@ -216,129 +216,19 @@ printf '${prUrl(661)}\\n'`
     expect([...sandbox.launchctl(), ...sandbox.systemctl()].length).toBeGreaterThan(0);
   });
 
-  it.each(["body", "body-file", "stdin"] as const)(
-    "resolves inline Markdown image references and --attach to the same non-repo media file via %s",
-    async (mode) => {
-      const sandbox = createSandbox();
-      const bodyText = "First paragraph.\n\n![Before](./screen%20shot.png)\n\nSecond paragraph.\n";
-
-      write(sandbox.media, "screen shot.png", "Caller media.\n");
-      write(sandbox.media, "body.md", bodyText);
-      write(sandbox.worktree, "screen shot.png", "Wrong checkout.\n");
-
-      const bodyArg =
-        mode === "body"
-          ? ["--body", bodyText]
-          : mode === "body-file"
-            ? ["-F", "body.md"]
-            : ["-F", "-"];
-
-      const args = ["--attach", "screen shot.png#Fallback", ...bodyArg];
-      const resultFile = path.join(sandbox.bin, `matched-${mode}`);
-
-      // Mirror gh's filepath.Abs matching of --attach and Markdown destinations against gh's cwd.
-      const ghCalls = installRecordingCommand(
-        sandbox,
-        "gh",
-        `set -eu
-test "$PWD" = '${sandbox.media}' || exit 1
-test "$(git rev-parse --show-toplevel)" = '${sandbox.worktree}' || exit 1
-test "$(git rev-parse --abbrev-ref HEAD)" = 'feature/x' || exit 1
-'${process.execPath}' -e '
-  const fs = require("node:fs");
-  const path = require("node:path");
-  const args = process.argv.slice(1);
-  const attach = args[args.indexOf("--attach") + 1].split("#")[0];
-  let body;
-  if (args.includes("--body")) {
-    body = args[args.indexOf("--body") + 1];
-  } else {
-    const file = args[args.indexOf("-F") + 1];
-    body = file === "-" ? fs.readFileSync(0, "utf-8") : fs.readFileSync(file, "utf-8");
-  }
-  const match = /!\\[Before\\]\\(([^)]+)\\)/.exec(body);
-  if (!match) process.exit(2);
-  const refPath = path.resolve(decodeURIComponent(match[1]));
-  const attachPath = path.resolve(attach);
-  if (refPath !== attachPath) process.exit(3);
-  fs.writeFileSync(${JSON.stringify(resultFile)}, fs.readFileSync(refPath, "utf-8"));
-' -- "$@"
-printf '${prUrl(661)}\\n'`
-      );
-
-      let exitCode = 0;
-      let stdout: string;
-      let stderr = "";
-
-      if (mode === "stdin") {
-        const child = Bun.spawn(
-          [
-            process.execPath,
-            path.resolve(import.meta.dirname, "../src/index.ts"),
-            "prs",
-            "create",
-            "--thread",
-            "thread-661",
-            "--checkout",
-            sandbox.worktree,
-            "--",
-            ...args
-          ],
-          {
-            cwd: sandbox.media,
-            env: {
-              ...process.env,
-              HOME: sandbox.home,
-              MONKE_HOME: sandbox.monkeHome,
-              PATH: `${sandbox.bin}${path.delimiter}${process.env.PATH ?? ""}`,
-              XDG_CONFIG_HOME: path.join(sandbox.home, ".config")
-            },
-            stderr: "pipe",
-            stdin: new TextEncoder().encode(bodyText),
-            stdout: "pipe"
-          }
-        );
-
-        [exitCode, stdout, stderr] = await Promise.all([
-          child.exited,
-          new Response(child.stdout).text(),
-          new Response(child.stderr).text()
-        ]);
-      } else {
-        stdout = await mt(
-          sandbox,
-          [
-            "prs",
-            "create",
-            "--thread",
-            "thread-661",
-            "--checkout",
-            sandbox.worktree,
-            "--",
-            ...args
-          ],
-          process.platform,
-          undefined,
-          sandbox.media
-        );
-      }
-
-      expect(stderr).toBe("");
-      expect(exitCode).toBe(0);
-      expect(stdout).toBe(`Tracking ${prUrl(661)}\n`);
-      expect(readFileSync(resultFile, "utf-8")).toBe("Caller media.\n");
-      expect(ghCalls()).toStrictEqual([["pr", "create", ...args]]);
-    }
-  );
-
   it("ignores leaked parent GIT_DIR and GIT_WORK_TREE when binding gh to --checkout", async () => {
     const sandbox = createSandbox();
+
+    const body = "![Before](./screen%20shot.png)";
+    const attachment = "screen shot.png#Fallback";
+    write(sandbox.media, "screen shot.png", "Caller media.\n");
 
     const ghCalls = installRecordingCommand(
       sandbox,
       "gh",
       `set -eu
 test "$PWD" = '${sandbox.media}' || exit 1
+cat "\${4%%#*}" > '${sandbox.bin}/attachment-read'
 test "$(git rev-parse --show-toplevel)" = '${sandbox.worktree}' || exit 1
 test "$(git rev-parse --abbrev-ref HEAD)" = 'feature/x' || exit 1
 printf '${prUrl(661)}\\n'`
@@ -365,46 +255,32 @@ printf '${prUrl(661)}\\n'`
         "--checkout",
         sandbox.worktree,
         "--",
-        "--title",
-        "From hook",
+        "--attach",
+        attachment,
         "--body",
-        "Body"
+        body,
+        "-Tfeature.md"
       ],
       runtime
     );
 
-    expect(ghCalls()).toStrictEqual([["pr", "create", "--title", "From hook", "--body", "Body"]]);
+    expect(ghCalls()).toStrictEqual([
+      ["pr", "create", "--attach", attachment, "--body", body, "-Tfeature.md"]
+    ]);
+    expect(readFileSync(path.join(sandbox.bin, "attachment-read"), "utf-8")).toBe(
+      "Caller media.\n"
+    );
   });
 
-  it.each([["--template", "feature.md"], ["--template=feature.md"], ["-Tfeature.md"]])(
-    "preserves template selectors with %s",
-    async (...args) => {
-      const sandbox = createSandbox();
-      const ghCalls = installRecordingCommand(sandbox, "gh", `printf '${prUrl(661)}\\n'`);
-
-      await mt(sandbox, [
-        "prs",
-        "create",
-        "--thread",
-        "thread-661",
-        "--checkout",
-        sandbox.worktree,
-        "--",
-        ...args
-      ]);
-      expect(ghCalls()).toStrictEqual([["pr", "create", ...args]]);
-    }
-  );
-
-  const stdinBody = "Body from stdin.\nSecond line.\n";
+  const stdinBody = "Body from stdin.\n![Before](./screen%20shot.png)\n";
 
   it.each([
-    { args: ["--body-file", "-"], expectedStdin: stdinBody },
+    { args: ["--template=feature.md", "--body-file", "-"], expectedStdin: stdinBody },
     { args: ["-F", "-"], expectedStdin: stdinBody },
     { args: ["--body-file=-"], expectedStdin: stdinBody },
     { args: ["-F-"], expectedStdin: stdinBody },
     { args: ["-dF-"], expectedStdin: stdinBody },
-    { args: ["--title", "--body-file=-"], expectedStdin: "" },
+    { args: ["--template", "feature.md", "--title", "--body-file=-"], expectedStdin: "" },
     {
       args: [
         "--title",
@@ -570,19 +446,6 @@ printf '${prUrl(661)}\\n'`
       `${prUrl(661)}\tthread thread-661\tcheckout ${sandbox.worktree}\n`
     );
     expect(sandbox.launchctl().some(([command]) => command === "bootstrap")).toBeTruthy();
-  });
-
-  it("tracks a PR with its thread and checkout until it is untracked", async () => {
-    const sandbox = createSandbox();
-    await track(sandbox, 7);
-
-    await expect(mt(sandbox, ["prs", "list"])).resolves.toBe(
-      `${prUrl(7)}\tthread thread-7\tcheckout ${sandbox.worktree}\n`
-    );
-    await expect(mt(sandbox, ["prs", "untrack", prUrl(7)])).resolves.toBe(
-      `Untracked ${prUrl(7)} (thread thread-7, checkout ${sandbox.worktree})\n`
-    );
-    await expect(mt(sandbox, ["prs", "list"])).resolves.toBe("");
   });
 
   it("sends tracked merges to their thread and drops closed PRs", async () => {
@@ -872,7 +735,13 @@ printf '${prUrl(661)}\\n'`
       "OnCalendar=*:0/5"
     );
 
-    await mt(sandbox, ["prs", "untrack", prUrl(1)], "linux");
+    await expect(mt(sandbox, ["prs", "list"], "linux")).resolves.toBe(
+      `${prUrl(1)}\tthread thread-1\tcheckout ${sandbox.worktree}\n`
+    );
+    await expect(mt(sandbox, ["prs", "untrack", prUrl(1)], "linux")).resolves.toBe(
+      `Untracked ${prUrl(1)} (thread thread-1, checkout ${sandbox.worktree})\n`
+    );
+    await expect(mt(sandbox, ["prs", "list"], "linux")).resolves.toBe("");
 
     expect(existsSync(path.join(units, "mt-prs-poll.service"))).toBeFalsy();
     expect(existsSync(path.join(units, "mt-prs-poll.timer"))).toBeFalsy();

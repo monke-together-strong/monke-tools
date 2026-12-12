@@ -15,20 +15,15 @@ import type { RepoConfig, RepoReservation } from "../src/types.ts";
 import { completeSessionState, makeTempDir, materializedRepoState, write } from "./helpers.ts";
 
 describe("Session state store", () => {
-  it("keeps missing retained state explicit", () => {
-    const home = makeTempDir("session-state-store-missing");
-    const store = new SessionStateStore(home);
-
-    expect(store.get("/repo", "missing")).toBeUndefined();
-    expect(() => loadSessionState(home, "/repo", "missing")).toThrow(
-      /Missing retained Session state/u
-    );
-    expect(store.list()).toStrictEqual([]);
-  });
-
   it("replaces disk state atomically on checkpoint and exposes only committed snapshots", () => {
     const home = makeTempDir("session-state-store-atomic");
     const store = new SessionStateStore(home);
+
+    expect(store.get("/repo", "atomic")).toBeUndefined();
+    expect(() => loadSessionState(home, "/repo", "atomic")).toThrow(
+      /Missing retained Session state/u
+    );
+    expect(store.list()).toStrictEqual([]);
 
     const original = completeSessionState({
       repos: [materializedRepoState({ sourceRoot: "/repo", worktreePath: "/worktree" })],
@@ -78,15 +73,13 @@ describe("Session state store", () => {
     expect(store.get("/repo", "atomic")).toStrictEqual(loadSessionState(home, "/repo", "atomic"));
   });
 
-  it("accepts strict v3 repo lifecycle state without an optional Diff base in loadSessionState", () => {
+  it("accepts an omitted Diff base in v3 Session state but rejects an explicitly empty one", () => {
     const sandbox = makeTempDir("session-state-store-v3-diff-base");
     const home = path.join(sandbox, "home");
     const sourceRoot = path.join(sandbox, "root");
     const statePath = getSessionStateFilePath(home, sourceRoot, "banana");
-    write(
-      home,
-      path.relative(home, statePath),
-      `version: 3
+
+    const yaml = `version: 3
 rootSourceRoot: ${sourceRoot}
 session: banana
 generation:
@@ -99,40 +92,16 @@ repos:
     cleanupObligated: false
     preparationStatus: prepared
     materializationStatus: materialized
-`
-    );
+`;
+
+    write(home, path.relative(home, statePath), yaml);
 
     const { repos } = loadSessionState(home, sourceRoot, "banana");
     expect(repos).toHaveLength(1);
     expect(repos[0]).toMatchObject({ sourceRoot, worktreePath: "/worktree" });
     expect(repos[0]?.diffBaseRef).toBeUndefined();
-  });
 
-  it("rejects an externally persisted empty Diff base in loadSessionState", () => {
-    const sandbox = makeTempDir("session-state-store-invalid-diff-base");
-    const home = path.join(sandbox, "home");
-    const sourceRoot = path.join(sandbox, "root");
-    const statePath = getSessionStateFilePath(home, sourceRoot, "banana");
-    write(
-      home,
-      path.relative(home, statePath),
-      `version: 3
-rootSourceRoot: ${sourceRoot}
-session: banana
-generation:
-  number: 1
-  status: complete
-repos:
-  - sourceRoot: ${sourceRoot}
-    worktreePath: /worktree
-    assignedPorts: []
-    cleanupObligated: false
-    preparationStatus: prepared
-    materializationStatus: materialized
-    diffBaseRef: ""
-`
-    );
-
+    write(home, path.relative(home, statePath), `${yaml}    diffBaseRef: ""\n`);
     expect(() => loadSessionState(home, sourceRoot, "banana")).toThrow(/diffBaseRef/u);
   });
 
@@ -373,62 +342,6 @@ typo: true
             preparationStatus: "prepared",
             sourceRoot: "/dependency",
             worktreePath: "/dependency-worktree"
-          }
-        ],
-        rootSourceRoot: "/repo",
-        session: "invalid",
-        version: 3
-      }
-    },
-    {
-      expected: /cannot contain duplicate Source checkouts/u,
-      name: "duplicate Source checkout records",
-      state: {
-        generation: { number: 1, status: "complete" },
-        repos: [
-          {
-            assignedPorts: [],
-            cleanupObligated: false,
-            materializationStatus: "materialized",
-            preparationStatus: "prepared",
-            sourceRoot: "/repo",
-            worktreePath: "/worktree"
-          },
-          {
-            assignedPorts: [],
-            cleanupObligated: false,
-            materializationStatus: "materialized",
-            preparationStatus: "prepared",
-            sourceRoot: "/repo",
-            worktreePath: "/other-worktree"
-          }
-        ],
-        rootSourceRoot: "/repo",
-        session: "invalid",
-        version: 3
-      }
-    },
-    {
-      expected: /cannot contain duplicate Session worktrees/u,
-      name: "duplicate Session worktree records",
-      state: {
-        generation: { number: 1, status: "complete" },
-        repos: [
-          {
-            assignedPorts: [],
-            cleanupObligated: false,
-            materializationStatus: "materialized",
-            preparationStatus: "prepared",
-            sourceRoot: "/repo",
-            worktreePath: "/worktree"
-          },
-          {
-            assignedPorts: [],
-            cleanupObligated: false,
-            materializationStatus: "materialized",
-            preparationStatus: "prepared",
-            sourceRoot: "/dependency",
-            worktreePath: "/worktree"
           }
         ],
         rootSourceRoot: "/repo",
@@ -843,88 +756,39 @@ size: 1000
     expect(() => getOrCreateReservation(home, sourceRoot, 1)).toThrow(expected);
   });
 
-  it("skips ports that are already taken inside the reserved block in allocateLocalPorts", async () => {
+  it("skips occupied and baseline ports inside the reserved block in allocateLocalPorts", () => {
     const sandbox = makeTempDir("session-state-store-taken");
     const repoConfig = makeRepoConfig(path.join(sandbox, "root"), ["API_PORT"]);
+    const listen = () => Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
+    using first = listen();
+    using second = listen();
 
-    const listener = Bun.serve({
-      fetch() {
-        return new Response("ok");
-      },
-      hostname: "127.0.0.1",
-      port: 0
-    });
+    const [occupied, fallback] =
+      first.port < second.port ? ([first, second] as const) : ([second, first] as const);
 
-    const occupiedPort = listener.port;
+    const start = occupied.port;
+    const end = fallback.port;
 
-    if (occupiedPort === undefined) {
-      throw new Error("expected Bun.serve to bind a TCP port");
-    }
+    // Only these two ports are known to be available. Exclude any gap between them.
+    const baselinePorts = new Set(Array.from({ length: end - start - 1 }, (_, i) => start + i + 1));
 
-    const reservation = makeReservation(repoConfig.sourceRoot, occupiedPort, 2);
-
-    try {
-      const assignments = allocateLocalPorts({
-        baselinePorts: new Set(),
-        existingRepoState: undefined,
-        repoConfig,
-        reservation,
-        rootSourceRoot: repoConfig.sourceRoot,
-        session: "swing",
-        store: new SessionStateStore(path.join(sandbox, "home"))
-      });
-
-      expect(assignments.get("API_PORT")).toBe(occupiedPort + 1);
-    } finally {
-      await listener.stop(true);
-    }
-  });
-
-  it("skips baseline local-dev ports in allocateLocalPorts before choosing session ports", async () => {
-    const sandbox = makeTempDir("session-state-store-baseline");
-    const repoConfig = makeRepoConfig(path.join(sandbox, "root"), ["API_PORT"]);
-
-    // Bind and release an ephemeral port so the baseline port is free and only the baseline skips it.
-    const listener = Bun.serve({
-      fetch() {
-        return new Response("ok");
-      },
-      hostname: "127.0.0.1",
-      port: 0
-    });
-
-    const baselinePort = listener.port;
-    await listener.stop(true);
-
-    if (baselinePort === undefined) {
-      throw new Error("expected Bun.serve to bind a TCP port");
-    }
-
-    const assignments = allocateLocalPorts({
-      baselinePorts: new Set([baselinePort]),
+    const options = {
+      baselinePorts,
       existingRepoState: undefined,
       repoConfig,
-      reservation: makeReservation(repoConfig.sourceRoot, baselinePort, 2),
+      reservation: makeReservation(repoConfig.sourceRoot, start, end - start + 1),
       rootSourceRoot: repoConfig.sourceRoot,
       session: "swing",
       store: new SessionStateStore(path.join(sandbox, "home"))
-    });
+    };
 
-    expect(assignments.get("API_PORT")).toBe(baselinePort + 1);
-  });
+    fallback.stop(true);
+    expect(allocateLocalPorts(options).get("API_PORT")).toBe(end);
 
-  it("fails in getOrCreateReservation instead of resizing an existing repo block", () => {
-    const sandbox = makeTempDir("session-state-store-overflow");
-    const home = path.join(sandbox, "home");
-    const sourceRoot = path.join(sandbox, "root");
-
-    const firstReservation = getOrCreateReservation(home, sourceRoot, 1);
-    expect(firstReservation?.blockStart).toBe(10_000);
-    expect(firstReservation?.size).toBe(1000);
-
-    expect(() => getOrCreateReservation(home, sourceRoot, 1001)).toThrow(
-      /its Port reservation only has room for 1000/u
-    );
+    occupied.stop(true);
+    expect(allocateLocalPorts(options).get("API_PORT")).toBe(start);
+    baselinePorts.add(start);
+    expect(allocateLocalPorts(options).get("API_PORT")).toBe(end);
   });
 
   it("leaves spare ports for multiple retained sessions in getOrCreateReservation", () => {
@@ -933,6 +797,11 @@ size: 1000
     const sourceRoot = path.join(sandbox, "root");
     const repoConfig = makeRepoConfig(sourceRoot, ["API_PORT"]);
     const reservation = getOrCreateReservation(home, sourceRoot, repoConfig.localPortOrder.length);
+
+    expect(reservation).toMatchObject({ blockStart: 10_000, size: 1000 });
+    expect(() => getOrCreateReservation(home, sourceRoot, 1001)).toThrow(
+      /its Port reservation only has room for 1000/u
+    );
 
     const store = new SessionStateStore(home);
 

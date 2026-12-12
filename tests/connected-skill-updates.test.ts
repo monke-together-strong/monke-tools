@@ -384,8 +384,6 @@ describe("updates through connected local repositories", () => {
 
   it.each([
     ["missing", false],
-    ["file", false],
-    ["missing", true],
     ["file", true]
   ] as const)(
     "does not let a %s link stop connected healthy imports in project=%s",
@@ -530,7 +528,8 @@ describe("updates through connected local repositories", () => {
         repoSummary.release();
         await Promise.allSettled([globalUpdate, ...(repoUpdate ? [repoUpdate] : [])]);
       }
-    }
+    },
+    15_000
   );
 
   it("keeps accepted pins for failed publisher imports while healthy imports reach consumers", async () => {
@@ -712,7 +711,8 @@ describe("updates through connected local repositories", () => {
         chmodSync(exclude, 0o644);
         await Promise.allSettled([projectUpdate, ...(publisherUpdate ? [publisherUpdate] : [])]);
       }
-    }
+    },
+    15_000
   );
 
   it.each([

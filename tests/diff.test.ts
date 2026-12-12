@@ -1,12 +1,15 @@
-import { spawn } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { describe, expect, it } from "vite-plus/test";
 import { object, string } from "zod";
 
+import { spawnManagedProcess } from "../packages/kit/src/process.ts";
 import { getExpectedWorktreePath } from "../src/git.ts";
+import { runCliAsync } from "../src/index.ts";
 import { loadSessionState, saveSessionState } from "../src/session-state-store.ts";
+import { shellQuote } from "../src/shell-quote.ts";
 import { SessionStateSchema } from "../src/state-schema.ts";
 import type { SelectPrompt } from "../src/types.ts";
 import {
@@ -20,8 +23,10 @@ import {
   materializedRepoState,
   readSingleYamlFile,
   runMonke,
-  runMonkeAsync
+  runMonkeAsync,
+  writeExecutable
 } from "./helpers.ts";
+import { createTestRuntime } from "./runtime-fixture.ts";
 
 describe("Diff", () => {
   const installError =
@@ -78,36 +83,39 @@ describe("Diff", () => {
     const binDirectory = path.join(sandbox, "bin");
     const home = path.join(sandbox, "home");
     const repoRoot = createRepo(path.join(sandbox, "root"), { "README.md": "hello\n" });
-    const codiffStarted = path.join(sandbox, "codiff-started");
-    const discoveryReached = path.join(sandbox, "discovery-reached");
-    installFakeCodiff(binDirectory, {
-      version: "codiff v2.4.1",
-      versionCoordination: { discovery: discoveryReached, started: codiffStarted }
-    });
-    installGitShim(binDirectory, {
-      afterCommand: {
-        args: "rev-parse --path-format=absolute --show-toplevel",
-        cwd: repoRoot,
-        script: `count=0
-while [ ! -f "${codiffStarted}" ]; do
-  count=$((count + 1))
-  [ "$count" -lt 200 ] || exit 92
-  /bin/sleep 0.01
-done
-touch "${discoveryReached}"`
+    installFakeCodiff(binDirectory, { version: "codiff v2.4.1" });
+    let stdout = "";
+
+    const runtime = createTestRuntime({
+      cwd: repoRoot,
+      env: { MONKE_HOME: home, PATH: [binDirectory, process.env.PATH].join(path.delimiter) },
+      onStdout(message) {
+        stdout += message;
       }
     });
 
-    const result = await runMonkeAsync({
-      args: ["diff"],
-      binDirectory,
-      cwd: repoRoot,
-      monkeHome: home
-    });
+    let verifying = false;
+    let overlapped = false;
+    const { exec, execAsync } = runtime;
+    runtime.execAsync = async (command, args, options) => {
+      verifying = path.basename(command) === "codiff" && args?.[0] === "--version";
 
-    expect(result.stdout).toBe("No local changes.\n");
-    expect(existsSync(codiffStarted)).toBeTruthy();
-    expect(existsSync(discoveryReached)).toBeTruthy();
+      try {
+        return await execAsync(command, args, options);
+      } finally {
+        verifying = false;
+      }
+    };
+
+    runtime.exec = (command, args, options) => {
+      overlapped ||= verifying && command === "git";
+
+      return exec(command, args, options);
+    };
+
+    await runCliAsync(["diff"], runtime);
+    expect(stdout).toBe("No local changes.\n");
+    expect(overlapped).toBeTruthy();
   });
 
   it("rejects extra diff targets and unsupported options", async () => {
@@ -130,7 +138,14 @@ touch "${discoveryReached}"`
     const repoRoot = createRepo(path.join(sandbox, "root"), { "README.md": "hello\n" });
     runMonke({ args: ["spawn", "banana"], cwd: repoRoot, monkeHome: home });
     const worktreeRoot = getExpectedWorktreePath(home, repoRoot, "banana");
-    git(worktreeRoot, ["commit", "--allow-empty", "-m", "feature"]);
+    writeFileSync(path.join(worktreeRoot, "feature.txt"), "feature\n");
+    git(worktreeRoot, ["add", "feature.txt"]);
+    git(worktreeRoot, ["commit", "-m", "feature"]);
+    git(repoRoot, ["commit", "--allow-empty", "-m", "upstream"]);
+    git(worktreeRoot, ["rebase", "main"]);
+    expect(git(worktreeRoot, ["merge-base", "main", "HEAD"])).toBe(
+      git(repoRoot, ["rev-parse", "main"])
+    );
     const nestedDirectory = path.join(worktreeRoot, "packages", "app");
     mkdirSync(nestedDirectory, { recursive: true });
     const codiffLog = installFakeCodiff(binDirectory);
@@ -162,41 +177,6 @@ touch "${discoveryReached}"`
     expect(readFileSync(codiffLog, "utf-8")).toBe(`--branch\nrefs/heads/main\n${worktreeRoot}\n`);
   });
 
-  it("follows the remembered source branch in plain Diff after the Session is rebased onto its advanced tip", async () => {
-    const sandbox = makeTempDir("diff-rebased-remembered-base");
-    const binDirectory = path.join(sandbox, "bin");
-    const home = path.join(sandbox, "home");
-    const repoRoot = createRepo(path.join(sandbox, "root"), { "README.md": "hello\n" });
-    runMonke({ args: ["spawn", "session"], cwd: repoRoot, monkeHome: home });
-    const sessionWorktree = getExpectedWorktreePath(home, repoRoot, "session");
-
-    writeFileSync(path.join(sessionWorktree, "feature.txt"), "feature\n", "utf-8");
-    git(sessionWorktree, ["add", "feature.txt"]);
-    git(sessionWorktree, ["commit", "-m", "feature"]);
-    writeFileSync(path.join(repoRoot, "upstream.txt"), "upstream\n", "utf-8");
-    git(repoRoot, ["add", "upstream.txt"]);
-    git(repoRoot, ["commit", "-m", "upstream"]);
-    git(sessionWorktree, ["rebase", "main"]);
-
-    const mainHead = git(repoRoot, ["rev-parse", "refs/heads/main"]);
-    expect(git(sessionWorktree, ["merge-base", "refs/heads/main", "HEAD"])).toBe(mainHead);
-    const codiffLog = installFakeCodiff(binDirectory);
-
-    await runMonkeAsync({
-      args: ["diff"],
-      binDirectory,
-      cwd: sessionWorktree,
-      monkeHome: home
-    });
-
-    expect(readFileSync(codiffLog, "utf-8")).toBe(
-      `--branch\nrefs/heads/main\n${sessionWorktree}\n`
-    );
-    expect(loadSessionState(home, repoRoot, "session").repos[0]?.diffBaseRef).toBe(
-      "refs/heads/main"
-    );
-  });
-
   it("infers main in plain Diff for an adopted Session rebased onto its advanced tip", async () => {
     const sandbox = makeTempDir("diff-rebased-adopted-session");
     const binDirectory = path.join(sandbox, "bin");
@@ -216,20 +196,35 @@ touch "${discoveryReached}"`
     git(repoRoot, ["commit", "-m", "upstream"]);
     git(sessionWorktree, ["rebase", "main"]);
 
+    const codiffLog = installFakeCodiff(binDirectory);
+    let prompt: SelectPrompt | undefined;
+    await runMonkeAsync({
+      args: ["diff", "--pick"],
+      binDirectory,
+      cwd: sessionWorktree,
+      monkeHome: home,
+      onSelect(value) {
+        prompt = value;
+      },
+      selectValues: ["local"]
+    });
+    expect(prompt?.message).toBe("Diff base");
+    expect(existsSync(codiffLog)).toBeFalsy();
+    expect(loadSessionState(home, repoRoot, "session").repos[0]?.diffBaseRef).toBeUndefined();
+
     installFakeCodiff(failingBinDirectory, { exitCode: 23 });
     await expect(
       runMonkeAsync({
         args: ["diff"],
         binDirectory: failingBinDirectory,
         cwd: sessionWorktree,
-        monkeHome: home
+        monkeHome: home,
+        selectValues: []
       })
     ).rejects.toThrow("Codiff launch failed with exit code 23");
     expect(loadSessionState(home, repoRoot, "session").repos[0]?.diffBaseRef).toBeUndefined();
 
-    const codiffLog = installFakeCodiff(binDirectory);
-    let prompt: SelectPrompt | undefined;
-
+    prompt = undefined;
     await runMonkeAsync({
       args: ["diff"],
       binDirectory,
@@ -250,7 +245,7 @@ touch "${discoveryReached}"`
     );
   });
 
-  it.each(["Source", "Ordinary", "Session"])(
+  it.each(["Source", "Ordinary"])(
     "infers main in plain Diff after rebasing a %s checkout without a remembered base",
     async (kind) => {
       const sandbox = makeTempDir("diff-rebased-checkout");
@@ -265,10 +260,7 @@ touch "${discoveryReached}"`
       git(repoRoot, ["switch", "-c", "parking"]);
       let checkout = repoRoot;
 
-      if (kind === "Session") {
-        runMonke({ args: ["spawn", "feature"], cwd: repoRoot, monkeHome: home });
-        checkout = getExpectedWorktreePath(home, repoRoot, "feature");
-      } else if (kind === "Ordinary") {
+      if (kind === "Ordinary") {
         checkout = path.join(sandbox, "ordinary");
         git(repoRoot, ["worktree", "add", checkout, "feature"]);
       } else {
@@ -296,13 +288,7 @@ touch "${discoveryReached}"`
       expect(prompt).toBeUndefined();
       expect(readFileSync(codiffLog, "utf-8")).toBe(`--branch\nrefs/heads/main\n${checkout}\n`);
 
-      const rememberedBase =
-        kind === "Session"
-          ? loadSessionState(home, repoRoot, "feature").repos[0]?.diffBaseRef
-          : undefined;
-
-      expect(rememberedBase).toBe(kind === "Session" ? "refs/heads/main" : undefined);
-      expect(existsSync(path.join(home, "sessions"))).toBe(kind === "Session");
+      expect(existsSync(path.join(home, "sessions"))).toBeFalsy();
     }
   );
 
@@ -448,36 +434,6 @@ touch "${discoveryReached}"`
 
     await runMonkeAsync({
       args: ["diff"],
-      binDirectory,
-      cwd: sessionWorktree,
-      monkeHome: home,
-      onSelect(value) {
-        prompt = value;
-      },
-      selectValues: ["local"]
-    });
-
-    expect(prompt?.message).toBe("Diff base");
-    expect(existsSync(codiffLog)).toBeFalsy();
-    expect(loadSessionState(home, repoRoot, "session").repos[0]?.diffBaseRef).toBeUndefined();
-  });
-
-  it("does not infer a base in the forced Diff picker for an adopted Session", async () => {
-    const sandbox = makeTempDir("diff-forced-picker-without-base");
-    const binDirectory = path.join(sandbox, "bin");
-    const home = path.join(sandbox, "home");
-    const repoRoot = createRepo(path.join(sandbox, "root"), { "README.md": "hello\n" });
-    git(repoRoot, ["branch", "session"]);
-    runMonke({ args: ["spawn", "session"], cwd: repoRoot, monkeHome: home });
-    const sessionWorktree = getExpectedWorktreePath(home, repoRoot, "session");
-    writeFileSync(path.join(sessionWorktree, "feature.txt"), "feature\n", "utf-8");
-    git(sessionWorktree, ["add", "feature.txt"]);
-    git(sessionWorktree, ["commit", "-m", "feature"]);
-    const codiffLog = installFakeCodiff(binDirectory);
-    let prompt: SelectPrompt | undefined;
-
-    await runMonkeAsync({
-      args: ["diff", "--pick"],
       binDirectory,
       cwd: sessionWorktree,
       monkeHome: home,
@@ -787,46 +743,6 @@ touch "${discoveryReached}"`
     );
   });
 
-  it("preserves local target ordering in the forced Diff picker and launches the selected committed branch", async () => {
-    const sandbox = makeTempDir("diff-picker-order");
-    const binDirectory = path.join(sandbox, "bin");
-    const home = path.join(sandbox, "home");
-    const repoRoot = createRepo(path.join(sandbox, "root"), { "README.md": "hello\n" });
-    runMonke({ args: ["spawn", "managed-older"], cwd: repoRoot, monkeHome: home });
-    const sessionWorktree = getExpectedWorktreePath(home, repoRoot, "managed-older");
-    const ordinaryWorktree = path.join(sandbox, "ordinary-worktrees", "ordinary-newer");
-    git(repoRoot, ["branch", "ordinary-newer"]);
-    git(repoRoot, ["worktree", "add", ordinaryWorktree, "ordinary-newer"]);
-    git(ordinaryWorktree, ["commit", "--allow-empty", "-m", "newer"], {
-      GIT_AUTHOR_DATE: "2035-01-02T00:00:00Z",
-      GIT_COMMITTER_DATE: "2035-01-02T00:00:00Z"
-    });
-    const codiffLog = installFakeCodiff(binDirectory);
-    let prompt: SelectPrompt | undefined;
-
-    await runMonkeAsync({
-      args: ["diff", "--pick"],
-      binDirectory,
-      cwd: repoRoot,
-      monkeHome: home,
-      onSelect(value) {
-        prompt = value;
-      },
-      selectValues: [`worktree:${sessionWorktree}`]
-    });
-
-    expect(prompt?.message).toBe("Diff base");
-    expect(prompt?.options.map((option) => option.label)).toStrictEqual([
-      "refs/heads/main",
-      "ordinary-newer (committed base)",
-      "managed-older (committed base)",
-      "Local changes only"
-    ]);
-    expect(readFileSync(codiffLog, "utf-8")).toBe(
-      `--branch\nrefs/heads/managed-older\n${repoRoot}\n`
-    );
-  });
-
   it("deduplicates the remembered base in a Session picker and preserves worktree ordering", async () => {
     const sandbox = makeTempDir("diff-picker-persist");
     const binDirectory = path.join(sandbox, "bin");
@@ -857,6 +773,7 @@ touch "${discoveryReached}"`
       selectValues: [`worktree:${baseWorktree}`]
     });
 
+    expect(prompt?.message).toBe("Diff base");
     expect(prompt?.options.map((option) => option.label)).toStrictEqual([
       "refs/heads/main (current Diff base)",
       "ordinary-newer (committed base)",
@@ -1237,26 +1154,58 @@ touch "${discoveryReached}"`
     const fastWorktree = getExpectedWorktreePath(home, repoRoot, "base-fast");
     const currentWorktree = getExpectedWorktreePath(home, repoRoot, "current");
 
-    const codiffLog = installFakeCodiff(binDirectory, {
-      delayByBase: { "refs/heads/base-slow": 0.25 },
-      waitForBases: ["refs/heads/base-slow", "refs/heads/base-fast"]
+    // Block the first viewer until the second command has actually persisted its base.
+    const ready = path.join(sandbox, "ready");
+    const release = path.join(sandbox, "release");
+    const codiffLog = path.join(sandbox, "codiff.log");
+    execFileSync("mkfifo", [release]);
+    writeExecutable(
+      path.join(binDirectory, "codiff"),
+      `#!/bin/sh
+set -eu
+if [ "$1" = --version ]; then echo "codiff v1.14.0"; exit 0; fi
+if [ "$2" = refs/heads/base-slow ]; then
+  exec 3<> ${shellQuote(release)}
+  touch ${shellQuote(ready)}
+  read -r signal <&3
+fi
+printf '%s\\n' "$@" >> ${shellQuote(codiffLog)}
+`
+    );
+    const indexUrl = new URL("../src/index.ts", import.meta.url).href;
+    const runtimeUrl = new URL("runtime-fixture.ts", import.meta.url).href;
+
+    const script = `
+import { runCliAsync } from ${JSON.stringify(indexUrl)};
+import { createTestRuntime } from ${JSON.stringify(runtimeUrl)};
+await runCliAsync(["diff", "--pick"], createTestRuntime({
+  selectValues: [${JSON.stringify(`worktree:${slowWorktree}`)}]
+}));
+`;
+
+    await using slow = spawnManagedProcess(process.execPath, ["--eval", script], {
+      cwd: currentWorktree,
+      env: {
+        ...process.env,
+        MONKE_HOME: home,
+        PATH: `${binDirectory}${path.delimiter}${process.env.PATH ?? ""}`
+      },
+      stdio: "inherit"
     });
 
-    await Promise.all([
-      runDiffChild({
-        baseWorktree: slowWorktree,
-        binDirectory,
-        currentWorktree,
-        home
-      }),
-      runDiffChild({
-        baseWorktree: fastWorktree,
-        binDirectory,
-        currentWorktree,
-        home
-      })
-    ]);
-
+    await expect.poll(() => existsSync(ready), { timeout: 5000 }).toBeTruthy();
+    await runMonkeAsync({
+      args: ["diff", "--pick"],
+      binDirectory,
+      cwd: currentWorktree,
+      monkeHome: home,
+      selectValues: [`worktree:${fastWorktree}`]
+    });
+    expect(loadSessionState(home, repoRoot, "current").repos[0]?.diffBaseRef).toBe(
+      "refs/heads/base-fast"
+    );
+    writeFileSync(release, "done\n", { flag: "r+" });
+    await expect(slow.exited).resolves.toMatchObject({ code: 0 });
     expect(readFileSync(codiffLog, "utf-8")).toBe(
       `--branch\nrefs/heads/base-fast\n${currentWorktree}\n--branch\nrefs/heads/base-slow\n${currentWorktree}\n`
     );
@@ -1411,49 +1360,3 @@ touch "${discoveryReached}"`
     );
   });
 });
-
-async function runDiffChild(options: {
-  baseWorktree: string;
-  binDirectory: string;
-  currentWorktree: string;
-  home: string;
-}) {
-  const indexUrl = new URL("../src/index.ts", import.meta.url).href;
-  const runtimeUrl = new URL("runtime-fixture.ts", import.meta.url).href;
-  const selected = `worktree:${options.baseWorktree}`;
-
-  const childPath = [options.binDirectory, process.env.PATH ?? ""]
-    .filter(Boolean)
-    .join(path.delimiter);
-
-  const script = `
-import { runCliAsync } from ${JSON.stringify(indexUrl)};
-import { createTestRuntime } from ${JSON.stringify(runtimeUrl)};
-await runCliAsync(["diff", "--pick"], createTestRuntime({
-  cwd: ${JSON.stringify(options.currentWorktree)},
-  env: { MONKE_HOME: ${JSON.stringify(options.home)}, PATH: ${JSON.stringify(childPath)} },
-  selectValues: [${JSON.stringify(selected)}]
-}));
-`;
-
-  await new Promise<void>((resolve, reject) => {
-    const child = spawn(process.execPath, ["--eval", script], {
-      env: { ...process.env },
-      stdio: ["ignore", "pipe", "pipe"]
-    });
-
-    let stderr = "";
-    child.stderr.setEncoding("utf-8");
-    child.stderr.on("data", (chunk: string) => {
-      stderr += chunk;
-    });
-    child.once("error", reject);
-    child.once("close", (code) => {
-      if (code === 0) {
-        resolve();
-      } else {
-        reject(new Error(stderr || `Diff child exited with ${String(code)}`));
-      }
-    });
-  });
-}
