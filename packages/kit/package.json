@@ -1,6 +1,6 @@
 {
   "name": "@monke-together-strong/kit",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Shared zero-dependency runtime and testing utilities for temporary directories, managed child processes, and per-run test cleanup.",
   "homepage": "https://github.com/monke-together-strong/monke-tools/tree/main/packages/kit#readme",
   "bugs": {

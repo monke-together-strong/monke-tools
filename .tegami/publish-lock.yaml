@@ -1,21 +1,22 @@
 core:changelogs:
-  - content: "---\npackages:\n  \"@monke-together-strong/oxc-config\":\n    type: minor\n---\n\n## Load anti-slop rules from `@nkzw/oxlint-config`\n\n`createOxlintConfig` now loads 12 anti-slop rules from `@nkzw/oxlint-config`'s `quality` plugin instead of Ultracite's bundled `anti-slop` copy. `quality/no-array-filter-map` and `quality/no-conditional-empty-object-spread` remain disabled. The `quality` plugin fixes type-resolution bugs in `no-unsafe-dictionary-type` and `no-known-value-widening` that caused missed reports and false positives. The moved rules now use `quality/*` names instead of `anti-slop/*`, and the remaining Ultracite `anti-slop` rules keep their `anti-slop/*` names.\n\nThe preset also enables `no-useless-assignment`, `promise/no-return-in-finally`, and `import/export`.\n\nWhen you upgrade, rename `anti-slop/<rule>` to `quality/<rule>` in rule overrides and suppression comments for the moved rules. Expect new `quality/no-unsafe-dictionary-type` and `quality/no-known-value-widening` reports where Ultracite's copy missed them.\n"
-    filename: 2026-12-04-nkzw-quality-rules.md
+  - content: "---\npackages:\n  \"@monke-together-strong/oxc-config\":\n    type: patch\n---\n\n## Correct lint guidance for disposable test resources\n\nThe diagnostics distinguish synchronous and asynchronous disposal. The examples show how to scope project helpers, configure Playwright paths, and choose the right disposable stack.\n"
+    filename: 2026-12-11-oxc-config-diagnostics.md
     v: 0.0.0
-  - content: "---\npackages:\n  \"@monke-together-strong/oxc-config\":\n    type: minor\n---\n\n## Enforce test guardrails, Playwright lint rules, and unused disable directives\n\n`createOxlintConfig` now sets `options.reportUnusedDisableDirectives: \"error\"` by default so stale `oxlint-disable` and `eslint-disable` comments fail lint. It also adds four rules to the bundled `mts` plugin:\n\n- `mts/no-test-hooks-in-production` rejects test-only declarations, properties, and re-exports (`*ForTest`, `*ForTests`, `*ForTesting`, `_forTesting*`, `__forTesting*`, `_testOnly*`, `__testOnly*`) and test-runner checks (`*.NODE_ENV` or `import.meta.env.MODE` compared to `\"test\"`, `import.meta.vitest`, `*.VITEST`, `*.VITEST_WORKER_ID`, and `*.JEST_WORKER_ID`) in production files.\n- `mts/no-test-imports-in-production` rejects runtime imports, re-exports, and dynamic `import()` calls targeting test packages or test files in production files while allowing statement-level `import type` and `export type` declarations.\n- `mts/no-test-sleep` rejects `waitForTimeout(...)` and sleeps inside repeated `while`, `do`, or `for` loop execution at any duration, plus fixed sleeps above `maxMs` (default `500`) in `*.test.*` and `*.spec.*` files. `new Promise` sleeps using global `setTimeout` remain allowed when fake timers fake `setTimeout`.\n- `mts/no-reset-modules-in-hooks` rejects `vi.resetModules()` and `jest.resetModules()` inside `beforeEach` and `afterEach` hooks in `testFiles`.\n\nWhen a scanned root or workspace manifest declares `@playwright/test`, `createOxlintConfig` now scopes `eslint-plugin-playwright` to `playwrightFiles` (defaulting to `e2e/**` within detected packages), excludes those files from the Vitest preset, and exempts them from production-only test guards.\n\nWhen you upgrade, remove stale disable directives and move test-only hooks and test imports out of production files. Replace test sleeps and hand-rolled polling loops with `expect.poll`, `vi.waitFor`, `vi.waitUntil`, Playwright web-first assertions, `Promise.withResolvers()`, or fake timers. Replace per-test `resetModules()` hooks with factories or explicit lifecycle resets. Register custom Playwright `test.extend(...)` aliases under `settings.playwright.globalAliases.test`. To defer any new rule, set it to `\"off\"` in `rules`. If you disable `typeAware`, override `options.reportUnusedDisableDirectives` so directives for type-aware rules are not reported as unused.\n"
-    filename: 2026-12-08-test-guardrails.md
+  - content: "---\npackages:\n  \"@monke-together-strong/kit\":\n    type: patch\n---\n\n## Clarify test cleanup and process ownership\n\n`mts-test-run` now reports detected leaks without claiming every process exited. The documentation explains nested runs, recovery after interruption, and how to watch an owner pipe.\n"
+    filename: 2026-12-11-kit-cleanup-docs.md
     v: 0.0.0
 core:packages:
   - id: npm:monke-tools
     updated: false
-  - id: npm:@monke-together-strong/kit
-    updated: false
   - changelogIds:
-      - 2026-12-04-nkzw-quality-rules.md
-      - 2026-12-08-test-guardrails.md
+      - 2026-12-11-oxc-config-diagnostics.md
     id: npm:@monke-together-strong/oxc-config
+    updated: true
+  - changelogIds:
+      - 2026-12-11-kit-cleanup-docs.md
+    id: npm:@monke-together-strong/kit
     updated: true
 npm:packages:
   - id: npm:monke-tools
-  - id: npm:@monke-together-strong/kit
   - id: npm:@monke-together-strong/oxc-config
+  - id: npm:@monke-together-strong/kit
