@@ -22,7 +22,14 @@ Read root `PR.md` when present, or `$(mt home)/instructions/PR.md` when availabl
 
 ## Choose the explanation
 
-Lead with one or two sentences on the problem. When a specific system input motivated the change (text or a payload the code parses, routes, or rejects, such as a misparsed message, failing request, or malformed config), quote it next, verbatim apart from redacted secrets and personal data, and state what it should do. Summarize bug reports and feature requests in the opening instead of quoting their prose. Then show the resulting behavior separately. Later in the body, refer to the quoted input instead of restating its terms. Aim for under 200 words of prose, not counting quotes, expanding only for a concrete review decision or required template field. Give each later point its own short paragraph.
+Open with one or two sentences on the problem. Paraphrase bug reports and
+feature requests instead of quoting them. If a specific system input (text or a
+payload the code parses, routes, or rejects) prompted the change, quote it next,
+verbatim with secrets and personal data redacted. State what it should do.
+Show the result separately. Refer back to the input instead of repeating it.
+
+Give each later point a short paragraph. Aim for under 200 words of prose,
+excluding quotes. Expand only for a review decision or required template field.
 
 - **Path-change test.** Did behavior change along a path (control flow, error handling, state transitions, component interactions, schemas, or key data structures)? Show before and after with [show-me](../../imported/show-me/SKILL.md) and omit that behavior from prose. Use prose for resulting behavior only when no path changed, such as a rename or configuration value.
 - **Contract changes.** Show code blocks of what a consumer writes for public API or configuration contract changes.
@@ -32,7 +39,7 @@ Lead with one or two sentences on the problem. When a specific system input moti
 
 Reuse verification that still covers the change, or run the smallest relevant checks. Report verification only when it adds information beyond routine CI: a decisive behavior result, a meaningful benchmark, or a material limitation. Keep test counts, repeated runs, and routine lint, format, typecheck, and test output in work records unless required or unexpected.
 
-- **Motivating case.** When a real input, reproduction, or incident motivated the change, say for each check you report whether it ran that case or a stand-in. Identify each stand-in by its test, fixture, or scenario step, and state how the stand-in differs from the motivating case.
+- **Motivating case.** If a real input, reproduction, or incident prompted the change, say whether each reported check ran that case or a stand-in. Identify each stand-in by test, fixture, or scenario step and explain how it differs.
 - **Performance claims.** Vet and report any benchmark, speedup, or regression with [benchmark-checklist](../../references/imported/benchmark-checklist/MAIN.md). Keep the PR body to one primary result and put full run logs or traces in a linked artifact or note.
 - **Locally runnable UI or API.** Prepare a [manual-test handoff](references/manual-test-handoff.md) for the final chat response.
 - **Frontend-visible work.** Attach an expanded screenshot for each changed view or state, or a [video](references/browser-video-proof.md) when motion, timing, or a workflow carries the claim. Inspect final assets with [proof asset review](references/proof-asset-review.md) and upload with `$github-media-upload`. Caption each screenshot with the behavior shown, pair labeled before-and-after comparisons, group shots by claim, number workflow states, and pick side-by-side or stacked layout for readability.
