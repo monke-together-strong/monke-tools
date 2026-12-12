@@ -1,13 +1,36 @@
 # Project harness-compatible skills into agent roots
 
-The whole-tree namespace symlink chosen in [ADR 0001](./0001-install-distributed-skills-into-agent-roots.md) exposed every Distributed skill to every namespaced target, so it could not represent guidance that depends on one Agent harness. Namespaced targets now receive a managed projection of compatible source folders. Codex receives shared `internal`, `imported`, and `references` folders plus the Codex-only `codex` folder, while Cursor and custom targets omit `codex`. Claude keeps its flat shared-skill layout, and references remain shared and non-discoverable.
+Monke installs shared guidance directly into the user's selected Agent skill
+roots so each repo can use it without separate loading instructions. Each
+harness needs a layout it can discover and only the skills it can run.
 
-Harness scope is expressed by source location rather than skill frontmatter or import-recipe metadata. The first supported scoped location is `skills/codex/<skill-slug>`, and Imported skills remain shared under `skills/imported`.
+## Target selection
 
-Each namespaced projection is a directory of source-folder symlinks. Reconciliation replaces those symlinks with links to the current Skill source tree, refuses to overwrite non-symlinks at their names, and leaves unrelated namespace entries alone. An existing whole-tree namespace symlink is replaced by the projected directory.
+Global monke config stores the Skill install preference so later installs
+refresh the same targets. Monke resolves built-in roots at install time and
+stores a custom root as an absolute path. The Local tool install's manifest
+records the Installed source checkout separately so switching installs
+preserves the user's target selection.
+
+## Skill projections
+
+Source folders determine harness scope. Codex, Cursor, and custom targets
+get a `monke-tools` directory with links to `internal`, `imported`, and
+`references`. Only Codex gets the additional `codex` folder. Links keep edits
+in a local source checkout visible to the harness.
+
+Claude and Antigravity need a flat layout because they do not discover
+nested skills. Each shared skill gets a link directly in the Agent skill root.
+Supporting links beside the root let relative paths resolve across folders
+without exposing references as standalone skills.
+
+Manifests track the links Monke owns, including the supporting links outside
+flat roots. Tracking owned links lets Monke refresh or remove its links when
+targets change and leave unrelated entries alone. Reconciliation reports
+failures across targets so users can identify a partial install.
 
 ## Considered options
 
 - Per-skill harness metadata adds metadata maintenance when folder membership is the simpler source of truth for the initial Codex-only use case.
-- Keeping the whole-tree namespace symlink exposes `skills/codex` to Cursor and custom targets.
+- We originally linked the whole Skill source tree into each namespace. We replaced that link because it exposed `skills/codex` to Cursor and custom targets.
 - Generated projection trees under the Monke home add another persistent location without improving source liveness or ownership safety.

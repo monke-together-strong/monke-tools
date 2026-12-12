@@ -1,42 +1,33 @@
 # Declare repo skill import recipes
 
-Repos publish imported guidance through a `skills` section in their root `monke.yml`.
-The same compact recipe serves repo, global, and project scopes. Git recipes
-record their source, full commit, selections, and optional overrides. Source
-parsing derives repository URLs, subpaths, and update refs. Monke restores pinned
-content with its current import tooling. Content digests and tooling identities
-belong only to gitignored restore markers.
+A repo publishes its selections, accepted Git pins, and invocation overrides
+in `monke.yml`. A consumer can pin the publisher once and inherit those choices
+while retaining its own per-skill overrides. Monke follows one level of
+declared imports because recursive resolution would turn each publisher into
+the root of an unbounded dependency graph.
 
-Monke edits only the `skills` YAML node when it writes repo recipes. Repos can
-declare imports without Session configuration. Restored guidance stays ignored.
-Hand edits take effect after restore.
-
-Repo import recipes supersede [ADR 0002](0002-import-skills-through-skills-cli-wrapper.md)'s
-rejection of runtime import commands and its grouped selection requirement.
-The upstream skills CLI remains responsible for staging selected skills and
-reporting security assessments. Reference conversion keeps its existing rules.
-
-Repo import recipes also amend [ADR 0012](0012-reconstruct-historical-skill-reviews-from-locks.md).
-Historical review reads older locks and newer repo declarations, then rebuilds
-both sides with current tooling. It compares accepted pins consistently without
-promising the exact transformation a historical Monke release shipped.
-
-Finally, repo import recipes amend [ADR 0013](0013-keep-personal-skill-imports-in-a-machine-local-registry.md).
-monke-tools' own Repo import recipes replace Bundled import recipes. Releases
-carry those recipes and restored guidance. Installation seeds machine registries
-as before, while personal link and command sources remain machine-local. Old
-registries migrate on first read without losing selections or overrides.
-
-A publishing source owns its declared imports within the consumer's recipe.
-Consumers pin only the publisher revision. That revision includes the publisher's
-accepted import pins and overrides. Consumer per-skill overrides take precedence.
-Monke resolves one level of declarations. Recursive resolution would add an
-unbounded dependency graph that the publishing use case does not require.
+Monke uses the upstream `skills` CLI for staging and security assessments.
+Monke owns the installed layout because a recipe can also supply a reference.
+Converting a reference's entry to `MAIN.md` without invocation metadata keeps supporting
+files usable without exposing another invocable skill.
 
 ## Considered options
 
-- Keeping repo declarations in clone-local project registries would hide them
-  from consumers and prevent committing accepted pins.
-- Copying guidance into Git would duplicate upstream content and inflate reviews.
-- Recording parser outputs, importer versions, and content digests in recipes
-  would preserve derived metadata instead of the maintainer's accepted choices.
+Our original import scripts tied maintenance to the monke-tools checkout
+and required interactive selection. Runtime commands let other repos
+maintain their own recipes and automate selection. A clone-local registry
+would hide the accepted pins from consumers.
+
+Committing generated guidance duplicated upstream history and inflated reviews.
+Recording importer versions and content digests in each recipe would mix local
+restore details with the maintainer's choices.
+
+## Consequences
+
+[Historical review](../skill-imports.md#review-repo-updates) rebuilds both
+sides from older locks or repo recipes with the same current tooling. A
+separate local Git repository holds the full comparison, including supporting
+files and pin changes that leave content identical. Rebuilding both sides
+compares accepted inputs consistently, though it cannot reproduce every
+historical transformation. The cache bounds disk usage at the cost of
+invalidating evicted reviews.
