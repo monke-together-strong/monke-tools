@@ -1,7 +1,11 @@
----
-status: accepted
----
-
 # Publish monke-tools and its shared Oxc presets publicly
 
-After clearing the repository and its history for public redistribution, make monke-tools public under the MIT license for original work and publish its **Shared Oxc presets** as `@monke-together-strong/oxc-config` on public npm rather than GitHub Packages. Preserve applicable third-party licenses and remove imported material that lacks clear redistribution rights. The team controls the matching npm organization, and unauthenticated installation plus npm provenance are more valuable than keeping the source or package private.
+We chose public npm over GitHub Packages for the shared Oxc presets. The team
+controls the matching npm organization, and consumers can install the presets
+without registry credentials. npm provenance lets them verify where the
+package was built.
+
+We chose MIT for original work across the repository. Licensing only the
+presets would leave users of the rest of monke-tools without the same
+permission to modify and redistribute it. Third-party material retains its
+own license terms.

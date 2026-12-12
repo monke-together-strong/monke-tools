@@ -1,15 +1,12 @@
 # Separate worktree preparation from repo materialization
 
-Spawn and Materialize schedule worktree preparation independently for every repo.
-Each repo's materialization waits for its own preparation and for every direct
-dependency to materialize. Both stages limit concurrency. Failures block
-dependent materialization, and the operation reports after all runnable work
-settles.
+Worktree preparation can run independently across repos. Repo materialization
+needs the paths and assigned ports of direct dependencies. Separate concurrency
+limits let a ready repo start materialization while unrelated worktrees are
+still in preparation.
 
-Preparation guarantees only that its best-effort copy operation completed. It does not provide an atomic snapshot when another process changes Source checkout files during the copy.
-
-One owner serializes Session state checkpoints while graph work runs concurrently.
-A failed Materialization generation resumes incomplete repos and reuses successful
-materializations. Materialize starts a fresh generation after completion. Cleanup
-runs repo commands only for repos that crossed their persisted external-effect
-checkpoint.
+One writer checkpoints Session state so concurrent completions cannot overwrite
+each other. Retrying an incomplete generation reuses successful materializations
+to avoid repeating external work. A prepared directory alone says nothing about
+resources to release, so teardown relies on recorded Cleanup obligations even
+when a worktree has disappeared.
