@@ -9,6 +9,9 @@ disable-model-invocation: true
 Read the source of the request (ticket, Spec, or user message) before
 convening. Report an inaccessible source before starting any work.
 
+By default, ask each delegate what direction and approach they recommend
+for the user's request. If the user specifies a different focus, use it.
+
 Use the members the user names. Otherwise read the lineup with `mt models get council`,
 or `mt models get council-smart` for smart mode (such as "smart council").
 Each comma-separated entry names a member and its effort. Convene all of them.
