@@ -36,7 +36,7 @@ function respond(args: string[] | undefined, summary: string) {
 }
 
 describe("skill update summaries", () => {
-  it("summarizes added, removed, and supporting-file changes in a read-only run", async () => {
+  it("asks Astra high for read-only summaries and local skill or workflow suggestions", async () => {
     const root = makeTempDir("skill-summary");
     const before = path.join(root, "before");
     const after = path.join(root, "after");
@@ -61,12 +61,16 @@ describe("skill update summaries", () => {
     );
 
     runtime.execAsync = exec;
-    await summarizeSkillChanges({ after, before, collections: [], runtime });
+    await summarizeSkillChanges({ after, before, collections: new Map([["", root]]), runtime });
     expect(exec).toHaveBeenCalledTimes(3);
 
     const prompts = exec.mock.calls.map(([command, args, options]) => {
       expect(command).toBe("codex");
       expect(args).toContain("--ephemeral");
+      expect(args?.[args.indexOf("--model") + 1]).toBe("gpt-6.3-astra");
+      expect(args?.[args.indexOf("--config") + 1]).toBe('model_reasoning_effort="high"');
+      expect(options?.stdin).toContain("**Suggested update**");
+      expect(options?.stdin).toContain("our skills or workflows");
       expect(args?.slice(args.indexOf("--sandbox"), args.indexOf("--sandbox") + 2)).toStrictEqual([
         "--sandbox",
         "read-only"
@@ -109,6 +113,8 @@ describe("skill update summaries", () => {
 
     write(after, "skills/imported/own/SKILL.md", "Consumer update.");
     write(after, "repositories/publisher/skills/imported/own/SKILL.md", "Publisher update.");
+    const consumerRoot = path.join(root, "consumer-checkout");
+    const publisherRoot = path.join(root, "publisher-checkout");
     const runtime = createTestRuntime({ cwd: root, onStdout() {} });
     let running = 0;
     let overlapped = false;
@@ -129,11 +135,23 @@ describe("skill update summaries", () => {
     await summarizeSkillChanges({
       after,
       before,
-      collections: ["repositories/publisher"],
+      collections: new Map([
+        ["", consumerRoot],
+        ["repositories/publisher", publisherRoot]
+      ]),
       runtime
     });
     expect(exec).toHaveBeenCalledTimes(5);
     expect(overlapped).toBeTruthy();
+    const prompts = exec.mock.calls.map((call) => call[2]?.stdin ?? "");
+    const shared = prompts.find((prompt) => prompt.includes("skill shared."));
+    expect(shared).toContain(consumerRoot);
+    expect(shared).toContain(publisherRoot);
+    const distinct = prompts.filter((prompt) => prompt.includes("skill own."));
+    expect(distinct[0]).toContain(consumerRoot);
+    expect(distinct[0]).not.toContain(publisherRoot);
+    expect(distinct[1]).toContain(publisherRoot);
+    expect(distinct[1]).not.toContain(consumerRoot);
     expect(read(after, "SKILL_UPDATE_SUMMARY.md")).toBe(
       "# Skill update summary\n\n## converged\n\n- Changed.\n\n## own\n\n- Changed.\n\n## shared\n\n- Changed.\n\n## converged in publisher\n\n- Publisher change.\n\n## own in publisher\n\n- Publisher change.\n"
     );
@@ -152,7 +170,7 @@ describe("skill update summaries", () => {
         ? { exitCode: 1, stderr: "", stdout: "", timedOut: true }
         : respond(args, "- Added fast guidance.");
 
-    await summarizeSkillChanges({ after, before, collections: [], runtime });
+    await summarizeSkillChanges({ after, before, collections: new Map([["", root]]), runtime });
     expect(read(after, "SKILL_UPDATE_SUMMARY.md")).toBe(
       "# Skill update summary\n\n## fast\n\n- Added fast guidance.\n\n## slow\n\nSummary unavailable: Codex timed out\n"
     );
@@ -184,7 +202,7 @@ describe("skill update summaries", () => {
       return { exitCode: 1, stderr: "Unavailable", stdout: "" };
     };
 
-    await summarizeSkillChanges({ after, before, collections: [], runtime });
+    await summarizeSkillChanges({ after, before, collections: new Map([["", root]]), runtime });
     expect(stdout).toContain("Skill update summary unavailable: Unavailable");
     expect(existsSync(partial)).toBeFalsy();
     expect(existsSync(path.join(after, "SKILL_UPDATE_SUMMARY.md"))).toBeFalsy();
@@ -201,7 +219,7 @@ describe("skill update summaries", () => {
     const previous = readdirSync(after).toSorted();
     const exec = vi.fn<typeof runtime.execAsync>();
     runtime.execAsync = exec;
-    await summarizeSkillChanges({ after, before, collections: [], runtime });
+    await summarizeSkillChanges({ after, before, collections: new Map([["", root]]), runtime });
     expect(exec).not.toHaveBeenCalled();
     expect(readdirSync(after).toSorted()).toStrictEqual(previous);
   });
