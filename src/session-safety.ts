@@ -1,9 +1,14 @@
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync } from "node:fs";
 import path from "node:path";
 
 import { MonkeError } from "./errors.ts";
-import { getExpectedWorktreePath, listWorktrees } from "./git.ts";
-import { containsPath, samePath, worktreePathsOverlap } from "./path-identity.ts";
+import { getExpectedSessionRoot, listWorktrees } from "./git.ts";
+import {
+  containsPath,
+  resolvePhysicalPath,
+  samePath,
+  worktreePathsOverlap
+} from "./path-identity.ts";
 import type { SessionStateStore } from "./session-state-store.ts";
 import type { Runtime, SessionRepoState, SessionState } from "./types.ts";
 import { assertCanonicalSourceCheckout, assertWorktreeUnlocked } from "./worktree-safety.ts";
@@ -61,19 +66,22 @@ export function inspectSessionRepoRegistration(
 }
 
 /**
- * A recorded Session worktree sits at its canonical path, or, once adopted, outside Monke home and
+ * A recorded Session worktree sits at its expected path, or, once adopted, outside Monke home and
  * clear of every participating Source checkout, so removing it never reaches shared state or
  * source.
  */
 function assertRecordedWorktreePath(home: string, state: SessionState, repo: SessionRepoState) {
-  const expectedPath = getExpectedWorktreePath(home, repo.sourceRoot, state.session);
-  const sessionParent = path.join(home, "worktrees", path.basename(repo.sourceRoot));
+  const sessionParent = getExpectedSessionRoot(home, repo.sourceRoot);
+  const expectedPath = path.join(sessionParent, state.session);
 
-  // Compare physical paths so a symlinked home or checkout cannot hide an overlap.
+  // Compare physical paths so a symlinked Monke home or checkout cannot hide an overlap.
   const adoptedPathOverlaps =
     !samePath(repo.worktreePath, expectedPath) &&
     [home, ...state.repos.map((member) => member.sourceRoot)].some((protectedPath) =>
-      worktreePathsOverlap(physicalPath(repo.worktreePath), physicalPath(protectedPath))
+      worktreePathsOverlap(
+        resolvePhysicalPath(repo.worktreePath),
+        resolvePhysicalPath(protectedPath)
+      )
     );
 
   if (
@@ -88,23 +96,14 @@ function assertRecordedWorktreePath(home: string, state: SessionState, repo: Ses
   }
 }
 
-/** Missing worktrees still need placement checks during Session removal. */
-function physicalPath(target: string) {
-  try {
-    return realpathSync.native(target);
-  } catch {
-    return target;
-  }
-}
-
 /** Check the entire planned graph before recording any Session worktree or changing its files. */
 export function assertSessionWorktreeClaim(store: SessionStateStore, state: SessionState) {
   const ownerByPath = new Map<string, string>();
 
   for (const repo of state.repos) {
     assertRecordedWorktreePath(store.home, state, repo);
-    const normalizedPath = path.normalize(repo.worktreePath);
-    const owner = ownerByPath.get(normalizedPath);
+    const physicalPath = resolvePhysicalPath(repo.worktreePath);
+    const owner = ownerByPath.get(physicalPath);
 
     if (owner !== undefined) {
       throw new MonkeError(
@@ -112,7 +111,7 @@ export function assertSessionWorktreeClaim(store: SessionStateStore, state: Sess
       );
     }
 
-    ownerByPath.set(normalizedPath, repo.sourceRoot);
+    ownerByPath.set(physicalPath, repo.sourceRoot);
   }
 
   assertNoOtherStateOwnsSessionRepos(state, store.list());
@@ -132,21 +131,33 @@ export function assertNoOtherStateOwnsSessionRepos(state: SessionState, allState
     );
   }
 
-  const paths = state.repos.map((repo) => repo.worktreePath);
+  const paths = state.repos.map(({ worktreePath }) => ({
+    physical: resolvePhysicalPath(worktreePath),
+    worktreePath
+  }));
 
   for (const other of allStates) {
     if (sameSession(other)) {
       continue;
     }
 
-    const collision = other.repos.find((repo) =>
-      paths.some((candidate) => worktreePathsOverlap(candidate, repo.worktreePath))
-    );
+    for (const { worktreePath } of other.repos) {
+      const physical = resolvePhysicalPath(worktreePath);
 
-    if (collision !== undefined) {
-      const reason = paths.some((candidate) => samePath(candidate, collision.worktreePath))
-        ? `Session worktree path collision at ${collision.worktreePath}. This worktree is recorded by Session ${other.session} at ${other.rootSourceRoot}.`
-        : `Session ${state.session} overlaps worktree ${collision.worktreePath} recorded by Session ${other.session} at ${other.rootSourceRoot}.`;
+      const collision = paths.find(
+        (candidate) =>
+          worktreePathsOverlap(candidate.worktreePath, worktreePath) ||
+          worktreePathsOverlap(candidate.physical, physical)
+      );
+
+      if (!collision) {
+        continue;
+      }
+
+      const reason =
+        samePath(collision.worktreePath, worktreePath) || samePath(collision.physical, physical)
+          ? `Session worktree path collision at ${worktreePath}. This worktree is recorded by Session ${other.session} at ${other.rootSourceRoot}.`
+          : `Session ${state.session} overlaps worktree ${worktreePath} recorded by Session ${other.session} at ${other.rootSourceRoot}.`;
 
       throw new MonkeError(`${reason} Inspect the owning Session before retrying.`);
     }

@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, rmSync, symlinkSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -53,7 +53,7 @@ function assignedPort(state: SessionState, sourceRoot: string, portKey: string) 
 }
 
 describe("multi-repo sessions", () => {
-  it("propagates Assigned ports and refuses to reassign a Dependency repo worktree to another Root repo", () => {
+  it("preserves Assigned ports across a Monke home alias and rejects a competing Root repo", () => {
     const sandbox = makeTempDir("multi-repo");
     const binDirectory = path.join(sandbox, "bin");
     const home = path.join(sandbox, "home");
@@ -90,11 +90,14 @@ external:
 `
     });
 
+    const alias = path.join(sandbox, "alias");
+    mkdirSync(home);
+    symlinkSync(home, alias, "dir");
     runMonke({
       args: ["spawn", "swing"],
       binDirectory,
       cwd: root,
-      monkeHome: home
+      monkeHome: alias
     });
 
     const depWorktree = getExpectedWorktreePath(home, depRoot, "swing");
@@ -105,6 +108,7 @@ external:
     const apiPort = assignedPort(state, root, "API_PORT");
     expect(apiPort).not.toBe(depPort);
 
+    runMonke({ args: ["spawn", "swing"], cwd: root, monkeHome: home });
     expect(() => runMonke({ args: ["spawn", "swing"], cwd: depRoot, monkeHome: home })).toThrow(
       `recorded by Session swing at ${root}`
     );

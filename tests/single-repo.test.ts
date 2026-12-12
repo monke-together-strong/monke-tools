@@ -619,7 +619,7 @@ describe("single-repo sessions", () => {
     );
   });
 
-  it("rejects stale repo-name session collisions from unrelated source roots on spawn", () => {
+  it("respects a missing worktree recorded under a Monke home alias by an older version", () => {
     const sandbox = makeTempDir("single-repo-global-path-collision");
     const binDirectory = path.join(sandbox, "bin");
     const home = path.join(sandbox, "home");
@@ -652,6 +652,16 @@ describe("single-repo sessions", () => {
       getExpectedWorktreePath(home, firstRepo, "banana")
     ]);
 
+    const alias = path.join(sandbox, "alias");
+    symlinkSync(home, alias, "dir");
+    const retained = loadSessionState(home, firstRepo, "banana");
+    saveSessionState(home, {
+      ...retained,
+      repos: retained.repos.map((repo) => ({
+        ...repo,
+        worktreePath: path.join(alias, "worktrees", "api", "banana")
+      }))
+    });
     expect(() =>
       runMonke({
         args: ["spawn", "banana"],
@@ -660,6 +670,8 @@ describe("single-repo sessions", () => {
         monkeHome: home
       })
     ).toThrow(`recorded by Session banana at ${firstRepo}`);
+    expect(existsSync(getSessionStateFilePath(home, secondRepo, "banana"))).toBeFalsy();
+    expect(existsSync(getExpectedWorktreePath(home, secondRepo, "banana"))).toBeFalsy();
   });
 
   it("creates an unmaterialized default-branch worktree for spawn -m without monke.yml", () => {
