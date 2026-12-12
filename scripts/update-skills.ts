@@ -175,7 +175,16 @@ async function updateSkillCollections(
   const reviewDirectory = mkdtempSync(path.join(tmpdir(), "monke-skills-review-"));
   const before = path.join(reviewDirectory, "before");
   const after = path.join(reviewDirectory, "after");
-  const collections: string[] = [];
+
+  // Snapshots contain imports only. Pair each with the source of its own workflows.
+  const guidanceRoot =
+    collection.kind === "global"
+      ? collection.guidance
+      : collection.kind === "project"
+        ? collection.project.checkoutRoot
+        : repoRoot;
+
+  const collections = new Map([["", guidanceRoot]]);
   const updatedCollections: Awaited<ReturnType<typeof updateSkills>>[] = [];
   const revisions = new Map<string, ReturnType<typeof resolveSkillRevision>>();
   const failures: string[] = [];
@@ -207,14 +216,14 @@ async function updateSkillCollections(
           `${path.basename(root)}-${sha256(root).slice(0, 8)}`
         );
 
-        collections.push(comparisonFolder);
+        collections.set(comparisonFolder, root);
 
         try {
           if (
             readRepoImportRecipeStore(root).recipes.length === 0 &&
             !existsSync(path.join(root, SKILL_RESTORE_MARKER))
           ) {
-            collections.pop();
+            collections.delete(comparisonFolder);
             continue;
           }
 
@@ -309,7 +318,7 @@ async function updateSkillCollections(
       }
 
       // Include every publisher and the consumer before saving or accepting baselines.
-      if (capturedCollections !== collections.length + 1) {
+      if (capturedCollections !== collections.size) {
         return;
       }
 
