@@ -6,6 +6,7 @@ disable-model-invocation: true
 
 # Hillclimb
 
+Use Hillclimb for repeated attempts to improve one metric against a target.
 For a one-off performance fix, follow [performance fixes](../../references/internal/PERFORMANCE.md).
 Keep the metric, harness integrity, diff review, and measurements in the main thread.
 Measure each hypothesis separately. Never stack untested changes or claim a gain from code inspection.
@@ -28,7 +29,7 @@ Vet the harness with [benchmark-checklist](../../references/imported/benchmark-c
 
 ## 3. Open the decision log
 
-Track every iteration with [show-me-your-work](../show-me-your-work/SKILL.md), recording each attempt's hypothesis, change, before-and-after delta, regression gate status, keep-or-revert outcome, and evidence pointer. Read the log before planning each new attempt.
+Use [show-me-your-work](../show-me-your-work/SKILL.md) for every attempt, kept or reverted. Log the hypothesis, change, before-and-after delta, regression gate status, keep-or-revert decision, and evidence pointer. Read the log before planning each new attempt.
 
 ## 4. Loop one hypothesis at a time
 

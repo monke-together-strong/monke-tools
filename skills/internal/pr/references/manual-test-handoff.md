@@ -6,9 +6,9 @@ If the target is unavailable, report why. [Choose the evidence](../SKILL.md#choo
 still governs required proof.
 
 Exercise each step and confirm its expected result before sharing. In the
-final reply, give minimal, reproducible steps covering the change. Include
-actions, expected results, direct UI links or copyable API requests, and any
-fixture or access setup. For file edits, include the backing path.
+final reply, give the fewest reproducible steps that cover the change. State
+each action and its expected result. Use direct UI links or copyable API
+requests. Include any fixture or access setup and the backing path for file edits.
 
 ```markdown
 ## Manual Testing

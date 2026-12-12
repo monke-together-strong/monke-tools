@@ -22,14 +22,16 @@ Read root `PR.md` when present, or `$(mt home)/instructions/PR.md` when availabl
 
 ## Choose the explanation
 
-Open with one or two sentences on the problem. Paraphrase bug reports and
-feature requests instead of quoting them. If a specific system input (text or a
-payload the code parses, routes, or rejects) prompted the change, quote it next,
-verbatim with secrets and personal data redacted. State what it should do.
+Open with one or two sentences on the problem. In that opening, summarize
+bug reports and feature requests instead of quoting their prose.
+If a specific system input (text or a payload the code parses, routes, or
+rejects) prompted the change, quote it next. Redact secrets and personal
+data and keep the rest verbatim.
+State what the system should do with that input.
 Show the result separately. Refer back to the input instead of repeating it.
 
 Give each later point a short paragraph. Aim for under 200 words of prose,
-excluding quotes. Expand only for a review decision or required template field.
+excluding quotes. Expand only for a concrete review decision or required template field.
 
 - **Path-change test.** Did behavior change along a path (control flow, error handling, state transitions, component interactions, schemas, or key data structures)? Show before and after with [show-me](../../imported/show-me/SKILL.md) and omit that behavior from prose. Use prose for resulting behavior only when no path changed, such as a rename or configuration value.
 - **Contract changes.** Show code blocks of what a consumer writes for public API or configuration contract changes.

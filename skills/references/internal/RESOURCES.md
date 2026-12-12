@@ -2,11 +2,12 @@
 
 Run these commands from a Source checkout or a Session worktree.
 
-1. Run `mt setup` to write dependency paths and deterministic values.
+1. Before starting infrastructure, run `mt setup` to write dependency paths and deterministic values.
 2. Start any infrastructure required by the resource modules.
-3. Run `mt resources acquire` to reuse or acquire allocations.
-4. Run `mt resources exec -- <command> [args...]` in the foreground to protect
-   allocations during use. Acquired values override the caller's environment.
+3. Run `mt resources acquire` to reuse saved allocations and acquire missing ones.
+4. Access Resource command outputs through `mt resources exec -- <command> [args...]`.
+   They override matching environment variables. Keep the command in the
+   foreground to protect allocations throughout use.
 5. Run `mt resources release` after use. Release preserves the checkout
    and infrastructure. Legacy cleanup can stop infrastructure.
 
