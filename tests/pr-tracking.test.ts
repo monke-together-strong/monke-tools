@@ -53,6 +53,26 @@ function createSandbox(): Sandbox {
   return sandbox;
 }
 
+function prsRuntime(
+  sandbox: Sandbox,
+  platform: NodeJS.Platform,
+  onStdout: (text: string) => void,
+  cwd: string = sandbox.source
+) {
+  return createTestRuntime({
+    cwd,
+    env: {
+      HOME: sandbox.home,
+      MONKE_HOME: sandbox.monkeHome,
+      PATH: `${sandbox.bin}${path.delimiter}${process.env.PATH ?? ""}`,
+      // The runtime inherits the process environment, so pin systemd's user directory too.
+      XDG_CONFIG_HOME: path.join(sandbox.home, ".config")
+    },
+    onStdout,
+    platform
+  });
+}
+
 async function mt(
   sandbox: Sandbox,
   args: string[],
@@ -62,21 +82,15 @@ async function mt(
 ): Promise<string> {
   let stdout = "";
 
-  const runtime = createTestRuntime({
-    cwd,
-    env: {
-      HOME: sandbox.home,
-      MONKE_HOME: sandbox.monkeHome,
-      PATH: `${sandbox.bin}${path.delimiter}${process.env.PATH ?? ""}`,
-      // The runtime inherits the process environment, so pin systemd's user directory too.
-      XDG_CONFIG_HOME: path.join(sandbox.home, ".config")
-    },
-    onStdout(text) {
+  const runtime = prsRuntime(
+    sandbox,
+    platform,
+    (text) => {
       stdout += text;
       onStdout?.(text);
     },
-    platform
-  });
+    cwd
+  );
 
   await runCliAsync(args, runtime);
 
@@ -723,6 +737,81 @@ printf '${prUrl(661)}\\n'`
 
     await expect(mt(sandbox, ["prs", "poll"])).resolves.toBe(
       `Sent post-merge for ${prUrl(6)} to thread thread-6\n`
+    );
+    await expect(mt(sandbox, ["prs", "list"])).resolves.toBe("");
+  });
+
+  it.each(["darwin", "linux"] as const)(
+    "keeps retries scheduled on %s and skips the active handoff when another PR is untracked",
+    async (platform) => {
+      const sandbox = createSandbox();
+      installFakeGh(sandbox, { 7: "MERGED", 8: "OPEN" });
+      installRecordingCommand(sandbox, "t3", "exit 1");
+      await track(sandbox, 7, platform);
+      await track(sandbox, 8, platform);
+
+      const job = path.join(
+        sandbox.home,
+        platform === "darwin"
+          ? "Library/LaunchAgents/com.monke-together-strong.mt-prs-poll.plist"
+          : ".config/systemd/user/mt-prs-poll.timer"
+      );
+
+      const runtime = prsRuntime(sandbox, platform, () => {});
+      let untracked = "";
+      let stillScheduled = false;
+      let concurrentPoll: string | undefined;
+
+      const poll = runCliAsync(["prs", "poll"], {
+        ...runtime,
+        async execAsync(command, args, options) {
+          if (args?.[1] === "send") {
+            untracked = await mt(sandbox, ["prs", "untrack", prUrl(8)], platform);
+            stillScheduled = existsSync(job);
+            concurrentPoll = await mt(sandbox, ["prs", "poll"], platform);
+          }
+
+          return await runtime.execAsync(command, args, options);
+        }
+      });
+
+      await expect(poll).rejects.toThrow(`Could not hand off ${prUrl(7)}`);
+      expect(untracked).toContain(`Untracked ${prUrl(8)}`);
+      expect(stillScheduled).toBeTruthy();
+      expect(concurrentPoll).toBe("");
+      await expect(mt(sandbox, ["prs", "list"], platform)).resolves.toBe(
+        `${prUrl(7)}\tthread thread-7\tcheckout ${sandbox.worktree}\n`
+      );
+      expect(existsSync(job)).toBeTruthy();
+
+      installRecordingCommand(sandbox, "t3");
+      await expect(mt(sandbox, ["prs", "poll"], platform)).resolves.toBe(
+        `Sent post-merge for ${prUrl(7)} to thread thread-7\n`
+      );
+      expect(existsSync(job)).toBeFalsy();
+    }
+  );
+
+  it("retries a handoff after its poll exits", async () => {
+    const sandbox = createSandbox();
+
+    const pr = {
+      checkout: sandbox.worktree,
+      handoffPid: Bun.spawnSync(["/bin/sh", "-c", "exit 0"]).pid,
+      number: 1,
+      repo: "o/r",
+      sourceCheckout: sandbox.source,
+      thread: "thread-1",
+      trackedAt: "2026-01-01T00:00:00Z",
+      url: prUrl(1)
+    };
+
+    write(sandbox.monkeHome, "tracked-prs.json", JSON.stringify({ prs: [pr], version: 1 }));
+    installFakeGh(sandbox, { 1: "MERGED" });
+    installRecordingCommand(sandbox, "t3");
+
+    await expect(mt(sandbox, ["prs", "poll"])).resolves.toBe(
+      `Sent post-merge for ${prUrl(1)} to thread thread-1\n`
     );
     await expect(mt(sandbox, ["prs", "list"])).resolves.toBe("");
   });

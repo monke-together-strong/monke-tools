@@ -8,7 +8,13 @@ import { errorMessage, MonkeError, ThrownValueSchema } from "./errors.ts";
 import type { ModelPreference } from "./global-config.ts";
 import { modelPreferences } from "./model-roles.ts";
 import { schedulePoll, unschedulePoll } from "./poll-scheduler.ts";
-import { findExecutable, getHomeDirectory, getMonkeHome, withScopedLockAsync } from "./runtime.ts";
+import {
+  findExecutable,
+  getHomeDirectory,
+  getMonkeHome,
+  isProcessRunning,
+  withScopedLockAsync
+} from "./runtime.ts";
 import { shellQuote } from "./shell-quote.ts";
 import type { Runtime } from "./types.ts";
 
@@ -41,6 +47,7 @@ const CLEARED_GIT_ENV = {
 
 const TrackedPrSchema = z.strictObject({
   checkout: z.string().refine(path.isAbsolute),
+  handoffPid: z.number().int().positive().optional(),
   number: z.number().int().positive(),
   repo: z.string().min(1),
   sourceCheckout: z.string().refine(path.isAbsolute),
@@ -187,36 +194,28 @@ export async function runPrsTrack(
     trackedAt: new Date().toISOString()
   };
 
-  await updateTrackedPrs(runtime, (prs) => [
-    ...prs.filter((tracked) => tracked.url !== record.url),
-    record
-  ]);
-  schedulePoll(runtime);
+  await withTrackedPrs(runtime, (prs, file) => {
+    writeTrackedPrs(file, [...prs.filter((tracked) => tracked.url !== record.url), record]);
+    schedulePoll(runtime);
+  });
   runtime.writeStdout(`Tracking ${record.url}\n`);
 }
 
 export async function runPrsUntrack(runtime: Runtime, url: string) {
   const { url: canonicalUrl } = parsePullRequestUrl(url);
-  let removed: TrackedPr | undefined;
-  let remaining = 0;
 
-  await updateTrackedPrs(runtime, (prs) => {
-    removed = prs.find((tracked) => tracked.url === canonicalUrl);
+  await withTrackedPrs(runtime, (prs, file) => {
+    const removed = prs.find((tracked) => tracked.url === canonicalUrl);
     const kept = prs.filter((tracked) => tracked.url !== canonicalUrl);
-    remaining = kept.length;
+    writeTrackedPrs(file, kept);
 
-    return kept;
+    runtime.writeStdout(
+      removed === undefined
+        ? `Not tracked: ${canonicalUrl}\n`
+        : `Untracked ${canonicalUrl} (thread ${removed.thread}, checkout ${removed.checkout})\n`
+    );
+    unscheduleIfIdle(runtime, kept);
   });
-
-  runtime.writeStdout(
-    removed === undefined
-      ? `Not tracked: ${canonicalUrl}\n`
-      : `Untracked ${canonicalUrl} (thread ${removed.thread}, checkout ${removed.checkout})\n`
-  );
-
-  if (remaining === 0) {
-    unschedulePoll(runtime);
-  }
 }
 
 export function runPrsList(runtime: Runtime) {
@@ -230,8 +229,9 @@ export function runPrsList(runtime: Runtime) {
  * read or hand-off fails stays tracked for the next poll.
  */
 export async function runPrsPoll(runtime: Runtime) {
-  const file = trackedPrsPath(runtime);
-  const tracked = readTrackedPrs(file);
+  const tracked = readTrackedPrs(trackedPrsPath(runtime)).filter(
+    (pr) => pr.handoffPid === undefined || !isProcessRunning(pr.handoffPid)
+  );
 
   if (tracked.length > 0) {
     const t3 = resolveT3Cli(runtime);
@@ -243,10 +243,9 @@ export async function runPrsPoll(runtime: Runtime) {
     }
   }
 
-  // Last step: a launchd poll that unschedules itself is stopped by launchd.
-  if (readTrackedPrs(file).length === 0) {
-    unschedulePoll(runtime);
-  }
+  await withTrackedPrs(runtime, (prs) => {
+    unscheduleIfIdle(runtime, prs);
+  });
 }
 
 async function pollPr(runtime: Runtime, t3: string, pr: TrackedPr): Promise<string | undefined> {
@@ -264,36 +263,26 @@ async function pollPr(runtime: Runtime, t3: string, pr: TrackedPr): Promise<stri
     return undefined;
   }
 
-  // An agent that merges a PR untracks it first, so a PR still tracked after GitHub reports it
-  // merged was merged outside its thread. Claim it by removing the record under the lock; a
-  // record that `track` replaced since the GitHub read waits for the next poll.
-  const claimed = await withTrackedPrsLock(runtime, () => {
-    const file = trackedPrsPath(runtime);
-    const current = readTrackedPrs(file);
-    const unchanged = current.some((candidate) => isDeepStrictEqual(candidate, pr));
+  if (state === "CLOSED") {
+    await replaceTrackedPr(runtime, pr);
 
-    if (unchanged) {
-      writeTrackedPrs(
-        file,
-        current.filter((candidate) => candidate.url !== pr.url)
-      );
-    }
-
-    return unchanged;
-  });
-
-  if (!claimed || state === "CLOSED") {
     return undefined;
   }
 
-  // Run the T3 hand-off outside the lock so a slow CLI does not block tracking.
-  const failure = await handOffPostMerge(runtime, t3, pr);
+  // Keep the claim in `tracked-prs.json` so retries stay scheduled and other polls skip it.
+  // Holding the lock across T3 calls would block tracking.
+  const claimed = { ...pr, handoffPid: process.pid };
 
-  if (failure !== undefined) {
-    await updateTrackedPrs(runtime, (prs) =>
-      prs.some((candidate) => candidate.url === pr.url) ? prs : [...prs, pr]
-    );
+  if (!(await replaceTrackedPr(runtime, pr, claimed))) {
+    return undefined;
   }
+
+  const failure = await handOffPostMerge(runtime, t3, pr);
+  await replaceTrackedPr(
+    runtime,
+    claimed,
+    failure === undefined ? undefined : { ...pr, handoffPid: undefined }
+  );
 
   return failure;
 }
@@ -433,13 +422,41 @@ function writeTrackedPrs(file: string, prs: TrackedPr[]) {
   }
 }
 
-async function withTrackedPrsLock<T>(runtime: Runtime, callback: () => T | Promise<T>) {
-  return await withScopedLockAsync(getMonkeHome(runtime), "tracked-prs", callback);
+function withTrackedPrs<T>(runtime: Runtime, action: (prs: TrackedPr[], file: string) => T) {
+  return withScopedLockAsync(getMonkeHome(runtime), "tracked-prs", () => {
+    const file = trackedPrsPath(runtime);
+
+    return action(readTrackedPrs(file), file);
+  });
 }
 
-async function updateTrackedPrs(runtime: Runtime, update: (prs: TrackedPr[]) => TrackedPr[]) {
-  await withTrackedPrsLock(runtime, () => {
-    const file = trackedPrsPath(runtime);
-    writeTrackedPrs(file, update(readTrackedPrs(file)));
+/** Leave newer registrations and explicit removals intact across GitHub reads and T3 calls. */
+function replaceTrackedPr(runtime: Runtime, expected: TrackedPr, replacement?: TrackedPr) {
+  return withTrackedPrs(runtime, (prs, file) => {
+    const index = prs.findIndex((pr) => isDeepStrictEqual(pr, expected));
+
+    if (index === -1) {
+      return false;
+    }
+
+    if (replacement) {
+      prs[index] = replacement;
+    } else {
+      prs.splice(index, 1);
+    }
+
+    writeTrackedPrs(file, prs);
+
+    return true;
   });
+}
+
+/**
+ * Call inside `withTrackedPrs` so unscheduling cannot race with `runPrsTrack`. Call last because
+ * launchd can stop a poll that unloads itself.
+ */
+function unscheduleIfIdle(runtime: Runtime, prs: TrackedPr[]) {
+  if (prs.length === 0) {
+    unschedulePoll(runtime);
+  }
 }
