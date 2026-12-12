@@ -43,7 +43,6 @@ const results = await Promise.all(
       const snapshot = await collectCleanupEvidence(
         runtime,
         {
-          role: expected.role,
           sourceRoot: expected.sourceRoot,
           worktreePath: expected.worktreePath
         },
@@ -72,7 +71,11 @@ const results = await Promise.all(
         expected: expected.expected,
         expectedReason: expected.reason,
         matches: actual === expected.expected,
-        snapshot: { ...snapshot, repository },
+        snapshot: {
+          ...snapshot,
+          candidate: { role: expected.role, ...snapshot.candidate },
+          repository
+        },
         worktreePath: expected.worktreePath
       };
     })
