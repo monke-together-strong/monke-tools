@@ -57,14 +57,66 @@ function workspaceFiles({ workspaces }: Manifest) {
   ).toSorted();
 }
 
-function* commands(script: string) {
-  let words: string[] = [];
+function* commandLines(script: string) {
+  let line = "";
+  let quote = "";
 
-  for (const token of parse(script, (name) => `$${name}`)) {
+  for (let index = 0; index < script.length; index += 1) {
+    const char = script.charAt(index);
+
+    if (char === "\\" && quote !== "'") {
+      index += 1;
+      const next = script.charAt(index);
+
+      if (next !== "\n") {
+        line += char + next;
+      }
+
+      continue;
+    }
+
+    if (!quote && char === "\n") {
+      yield line;
+      line = "";
+      continue;
+    }
+
+    if (!quote && (char === "'" || char === '"')) {
+      quote = char;
+    } else if (quote === char) {
+      quote = "";
+    }
+
+    line += char;
+  }
+
+  yield line;
+}
+
+function* commands(script: string) {
+  for (const line of commandLines(script)) {
+    yield* lineCommands(line);
+  }
+}
+
+function* lineCommands(line: string) {
+  let words: string[] = [];
+  const tokens = parse(line, (name) => `$${name}`).values();
+
+  for (const token of tokens) {
     if (isString(token)) {
       words.push(token);
     } else if ("op" in token && token.op === "glob") {
       words.push(token.pattern);
+    } else if (
+      "op" in token &&
+      ["<", ">", ">>", ">|", "<>", "<&", ">&", "&>", "&>>", "<<<"].includes(token.op)
+    ) {
+      if (words.length === 1 && /^\d+$/u.test(words[0] ?? "")) {
+        words.pop();
+      }
+
+      tokens.next();
     } else if (
       words.length > 0 &&
       "op" in token &&
@@ -75,8 +127,20 @@ function* commands(script: string) {
     }
   }
 
-  yield words;
+  if (words.length > 0) {
+    yield words;
+  }
 }
+
+const npxValueOptions = new Set([
+  "-p",
+  "--package",
+  "-w",
+  "--workspace",
+  "-c",
+  "--call",
+  "--registry"
+]);
 
 const bunxValueOptions = new Set([
   "-p",
@@ -133,24 +197,27 @@ function skipOptions(words: string[], valueOptions: ReadonlySet<string>, stopAt?
 function stripLaunchers(words: string[]) {
   while (
     words[0] &&
-    (/^[a-zA-Z_][a-zA-Z_0-9]*=/u.test(words[0]) ||
-      ["env", "cross-env", "exec", "npx"].includes(words[0]))
+    (/^[a-zA-Z_][a-zA-Z_0-9]*=/u.test(words[0]) || ["env", "cross-env", "exec"].includes(words[0]))
   ) {
     words.shift();
   }
 
-  if ((words[0] === "pnpm" || words[0] === "npm") && words[1] === "exec") {
-    words.splice(0, words[2] === "--" ? 3 : 2);
-  }
+  const [launcher, subcommand] = words;
+  const npmExec = ["npm", "pnpm"].includes(launcher ?? "") && subcommand === "exec";
+  const bunExec = launcher === "bun" && subcommand === "x";
 
-  const [launcher] = words;
+  const bunx = launcher === "bunx" || bunExec;
 
-  if (launcher === "bunx" || (launcher === "bun" && words[1] === "x")) {
-    words.splice(0, launcher === "bunx" ? 1 : 2);
-    skipOptions(words, bunxValueOptions);
+  if (bunx || launcher === "npx" || npmExec) {
+    words.splice(0, bunExec || npmExec ? 2 : 1);
+    skipOptions(words, bunx ? bunxValueOptions : npxValueOptions);
 
     if (words[0] === "--") {
       words.shift();
+    }
+
+    if (words[0]) {
+      words[0] = words[0].replace(/^(?<runner>vitest|playwright|node|bun)@[^/]+$/u, "$<runner>");
     }
   }
 
