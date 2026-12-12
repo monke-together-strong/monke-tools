@@ -106,6 +106,8 @@ describe("Desktop Diff", () => {
       git(repo, ["worktree", "add", "-b", "selected", selected, "feature"]);
       const nested = path.join(selected, "nested");
       mkdirSync(nested);
+      const local = path.join(nested, "local.txt");
+      writeFileSync(local, "untracked edit\n");
       const before = git(selected, ["status", "--porcelain"]);
 
       if (!range) {
@@ -125,6 +127,7 @@ describe("Desktop Diff", () => {
         }
       });
       expect(readFileSync(log, "utf-8")).toBe([...delivered, selected, ""].join("\n"));
+      expect(readFileSync(local, "utf-8")).toBe("untracked edit\n");
       expect(git(selected, ["status", "--porcelain"])).toBe(before);
       expect(git(selected, ["branch", "--show-current"])).toBe("selected");
       expect(git(repo, ["branch", "--show-current"])).toBe("feature");

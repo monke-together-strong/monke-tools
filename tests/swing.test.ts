@@ -68,6 +68,9 @@ describe("Swing", () => {
       "README.md": "hello\n"
     });
 
+    git(repoRoot, ["commit", "--amend", "--no-edit"], {
+      GIT_COMMITTER_DATE: "2034-12-31T00:00:00Z"
+    });
     runMonke({ args: ["spawn", "mango"], cwd: repoRoot, monkeHome: home });
     const worktreeRoot = path.join(sandbox, "ordinary-worktrees", "z-ordinary");
     git(repoRoot, ["branch", "z-ordinary"]);
@@ -76,23 +79,32 @@ describe("Swing", () => {
       GIT_AUTHOR_DATE: "2035-01-02T00:00:00Z",
       GIT_COMMITTER_DATE: "2035-01-02T00:00:00Z"
     });
-    let prompt: SelectPrompt | undefined;
+    const state = getSessionStateFilePath(home, repoRoot, "mango");
 
-    const result = await runMonkeAsync({
-      args: ["swing"],
-      cwd: repoRoot,
-      monkeHome: home,
-      onSelect(value) {
-        prompt = value;
-      },
-      selectValues: ["z-ordinary"]
-    });
+    for (const [date, order] of [
+      ["2035-01-01", ["z-ordinary", "mango"]],
+      ["2035-01-03", ["mango", "z-ordinary"]]
+    ] as const) {
+      const time = new Date(date);
+      utimesSync(state, time, time);
+      let prompt: SelectPrompt | undefined;
 
-    expect(prompt?.options.map((option) => option.value)).toStrictEqual(["z-ordinary", "mango"]);
-    expect(prompt?.options.map((option) => option.label)).toStrictEqual(["z-ordinary", "mango"]);
-    expect(result.stdout).toBe(`${worktreeRoot}\n`);
-    expect(result.stderr).toContain(`Recorded Swing target ${worktreeRoot}`);
-    expect(result.stderr).toContain(`Switch to ${worktreeRoot}`);
+      const result = await runMonkeAsync({
+        args: ["swing"],
+        cwd: repoRoot,
+        monkeHome: home,
+        onSelect(value) {
+          prompt = value;
+        },
+        selectValues: ["z-ordinary"]
+      });
+
+      expect(prompt?.options.map((option) => option.value)).toStrictEqual(order);
+      expect(prompt?.options.map((option) => option.label)).toStrictEqual(order);
+      expect(result.stdout).toBe(`${worktreeRoot}\n`);
+      expect(result.stderr).toContain(`Recorded Swing target ${worktreeRoot}`);
+      expect(result.stderr).toContain(`Switch to ${worktreeRoot}`);
+    }
   });
 
   it("hides paths and lists recently updated Sessions first in the swing picker", async () => {
