@@ -17,7 +17,7 @@ import { unwrapBoundaryResult } from "./validation.ts";
 
 const OPUS: ModelPreference = { effort: "high", model: "claude-opus-5-5", provider: "claudeAgent" };
 const NEON: ModelPreference = { effort: "high", model: "gemini-4-neon", provider: "antigravity" };
-const ASTRA: ModelPreference = { effort: "high", model: "gpt-6.3-astra", provider: "codex" };
+export const ASTRA: ModelPreference = { effort: "high", model: "gpt-6.3-astra", provider: "codex" };
 const SOL: ModelPreference = { effort: "high", model: "gpt-6.2-sol", provider: "codex" };
 
 const OPUS_XHIGH: ModelPreference = { ...OPUS, effort: "xhigh" };

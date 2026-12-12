@@ -66,6 +66,9 @@ in its scope. To move a linked checkout to a different Git revision, update it
 separately.
 
 The update sends content changes to the installed Codex CLI for read-only
-summaries. Read `SKILL_UPDATE_SUMMARY.md` in the saved comparison when available.
+review with Astra at high reasoning effort. Codex can read relevant local
+skills and workflow files to suggest edits. Review the summary and any
+suggestions in `SKILL_UPDATE_SUMMARY.md` in the saved comparison when available.
+
 Successful source updates can remain applied when another source or consumer
 publication fails.
