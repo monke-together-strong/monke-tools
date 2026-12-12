@@ -88,6 +88,34 @@ describe("mts-check-test-scripts", () => {
     ]);
   });
 
+  it("distinguishes runner options from the executable and its arguments", async () => {
+    await using repo = await createTempDir();
+    await Bun.write(
+      path.join(repo.path, "package.json"),
+      JSON.stringify({
+        scripts: {
+          alias: "bun x --no-install --package @playwright/test playwright test",
+          build: "bunx --bun tsc --project vitest",
+          bunx: "bunx --bun vitest run",
+          parallel: "node --test-concurrency 2 --test-reporter=spec --test",
+          reporter: "node --test-reporter spec --test",
+          script: "node --conditions dev build.js --test",
+          separator: "node -- --test",
+          wrapped: "bunx --bun mts-test-run -- vitest run"
+        }
+      })
+    );
+
+    const result = check(repo.path);
+    expect(result.code).toBe(1);
+    expect(result.diagnostics.trim().split("\n")).toStrictEqual([
+      'package.json: scripts.alias (command 1): wrap "playwright test" with mts-test-run --',
+      'package.json: scripts.bunx (command 1): wrap "vitest" with mts-test-run --',
+      'package.json: scripts.parallel (command 1): wrap "node --test" with mts-test-run --',
+      'package.json: scripts.reporter (command 1): wrap "node --test" with mts-test-run --'
+    ]);
+  });
+
   it("names the manifest when a workspace cannot be checked", async () => {
     await using repo = await createTempDir();
     await Bun.write(

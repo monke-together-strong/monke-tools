@@ -78,17 +78,80 @@ function* commands(script: string) {
   yield words;
 }
 
+const bunxValueOptions = new Set([
+  "-p",
+  "--package",
+  "--cwd",
+  "--env-file",
+  "--minimum-release-age",
+  "--registry",
+  "--ca",
+  "--cafile"
+]);
+
+const nodeValueOptions = new Set([
+  "-r",
+  "--require",
+  "--import",
+  "--loader",
+  "--experimental-loader",
+  "-C",
+  "--conditions",
+  "--env-file",
+  "--env-file-if-exists",
+  "--test-concurrency",
+  "--test-coverage-branches",
+  "--test-coverage-exclude",
+  "--test-coverage-functions",
+  "--test-coverage-include",
+  "--test-coverage-lines",
+  "--test-global-setup",
+  "--test-isolation",
+  "--experimental-test-isolation",
+  "--test-name-pattern",
+  "--test-random-seed",
+  "--test-reporter",
+  "--test-reporter-destination",
+  "--test-rerun-failures",
+  "--test-shard",
+  "--test-skip-pattern",
+  "--test-timeout",
+  "--experimental-test-tag-filter"
+]);
+
+function skipOptions(words: string[], valueOptions: ReadonlySet<string>, stopAt?: string) {
+  while (
+    words[0]?.startsWith("-") &&
+    words[0] !== "-" &&
+    words[0] !== "--" &&
+    words[0] !== stopAt
+  ) {
+    words.splice(0, valueOptions.has(words[0]) ? 2 : 1);
+  }
+}
+
 function stripLaunchers(words: string[]) {
   while (
     words[0] &&
     (/^[a-zA-Z_][a-zA-Z_0-9]*=/u.test(words[0]) ||
-      ["env", "cross-env", "exec", "bunx", "npx"].includes(words[0]))
+      ["env", "cross-env", "exec", "npx"].includes(words[0]))
   ) {
     words.shift();
   }
 
   if ((words[0] === "pnpm" || words[0] === "npm") && words[1] === "exec") {
     words.splice(0, words[2] === "--" ? 3 : 2);
+  }
+
+  const [launcher] = words;
+
+  if (launcher === "bunx" || (launcher === "bun" && words[1] === "x")) {
+    words.splice(0, launcher === "bunx" ? 1 : 2);
+    skipOptions(words, bunxValueOptions);
+
+    if (words[0] === "--") {
+      words.shift();
+    }
   }
 
   if (
@@ -109,17 +172,9 @@ function directRunner(words: string[]) {
   }
 
   if (command === "node") {
-    while (words[0]?.startsWith("-") && words[0] !== "--") {
-      const flag = words.shift();
+    skipOptions(words, nodeValueOptions, "--test");
 
-      if (flag === "--test") {
-        return "node --test";
-      }
-
-      if (flag && ["-r", "--require", "--import", "--loader"].includes(flag)) {
-        words.shift();
-      }
-    }
+    return words[0] === "--test" ? "node --test" : undefined;
   }
 
   if (command === "vp" || command === "bun" || command === "playwright") {
