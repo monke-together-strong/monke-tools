@@ -4,10 +4,11 @@
   decided by `hasReleaseOwnedChangesBetween` in `src/release-bundle.ts`. Other
   changes need only routine cleanup.
 - **Authority:** a change in scope authorizes refreshing the Active tool install
-  on this machine and on every reachable linked host. Stop for the user only for
-  a Customized release install, an Installed source checkout that has uncommitted
-  changes, is not on `main`, or has commits missing from `origin/main` after the
-  pull, or a concrete risk this contract misses.
+  on this machine and on every reachable linked host. This includes switching a
+  clean Installed source checkout to `main` without asking for approval. Stop for
+  the user only for a Customized release install, uncommitted changes, local
+  `main` commits missing from `origin/main` after the pull, or a concrete risk
+  this contract misses.
 - **Hosts:** this machine and each reachable environment from
   `t3_environment_links`. On a linked host, pipe each command below to
   `ssh <label> '$SHELL -lis'`. A non-interactive ssh `PATH` can miss
@@ -18,8 +19,12 @@
 
 - **Local tool install.** When `mt --version` starts with `local+`, change to the
   host's Installed source checkout from `sourceCheckout` in
-  `$(mt home)/current/install-manifest.json`. Run `git pull --ff-only origin main`,
-  `bun install --frozen-lockfile`, and `bun run install:local`.
+  `$(mt home)/current/install-manifest.json`. Check `git status --porcelain`.
+  When clean and on another branch, run `git switch main`. Keep the previous
+  branch and its commits intact. If Git refuses the switch, report the blocker
+  without forcing it. On `main`, run `git pull --ff-only origin main` and verify
+  `git merge-base --is-ancestor HEAD origin/main` before running
+  `bun install --frozen-lockfile` and `bun run install:local`.
 - **Release install.** When `mt --version` prints a semantic version, wait for
   the release gate on the merge commit:
 
