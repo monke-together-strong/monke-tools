@@ -6,9 +6,10 @@ disable-model-invocation: true
 
 # Hillclimb
 
-Use this workflow for sustained, iterative improvement of one measurable metric against a target. Own the metric, harness integrity, diff review, and measurements in the main thread, and delegate implementation attempts to fresh subagents. For a one-off performance fix, follow [performance fixes](../../references/internal/PERFORMANCE.md).
-
-Core rule: one hypothesis, one measurement, keep or revert. Never stack untested changes, and never claim a gain from code inspection.
+Use Hillclimb for repeated attempts to improve one metric against a target.
+For a one-off performance fix, follow [performance fixes](../../references/internal/PERFORMANCE.md).
+Keep the metric, harness integrity, diff review, and measurements in the main thread.
+Measure each hypothesis separately. Never stack untested changes or claim a gain from code inspection.
 
 ## 1. Ground the workload and stop rule
 
@@ -28,7 +29,7 @@ Vet the harness with [benchmark-checklist](../../references/imported/benchmark-c
 
 ## 3. Open the decision log
 
-Track every iteration with [show-me-your-work](../show-me-your-work/SKILL.md), recording each attempt's hypothesis, change, before-and-after delta, regression gate status, keep-or-revert outcome, and evidence pointer. Read the log before planning each new attempt.
+Use [show-me-your-work](../show-me-your-work/SKILL.md) for every attempt, kept or reverted. Log the hypothesis, change, before-and-after delta, regression gate status, keep-or-revert decision, and evidence pointer. Read the log before planning each new attempt.
 
 ## 4. Loop one hypothesis at a time
 
@@ -39,7 +40,7 @@ For each iteration:
 1. Delegate one tightly scoped change to a fresh subagent, then review its diff. When subagents are barred, implement the change directly. For independent hypotheses, run parallel subagents in separate worktrees so concurrent attempts never share mutable state. Create worktrees with [monke-worktrees](../monke-worktrees/SKILL.md), or use `delegate_task` with `isolation: "worktree"` in T3 Code.
 2. Measure before and after with the frozen harness and run the regression gate.
 3. Keep the change only when the error count is zero, the work count matches the baseline, the metric moves past run-to-run noise, and the regression gate stays green. Otherwise revert the change in full. Keep a simplification that holds the metric. Revert any gain that breaks behavior.
-4. Make one commit per kept win, staging only the changed files. Log every attempt in the decision log, kept or reverted.
+4. Make one commit per kept win, staging only the changed files.
 
 ## 5. Push past the first plateau and ship
 

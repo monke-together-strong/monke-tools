@@ -9,14 +9,11 @@ disable-model-invocation: true
 
 - Judge every candidate against [testing standards](../../references/internal/TESTING_STANDARDS.md).
 - Work in coherent owner batches guided by contract coverage, not deletion counts.
-- Keep discovery read-only and report findings before editing.
-- Audit and cleanup run sections 1 to 3 in full, including the `F` check, and differ only in whether section 4 edits are applied.
+- Keep discovery read-only. Audit and cleanup both complete sections 1 to 3, including the `F` check, and report findings before editing. Only cleanup applies section 4.
 
 ## 1. Baseline
 
-At a pinned commit, record test and support line counts and each in-scope test file's pass or fail state. Count shared support once, separately from the audited files. List baseline failures separately. Reproduce and report each one, and keep its test.
-
-Done when every in-scope test file has a recorded baseline result.
+Pin a commit. Count test and support lines separately. Count shared support once. Record a pass or fail result for every in-scope test file. List baseline failures separately, reproduce and report each one, and keep its test.
 
 ## 2. Ledger
 
@@ -27,9 +24,7 @@ Before marking, read:
 - CI routing, git history, and root and scoped repo instructions.
 - For dependency-backed claims, the dependency's source and types.
 
-Judge each test by its assertions, not its name.
-
-Give every test declaration one mark in a written **ledger**. An `it.each` is one declaration unless its rows need different marks. When they do, mark each row.
+Judge each test by its assertions, not its name. Record each declaration's exact name, location, detectable failure, and one mark in a **ledger**. Treat `it.each` as one declaration unless its rows need different marks. In that case, mark each row.
 
 - `R`: retain, naming the contract and the bug it catches. A test that only moves to a better-named file stays `R` with the move noted.
 - `F`: retain the contract but repair the assertion, such as a vacuous negative that passes when only one of several items is missing.
@@ -39,16 +34,14 @@ Give every test declaration one mark in a written **ledger**. An `it.each` is on
 
 Check every declaration for `F` before looking for `C` or `D`. Trace each asserted value to where it is produced (helpers, fixtures, mocks, parsers, schemas) and to where the behavior is observed. Name the regression the test most likely misses. Mark `F` when that regression passes the test, or when a behavior-preserving refactor would break it.
 
-For every declaration, record its exact name, location, and detectable failure. For each `F`, `C`, and `D`, also record:
+For each `F`, `C`, and `D`, also record the following.
 
 - Non-test callers of the covered production or support seam.
 - Stronger remaining owner proof, or why none is needed.
 - Why the test exists and any deletion it unlocks.
 - Risk and a focused validation command.
 
-Treat the ledger as input, not as the edit list. Run a second read-only pass to spot the redundant **layer**, assign one **keeper** suite per contract, and fix ledger errors. Prefer the real transport boundary with a fake network over a mocked collaborator.
-
-Done when every declaration has a mark and complete evidence, and every contract has a keeper.
+Before using the ledger to plan edits, run a second read-only pass. Verify and correct each mark, complete its evidence, identify redundant layers, and assign one keeper suite per contract. Prefer the real transport boundary with a fake network over a mocked collaborator.
 
 ## 3. Preservation proof
 
@@ -80,14 +73,6 @@ Run:
 - The repo's dead-code checks when it has them, since removed tests can orphan support files and exports.
 - `git diff --numstat`, for the LOC report.
 
-Write the full ledger with every row's evidence to a file outside the diff and link it. In chat, summarize `R` rows compactly and report:
-
-- Full evidence for `F`, `C`, and `D`.
-- Causes.
-- Removed categories and seams.
-- Retained false positives.
-- Proof and cost.
-- Production versus test and support LOC.
-- Follow-ups.
+Save the full ledger with every row's evidence outside the diff and link the file. In chat, summarize `R` rows and give full evidence for `F`, `C`, and `D`. Include causes, removed categories and seams, retained false positives, proof, cost, production versus test and support LOC, and follow-ups.
 
 Commit, push, or open a PR only with task authority. Open PRs with `$pr`.

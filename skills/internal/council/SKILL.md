@@ -6,9 +6,13 @@ disable-model-invocation: true
 
 # Council
 
-Bring in delegates for opinions on the user's request, usually on its
-direction and approach. If the user's instructions name council members, use
-those. Otherwise read the lineup on this machine with `mt models get council`,
+Read the source of the request (ticket, Spec, or user message) before
+convening. Report an inaccessible source before starting any work.
+
+By default, ask each delegate what direction and approach they recommend
+for the user's request. If the user specifies a different focus, use it.
+
+Use the members the user names. Otherwise read the lineup with `mt models get council`,
 or `mt models get council-smart` for smart mode (such as "smart council").
 Each comma-separated entry names a member and its effort. Convene all of them.
 
@@ -17,19 +21,12 @@ In T3 Code, use `orchestrator_capabilities` to resolve the models, then
 the harness's subagent tools. If a member is unavailable, report it instead of
 substituting.
 
-Give each delegate the same brief: the request, relevant context, and the
-options in play. State it neutrally and hold back your own preference so their
-opinions stay independent. Keep their work read-only.
+Give each delegate the same neutral, read-only brief. Include the request,
+its requirements, relevant context, and options. Withhold your preference.
+Keep the direction on the source's requirements. Allow any approach that meets all requirements.
 
 Collect their responses. When you agree with their recommendations, revise the
 direction and ask them again until all delegates are satisfied or only
 user-level disagreements remain. Summarize the useful opinions, remaining
-disagreements, and recommended next steps.
-
-Take scope from the request's source, such as its ticket, Spec or the user's
-words, and give it to every delegate. Get the source before convening; if you
-cannot read it, say so before any work starts. Delegates may meet it any way
-they choose, including approaches the source does not suggest, as long as
-every requirement it states is met. Keep the direction on the source's
-requirements, and list each proposal to drop or narrow one, or to add work
-beyond the source, as a scope note with its reason in your summary.
+disagreements, and recommended next steps. Include a scope note and reason
+for each proposal to drop or narrow a requirement or add work beyond the source.

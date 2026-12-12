@@ -1,12 +1,14 @@
 # Manual-test handoff
 
 Start the app from the PR worktree using its documented command. Verify the
-changed route or endpoint responds and leave the app running for the handoff.
+changed route or endpoint responds. Leave the app running for the handoff.
+If the target is unavailable, report why. [Choose the evidence](../SKILL.md#choose-the-evidence)
+still governs required proof.
 
-In the final response, give the smallest set of reproducible steps covering the
-changed behavior. Use direct links for a UI and copyable requests for an API.
-State the action and expected result for each. Include any required fixture or
-access setup, and a backing file path when the test involves editing that file.
+Exercise each step and confirm its expected result before sharing. In the
+final reply, give the fewest reproducible steps that cover the change. State
+each action and its expected result. Use direct UI links or copyable API
+requests. Include any fixture or access setup and the backing path for file edits.
 
 ```markdown
 ## Manual Testing
@@ -16,8 +18,3 @@ access setup, and a backing file path when the test involves editing that file.
 - Open [Live Markdown update](http://localhost:4312/f/fixture/fresh-view.md).
   Edit the fixture's `fresh-view.md` file. The open page updates.
 ```
-
-The handoff is complete when the target responds and you have exercised each
-supplied step with its expected result. If the target is unavailable, report the
-reason. [Choose the evidence](../SKILL.md#choose-the-evidence) still governs
-required proof.
