@@ -30,14 +30,14 @@
     },
     "packages/kit": {
       "name": "@monke-together-strong/kit",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "bin": {
         "mts-test-run": "./dist/cli/test-run.mjs",
       },
     },
     "packages/oxc-config": {
       "name": "@monke-together-strong/oxc-config",
-      "version": "0.10.0",
+      "version": "0.10.1",
       "dependencies": {
         "@nkzw/oxlint-config": "4.1.1",
         "@shadcn/lint": "0.2.5",
