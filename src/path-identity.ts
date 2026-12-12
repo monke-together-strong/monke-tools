@@ -1,3 +1,4 @@
+import { existsSync, realpathSync } from "node:fs";
 import path from "node:path";
 
 /** Compare two filesystem paths using Monke's lexical path identity. */
@@ -15,4 +16,35 @@ export function containsPath(parent: string, child: string) {
 /** Removal of either nested path can affect work owned at the other path. */
 export function worktreePathsOverlap(left: string, right: string) {
   return containsPath(left, right) || containsPath(right, left);
+}
+
+/**
+ * Resolve symlinks in `target`, or in its nearest existing ancestor when `target` does not exist.
+ * Return the normalized path if resolution fails.
+ */
+export function resolvePhysicalPath(target: string): string {
+  const normalized = path.normalize(target);
+  const missingSegments: string[] = [];
+  let cursor = normalized;
+
+  while (!existsSync(cursor)) {
+    const parent = path.dirname(cursor);
+
+    if (parent === cursor) {
+      return normalized;
+    }
+
+    missingSegments.unshift(path.basename(cursor));
+    cursor = parent;
+  }
+
+  try {
+    const realAncestor = realpathSync.native(cursor);
+
+    return missingSegments.length === 0
+      ? realAncestor
+      : path.join(realAncestor, ...missingSegments);
+  } catch {
+    return normalized;
+  }
 }

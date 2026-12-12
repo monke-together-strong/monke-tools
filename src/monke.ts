@@ -34,10 +34,7 @@ import { runCheckoutSetup } from "./resource-lifecycle.ts";
 import { getMonkeHome, withGlobalLockAsync } from "./runtime.ts";
 import { formatFailureReceipt, runSessionMaterialization } from "./session-materialization.ts";
 import type { SessionMaterializationNode } from "./session-materialization.ts";
-import {
-  assertNoOtherStateOwnsSessionRepos,
-  assertRecordedWorktreePath
-} from "./session-safety.ts";
+import { assertSessionWorktreeClaim } from "./session-safety.ts";
 import {
   ensureSessionPrefix,
   findSessionOwner,
@@ -623,17 +620,6 @@ async function spawnWithoutConfig(
   const { home } = store;
   const priorSessionState = store.get(rootSourceRoot, session);
 
-  assertSessionWorktreePathsAvailable(
-    store,
-    session,
-    [{ sourceRoot: rootSourceRoot }],
-    priorSessionState
-  );
-
-  if (sourcePlan.mode === "default-branch" && sourcePlan.attempt === "fresh") {
-    assertFreshSessionWorktreeAvailable(runtime, home, rootSourceRoot, session);
-  }
-
   const existingRepoState = priorSessionState?.repos.find(
     (repo) => repo.sourceRoot === rootSourceRoot
   );
@@ -679,6 +665,12 @@ async function spawnWithoutConfig(
     session,
     version: 3
   };
+
+  assertSessionWorktreeClaim(store, pendingState);
+
+  if (sourcePlan.mode === "default-branch" && sourcePlan.attempt === "fresh") {
+    assertFreshSessionWorktreeAvailable(runtime, home, rootSourceRoot, session);
+  }
 
   store.checkpoint(pendingState);
 
@@ -809,15 +801,9 @@ function prepareSpawnMaterialization(
   });
 
   const sessionState = {
-    ...(retainedState ?? createNewSessionState(home, rootSourceRoot, session, reposInOrder)),
+    ...planSessionState(store, rootSourceRoot, session, reposInOrder, { retainedState }),
     ...spawnSourceState(sourcePlan)
   };
-
-  ensureSessionPrefix(
-    sessionState,
-    reposInOrder.map((repo) => repo.sourceRoot)
-  );
-  assertSessionWorktreePathsAvailable(store, session, reposInOrder, sessionState);
 
   if (sourcePlan.mode === "default-branch" && sourcePlan.attempt === "fresh") {
     for (const repoConfig of reposInOrder) {
@@ -828,61 +814,40 @@ function prepareSpawnMaterialization(
   return { sessionState, worktreePlans };
 }
 
-function createNewSessionState(
-  home: string,
+function planSessionState(
+  store: SessionStateStore,
   rootSourceRoot: string,
   session: string,
   reposInOrder: RepoConfig[],
-  options: { rootWorktreePath?: string } = {}
+  options: { retainedState?: SessionState; rootWorktreePath?: string }
 ): SessionState {
-  return {
+  const { retainedState, rootWorktreePath } = options;
+
+  if (retainedState) {
+    ensureSessionPrefix(
+      retainedState,
+      reposInOrder.map((repo) => repo.sourceRoot)
+    );
+  }
+
+  const state: SessionState = retainedState ?? {
     generation: { number: 0, status: "not-started" },
     repos: reposInOrder.map((repo) =>
       createInitialRepoLifecycleState(
         repo,
-        samePath(repo.sourceRoot, rootSourceRoot) && options.rootWorktreePath !== undefined
-          ? options.rootWorktreePath
-          : getExpectedWorktreePath(home, repo.sourceRoot, session)
+        samePath(repo.sourceRoot, rootSourceRoot) && rootWorktreePath !== undefined
+          ? rootWorktreePath
+          : getExpectedWorktreePath(store.home, repo.sourceRoot, session)
       )
     ),
     rootSourceRoot,
     session,
     version: 3
   };
-}
 
-function assertSessionWorktreePathsAvailable(
-  store: SessionStateStore,
-  session: string,
-  repoConfigs: { sourceRoot: string }[],
-  state: SessionState | undefined
-) {
-  const otherRepos = store.list().flatMap((retained) => retained.repos);
-  const ownerByPath = new Map<string, string>();
+  assertSessionWorktreeClaim(store, state);
 
-  for (const { sourceRoot } of repoConfigs) {
-    const worktreePath = getSessionWorktreePath(store.home, sourceRoot, session, state);
-    const normalizedPath = path.normalize(worktreePath);
-    const sessionOwner = ownerByPath.get(normalizedPath);
-
-    if (sessionOwner !== undefined) {
-      throw new MonkeError(
-        `Session worktree path collision at ${worktreePath}: ${sessionOwner} and ${sourceRoot} both resolve to ${path.basename(sourceRoot)}/${session}`
-      );
-    }
-
-    ownerByPath.set(normalizedPath, sourceRoot);
-
-    const collision = otherRepos.find(
-      (repo) => samePath(repo.worktreePath, worktreePath) && !samePath(repo.sourceRoot, sourceRoot)
-    );
-
-    if (collision) {
-      throw new MonkeError(
-        `Session worktree path collision at ${worktreePath}; already recorded for ${collision.sourceRoot}. Worktree paths must be unique inside Monke home; choose a different Session name or remove the conflicting Session first.`
-      );
-    }
-  }
+  return state;
 }
 
 export function loadResolvedGraphForSession(
@@ -1019,25 +984,12 @@ function initializeMaterialization(
 
   const graph = loadResolvedGraphForSession(runtime, context.sourceRoot, retainedState);
 
-  const sessionState =
-    retainedState ??
-    createNewSessionState(home, context.sourceRoot, session, graph.reposInMaterializationOrder, {
-      rootWorktreePath: context.worktreeRoot
-    });
-
-  if (retainedState === undefined) {
-    assertNewSessionClaim(home, store, sessionState);
-    assertSessionWorktreePathsAvailable(
-      store,
-      session,
-      graph.reposInMaterializationOrder,
-      sessionState
-    );
-  }
-
-  ensureSessionPrefix(
-    sessionState,
-    graph.reposInMaterializationOrder.map((repo) => repo.sourceRoot)
+  const sessionState = planSessionState(
+    store,
+    context.sourceRoot,
+    session,
+    graph.reposInMaterializationOrder,
+    { retainedState, rootWorktreePath: context.worktreeRoot }
   );
 
   const adopting =
@@ -1052,15 +1004,6 @@ function initializeMaterialization(
     sessionState,
     store
   };
-}
-
-/** Apply removal's placement and ownership checks before a new Session records its worktrees. */
-function assertNewSessionClaim(home: string, store: SessionStateStore, state: SessionState) {
-  assertNoOtherStateOwnsSessionRepos(state, store.list());
-
-  for (const repo of state.repos) {
-    assertRecordedWorktreePath(home, state, repo);
-  }
 }
 
 function createMaterializeNodes(execution: ReturnType<typeof initializeMaterialization>) {

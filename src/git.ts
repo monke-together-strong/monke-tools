@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 
 import { MonkeError } from "./errors.ts";
-import { samePath } from "./path-identity.ts";
+import { resolvePhysicalPath, samePath } from "./path-identity.ts";
 import { findRecordedSessionOwner } from "./session-state-store.ts";
 import { shellQuote } from "./shell-quote.ts";
 import type { Runtime, SessionState } from "./types.ts";
@@ -145,8 +145,8 @@ function inferSessionNameForContext(
   return sessionName;
 }
 
-function getExpectedSessionRoot(home: string, sourceRoot: string) {
-  return path.join(home, "worktrees", path.basename(sourceRoot));
+export function getExpectedSessionRoot(home: string, sourceRoot: string) {
+  return path.join(resolvePhysicalPath(home), "worktrees", path.basename(sourceRoot));
 }
 
 function isOutsideExpectedRoot(relativeSessionPath: string) {
@@ -371,10 +371,10 @@ function resolveCommit(runtime: Runtime, sourceRoot: string, revision: string) {
 }
 
 export function getExpectedWorktreePath(home: string, sourceRoot: string, session: string) {
-  return path.join(home, "worktrees", path.basename(sourceRoot), session);
+  return path.join(getExpectedSessionRoot(home, sourceRoot), session);
 }
 
-/** Return a repo's recorded Session worktree path, or its canonical path when none is recorded. */
+/** Return a repo's recorded Session worktree path, or its expected path when none is recorded. */
 export function getSessionWorktreePath(
   home: string,
   sourceRoot: string,

@@ -1223,7 +1223,7 @@ external:
         cwd: root,
         monkeHome: home
       });
-    }).toThrow(/also recorded by Session conflicting/u);
+    }).toThrow(/recorded by Session conflicting/u);
     expect(existsSync(worktree)).toBeTruthy();
     expect(existsSync(getSessionStateFilePath(home, root, "selected"))).toBeTruthy();
   });

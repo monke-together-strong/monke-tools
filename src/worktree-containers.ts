@@ -5,7 +5,7 @@ import * as z from "zod";
 
 import { errorMessage, MonkeError, ThrownValueSchema } from "./errors.ts";
 import { createLogger } from "./logger.ts";
-import { containsPath } from "./path-identity.ts";
+import { containsPath, resolvePhysicalPath } from "./path-identity.ts";
 import type { Runtime } from "./types.ts";
 
 const ErrnoErrorSchema = z.object({ code: z.string() });
@@ -100,10 +100,10 @@ export function matchWorktreeContainers(
   }
 
   if (!existsSync(worktreePath)) {
-    const canonicalTarget = canonicalizeMissingPath(worktreePath);
+    const canonicalTarget = resolvePhysicalPath(worktreePath);
 
     const matched = allContainers.filter((container) =>
-      containsPath(canonicalTarget, canonicalizeMissingPath(container.workingDir))
+      containsPath(canonicalTarget, resolvePhysicalPath(container.workingDir))
     );
 
     return { matched, missingDirMatches: [], sharedProjects: new Map(), stale: true };
@@ -195,7 +195,7 @@ function matchLiveWorktreeContainers(
 
   for (const container of allContainers) {
     if (!existsSync(container.workingDir)) {
-      if (containsPath(realTarget, canonicalizeMissingPath(container.workingDir))) {
+      if (containsPath(realTarget, resolvePhysicalPath(container.workingDir))) {
         missingDirMatches.push(container);
       }
 
@@ -310,34 +310,6 @@ function parseComposeContainers(stdout: string): WorktreeContainer[] {
   }
 
   return containers;
-}
-
-/** Resolve symlinked ancestors (such as /var -> /private/var) for paths that no longer exist. */
-function canonicalizeMissingPath(target: string): string {
-  const normalized = path.normalize(target);
-  const missingSegments: string[] = [];
-  let cursor = normalized;
-
-  while (!existsSync(cursor)) {
-    const parent = path.dirname(cursor);
-
-    if (parent === cursor) {
-      return normalized;
-    }
-
-    missingSegments.unshift(path.basename(cursor));
-    cursor = parent;
-  }
-
-  try {
-    const realAncestor = realpathSync.native(cursor);
-
-    return missingSegments.length === 0
-      ? realAncestor
-      : path.join(realAncestor, ...missingSegments);
-  } catch {
-    return normalized;
-  }
 }
 
 function isMissingExecutableError(cause: unknown): boolean {
