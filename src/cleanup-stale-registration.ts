@@ -9,6 +9,16 @@ import { sha256 } from "./sha256.ts";
 import type { Runtime } from "./types.ts";
 import { assertCanonicalSourceCheckout, assertWorktreeUnlocked } from "./worktree-safety.ts";
 
+export function requireSafeStaleRegistration(runtime: Runtime, source: string, target: string) {
+  const fingerprint = inspectStaleRegistration(runtime, source, target);
+
+  if (fingerprint === null) {
+    throw new MonkeError(`Stale worktree path exists: ${target}`);
+  }
+
+  return fingerprint;
+}
+
 /**
  * Fingerprint a missing worktree's registration for safe removal, or return null when the path
  * exists. Missing directories can still have unique staged work in their registration's index, so

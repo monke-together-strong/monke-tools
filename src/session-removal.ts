@@ -10,6 +10,7 @@ import {
   preserveDetachedHead,
   retainedHeadAction
 } from "./cleanup-retained-head.ts";
+import { requireSafeStaleRegistration } from "./cleanup-stale-registration.ts";
 import { errorMessage, MonkeError, ThrownValueSchema } from "./errors.ts";
 import { describeSessionBranchMismatch } from "./git.ts";
 import { createLogger } from "./logger.ts";
@@ -65,7 +66,8 @@ export interface SessionRemovalOptions {
   invocationPath: string;
   /**
    * Cleanup's inspected members. Removal archives their untracked files, retains their detached
-   * HEADs, and accepts their preserved pending work. Chop supplies none.
+   * HEADs, and accepts their preserved pending work. Cleanup rechecks stale registrations against
+   * their fingerprints in `revalidateMember`. Chop supplies no prior inspection.
    */
   members?: readonly SessionCleanupMember[];
   recoveryCommand?: string;
@@ -446,7 +448,7 @@ function removeLocked(
         worktreeRemoval(current.repo),
         () => {
           removeWorktree(runtime, current.repo.sourceRoot, current.repo.worktreePath, {
-            force: current.mode === "stale" || current.forceGitRemoval
+            force: current.forceGitRemoval
           });
         },
         () => {
@@ -747,12 +749,19 @@ function inspectSessionRepo(
   checks: SessionRemovalChecks
 ): SessionRepoPreflight {
   const identity = inspectSessionRepoRegistration(runtime, home, state, repo);
+  const proof = memberProof(options.members, repo);
 
-  if (identity.mode !== "live") {
-    return identity;
+  if (identity.mode === "stale") {
+    if (!options.force && !proof?.staleRegistration) {
+      requireSafeStaleRegistration(runtime, repo.sourceRoot, repo.worktreePath);
+    }
+
+    return { ...identity, forceGitRemoval: options.force };
   }
 
-  const proof = memberProof(options.members, repo);
+  if (identity.mode === "gone") {
+    return identity;
+  }
 
   const checked = preflightWorktreeRemoval(
     runtime,

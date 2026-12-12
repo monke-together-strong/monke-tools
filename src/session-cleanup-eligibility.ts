@@ -14,7 +14,10 @@ import {
 } from "./cleanup-eligibility.ts";
 import type { CleanupCode, CleanupDecision, CleanupEvidence } from "./cleanup-eligibility.ts";
 import { inspectCleanupObligations } from "./cleanup-obligations.ts";
-import { inspectStaleRegistration } from "./cleanup-stale-registration.ts";
+import {
+  inspectStaleRegistration,
+  requireSafeStaleRegistration
+} from "./cleanup-stale-registration.ts";
 import { errorMessage, ThrownValueSchema } from "./errors.ts";
 import { listWorktrees } from "./git.ts";
 import { containsPath, samePath, worktreePathsOverlap } from "./path-identity.ts";
@@ -404,17 +407,11 @@ export async function inspectSessionCleanup(
                 );
 
                 if (registration.mode === "stale") {
-                  const stale = inspectStaleRegistration(
+                  member.staleRegistration = requireSafeStaleRegistration(
                     collectorReadOnly,
                     repo.sourceRoot,
                     repo.worktreePath
                   );
-
-                  if (!stale) {
-                    throw new Error("Stale worktree reappeared during inspection");
-                  }
-
-                  member.staleRegistration = stale;
                 }
 
                 member.mode = registration.mode;

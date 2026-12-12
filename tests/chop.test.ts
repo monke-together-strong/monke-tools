@@ -604,6 +604,26 @@ apps: {}
     expect(git(root, ["rev-parse", "--verify", "refs/heads/banana"])).not.toBe("");
   });
 
+  it("preserves a stale Session member's staged work before any teardown", () => {
+    const fixture = createMultiRepoSessionFixture("chop-stale-session-staged");
+    const admin = git(fixture.depWorktree, ["rev-parse", "--absolute-git-dir"]);
+    dirtyWorktree(fixture.depWorktree, "staged");
+    rmSync(fixture.depWorktree, { recursive: true });
+
+    expect(() => {
+      runMonke({
+        args: ["chop", fixture.session, "--cleanup-from-source"],
+        cwd: fixture.root,
+        monkeHome: fixture.home
+      });
+    }).toThrow(/staged changes/u);
+
+    expect(git(fixture.depRoot, [`--git-dir=${admin}`, "show", ":README.md"])).toBe("staged");
+    expect(existsSync(fixture.cleanupLog)).toBeFalsy();
+    expect(existsSync(fixture.rootWorktree)).toBeTruthy();
+    expect(existsSync(fixture.statePath)).toBeTruthy();
+  });
+
   it("rejects a locked stale Session registration even with --force", () => {
     const sandbox = makeTempDir("chop-stale-session-locked");
     const home = path.join(sandbox, "home");
@@ -1546,6 +1566,21 @@ apps: {}
     expect(registrations).toContain(unrelatedStale);
     expect(existsSync(otherWorktree)).toBeTruthy();
     expect(git(fixture.sourceRoot, ["rev-parse", "--verify", "refs/heads/feature"])).not.toBe("");
+  });
+
+  it("requires --force to discard staged work in a stale Ordinary registration", () => {
+    const { home, sourceRoot, worktreePath } = createOrdinaryFixture("chop-stale-ordinary-staged");
+    const admin = git(worktreePath, ["rev-parse", "--absolute-git-dir"]);
+    dirtyWorktree(worktreePath, "staged");
+    rmSync(worktreePath, { recursive: true });
+
+    expect(() => {
+      runMonke({ args: ["chop", worktreePath], cwd: sourceRoot, monkeHome: home });
+    }).toThrow(/staged changes/u);
+    expect(git(sourceRoot, [`--git-dir=${admin}`, "show", ":README.md"])).toBe("staged");
+
+    runMonke({ args: ["chop", worktreePath, "--force"], cwd: sourceRoot, monkeHome: home });
+    expect(git(sourceRoot, ["worktree", "list", "--porcelain"])).not.toContain(worktreePath);
   });
 
   it("requires an exact registered path for stale Ordinary recovery", () => {
