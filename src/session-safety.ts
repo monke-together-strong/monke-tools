@@ -13,7 +13,10 @@ import type { SessionStateStore } from "./session-state-store.ts";
 import type { Runtime, SessionRepoState, SessionState } from "./types.ts";
 import { assertCanonicalSourceCheckout, assertWorktreeUnlocked } from "./worktree-safety.ts";
 
-/** Shared registration checks. Each caller verifies live checkout identity and cleanliness. */
+/**
+ * Callers verify live checkout identity separately. Without explicit force, they must also check
+ * live worktrees for edits and stale registrations for recoverable work.
+ */
 export function inspectSessionRepoRegistration(
   runtime: Runtime,
   home: string,

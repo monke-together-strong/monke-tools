@@ -1,6 +1,7 @@
 import { existsSync, realpathSync } from "node:fs";
 import path from "node:path";
 
+import { requireSafeStaleRegistration } from "./cleanup-stale-registration.ts";
 import { MonkeError } from "./errors.ts";
 import { branchExists, listWorktrees, resolveRepoContext } from "./git.ts";
 import { createLogger } from "./logger.ts";
@@ -97,7 +98,7 @@ export function runChop(runtime: Runtime, target: string | undefined, options: C
     }
 
     removeWorktree(runtime, invocation.sourceRoot, current.worktree.path, {
-      force: current.mode === "stale" || current.forceGitRemoval
+      force: current.forceGitRemoval
     });
 
     return {
@@ -147,8 +148,12 @@ function inspectOrdinaryWorktree(
 
   assertWorktreeUnlocked(exact);
 
+  if (!options.force) {
+    requireSafeStaleRegistration(runtime, sourceRoot, worktreePath);
+  }
+
   return {
-    forceGitRemoval: false,
+    forceGitRemoval: options.force,
     mode: "stale",
     worktree: exact
   };
