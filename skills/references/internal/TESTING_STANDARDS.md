@@ -6,6 +6,7 @@
   to every candidate.
 - Before adding a test, look for existing coverage, including tests that reach the code through its callers. Extend an existing test or table instead of adding a near-duplicate.
 - Test through the owner's public boundary in the cheapest runtime that proves the contract. Keep one keeper layer per contract. Add a browser E2E test only when lower layers cannot prove the behavior.
+- Check boundary mocks against an independent source such as a recorded response, the dependency's documentation or types, or a contract test. Verify that the real dependency can return, throw, or write what the mock does.
 - Match the structure, helpers, and fixtures of similar tests in the codebase.
 - Negative controls must fail at the intended guard, next to a case the guard accepts. Assert absence only where the absent value or effect could otherwise appear.
 - No test-only production code: `*ForTests` or `*ForTesting` exports, `NODE_ENV === "test"` or `VITEST` branches, test-only routes, or injection parameters with no production role. Normal factory or config options with production defaults are fine. For module state, prefer a factory first, then the state's real lifecycle operation (such as `close()` or `dispose()`), and only then a resettable registry. Never call `vi.resetModules()` in `beforeEach` or `afterEach`.

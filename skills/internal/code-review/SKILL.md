@@ -6,6 +6,14 @@ description: Review changes since a fixed point along separate Standards and Spe
 Before starting a review, read and follow
 [Matt Pocock's base review workflow](../../references/imported/code-review/MAIN.md).
 
+For each `$implement` review round, including combined Spec reviews, pin the
+current `HEAD` SHA as the candidate. Use `git diff <review-base>...<candidate>`
+and `git log <review-base>..<candidate> --oneline` for the initial check and
+both reviewer briefs. Exclude uncommitted and untracked files, which may
+belong to other work. Read candidate files with `git show <candidate>:<path>`
+when local edits overlap. Keep the base workflow's scope for work-in-progress
+reviews.
+
 Keep sub-agent briefs free of severity or blocking tiers, and add these
 instructions to both sub-agent briefs:
 
