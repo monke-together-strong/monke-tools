@@ -8,7 +8,8 @@ const packageRoot = import.meta.dirname;
 export default defineConfig({
   pack: {
     deps: {
-      neverBundle: true
+      onlyBundle: ["shell-quote", "tinyglobby", "fdir", "picomatch", "yaml", "zod"],
+      onlyImport: []
     },
     dts: {
       generator: "tsgo",
@@ -20,6 +21,7 @@ export default defineConfig({
       }
     },
     entry: {
+      "cli/check-test-scripts": path.resolve(packageRoot, "src/cli/check-test-scripts.ts"),
       "cli/test-run": path.resolve(packageRoot, "src/cli/test-run.ts"),
       index: path.resolve(packageRoot, "src/index.ts"),
       process: path.resolve(packageRoot, "src/process.ts"),

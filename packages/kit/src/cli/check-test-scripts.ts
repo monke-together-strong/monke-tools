@@ -1,0 +1,193 @@
+#!/usr/bin/env node
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
+
+import parse from "shell-quote/parse.js";
+import { globSync } from "tinyglobby";
+import { parse as parseYaml } from "yaml";
+import * as z from "zod/mini";
+
+import { isString } from "../internal.ts";
+
+const patterns = z.array(z.string());
+const workspace = z.object({ packages: z.optional(patterns) });
+
+const manifestSchema = z.object({
+  scripts: z.optional(z.record(z.string(), z.string())),
+  workspaces: z.optional(z.union([patterns, workspace]))
+});
+
+function readManifest(file: string) {
+  try {
+    return manifestSchema.parse(JSON.parse(readFileSync(file, "utf-8")));
+  } catch (cause) {
+    throw new Error(`Cannot read ${file}. Check its JSON, scripts, and workspaces.`, { cause });
+  }
+}
+
+function pnpmDirectories() {
+  const pnpm = "pnpm-workspace.yaml";
+
+  if (!existsSync(pnpm)) {
+    return [];
+  }
+
+  try {
+    return z.nullable(workspace).parse(parseYaml(readFileSync(pnpm, "utf-8")))?.packages ?? [];
+  } catch (cause) {
+    throw new Error(`Cannot read ${pnpm}. Check its YAML and packages list.`, { cause });
+  }
+}
+
+function workspaceFiles({ workspaces }: z.infer<typeof manifestSchema>) {
+  const directories = [
+    ...(Array.isArray(workspaces) ? workspaces : (workspaces?.packages ?? [])),
+    ...pnpmDirectories()
+  ];
+
+  return globSync(
+    directories.map((dir) => path.join(dir, "package.json")),
+    {
+      expandDirectories: false,
+      followSymbolicLinks: false,
+      ignore: ["**/node_modules/**", "**/.git/**", "package.json"]
+    }
+  ).toSorted();
+}
+
+function* commands(script: string) {
+  let words: string[] = [];
+
+  for (const token of parse(script, (name) => `$${name}`)) {
+    if (isString(token)) {
+      words.push(token);
+    } else if ("op" in token && token.op === "glob") {
+      words.push(token.pattern);
+    } else if (
+      words.length > 0 &&
+      "op" in token &&
+      ["&&", "||", ";", "|", "&", "|&", "(", ")"].includes(token.op)
+    ) {
+      yield words;
+      words = [];
+    }
+  }
+
+  yield words;
+}
+
+function stripLaunchers(words: string[]) {
+  while (
+    words[0] &&
+    (/^[a-zA-Z_][a-zA-Z_0-9]*=/u.test(words[0]) ||
+      ["env", "cross-env", "exec", "bunx", "npx"].includes(words[0]))
+  ) {
+    words.shift();
+  }
+
+  if ((words[0] === "pnpm" || words[0] === "npm") && words[1] === "exec") {
+    words.splice(0, words[2] === "--" ? 3 : 2);
+  }
+
+  if (
+    words[0] === "bun" &&
+    words[1] === "--bun" &&
+    ["vp", "playwright", "vitest"].includes(words[2] ?? "")
+  ) {
+    words.splice(0, 2);
+  }
+}
+
+function directRunner(words: string[]) {
+  stripLaunchers(words);
+  const command = path.basename(words.shift() ?? "");
+
+  if (command === "vitest") {
+    return "vitest";
+  }
+
+  if (command === "node") {
+    while (words[0]?.startsWith("-") && words[0] !== "--") {
+      const flag = words.shift();
+
+      if (flag === "--test") {
+        return "node --test";
+      }
+
+      if (flag && ["-r", "--require", "--import", "--loader"].includes(flag)) {
+        words.shift();
+      }
+    }
+  }
+
+  if (command === "vp" || command === "bun" || command === "playwright") {
+    if (words[0] === "-C" || words[0] === "--cwd") {
+      words.splice(0, 2);
+    }
+
+    if (words.find((word) => !word.startsWith("-")) === "test") {
+      return `${command} test`;
+    }
+  }
+
+  return undefined;
+}
+
+function checkManifest(file: string, manifest: z.infer<typeof manifestSchema>) {
+  for (const [name, script] of Object.entries(manifest.scripts ?? {})) {
+    let position = 0;
+
+    for (const words of commands(script)) {
+      position += 1;
+      const runner = directRunner(words);
+
+      if (runner) {
+        process.stderr.write(
+          `${file}: scripts.${name} (command ${position}): wrap "${runner}" with mts-test-run --\n`
+        );
+        process.exitCode = 1;
+      }
+    }
+  }
+}
+
+function main() {
+  const args = process.argv.slice(2);
+
+  if (args.length > 0) {
+    const usage = [
+      "Usage: mts-check-test-scripts",
+      "",
+      "Check package.json scripts from the workspace root for test commands missing mts-test-run.",
+      "Exit status 1 means a wrapper is missing. Exit status 2 means the check could not complete.",
+      "",
+      "Options:",
+      "  -h, --help   Show this help message",
+      ""
+    ].join("\n");
+
+    if (args.length === 1 && (args[0] === "--help" || args[0] === "-h")) {
+      process.stdout.write(usage);
+
+      return;
+    }
+
+    throw new Error(`unexpected arguments.\n\n${usage.trim()}`);
+  }
+
+  const root = readManifest("package.json");
+  checkManifest("package.json", root);
+
+  for (const file of workspaceFiles(root)) {
+    checkManifest(file, readManifest(file));
+  }
+}
+
+try {
+  main();
+} catch (cause) {
+  process.stderr.write(
+    `mts-check-test-scripts: ${cause instanceof Error ? cause.message : String(cause)}\n`
+  );
+  process.exitCode = 2;
+}

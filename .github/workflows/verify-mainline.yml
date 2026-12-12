@@ -27,5 +27,8 @@ jobs:
         # PR CI owns the full unit suite. See docs/adr/0009-distribute-monke-tools-as-atomic-release-bundles.md.
         run: vp check
 
+      - name: Check test scripts
+        run: bun packages/kit/src/cli/check-test-scripts.ts
+
       - name: Check packaged skill links
         run: vpr skills:check-links
