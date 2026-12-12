@@ -10,6 +10,7 @@ import { getExpectedWorktreePath } from "../src/git.ts";
 import {
   getSessionStateFilePath,
   loadSessionState,
+  removeSessionState,
   saveSessionState
 } from "../src/session-state-store.ts";
 import { SessionStateSchema } from "../src/state-schema.ts";
@@ -52,7 +53,7 @@ function assignedPort(state: SessionState, sourceRoot: string, portKey: string) 
 }
 
 describe("multi-repo sessions", () => {
-  it("materializes direct dependencies before the root repo and propagates external ports on spawn", () => {
+  it("propagates Assigned ports and refuses to reassign a Dependency repo worktree to another Root repo", () => {
     const sandbox = makeTempDir("multi-repo");
     const binDirectory = path.join(sandbox, "bin");
     const home = path.join(sandbox, "home");
@@ -104,6 +105,10 @@ external:
     const apiPort = assignedPort(state, root, "API_PORT");
     expect(apiPort).not.toBe(depPort);
 
+    expect(() => runMonke({ args: ["spawn", "swing"], cwd: depRoot, monkeHome: home })).toThrow(
+      `recorded by Session swing at ${root}`
+    );
+    expect(read(depWorktree, "services/db/.env.local")).toBe(`PORT=${depPort}\n`);
     expect(read(depWorktree, ".env")).toBe(`DEP_POSTGRES_PORT=${depPort}\n`);
     expect(read(rootWorktree, "apps/api/.env.local")).toBe(
       `PORT=${apiPort}\nDATABASE_URL=postgres://localhost:${depPort}/app\n`
@@ -649,12 +654,8 @@ external:
     expect(existsSync(path.join(home, "worktrees", "root", "collision"))).toBeFalsy();
   });
 
-  it.each([
-    { previous: [], secondSession: "alpha", symbol: "SOL/USDT:USDT" },
-    { previous: ["SOL/USDT:USDT"], secondSession: "beta", symbol: "LINK/USDT:USDT" }
-  ])(
-    "shares checkout ownership for resource commands across root graphs when the second Session is $secondSession",
-    ({ previous, secondSession, symbol }) => {
+  describe("Resource command outputs across Root repos", () => {
+    function spawnFirstSession() {
       const sandbox = makeTempDir("multi-repo-resource-command-declaring-scope");
       const binDirectory = path.join(sandbox, "bin");
       installShShim(binDirectory);
@@ -689,7 +690,7 @@ export default function ({ previous }) {
         "services/db/.env.local": "PORT=5432\n"
       });
 
-      const rootA = createRepo(path.join(sandbox, "root-a"), {
+      const rootFiles = {
         "apps/api/.env.local": "DATABASE_URL=postgres://localhost:5432/app\n",
         "monke.yml": `apps:
   api:
@@ -705,55 +706,65 @@ external:
         app: api
         env: DATABASE_URL
 `
-      });
+      };
 
-      const rootB = createRepo(path.join(sandbox, "root-b"), {
-        "apps/api/.env.local": "DATABASE_URL=postgres://localhost:5432/app\n",
-        "monke.yml": `apps:
-  api:
-    path: apps/api
-    envFile: .env.local
-    mappings: []
-external:
-  dep:
-    path: ../dep
-    pathEnv: DEP_DIR
-    mappings:
-      - port: DEP_POSTGRES_PORT
-        app: api
-        env: DATABASE_URL
-`
-      });
+      const rootA = createRepo(path.join(sandbox, "root-a"), rootFiles);
+      const rootB = createRepo(path.join(sandbox, "root-b"), rootFiles);
 
-      runMonke({
-        args: ["spawn", "alpha"],
-        binDirectory,
-        cwd: rootA,
-        monkeHome: home
-      });
-      runMonke({
-        args: ["spawn", secondSession],
-        binDirectory,
-        cwd: rootB,
-        monkeHome: home
-      });
+      const spawn = (cwd: string, session: string) =>
+        runMonke({ args: ["spawn", session], binDirectory, cwd, monkeHome: home });
 
-      const secondDepWorktree = getExpectedWorktreePath(home, depRoot, secondSession);
-      expect(JSON.parse(read(secondDepWorktree, "command-stdin.json"))).toStrictEqual({
-        E2E_FLOW1_SYMBOL: previous
-      });
-      expect(read(secondDepWorktree, "command-runs.log")).toBe("run\n");
-      expect(read(secondDepWorktree, ".env")).not.toContain("E2E_FLOW1_SYMBOL=");
+      spawn(rootA, "alpha");
 
-      const record = new CheckoutResourceStore(home).get(
-        resourceOwner(depRoot, secondDepWorktree, secondSession)
-      );
+      function allocation(session: string) {
+        const worktree = getExpectedWorktreePath(home, depRoot, session);
+        const previous: unknown = JSON.parse(read(worktree, "command-stdin.json"));
 
-      expect(record.resourceCommandOutputs).toMatchObject([
-        { name: "e2e-symbols", outputs: [{ env: "E2E_FLOW1_SYMBOL", value: symbol }] }
-      ]);
+        const record = new CheckoutResourceStore(home).get(
+          resourceOwner(depRoot, worktree, session)
+        );
+
+        return {
+          env: read(worktree, ".env"),
+          outputs: record.resourceCommandOutputs,
+          previous,
+          runs: read(worktree, "command-runs.log")
+        };
+      }
+
+      return { allocation, home, rootA, rootB, spawn };
     }
-  );
+
+    it("rejects a competing owner and reuses the allocation on retry from the owning Root repo", () => {
+      const { allocation, home, rootA, rootB, spawn } = spawnFirstSession();
+      const original = allocation("alpha");
+      expect(() => spawn(rootB, "alpha")).toThrow(`recorded by Session alpha at ${rootA}`);
+      expect(existsSync(getSessionStateFilePath(home, rootB, "alpha"))).toBeFalsy();
+      expect(existsSync(getExpectedWorktreePath(home, rootB, "alpha"))).toBeFalsy();
+
+      expect(allocation("alpha")).toStrictEqual(original);
+      spawn(rootA, "alpha");
+      expect(allocation("alpha")).toStrictEqual(original);
+      expect(original.previous).toStrictEqual({ E2E_FLOW1_SYMBOL: [] });
+      expect(original.runs).toBe("run\n");
+      expect(original.env).not.toContain("E2E_FLOW1_SYMBOL=");
+      expect(original.outputs).toMatchObject([
+        { name: "e2e-symbols", outputs: [{ env: "E2E_FLOW1_SYMBOL", value: "SOL/USDT:USDT" }] }
+      ]);
+    });
+
+    it("allocates separately for a different Session sharing the Dependency repo", () => {
+      const { allocation, rootB, spawn } = spawnFirstSession();
+      spawn(rootB, "beta");
+      const next = allocation("beta");
+      expect(next.previous).toStrictEqual({ E2E_FLOW1_SYMBOL: ["SOL/USDT:USDT"] });
+      expect(next.runs).toBe("run\n");
+      expect(next.env).not.toContain("E2E_FLOW1_SYMBOL=");
+      expect(next.outputs).toMatchObject([
+        { name: "e2e-symbols", outputs: [{ env: "E2E_FLOW1_SYMBOL", value: "LINK/USDT:USDT" }] }
+      ]);
+    });
+  });
 
   it("records an incomplete root repo on resource command return violation and heals external path env on rerun", () => {
     const sandbox = makeTempDir("multi-repo-resource-command-partial-root");
@@ -930,7 +941,7 @@ external:
     );
   });
 
-  it("overwrites stale root path env values on materialize and preserves unrelated entries", () => {
+  it("refreshes stale path env values only when the retained Session owns its worktrees", () => {
     const sandbox = makeTempDir("multi-repo-pathenv-refresh");
     const binDirectory = path.join(sandbox, "bin");
     const home = path.join(sandbox, "home");
@@ -975,14 +986,25 @@ external:
 
     const rootWorktree = getExpectedWorktreePath(home, root, "refresh-env");
     const depWorktree = getExpectedWorktreePath(home, depRoot, "refresh-env");
-    write(rootWorktree, ".env", "KEEP_ME=1\nDEP_DIR=../stale\n");
+    const staleEnv = "KEEP_ME=1\nDEP_DIR=../stale\n";
+    write(rootWorktree, ".env", staleEnv);
 
-    runMonke({
-      args: ["materialize"],
-      binDirectory,
-      cwd: rootWorktree,
-      monkeHome: home
+    const retained = loadSessionState(home, root, "refresh-env");
+    saveSessionState(home, {
+      ...retained,
+      repos: retained.repos.filter((repo) => repo.sourceRoot === depRoot),
+      rootSourceRoot: depRoot
     });
+
+    const materialize = () =>
+      runMonke({ args: ["materialize"], binDirectory, cwd: rootWorktree, monkeHome: home });
+
+    expect(materialize).toThrow(`recorded by Session refresh-env at ${depRoot}`);
+    expect(loadSessionState(home, root, "refresh-env")).toStrictEqual(retained);
+    expect(read(rootWorktree, ".env")).toBe(staleEnv);
+
+    removeSessionState(home, depRoot, "refresh-env");
+    materialize();
 
     const depPort = assignedPort(
       loadSessionState(home, root, "refresh-env"),

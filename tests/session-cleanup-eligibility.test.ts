@@ -244,7 +244,7 @@ describe("whole-Session read-only eligibility", () => {
       "held",
       "ownership-conflict"
     ]);
-    const conflict = `also recorded by Session ${f.state.session} at ${f.dependency}`;
+    const conflict = `recorded by Session ${f.state.session} at ${f.dependency}`;
     expect(rootRow.snapshot.problems?.[0]?.message).toContain(conflict);
     expect(formatSessionCleanupReport(explanation)).toContain(conflict);
   });

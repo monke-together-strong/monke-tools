@@ -659,7 +659,7 @@ describe("single-repo sessions", () => {
         cwd: secondRepo,
         monkeHome: home
       })
-    ).toThrow(/Session worktree path collision.*already recorded/su);
+    ).toThrow(`recorded by Session banana at ${firstRepo}`);
   });
 
   it("creates an unmaterialized default-branch worktree for spawn -m without monke.yml", () => {

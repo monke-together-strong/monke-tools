@@ -4,6 +4,7 @@ import path from "node:path";
 import { MonkeError } from "./errors.ts";
 import { getExpectedWorktreePath, listWorktrees } from "./git.ts";
 import { containsPath, samePath, worktreePathsOverlap } from "./path-identity.ts";
+import type { SessionStateStore } from "./session-state-store.ts";
 import type { Runtime, SessionRepoState, SessionState } from "./types.ts";
 import { assertCanonicalSourceCheckout, assertWorktreeUnlocked } from "./worktree-safety.ts";
 
@@ -64,11 +65,7 @@ export function inspectSessionRepoRegistration(
  * clear of every participating Source checkout, so removing it never reaches shared state or
  * source.
  */
-export function assertRecordedWorktreePath(
-  home: string,
-  state: SessionState,
-  repo: SessionRepoState
-) {
+function assertRecordedWorktreePath(home: string, state: SessionState, repo: SessionRepoState) {
   const expectedPath = getExpectedWorktreePath(home, repo.sourceRoot, state.session);
   const sessionParent = path.join(home, "worktrees", path.basename(repo.sourceRoot));
 
@@ -100,13 +97,36 @@ function physicalPath(target: string) {
   }
 }
 
+/** Check the entire planned graph before recording any Session worktree or changing its files. */
+export function assertSessionWorktreeClaim(store: SessionStateStore, state: SessionState) {
+  const ownerByPath = new Map<string, string>();
+
+  for (const repo of state.repos) {
+    assertRecordedWorktreePath(store.home, state, repo);
+    const normalizedPath = path.normalize(repo.worktreePath);
+    const owner = ownerByPath.get(normalizedPath);
+
+    if (owner !== undefined) {
+      throw new MonkeError(
+        `Session worktree path collision at ${repo.worktreePath}. Both ${owner} and ${repo.sourceRoot} resolve to this path.`
+      );
+    }
+
+    ownerByPath.set(normalizedPath, repo.sourceRoot);
+  }
+
+  assertNoOtherStateOwnsSessionRepos(state, store.list());
+}
+
+/**
+ * Allow one matching record for `state` in `allStates`. A shared Dependency repo does not make two
+ * Sessions the same.
+ */
 export function assertNoOtherStateOwnsSessionRepos(state: SessionState, allStates: SessionState[]) {
-  if (
-    allStates.filter(
-      (other) =>
-        samePath(other.rootSourceRoot, state.rootSourceRoot) && other.session === state.session
-    ).length > 1
-  ) {
+  const sameSession = (other: SessionState) =>
+    samePath(other.rootSourceRoot, state.rootSourceRoot) && other.session === state.session;
+
+  if (allStates.filter(sameSession).length > 1) {
     throw new MonkeError(
       `Multiple records claim Session ${state.session} at ${state.rootSourceRoot}`
     );
@@ -115,10 +135,7 @@ export function assertNoOtherStateOwnsSessionRepos(state: SessionState, allState
   const paths = state.repos.map((repo) => repo.worktreePath);
 
   for (const other of allStates) {
-    if (
-      other === state ||
-      (samePath(other.rootSourceRoot, state.rootSourceRoot) && other.session === state.session)
-    ) {
+    if (sameSession(other)) {
       continue;
     }
 
@@ -127,11 +144,11 @@ export function assertNoOtherStateOwnsSessionRepos(state: SessionState, allState
     );
 
     if (collision !== undefined) {
-      throw new MonkeError(
-        paths.some((candidate) => samePath(candidate, collision.worktreePath))
-          ? `Session worktree ${collision.worktreePath} is also recorded by Session ${other.session} at ${other.rootSourceRoot}`
-          : `Session ${state.session} overlaps worktree ${collision.worktreePath} recorded by Session ${other.session} at ${other.rootSourceRoot}`
-      );
+      const reason = paths.some((candidate) => samePath(candidate, collision.worktreePath))
+        ? `Session worktree path collision at ${collision.worktreePath}. This worktree is recorded by Session ${other.session} at ${other.rootSourceRoot}.`
+        : `Session ${state.session} overlaps worktree ${collision.worktreePath} recorded by Session ${other.session} at ${other.rootSourceRoot}.`;
+
+      throw new MonkeError(`${reason} Inspect the owning Session before retrying.`);
     }
   }
 }
