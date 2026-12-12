@@ -132,6 +132,8 @@ describe("spawn from worktrees", () => {
     const { donor, home, root } = createWorktreeFixture({ configless: true });
     write(donor, "tracked.txt", "donor edits\n");
 
+    write(donor, "notes.txt", "untracked\n");
+
     const result = runMonkeCapturingFailure({
       args: ["spawn", "configless"],
       cwd: donor,
@@ -141,6 +143,7 @@ describe("spawn from worktrees", () => {
     const target = getExpectedWorktreePath(home, root, "configless");
     expect(result.error?.message).toContain(`Prepared Root repo Session worktree: ${target}`);
     expect(git(target, ["rev-parse", "HEAD"])).toBe(git(donor, ["rev-parse", "HEAD"]));
+    expect(read(target, "notes.txt")).toBe("untracked\n");
     expect(read(target, "tracked.txt")).toBe("donor edits\n");
   });
 

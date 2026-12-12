@@ -38,25 +38,21 @@ function checkLinks(root: string) {
 }
 
 describe("Packaged skill links", () => {
-  it("rejects checkout-only links even when their document and heading exist", () => {
+  it("reports every missing package and flat-projection target across the guidance bundle", () => {
     const root = guidanceFixture();
     write(root, "docs/reference/session-lifecycle.md", "# Ownership and execution\n");
+    write(root, "skills/codex/codex-only/SKILL.md", "Codex only.\n");
+    write(root, "skills/internal/shared/guide.md", "Not a skill directory.\n");
     write(
       root,
       "skills/internal/core/SKILL.md",
-      "[Recovery](../../../docs/reference/session-lifecycle.md#ownership-and-execution)\n"
+      [
+        "[Recovery](../../../docs/reference/session-lifecycle.md#ownership-and-execution)",
+        "[Codex](../../codex/codex-only/SKILL.md)",
+        "[Broken sibling](../shared/guide.md)",
+        "[Valid supporting](../../internal/shared/guide.md)"
+      ].join("\n")
     );
-
-    expect(checkLinks(root)).toStrictEqual({
-      diagnostics: [
-        "skills/internal/core/SKILL.md:1: missing packaged link target: ../../../docs/reference/session-lifecycle.md#ownership-and-execution"
-      ],
-      exitCode: 1
-    });
-  });
-
-  it("checks support documents, imported guidance, images, and reference-style links", () => {
-    const root = guidanceFixture();
     write(root, "skills/internal/core/references/details.md", "![Diagram](missing.png)\n");
     write(
       root,
@@ -69,6 +65,9 @@ describe("Packaged skill links", () => {
       diagnostics: [
         "skills/imported/example/SKILL.md:1: missing packaged link target: missing.md",
         "skills/internal/core/references/details.md:1: missing packaged link target: missing.png",
+        "skills/internal/core/SKILL.md:1: missing packaged link target: ../../../docs/reference/session-lifecycle.md#ownership-and-execution",
+        "skills/internal/core/SKILL.md:2: missing flat-projection link target: ../../codex/codex-only/SKILL.md",
+        "skills/internal/core/SKILL.md:3: missing flat-projection link target: ../shared/guide.md",
         "skills/references/internal/shared.md:3: missing packaged link target: absent.md"
       ],
       exitCode: 1
@@ -105,29 +104,6 @@ describe("Packaged skill links", () => {
     });
     write(root, "skills/internal/core/missing guide.md", "Now packaged.\n");
     expect(checkLinks(root)).toStrictEqual({ diagnostics: [], exitCode: 0 });
-  });
-
-  it("rejects shared links into Codex-only skills and non-skill sibling directories that break flat projections", () => {
-    const root = guidanceFixture();
-    write(root, "skills/codex/codex-only/SKILL.md", "Codex only.\n");
-    write(root, "skills/internal/shared/guide.md", "Not a skill directory.\n");
-    write(
-      root,
-      "skills/internal/core/SKILL.md",
-      [
-        "[Codex](../../codex/codex-only/SKILL.md)",
-        "[Broken sibling](../shared/guide.md)",
-        "[Valid supporting](../../internal/shared/guide.md)"
-      ].join("\n")
-    );
-
-    expect(checkLinks(root)).toStrictEqual({
-      diagnostics: [
-        "skills/internal/core/SKILL.md:1: missing flat-projection link target: ../../codex/codex-only/SKILL.md",
-        "skills/internal/core/SKILL.md:2: missing flat-projection link target: ../shared/guide.md"
-      ],
-      exitCode: 1
-    });
   });
 
   it("rejects orphaned imported references while accepting cross-reference links", () => {

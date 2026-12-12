@@ -54,45 +54,38 @@ exit ${options.exitCode ?? 0}
 }
 
 describe("Monke See Diff", () => {
-  it.each([
-    { exitCode: 0, expectedError: null },
-    {
-      exitCode: 1,
-      expectedError: "ms review create failed or returned an invalid response."
-    }
-  ])(
-    "remembers a picked Monke See base only after successful delivery (exit $exitCode)",
-    async ({ exitCode, expectedError }) => {
-      const { binDirectory, home, repo, sandbox } = fixture({ exitCode });
-      git(repo, ["restore", "README.md"]);
-      runMonke({ args: ["spawn", "feature"], cwd: repo, monkeHome: home });
-      const session = getExpectedWorktreePath(home, repo, "feature");
-      const baseWorktree = path.join(sandbox, "base");
-      git(repo, ["worktree", "add", "-b", "base", baseWorktree]);
+  it("remembers a picked Monke See base only after successful delivery", async () => {
+    const { binDirectory, home, repo, sandbox } = fixture();
+    git(repo, ["restore", "README.md"]);
+    runMonke({ args: ["spawn", "feature"], cwd: repo, monkeHome: home });
+    const session = getExpectedWorktreePath(home, repo, "feature");
+    const baseWorktree = path.join(sandbox, "base");
+    git(repo, ["worktree", "add", "-b", "base", baseWorktree]);
 
-      const delivery = runMonkeAsync({
-        args: ["diff", "--adapter", "ms", "--pick"],
-        binDirectory,
-        cwd: session,
-        monkeHome: home,
-        selectValues: [`worktree:${baseWorktree}`]
-      });
+    const options = {
+      args: ["diff", "--adapter", "ms", "--pick"],
+      binDirectory,
+      cwd: session,
+      monkeHome: home,
+      selectValues: [`worktree:${baseWorktree}`]
+    };
 
-      let deliveryError: string | null = null;
+    const savedBase = () =>
+      readSingleYamlFile(path.join(home, "sessions"), SessionStateSchema).repos[0]?.diffBaseRef;
 
-      try {
-        await delivery;
-      } catch (cause) {
-        deliveryError = cause instanceof Error ? cause.message : String(cause);
-      }
+    const executable = path.join(binDirectory, "ms");
+    const workingViewer = readFileSync(executable, "utf-8");
+    writeExecutable(executable, `#!/bin/sh\nprintf '%s\\n' ${shellQuote(success)}\nexit 1\n`);
+    await expect(runMonkeAsync(options)).rejects.toThrow(
+      "ms review create failed or returned an invalid response."
+    );
+    expect(savedBase()).toBe("refs/heads/main");
 
-      expect(deliveryError).toBe(expectedError);
-      const state = readSingleYamlFile(path.join(home, "sessions"), SessionStateSchema);
-      expect(state.repos[0]?.diffBaseRef).toBe(
-        exitCode === 0 ? "refs/heads/base" : "refs/heads/main"
-      );
-    }
-  );
+    writeExecutable(executable, workingViewer);
+    const delivered = await runMonkeAsync(options);
+    expect(delivered.stdout).toBe(`${reviewUrl}\n`);
+    expect(savedBase()).toBe("refs/heads/base");
+  });
 
   it.each([
     { stdout: "not JSON" },
@@ -121,7 +114,7 @@ describe("Monke See Diff", () => {
   ])(
     "fails closed on an invalid Monke See envelope without a desktop fallback: $stdout",
     ({ exitCode, stdout }) => {
-      const { binDirectory, home, repo } = fixture({ exitCode, stdout });
+      const { binDirectory, home, log, repo } = fixture({ exitCode, stdout });
       const desktopLog = installFakeCodiff(binDirectory);
 
       const result = runMonkeCapturingFailure({
@@ -131,7 +124,14 @@ describe("Monke See Diff", () => {
         monkeHome: home
       });
 
-      expect(result.error).not.toBeNull();
+      expect(result.error?.message).toContain(
+        stdout === "not JSON"
+          ? "ms review create returned invalid JSON."
+          : "ms review create failed or returned an invalid response."
+      );
+      expect(readFileSync(log, "utf-8")).toBe(
+        `${repo}\n--json\nreview\ncreate\n${repo}\n--source\nworking-tree\n`
+      );
       expect(result.stdout).toBe("");
       expect(existsSync(desktopLog)).toBeFalsy();
     }
@@ -208,7 +208,7 @@ exit ${exitCode}
         monkeHome: home
       });
 
-      expect(result.error).not.toBeNull();
+      expect(result.error?.message).toContain(`${command} could not resolve the Diff review URL`);
       expect(result.stdout).toBe("");
       expect(existsSync(log)).toBeFalsy();
     }

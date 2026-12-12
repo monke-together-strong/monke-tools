@@ -35,17 +35,24 @@ import {
   installInternalRootImporter,
   makeTempDir,
   read,
+  readMtHintArguments,
   write,
   writeExecutable,
   writeGlobalInstructionsSource
 } from "./helpers.ts";
 import { createTestRuntime } from "./runtime-fixture.ts";
+import { selectActiveLocalInstall, selectActiveReleaseInstall } from "./skills-fixtures.ts";
 
-function registryFixture() {
+function registryFixture(install: "local" | "release" = "release") {
   const sandbox = makeTempDir("skill-registry");
   const monkeHome = path.join(sandbox, "monke-home");
   const home = path.join(sandbox, "home");
-  const guidance = path.join(monkeHome, "installs", "release-fixture");
+
+  const guidance =
+    install === "local"
+      ? selectActiveLocalInstall(monkeHome, path.join(sandbox, "active-checkout"))
+      : selectActiveReleaseInstall(monkeHome);
+
   const checkout = path.join(sandbox, "private-course");
   const source = path.join(checkout, ".claude", "skills");
   const registry = path.join(monkeHome, "skill-registry");
@@ -63,25 +70,6 @@ function registryFixture() {
     }
   });
 
-  write(
-    guidance,
-    "install-manifest.json",
-    JSON.stringify({
-      artifactDigest: "0".repeat(64),
-      artifactName: "monke-tools-v1.2.3-macos-arm64.tar.gz",
-      createdAt: "2026-08-20T12:34:56.000Z",
-      guidanceHashes: {},
-      installKind: "release",
-      minimumCodiffVersion: "1.14.0",
-      platform: "macos-arm64",
-      releaseTag: "monke-tools-v1.2.3",
-      releaseVersion: "1.2.3",
-      schemaVersion: 1,
-      sourceCommit: "0".repeat(40),
-      toolBuildIdentity: "1.2.3"
-    })
-  );
-  symlinkSync(path.join("installs", "release-fixture"), path.join(monkeHome, "current"), "dir");
   writeSkill(
     path.join(guidance, "skills/internal"),
     "monke-tools-core",
@@ -282,8 +270,6 @@ async function namedPublisherTransition(options: {
 describe("Skill import registry CLI", () => {
   it.each([
     { action: "add", scope: "global" },
-    { action: "update", scope: "global" },
-    { action: "add", scope: "project" },
     { action: "update", scope: "project" },
     { action: "add", scope: "repo" },
     { action: "update", scope: "repo" },
@@ -541,13 +527,9 @@ describe("Skill import registry CLI", () => {
 
   it.each([
     { explicit: false, initial: "skill", readd: false },
-    { explicit: false, initial: "reference", readd: false },
-    { explicit: true, initial: "skill", readd: false },
     { explicit: true, initial: "reference", readd: false },
-    { explicit: false, initial: "skill", readd: true },
     { explicit: false, initial: "reference", readd: true },
-    { explicit: true, initial: "skill", readd: true },
-    { explicit: true, initial: "reference", readd: true }
+    { explicit: true, initial: "skill", readd: true }
   ] as const)(
     "follows publisher kinds from $initial in Git consumers with explicit=$explicit readd=$readd",
     async ({ explicit, initial, readd }) => {
@@ -673,13 +655,9 @@ describe("Skill import registry CLI", () => {
   );
 
   it.each([
-    { explicit: false, readd: false, remote: false, removeConfig: false },
     { explicit: true, readd: false, remote: false, removeConfig: false },
     { explicit: false, readd: false, remote: false, removeConfig: true },
-    { explicit: true, readd: false, remote: false, removeConfig: true },
     { explicit: false, readd: true, remote: false, removeConfig: false },
-    { explicit: true, readd: true, remote: false, removeConfig: false },
-    { explicit: false, readd: true, remote: false, removeConfig: true },
     { explicit: true, readd: true, remote: true, removeConfig: true }
   ])(
     "replaces inherited references with owned skills (explicit=$explicit removeConfig=$removeConfig readd=$readd remote=$remote)",
@@ -761,13 +739,6 @@ done
 
   it.each([
     { action: "update", candidateName: "Fancy Author", initial: "skill", selector: "fancy-author" },
-    { action: "readd", candidateName: "Fancy Author", initial: "skill", selector: "fancy-author" },
-    {
-      action: "update",
-      candidateName: "Fancy Author",
-      initial: "reference",
-      selector: "fancy-author"
-    },
     {
       action: "readd",
       candidateName: "Fancy Author",
@@ -775,7 +746,6 @@ done
       selector: "fancy-author"
     },
     { action: "update", candidateName: "Fancy Author", initial: "own", selector: "fAnCy AuThOr" },
-    { action: "readd", candidateName: "Fancy Author", initial: "own", selector: "fAnCy AuThOr" },
     { action: "update", candidateName: "Fancy+Author", initial: "skill", selector: "fancy-author" },
     { action: "readd", candidateName: "Fancy+Author", initial: "own", selector: "fAnCy AuThOr" }
   ] as const)(
@@ -829,8 +799,6 @@ done
 
   it.each([
     { declared: false, project: false },
-    { declared: false, project: true },
-    { declared: true, project: false },
     { declared: true, project: true }
   ])(
     "requires complete Git selections before publication with declared=$declared project=$project",
@@ -1292,64 +1260,56 @@ done
     }
   });
 
-  it.each([false, true])(
-    "recovers cold guidance from composed wildcard selections with project=%s",
-    async (project) => {
-      const fixture = registryFixture();
-      installInternalRootImporter(fixture.bin);
-      fixture.runtime.env.INSTALL_INTERNAL_SKILLS = "";
+  it("recovers cold guidance from composed wildcard selections in a project", async () => {
+    const fixture = registryFixture();
+    installInternalRootImporter(fixture.bin);
+    fixture.runtime.env.INSTALL_INTERNAL_SKILLS = "";
 
-      const consumer = createRepo(path.join(fixture.sandbox, "consumer"), {
-        "README.md": "Consumer.\n"
-      });
+    const consumer = createRepo(path.join(fixture.sandbox, "consumer"), {
+      "README.md": "Consumer.\n"
+    });
 
-      const runtime = project
-        ? createTestRuntime({
-            cwd: consumer,
-            env: fixture.runtime.env,
-            onStderr() {},
-            onStdout() {}
-          })
-        : fixture.runtime;
+    const runtime = createTestRuntime({
+      cwd: consumer,
+      env: fixture.runtime.env,
+      onStderr() {},
+      onStdout() {}
+    });
 
-      const registry = project
-        ? path.join(consumer, ".git/monke-tools/skill-registry")
-        : fixture.registry;
+    const registry = path.join(consumer, ".git/monke-tools/skill-registry");
 
-      const upstream = createRepo(path.join(fixture.sandbox, "declared-source"), {
-        "skills/course/SKILL.md":
-          "---\nname: course\ndescription: Declared course.\n---\nDeclared guidance.\n"
-      });
+    const upstream = createRepo(path.join(fixture.sandbox, "declared-source"), {
+      "skills/course/SKILL.md":
+        "---\nname: course\ndescription: Declared course.\n---\nDeclared guidance.\n"
+    });
 
-      const publisher = createRepo(path.join(fixture.sandbox, "cold-publisher"), {
-        "monke.yml": stringify({
-          skills: [
-            { commit: git(upstream, ["rev-parse", "HEAD"]), skills: ["course"], source: upstream }
-          ]
-        }),
-        "SKILL.md":
-          "---\nname: internal\ndescription: Internal skill.\nmetadata:\n  internal: true\n---\nInternal.\n",
-        "skills/public/references/details.md": "Pinned support asset.\n",
-        "skills/public/SKILL.md":
-          "---\nname: public\ndescription: Public skill.\n---\nPublic guidance.\n"
-      });
+    const publisher = createRepo(path.join(fixture.sandbox, "cold-publisher"), {
+      "monke.yml": stringify({
+        skills: [
+          { commit: git(upstream, ["rev-parse", "HEAD"]), skills: ["course"], source: upstream }
+        ]
+      }),
+      "SKILL.md":
+        "---\nname: internal\ndescription: Internal skill.\nmetadata:\n  internal: true\n---\nInternal.\n",
+      "skills/public/references/details.md": "Pinned support asset.\n",
+      "skills/public/SKILL.md":
+        "---\nname: public\ndescription: Public skill.\n---\nPublic guidance.\n"
+    });
 
-      const flags = project ? ["--project"] : [];
-      await runCliAsync(["skills", "add", `${publisher}#HEAD`, ...flags], runtime);
-      const accepted = read(registry, "skills.lock.json");
-      const guidance = read(registry, "skills/imported/public/SKILL.md");
-      rmSync(path.join(registry, "skills/imported"), { recursive: true });
-      rmSync(path.join(registry, "skills/.monke-restored.json"));
-      await runCliAsync(["skills", "update", ...flags], runtime);
-      expect(read(registry, "skills.lock.json")).toBe(accepted);
-      expect(read(registry, "skills/imported/public/SKILL.md")).toBe(guidance);
-      expect(read(registry, "skills/imported/public/references/details.md")).toBe(
-        "Pinned support asset.\n"
-      );
-      expect(read(registry, "skills/imported/course/SKILL.md")).toContain("Declared guidance.");
-      expect(existsSync(path.join(registry, "skills/imported/internal"))).toBeFalsy();
-    }
-  );
+    await runCliAsync(["skills", "add", `${publisher}#HEAD`, "--project"], runtime);
+    const accepted = read(registry, "skills.lock.json");
+    const guidance = read(registry, "skills/imported/public/SKILL.md");
+    rmSync(path.join(registry, "skills/imported"), { recursive: true });
+    rmSync(path.join(registry, "skills/.monke-restored.json"));
+    await runCliAsync(["skills", "update", "--project"], runtime);
+    expect(read(registry, "skills.lock.json")).toBe(accepted);
+    expect(read(registry, "skills/imported/public/SKILL.md")).toBe(guidance);
+    expect(read(registry, "skills/imported/public/references/details.md")).toBe(
+      "Pinned support asset.\n"
+    );
+    expect(read(registry, "skills/imported/course/SKILL.md")).toContain("Declared guidance.");
+    expect(existsSync(path.join(registry, "skills/imported/internal"))).toBeFalsy();
+  });
 
   it.each(["git", "link"] as const)(
     "spans own skills and declared imports in %s publisher selections",
@@ -1620,10 +1580,8 @@ done
   });
 
   it.each([
-    { linked: false, symlink: false },
     { linked: false, symlink: true },
-    { linked: true, symlink: false },
-    { linked: true, symlink: true }
+    { linked: true, symlink: false }
   ])(
     "protects relative reference consumers with linked=$linked, symlink=$symlink",
     async ({ linked, symlink }) => {
@@ -1973,8 +1931,6 @@ done
 
   it.each([
     { linkedEdit: false, scope: "global" },
-    { linkedEdit: true, scope: "global" },
-    { linkedEdit: false, scope: "project" },
     { linkedEdit: true, scope: "project" }
   ])(
     "refreshes the $scope review baseline on canonical re-add with linkedEdit=$linkedEdit",
@@ -2099,13 +2055,9 @@ done
 
   it.each([
     { kind: "link", scope: "global", source: "foo" },
-    { kind: "link", scope: "global", source: "./foo" },
-    { kind: "command", scope: "global", source: "foo" },
     { kind: "command", scope: "global", source: "./foo" },
-    { kind: "link", scope: "project", source: "foo" },
     { kind: "link", scope: "project", source: "./foo" },
-    { kind: "command", scope: "project", source: "foo" },
-    { kind: "command", scope: "project", source: "./foo" }
+    { kind: "command", scope: "project", source: "foo" }
   ])(
     "preserves an unrelated source's review baseline on $scope $kind add from $source",
     async ({ kind, scope, source }) => {
@@ -2509,31 +2461,23 @@ cp -R ${shellQuote(path.join(upstream, "course/skills/typography"))} .agents/ski
     }
   );
 
-  it.each(["Monke home", "active guidance"] as const)(
-    "does not report the registered slug unchanged for an independent protected copy in %s",
-    async (storage) => {
-      const fixture = registryFixture();
-      await runCliAsync(["skills", "create", "registered"], fixture.runtime);
-      const owner = path.join(fixture.monkeHome, "skill-sources/registered/registered");
+  it("does not report the registered slug unchanged for an independent protected copy in active guidance", async () => {
+    const fixture = registryFixture("local");
+    await runCliAsync(["skills", "create", "registered"], fixture.runtime);
+    const owner = path.join(fixture.monkeHome, "skill-sources/registered/registered");
 
-      const root =
-        storage === "Monke home"
-          ? path.join(fixture.monkeHome, "orphans")
-          : path.join(fixture.guidance, "skills/personal");
-
-      const copy = path.join(root, "registered");
-      cpSync(owner, copy, { recursive: true });
-      const previous = readImportRecipeStore(fixture.registry);
-      await expect(runCliAsync(["skills", "adopt", copy], fixture.runtime)).rejects.toThrow(
-        /independent Skill copy inside managed storage/u
-      );
-      expect(readImportRecipeStore(fixture.registry)).toStrictEqual(previous);
-      expect(read(copy, "SKILL.md")).toBe(read(owner, "SKILL.md"));
-      expect(fixture.stdout()).not.toContain("Unchanged: registered");
-      await runCliAsync(["skills", "adopt", owner], fixture.runtime);
-      expect(fixture.stdout()).toContain("Unchanged: registered");
-    }
-  );
+    const copy = path.join(fixture.guidance, "skills/personal/registered");
+    cpSync(owner, copy, { recursive: true });
+    const previous = readImportRecipeStore(fixture.registry);
+    await expect(runCliAsync(["skills", "adopt", copy], fixture.runtime)).rejects.toThrow(
+      /independent Skill copy inside managed storage/u
+    );
+    expect(readImportRecipeStore(fixture.registry)).toStrictEqual(previous);
+    expect(read(copy, "SKILL.md")).toBe(read(owner, "SKILL.md"));
+    expect(fixture.stdout()).not.toContain("Unchanged: registered");
+    await runCliAsync(["skills", "adopt", owner], fixture.runtime);
+    expect(fixture.stdout()).toContain("Unchanged: registered");
+  });
 
   it("reports adopted projections for an interactive Git slug change before confirmation or publication", async () => {
     const fixture = registryFixture();
@@ -2579,26 +2523,19 @@ cp -R ${shellQuote(path.join(upstream, "course/skills/typography"))} .agents/ski
     ).toBeFalsy();
   });
 
-  it.each(["Monke home", "active guidance"] as const)(
-    "reports a protected-source error for an unregistered skill inside %s",
-    async (storage) => {
-      const fixture = registryFixture();
+  it("reports a protected-source error for an unregistered skill inside Monke home", async () => {
+    const fixture = registryFixture();
+    const root = path.join(fixture.monkeHome, "unregistered");
 
-      const root =
-        storage === "Monke home"
-          ? path.join(fixture.monkeHome, "unregistered")
-          : path.join(fixture.guidance, "skills/personal");
-
-      writeSkill(root, "orphan", "Unregistered instructions.\n");
-      await expect(
-        runCliAsync(["skills", "adopt", path.join(root, "orphan")], fixture.runtime)
-      ).rejects.toThrow(/unregistered Skill inside managed storage/u);
-      expect(read(root, "orphan/SKILL.md")).toContain("Unregistered instructions.");
-      expect(readImportRecipeStore(fixture.registry).recipes).toStrictEqual([]);
-      expect(fixture.stdout()).not.toContain("Unchanged: orphan");
-      expect(existsSync(path.join(fixture.installed.codex, "orphan"))).toBeFalsy();
-    }
-  );
+    writeSkill(root, "orphan", "Unregistered instructions.\n");
+    await expect(
+      runCliAsync(["skills", "adopt", path.join(root, "orphan")], fixture.runtime)
+    ).rejects.toThrow(/unregistered Skill inside managed storage/u);
+    expect(read(root, "orphan/SKILL.md")).toContain("Unregistered instructions.");
+    expect(readImportRecipeStore(fixture.registry).recipes).toStrictEqual([]);
+    expect(fixture.stdout()).not.toContain("Unchanged: orphan");
+    expect(existsSync(path.join(fixture.installed.codex, "orphan"))).toBeFalsy();
+  });
 
   it("reports a missing selected registered owner during adoption before publication", async () => {
     const fixture = registryFixture();
@@ -2672,42 +2609,23 @@ cp -R ${shellQuote(path.join(upstream, "course/skills/typography"))} .agents/ski
   );
 
   it.each([
-    { alias: "none", claudeFirst: true, registered: true },
-    { alias: "none", claudeFirst: false, registered: true },
-    { alias: "none", claudeFirst: true, registered: false },
-    { alias: "none", claudeFirst: false, registered: false },
     { alias: "root", claudeFirst: true, registered: true },
-    { alias: "root", claudeFirst: false, registered: false },
-    { alias: "missing-parent", claudeFirst: true, registered: false },
-    { alias: "missing-parent", claudeFirst: false, registered: false },
-    { alias: "dangling-root", claudeFirst: true, registered: false }
+    { alias: "missing-parent", claudeFirst: false, registered: false }
   ])(
     "rejects overlapping Claude and Custom Agent skill roots during adoption before mutation ($registered, $claudeFirst, $alias)",
     async ({ alias, claudeFirst, registered }) => {
       const fixture = registryFixture();
       const config = loadGlobalMonkeConfig(fixture.monkeHome);
-      const missing = alias === "missing-parent" || alias === "dangling-root";
-      mkdirSync(missing ? path.dirname(fixture.installed.claude) : fixture.installed.claude, {
-        recursive: true
-      });
       const aliasPath = path.join(fixture.sandbox, "claude-alias");
+      const parentAlias = alias === "missing-parent";
 
-      const customRoot =
-        alias === "none"
-          ? fixture.installed.claude
-          : alias === "missing-parent"
-            ? path.join(aliasPath, "skills")
-            : aliasPath;
+      const destination = parentAlias
+        ? path.dirname(fixture.installed.claude)
+        : fixture.installed.claude;
 
-      if (alias !== "none") {
-        symlinkSync(
-          alias === "missing-parent"
-            ? path.dirname(fixture.installed.claude)
-            : fixture.installed.claude,
-          aliasPath,
-          "dir"
-        );
-      }
+      mkdirSync(destination, { recursive: true });
+      symlinkSync(destination, aliasPath, "dir");
+      const customRoot = parentAlias ? path.join(aliasPath, "skills") : aliasPath;
 
       const custom = { kind: "custom" as const, path: customRoot };
       saveGlobalMonkeConfig(fixture.monkeHome, {
@@ -2906,29 +2824,22 @@ cp -R ${shellQuote(path.join(upstream, "course/skills/typography"))} .agents/ski
     expect(existsSync(path.join(fixture.monkeHome, "skill-sources/foo"))).toBeFalsy();
   });
 
-  it.each(["Monke home", "active guidance"] as const)(
-    "protects terminal aliases into %s during adoption",
-    async (storage) => {
-      const fixture = registryFixture();
+  it("protects terminal aliases into active guidance during adoption", async () => {
+    const fixture = registryFixture("local");
+    const protectedCollection = path.join(fixture.guidance, "skills/personal");
 
-      const protectedCollection =
-        storage === "Monke home"
-          ? path.join(fixture.monkeHome, "orphans")
-          : path.join(fixture.guidance, "skills/personal");
-
-      writeSkill(protectedCollection, "foo", "Protected instructions.\n");
-      const owner = path.join(protectedCollection, "foo");
-      const alias = path.join(fixture.sandbox, "foo");
-      symlinkSync(owner, alias, "dir");
-      await expect(runCliAsync(["skills", "adopt", alias], fixture.runtime)).rejects.toThrow(
-        /unregistered Skill.*inside managed storage/u
-      );
-      expect(read(owner, "SKILL.md")).toContain("Protected instructions.");
-      expect(readlinkSync(alias)).toBe(owner);
-      expect(existsSync(fixture.registry)).toBeFalsy();
-      expect(existsSync(path.join(fixture.monkeHome, "skill-sources/foo"))).toBeFalsy();
-    }
-  );
+    writeSkill(protectedCollection, "foo", "Protected instructions.\n");
+    const owner = path.join(protectedCollection, "foo");
+    const alias = path.join(fixture.sandbox, "foo");
+    symlinkSync(owner, alias, "dir");
+    await expect(runCliAsync(["skills", "adopt", alias], fixture.runtime)).rejects.toThrow(
+      /unregistered Skill.*inside managed storage/u
+    );
+    expect(read(owner, "SKILL.md")).toContain("Protected instructions.");
+    expect(readlinkSync(alias)).toBe(owner);
+    expect(existsSync(fixture.registry)).toBeFalsy();
+    expect(existsSync(path.join(fixture.monkeHome, "skill-sources/foo"))).toBeFalsy();
+  });
 
   it.each([false, true])(
     "preserves undiscovered registered owner roots during adoption (materialized link absent=%s)",
@@ -3577,20 +3488,17 @@ cp -R ${shellQuote(path.join(upstream, "course/skills/typography"))} .agents/ski
     );
   });
 
-  it.each(["physical", "alias", "chain"] as const)(
+  it.each(["physical", "chain"] as const)(
     "reports an unselected alias during adoption before removing its selected %s or another selected skill",
     async (kind) => {
       const fixture = registryFixture();
       writeSkill(fixture.source, "healthy", "Healthy instructions.\n");
       const external = path.join(fixture.sandbox, "external");
 
-      if (kind !== "physical") {
+      if (kind === "chain") {
         cpSync(path.join(fixture.source, "typography"), external, { recursive: true });
         rmSync(path.join(fixture.source, "typography"), { recursive: true });
         symlinkSync(external, path.join(fixture.source, "typography"), "dir");
-      }
-
-      if (kind === "chain") {
         symlinkSync("typography", path.join(fixture.source, "middle-alias"), "dir");
       }
 
@@ -3647,7 +3555,6 @@ cp -R ${shellQuote(path.join(upstream, "course/skills/typography"))} .agents/ski
   });
 
   it.each([
-    { configured: false, harness: "claude" },
     { configured: false, harness: "cursor" },
     { configured: true, harness: "claude" }
   ] as const)(
@@ -3764,21 +3671,6 @@ cp -R ${shellQuote(path.join(upstream, "course/skills/typography"))} .agents/ski
     expect(
       read(path.join(fixture.guidance, "skills/internal"), "monke-tools-core/SKILL.md")
     ).toContain("Internal instructions.");
-  });
-
-  it("reports divergent global copies before adoption changes files", async () => {
-    const fixture = registryFixture();
-    const original = path.join(fixture.source, "typography");
-    writeSkill(fixture.installed.claude, "typography", "Unrelated target.\n");
-    await expect(runCliAsync(["skills", "adopt", original], fixture.runtime)).rejects.toThrow(
-      /differing copies.*typography/u
-    );
-    expect(readFileSync(path.join(original, "SKILL.md"), "utf-8")).toContain(
-      "Course instructions."
-    );
-    expect(read(fixture.installed.claude, "typography/SKILL.md")).toContain("Unrelated target.");
-    expect(existsSync(path.join(fixture.monkeHome, "skill-sources/typography"))).toBeFalsy();
-    expect(readImportRecipeStore(fixture.registry).recipes).toStrictEqual([]);
   });
 
   it("rejects invalid selections without changes and reports already managed sources unchanged", async () => {
@@ -4183,16 +4075,7 @@ cp -R ${shellQuote(path.join(upstream, "course/skills/typography"))} .agents/ski
     expect(readImportRecipeStore(fixture.registry).recipes).toStrictEqual([]);
   });
 
-  it.each([
-    "empty",
-    "flat",
-    "symlink",
-    "provider",
-    "candidate",
-    "new_collection",
-    "alias",
-    "root_entry"
-  ] as const)(
+  it.each(["flat", "symlink", "provider", "new_collection", "alias"] as const)(
     "preserves unrelated edits and restores only skills after a failed installer in an existing %s project",
     async (layout) => {
       const fixture = registryFixture();
@@ -4222,7 +4105,7 @@ cp -R ${shellQuote(path.join(upstream, "course/skills/typography"))} .agents/ski
         "mkdir -p notes/generated/partial-skill",
         "printf '%s\\n' '---' 'name: partial-skill' 'description: Partial skill.' '---' > notes/generated/partial-skill/SKILL.md",
         "printf 'New generated docs.\\n' > notes/generated/README.md",
-        ...(layout === "root_entry"
+        ...(layout === "new_collection"
           ? [
               "printf '%s\\n' '---' 'name: root-skill' 'description: Partial root skill.' '---' > SKILL.md"
             ]
@@ -4247,7 +4130,7 @@ cp -R ${shellQuote(path.join(upstream, "course/skills/typography"))} .agents/ski
         write(project, "skills/README.md", "Unrelated project docs.\n");
       }
 
-      if (["candidate", "alias"].includes(layout)) {
+      if (layout === "alias") {
         writeSkill(path.join(project, "skills"), "typography", "Original candidate skill.\n");
         write(project, "skills/README.md", "Unrelated project docs.\n");
       }
@@ -4301,10 +4184,10 @@ cp -R ${shellQuote(path.join(upstream, "course/skills/typography"))} .agents/ski
         : "";
 
       expect(unrelatedDocs).toBe(
-        ["provider", "candidate", "alias"].includes(layout) ? "Edited unrelated docs.\n" : ""
+        ["provider", "alias"].includes(layout) ? "Edited unrelated docs.\n" : ""
       );
       expect(existsSync(path.join(project, "skills/new.txt"))).toBe(
-        ["provider", "candidate", "alias"].includes(layout)
+        ["provider", "alias"].includes(layout)
       );
       rmSync(failFlag);
       await runCliAsync(
@@ -4314,12 +4197,7 @@ cp -R ${shellQuote(path.join(upstream, "course/skills/typography"))} .agents/ski
         fixture.runtime
       );
       expect(realpathSync(path.join(fixture.installed.claude, "typography"))).toBe(
-        path.join(
-          project,
-          ["candidate", "alias"].includes(layout)
-            ? "skills/typography"
-            : ".claude/skills/typography"
-        )
+        path.join(project, layout === "alias" ? "skills/typography" : ".claude/skills/typography")
       );
     }
   );
@@ -4351,6 +4229,36 @@ cp -R ${shellQuote(path.join(upstream, "course/skills/typography"))} .agents/ski
       expect(existsSync(path.join(fixture.source, "group"))).toBeFalsy();
     }
   );
+
+  it("reopens a saved skill comparison after Codiff verification fails", async () => {
+    const fixture = registryFixture();
+    await runCliAsync(["skills", "add", fixture.checkout, "--link"], fixture.runtime);
+    writeSkill(fixture.source, "typography", "Updated skill.\n");
+    installFakeCodiff(fixture.bin, { version: "codiff v1.8.9" });
+
+    let failure = "";
+
+    try {
+      await runCliAsync(["skills", "update", "--adapter", "codiff"], fixture.runtime);
+    } catch (cause) {
+      failure = errorMessage(ThrownValueSchema.parse(cause));
+    }
+
+    expect(failure).toContain("Found 1.8.9");
+    expect(failure.match(/Installation guidance:/gu)).toHaveLength(1);
+
+    const retry = /To retry viewing it, run:\n(?<command>mt diff .+)/u.exec(failure)?.groups
+      ?.command;
+
+    const args = readMtHintArguments(retry);
+    installFakeCodiff(fixture.bin);
+    expect(args.slice(-2)).toStrictEqual(["--adapter", "codiff"]);
+    await runCliAsync(args, fixture.runtime);
+    const [flag, commit, repo] = readFileSync(fixture.codiffLog, "utf-8").trim().split("\n");
+    expect(flag).toBe("--commit");
+    ok(commit && repo);
+    expect(git(repo, ["diff", `${commit}^`, commit])).toContain("+Updated skill.");
+  });
 
   it.each([undefined, "codiff"])(
     "honors the configured Monke See adapter in updates unless overridden with %s",

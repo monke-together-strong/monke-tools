@@ -45,32 +45,20 @@ describe("@monke-together-strong/kit/temp", () => {
     expect(lstatSync(externalFile).mode % 0o1000).toBe(0o444);
   });
 
-  it("supports idempotent remove and removeSync calls", async () => {
-    await using dir = await createTempDir({ prefix: "kit-idempotent_" });
-    const dirPath = dir.path;
-    expect(path.basename(dirPath)).toMatch(/^kit-idempotent_[^_-]/u);
-
-    await dir.remove();
-    expect(existsSync(dirPath)).toBeFalsy();
-
-    await expect(dir.remove()).resolves.toBeUndefined();
-    expect(() => {
-      dir.removeSync();
-    }).not.toThrow();
-  });
-
   it.each(["remove", "removeSync"] as const)(
     "preserves a replacement directory after %s releases its path",
     async (release) => {
       using parent = createTempDirSync();
-      await using dir = await createTempDir({ parentDir: parent.path });
+      await using dir = await createTempDir({ parentDir: parent.path, prefix: "kit-idempotent_" });
+      expect(path.basename(dir.path)).toMatch(/^kit-idempotent_[^_-]/u);
       await dir[release]();
+      expect(existsSync(dir.path)).toBeFalsy();
 
       mkdirSync(dir.path);
       const replacementFile = path.join(dir.path, "replacement.txt");
       writeFileSync(replacementFile, "keep");
 
-      await dir.remove();
+      await expect(dir.remove()).resolves.toBeUndefined();
       dir.removeSync();
 
       expect(existsSync(replacementFile)).toBeTruthy();

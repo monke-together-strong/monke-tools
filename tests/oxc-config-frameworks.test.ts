@@ -130,7 +130,9 @@ export const serviceCtor = makeIssueService;
 export const manualTagCheck = value._tag === "Ready";
 `;
 
-const betterResultSample = `import { Err, Result as R, TaggedError } from "better-result";
+const betterResultSample = `export const early = Result.err({ code: "EARLY" });
+
+import { Err, Result, Result as R, TaggedError } from "better-result";
 
 export class NotFoundError extends TaggedError("NotFoundError")<{ id: string; message: string }> {}
 
@@ -180,11 +182,6 @@ export function unrelated() {
 }
 `;
 
-const lateImportSample = `export const early = Result.err({ code: "EARLY" });
-
-import { Result } from "better-result";
-`;
-
 const taggedErrorSample = `import { TaggedError as Tagged } from "better-result";
 
 export class GoneError extends Tagged("GoneError")<{ message: string }> {}
@@ -222,7 +219,8 @@ const oxlintReportSchema = z.object({
       filename: z.string(),
       labels: z.array(z.object({ span: z.object({ line: z.number() }) }))
     })
-  )
+  ),
+  number_of_files: z.number()
 });
 
 // `vp test` sets VP_VERSION, which makes Oxlint expect a Vite+ config with a `lint` field.
@@ -230,46 +228,48 @@ const oxlintEnv = Object.fromEntries(
   Object.entries(process.env).filter(([key]) => key !== "VP_VERSION")
 );
 
-function lintDiagnostics(root: string, target: string) {
-  const result = spawnSync(oxlint, ["-c", "oxlint.config.mjs", "-f", "json", target], {
+// Lint each workspace once per config. Always scope the result to the file under test.
+function lintProject(root: string) {
+  const files = [...new Bun.Glob("**/*.{ts,tsx}").scanSync({ cwd: root })];
+
+  const result = spawnSync(oxlint, ["-c", "oxlint.config.mjs", "-f", "json", ...files], {
     cwd: root,
     encoding: "utf-8",
-    env: oxlintEnv
+    env: oxlintEnv,
+    timeout: 20_000
   });
 
-  return oxlintReportSchema.parse(JSON.parse(result.stdout)).diagnostics;
-}
+  const report = oxlintReportSchema.parse(JSON.parse(result.stdout));
+  expect(report.number_of_files).toBe(files.length);
 
-function lintCodes(root: string, directory: string) {
-  return new Set(lintDiagnostics(root, directory).map(({ code }) => code));
-}
+  function diagnosticsFor(target: string) {
+    expect(files).toContain(target);
 
-function reportedLines(root: string, target: string, code: string) {
-  return linesFor(root, target, lintDiagnostics(root, target), code);
-}
+    return report.diagnostics.filter(({ filename }) => filename === target);
+  }
 
-// lintDiagnostics spawns an Oxlint process. Pass one result here to check several codes in one run.
-function linesFor(
-  root: string,
-  target: string,
-  diagnostics: ReturnType<typeof lintDiagnostics>,
-  code: string
-) {
-  const lines = readFileSync(path.join(root, target), "utf-8").split("\n");
+  return {
+    codes(target: string) {
+      return new Set(diagnosticsFor(target).map(({ code }) => code));
+    },
+    lines(target: string, rule: string) {
+      const lines = readFileSync(path.join(root, target), "utf-8").split("\n");
 
-  return diagnostics
-    .filter((diagnostic) => diagnostic.code === code)
-    .map(({ labels }) => {
-      const line = labels[0]?.span.line;
+      return diagnosticsFor(target)
+        .filter(({ code }) => code === rule)
+        .map(({ labels }) => {
+          const line = labels[0]?.span.line;
 
-      if (line === undefined) {
-        throw new Error(`Expected a source span for ${code} in ${target}`);
-      }
+          if (line === undefined) {
+            throw new Error(`Expected a source span for ${rule} in ${target}`);
+          }
 
-      return line;
-    })
-    .toSorted((left, right) => left - right)
-    .map((line) => lines[line - 1]?.trim());
+          return line;
+        })
+        .toSorted((left, right) => left - right)
+        .map((line) => lines[line - 1]?.trim());
+    }
+  };
 }
 
 function writeBetterResultManifest(root: string, directory: string) {
@@ -322,13 +322,9 @@ describe("oxc-config frameworks", () => {
     ).toStrictEqual({ portedRuleMode: "all" });
     write(root, "oxlint.config.mjs", `export default ${JSON.stringify(config)};\n`);
 
-    const diagnostics = lintDiagnostics(root, ".");
-
-    const codesFor = (filename: string) =>
-      diagnostics.filter((entry) => entry.filename === filename).map(({ code }) => code);
-
-    const web = codesFor("apps/web/list.tsx");
-    const scratch = codesFor("tmp/copy/list.tsx");
+    const lint = lintProject(root);
+    const web = lint.codes("apps/web/list.tsx");
+    const scratch = lint.codes("tmp/copy/list.tsx");
 
     expect(web).toContain("eslint(no-var)");
     expect(scratch).toContain("eslint(no-var)");
@@ -396,7 +392,7 @@ export type Status = (typeof Status)[keyof typeof Status];
 
     write(root, "oxlint.config.mjs", `export default ${JSON.stringify(config)};\n`);
 
-    const codes = lintCodes(root, "src/status.ts");
+    const codes = lintProject(root).codes("src/status.ts");
 
     expect(codes).toContain("eslint(no-var)");
     expect(codes).not.toContain("eslint(no-redeclare)");
@@ -443,20 +439,31 @@ export type Status = (typeof Status)[keyof typeof Status];
 
       write(root, "oxlint.config.mjs", `export default ${JSON.stringify(config)};\n`);
 
-      const effectCodes = lintCodes(root, effectFile);
+      const lint = lintProject(root);
+      const effectCodes = lint.codes(effectFile);
 
       expect(effectCodes).not.toContain("eslint(func-names)");
       expect(effectCodes).not.toContain("typescript(no-invalid-void-type)");
       expect(effectCodes).not.toContain("unicorn(throw-new-error)");
       expect(effectCodes).not.toContain("unicorn(no-array-method-this-argument)");
       expect(effectCodes).toContain("unicorn(no-array-for-each)");
-      expect(lintCodes(root, anonFile)).toContain("eslint(func-names)");
-      expect(reportedLines(root, effectFile, "perfectionist(sort-objects)")).toStrictEqual([
+      expect(lint.codes(anonFile)).toContain("eslint(func-names)");
+      expect(lint.lines(effectFile, "perfectionist(sort-objects)")).toStrictEqual([
         "export const r7 = { z: Other.String, a: 2 };"
       ]);
-      expect(lintCodes(root, itTest)).not.toContain("vitest(consistent-test-it)");
-      expect(lintCodes(root, testCallFile)).toContain("vitest(consistent-test-it)");
-      expect(lintCodes(root, excludedTest)).not.toContain("vitest(consistent-test-it)");
+      expect(lint.codes(itTest)).not.toContain("vitest(consistent-test-it)");
+      expect(lint.codes(testCallFile)).toContain("vitest(consistent-test-it)");
+      expect(lint.codes(excludedTest)).not.toContain("vitest(consistent-test-it)");
+
+      const overridden = createOxlintConfig({
+        options: { typeAware: false, typeCheck: false },
+        root,
+        rules: { "eslint/func-names": "off" }
+      });
+
+      write(root, "oxlint.config.mjs", `export default ${JSON.stringify(overridden)};\n`);
+
+      expect(lintProject(root).codes(anonFile)).not.toContain("eslint(func-names)");
     }
   );
 
@@ -473,50 +480,27 @@ export type Status = (typeof Status)[keyof typeof Status];
 
     write(root, "oxlint.config.mjs", `export default ${JSON.stringify(config)};\n`);
 
-    const plainCodes = lintCodes(root, "packages/plain/src/effect.ts");
+    const lint = lintProject(root);
+    const plainCodes = lint.codes("packages/plain/src/effect.ts");
 
     expect(plainCodes).toContain("eslint(func-names)");
     expect(plainCodes).toContain("typescript(no-invalid-void-type)");
     expect(plainCodes).toContain("unicorn(throw-new-error)");
     expect(plainCodes).toContain("unicorn(no-array-for-each)");
     expect(plainCodes).toContain("unicorn(no-array-method-this-argument)");
-    expect(
-      reportedLines(root, "packages/plain/src/effect.ts", "perfectionist(sort-objects)")
-    ).toStrictEqual([
-      'export class MyErr extends Schema.TaggedError<MyErr>()("MyErr", { z: 1, a: 2 }) {}',
-      "export const r4 = Effect.all({ z: 1, a: 2 });",
-      "export const r4b = Effect.allWith({ z: 1, a: 2 });",
-      "export const r5 = Schema.Struct({ z: 1, a: 2 });",
-      "const callFields = { z: Schema.NullOr(1), a: Schema.NullOr(2) };",
-      "const memberFields = { z: Schema.String, a: Schema.Number };",
-      "export const r7 = { z: Other.String, a: 2 };"
-    ]);
-    expect(lintCodes(root, "packages/plain/src/effect.test.ts")).toContain(
-      "vitest(consistent-test-it)"
+    expect(lint.lines("packages/plain/src/effect.ts", "perfectionist(sort-objects)")).toStrictEqual(
+      [
+        'export class MyErr extends Schema.TaggedError<MyErr>()("MyErr", { z: 1, a: 2 }) {}',
+        "export const r4 = Effect.all({ z: 1, a: 2 });",
+        "export const r4b = Effect.allWith({ z: 1, a: 2 });",
+        "export const r5 = Schema.Struct({ z: 1, a: 2 });",
+        "const callFields = { z: Schema.NullOr(1), a: Schema.NullOr(2) };",
+        "const memberFields = { z: Schema.String, a: Schema.Number };",
+        "export const r7 = { z: Other.String, a: 2 };"
+      ]
     );
+    expect(lint.codes("packages/plain/src/effect.test.ts")).toContain("vitest(consistent-test-it)");
   });
-
-  it.each([
-    { effectScope: "apps/server", target: "apps/server/src/anon.ts" },
-    { effectScope: ".", target: "src/anon.ts" }
-  ])(
-    "honors eslint/-prefixed caller overrides against the effect preset ($effectScope)",
-    ({ effectScope, target }) => {
-      const root = makeTempDir("oxc-frameworks");
-      writeEffectManifest(root, effectScope);
-      write(root, target, anonymousFunctionSample);
-
-      const config = createOxlintConfig({
-        options: { typeAware: false, typeCheck: false },
-        root,
-        rules: { "eslint/func-names": "off" }
-      });
-
-      write(root, "oxlint.config.mjs", `export default ${JSON.stringify(config)};\n`);
-
-      expect(lintCodes(root, target)).not.toContain("eslint(func-names)");
-    }
-  );
 
   it("exports an effect.json TypeScript preset that resolves with base.json", () => {
     const packageDir = path.join(projectRoot, "packages/oxc-config");
@@ -589,60 +573,33 @@ export type Status = (typeof Status)[keyof typeof Status];
 
       write(root, "oxlint.config.mjs", `export default ${JSON.stringify(defaultConfig)};\n`);
 
-      const defaultDiagnostics = lintDiagnostics(root, runtimeFile);
-      const defaultCodes = new Set(defaultDiagnostics.map(({ code }) => code));
+      const lint = lintProject(root);
 
-      for (const code of allAntiSlopEffectCodes) {
-        expect(defaultCodes).toContain(code);
-      }
-
+      expect(lint.lines(runtimeFile, "anti-slop-effect(no-manual-effect-error-tag)")).toStrictEqual(
+        [
+          'export const fromCatch = Effect.catch((error) => (error._tag === "NotFound" ? 1 : 2));',
+          'error.reason._tag === "Timeout" ? 1 : 2'
+        ]
+      );
       expect(
-        linesFor(
-          root,
-          runtimeFile,
-          defaultDiagnostics,
-          "anti-slop-effect(no-manual-effect-error-tag)"
-        )
-      ).toStrictEqual([
-        'export const fromCatch = Effect.catch((error) => (error._tag === "NotFound" ? 1 : 2));',
-        'error.reason._tag === "Timeout" ? 1 : 2'
-      ]);
-      expect(
-        linesFor(
-          root,
-          runtimeFile,
-          defaultDiagnostics,
-          "anti-slop-effect(no-manual-tagged-construction)"
-        )
+        lint.lines(runtimeFile, "anti-slop-effect(no-manual-tagged-construction)")
       ).toStrictEqual([
         'export const manualTaggedObject = { _tag: "Ready", payload: 1 };',
         'export const flaggedToEqual = expect(value).toEqual({ _tag: "BlockedError" });',
         'export const flaggedToStrictEqual = expect(value).toStrictEqual({ _tag: "BlockedError" });',
         'export const flaggedToContainEqual = expect(value).toContainEqual({ _tag: "BlockedError" });'
       ]);
+      expect(lint.lines(runtimeFile, "anti-slop-effect(no-manual-tag-comparison)")).toStrictEqual([
+        'export const manualTagCheck = value._tag === "Ready";'
+      ]);
       expect(
-        linesFor(
-          root,
-          runtimeFile,
-          defaultDiagnostics,
-          "anti-slop-effect(no-manual-tag-comparison)"
-        )
-      ).toStrictEqual(['export const manualTagCheck = value._tag === "Ready";']);
-      expect(
-        linesFor(
-          root,
-          runtimeFile,
-          defaultDiagnostics,
-          "anti-slop-effect(no-service-constructor-imports)"
-        )
+        lint.lines(runtimeFile, "anti-slop-effect(no-service-constructor-imports)")
       ).toStrictEqual(['import { makeIssueService } from "./issue-service.ts";']);
-      expect(
-        linesFor(root, runtimeFile, defaultDiagnostics, "anti-slop-effect(prefer-effect-match)")
-      ).toStrictEqual([
+      expect(lint.lines(runtimeFile, "anti-slop-effect(prefer-effect-match)")).toStrictEqual([
         'export const chainedTernary = kind === "a" ? 1 : kind === "b" ? 2 : 3;',
         'export const nestedChain = ready ? (kind === "a" ? 1 : kind === "b" ? 2 : 3) : 0;'
       ]);
-      const testCodes = lintCodes(root, testFile);
+      const testCodes = lint.codes(testFile);
 
       expect(testCodes).toContain("anti-slop-effect(no-manual-tag-comparison)");
       expect(testCodes).not.toContain("anti-slop-effect(no-service-constructor-imports)");
@@ -655,7 +612,7 @@ export type Status = (typeof Status)[keyof typeof Status];
 
       write(root, "oxlint.config.mjs", `export default ${JSON.stringify(overriddenConfig)};\n`);
 
-      const overriddenCodes = lintCodes(root, runtimeFile);
+      const overriddenCodes = lintProject(root).codes(runtimeFile);
 
       expect(overriddenCodes).not.toContain("anti-slop-effect(prefer-effect-match)");
 
@@ -681,8 +638,9 @@ export type Status = (typeof Status)[keyof typeof Status];
 
     write(root, "oxlint.config.mjs", `export default ${JSON.stringify(scopedTunedConfig)};\n`);
 
-    const serverCodes = lintCodes(root, "apps/server/src/service.ts");
-    const plainCodes = lintCodes(root, "packages/plain/src/service.ts");
+    const lint = lintProject(root);
+    const serverCodes = lint.codes("apps/server/src/service.ts");
+    const plainCodes = lint.codes("packages/plain/src/service.ts");
 
     for (const code of allAntiSlopEffectCodes) {
       expect(serverCodes).toContain(code);
@@ -698,7 +656,7 @@ export type Status = (typeof Status)[keyof typeof Status];
 
     write(root, "oxlint.config.mjs", `export default ${JSON.stringify(disabledConfig)};\n`);
 
-    const disabledCodes = lintCodes(root, "apps/server/src/service.ts");
+    const disabledCodes = lintProject(root).codes("apps/server/src/service.ts");
 
     for (const code of allAntiSlopEffectCodes) {
       expect(disabledCodes).not.toContain(code);
@@ -724,9 +682,10 @@ export type Status = (typeof Status)[keyof typeof Status];
 
       write(root, "oxlint.config.mjs", `export default ${JSON.stringify(defaultConfig)};\n`);
 
-      const diagnostics = lintDiagnostics(root, runtimeFile);
+      const lint = lintProject(root);
 
-      expect(linesFor(root, runtimeFile, diagnostics, plainResultErrorCode)).toStrictEqual([
+      expect(lint.lines(runtimeFile, plainResultErrorCode)).toStrictEqual([
+        'export const early = Result.err({ code: "EARLY" });',
         'export const plainObject = R.err({ code: "NOT_FOUND", message: "gone" });',
         'export const plainString = R.err("unavailable");',
         "export const plainTemplate = R.err(`missing`);",
@@ -740,10 +699,8 @@ export type Status = (typeof Status)[keyof typeof Status];
         'export const quotedCatch = R.try({ "catch": () => ({ code: "X" }), try: read });',
         'return "unknown";'
       ]);
-      expect(linesFor(root, runtimeFile, diagnostics, "unicorn(throw-new-error)")).toStrictEqual(
-        []
-      );
-      expect(lintCodes(root, otherFile)).not.toContain(plainResultErrorCode);
+      expect(lint.lines(runtimeFile, "unicorn(throw-new-error)")).toStrictEqual([]);
+      expect(lint.codes(otherFile)).not.toContain(plainResultErrorCode);
 
       const overriddenConfig = createOxlintConfig({
         options: { typeAware: false, typeCheck: false },
@@ -753,23 +710,9 @@ export type Status = (typeof Status)[keyof typeof Status];
 
       write(root, "oxlint.config.mjs", `export default ${JSON.stringify(overriddenConfig)};\n`);
 
-      expect(lintCodes(root, runtimeFile)).not.toContain(plainResultErrorCode);
+      expect(lintProject(root).codes(runtimeFile)).not.toContain(plainResultErrorCode);
     }
   );
-
-  it("reads better-result imports placed below their first use", () => {
-    const root = makeTempDir("oxc-better-result-late-import");
-    writeBetterResultManifest(root, "apps/server");
-    write(root, "apps/server/src/late.ts", lateImportSample);
-
-    const config = createOxlintConfig({ options: { typeAware: false, typeCheck: false }, root });
-
-    write(root, "oxlint.config.mjs", `export default ${JSON.stringify(config)};\n`);
-
-    expect(reportedLines(root, "apps/server/src/late.ts", plainResultErrorCode)).toStrictEqual([
-      'export const early = Result.err({ code: "EARLY" });'
-    ]);
-  });
 
   it("keeps TaggedError classes in errors files and tests", () => {
     const root = makeTempDir("oxc-better-result-errors-file");
@@ -789,15 +732,17 @@ export type Status = (typeof Status)[keyof typeof Status];
 
     write(root, "oxlint.config.mjs", `export default ${JSON.stringify(config)};\n`);
 
+    const lint = lintProject(root);
+
     expect(
-      reportedLines(root, "apps/server/src/trade/trade.service.ts", outsideErrorsFileCode)
+      lint.lines("apps/server/src/trade/trade.service.ts", outsideErrorsFileCode)
     ).toStrictEqual([
       'export class GoneError extends Tagged("GoneError")<{ message: string }> {}',
       'export const Inline = class extends Tagged("Inline")<{ message: string }> {};'
     ]);
 
     for (const file of allowed) {
-      expect(lintCodes(root, file)).not.toContain(outsideErrorsFileCode);
+      expect(lint.codes(file)).not.toContain(outsideErrorsFileCode);
     }
 
     const overridden = createOxlintConfig({
@@ -808,7 +753,7 @@ export type Status = (typeof Status)[keyof typeof Status];
 
     write(root, "oxlint.config.mjs", `export default ${JSON.stringify(overridden)};\n`);
 
-    expect(lintCodes(root, "apps/server/src/trade/trade.service.ts")).not.toContain(
+    expect(lintProject(root).codes("apps/server/src/trade/trade.service.ts")).not.toContain(
       outsideErrorsFileCode
     );
   });
@@ -827,8 +772,9 @@ export type Status = (typeof Status)[keyof typeof Status];
 
     write(root, "oxlint.config.mjs", `export default ${JSON.stringify(config)};\n`);
 
-    const serverCodes = lintCodes(root, "apps/server/src/result.ts");
-    const plainCodes = lintCodes(root, "packages/plain/src/result.ts");
+    const lint = lintProject(root);
+    const serverCodes = lint.codes("apps/server/src/result.ts");
+    const plainCodes = lint.codes("packages/plain/src/result.ts");
 
     expect(serverCodes).toContain(plainResultErrorCode);
     expect(serverCodes).not.toContain("unicorn(throw-new-error)");
@@ -886,7 +832,7 @@ export default config;
 `
     );
 
-    const packedCodes = lintCodes(root, "src/service.ts");
+    const packedCodes = lintProject(root).codes("src/service.ts");
 
     for (const code of allAntiSlopEffectCodes) {
       expect(packedCodes).toContain(code);
@@ -917,7 +863,7 @@ export default config;
 `
     );
 
-    expect(lintCodes(resultRoot, "src/result.ts")).toContain(plainResultErrorCode);
+    expect(lintProject(resultRoot).codes("src/result.ts")).toContain(plainResultErrorCode);
   });
 
   it("auto-detects @playwright/test, scopes playwright rules away from Vitest, and isolates caller overrides", () => {
@@ -968,8 +914,8 @@ it.only("adds numbers", () => {
     write(
       root,
       "src/app.ts",
-      `export function greet(name: string) {
-  return \`hello \${name}\`;
+      `export async function load(page: { waitForLoadState(state: string): Promise<void> }) {
+  await page.waitForLoadState("networkidle");
 }
 `
     );
@@ -982,26 +928,6 @@ it.only("adds numbers", () => {
     });
 
     write(root, "oxlint.config.mjs", `export default ${JSON.stringify(config)};\n`);
-
-    const e2eCodes = lintCodes(root, "tests/e2e/login.spec.ts");
-    const helperCodes = lintCodes(root, "tests/e2e/helpers/login.ts");
-    const unitCodes = lintCodes(root, "tests/unit/math.spec.ts");
-    const srcCodes = lintCodes(root, "src/app.ts");
-
-    expect(e2eCodes).toContain("mts(no-test-sleep)");
-    expect(e2eCodes).not.toContain("playwright(no-wait-for-timeout)");
-    expect(e2eCodes).toContain("playwright(no-networkidle)");
-    expect(e2eCodes).toContain("playwright(prefer-web-first-assertions)");
-    expect(e2eCodes).not.toContain("playwright(no-force-option)");
-    expect([...e2eCodes].filter((code) => code.startsWith("vitest("))).toHaveLength(0);
-
-    expect(helperCodes).toContain("playwright(no-wait-for-timeout)");
-    expect(helperCodes).not.toContain("mts(no-test-sleep)");
-
-    // Unit `*.spec.ts` files outside `e2e/**` stay in the Vitest preset by default.
-    expect(unitCodes).toContain("vitest(no-focused-tests)");
-    expect([...unitCodes].filter((code) => code.startsWith("playwright("))).toHaveLength(0);
-    expect([...srcCodes].filter((code) => code.startsWith("playwright("))).toHaveLength(0);
 
     write(
       root,
@@ -1020,9 +946,28 @@ test("uses expect", () => {
 `
     );
 
-    expect(lintCodes(root, "tests/e2e/empty-pattern.spec.ts")).toContain(
-      "eslint(no-empty-pattern)"
-    );
+    const lint = lintProject(root);
+    const e2eCodes = lint.codes("tests/e2e/login.spec.ts");
+    const helperCodes = lint.codes("tests/e2e/helpers/login.ts");
+    const unitCodes = lint.codes("tests/unit/math.spec.ts");
+    const srcCodes = lint.codes("src/app.ts");
+
+    expect(e2eCodes).toContain("mts(no-test-sleep)");
+    expect(e2eCodes).not.toContain("playwright(no-wait-for-timeout)");
+    expect(e2eCodes).toContain("playwright(no-networkidle)");
+    expect(e2eCodes).toContain("playwright(prefer-web-first-assertions)");
+    expect(e2eCodes).not.toContain("playwright(no-force-option)");
+    expect([...e2eCodes].filter((code) => code.startsWith("vitest("))).toHaveLength(0);
+
+    expect(helperCodes).toContain("playwright(no-wait-for-timeout)");
+    expect(helperCodes).not.toContain("mts(no-test-sleep)");
+
+    // Unit `*.spec.ts` files outside `e2e/**` stay in the Vitest preset by default.
+    expect(unitCodes).toContain("vitest(no-focused-tests)");
+    expect([...unitCodes].filter((code) => code.startsWith("playwright("))).toHaveLength(0);
+    expect([...srcCodes].filter((code) => code.startsWith("playwright("))).toHaveLength(0);
+
+    expect(lint.codes("tests/e2e/empty-pattern.spec.ts")).toContain("eslint(no-empty-pattern)");
   });
 
   it("exempts custom playwrightFiles from production guards and preserves manual playwright plugins when inactive", () => {
@@ -1039,6 +984,8 @@ test("uses expect", () => {
       "browser/login.pw.ts",
       `import { expect, test } from "@playwright/test";
 
+export function resetForTests() {}
+
 test("signs in", async ({ page }) => {
   await expect(page.getByRole("main")).toBeVisible();
 });
@@ -1052,7 +999,7 @@ test("signs in", async ({ page }) => {
     });
 
     write(customRoot, "oxlint.config.mjs", `export default ${JSON.stringify(customConfig)};\n`);
-    const customCodes = lintCodes(customRoot, "browser/login.pw.ts");
+    const customCodes = lintProject(customRoot).codes("browser/login.pw.ts");
     expect(customCodes).not.toContain("mts(no-test-imports-in-production)");
     expect(customCodes).not.toContain("mts(no-test-hooks-in-production)");
 

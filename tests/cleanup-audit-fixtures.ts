@@ -11,7 +11,6 @@ export const AuditEvidenceSchema = z.object({
   ancestorOfDefault: z.boolean().nullable(),
   branch: z.string().nullable(),
   candidate: z.object({
-    role: z.enum(["root", "dependency"]),
     sourceRoot: z.string(),
     worktreePath: z.string()
   }),

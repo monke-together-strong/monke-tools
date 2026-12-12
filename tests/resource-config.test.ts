@@ -9,7 +9,7 @@ import { createRuntime } from "../src/runtime.ts";
 import { createFiles, makeTempDir } from "./helpers.ts";
 
 describe("resource configuration", () => {
-  it("accepts nested resource values and cleanupCommand in loadResolvedGraph", () => {
+  it("accepts nested resource commands, values and cleanupCommand in loadResolvedGraph", () => {
     const sandbox = makeTempDir("config-resources");
 
     const root = createFiles(path.join(sandbox, "root"), {
@@ -19,6 +19,16 @@ resources:
   values:
     DISCORD_CHANNEL: mt-\${user}-\${session}
     STATIC_HANDLE: stable
+  commands:
+    e2e-symbols:
+      run: ./scripts/e2e-symbols.ts
+      timeoutSeconds: 45
+      outputs:
+        - E2E_FLOW1_SYMBOL
+        - E2E_FLOW2_SYMBOL
+    second:
+      run: second.ts
+      outputs: [SECOND]
 apps:
   api:
     path: apps/api
@@ -36,6 +46,16 @@ apps:
       // oxlint-disable-next-line no-template-curly-in-string -- Assert that the Resource value keeps its uninterpolated placeholders.
       { env: "DISCORD_CHANNEL", literal: "mt-${user}-${session}" },
       { env: "STATIC_HANDLE", literal: "stable" }
+    ]);
+
+    expect(graph.reposByRoot.get(root)?.resourceCommandsInOrder).toStrictEqual([
+      {
+        name: "e2e-symbols",
+        outputs: ["E2E_FLOW1_SYMBOL", "E2E_FLOW2_SYMBOL"],
+        run: "scripts/e2e-symbols.ts",
+        timeoutSeconds: 45
+      },
+      { name: "second", outputs: ["SECOND"], run: "second.ts", timeoutSeconds: 60 }
     ]);
   });
 
@@ -81,45 +101,6 @@ apps: {}
     });
 
     expect(new Set(values).size).toBe(4);
-  });
-
-  it("accepts nested resource commands in loadResolvedGraph", () => {
-    const sandbox = makeTempDir("config-resource-commands");
-
-    const root = createFiles(path.join(sandbox, "root"), {
-      "apps/api/.env.local": "PORT=3000\n",
-      "monke.yml": `resources:
-  commands:
-    e2e-symbols:
-      run: ./scripts/e2e-symbols.ts
-      timeoutSeconds: 45
-      outputs:
-        - E2E_FLOW1_SYMBOL
-        - E2E_FLOW2_SYMBOL
-    second:
-      run: second.ts
-      outputs: [SECOND]
-apps:
-  api:
-    path: apps/api
-    envFile: .env.local
-    mappings:
-      - port: API_PORT
-        env: PORT
-`
-    });
-
-    const graph = loadResolvedGraph(createRuntime({ cwd: root }), root);
-
-    expect(graph.reposByRoot.get(root)?.resourceCommandsInOrder).toStrictEqual([
-      {
-        name: "e2e-symbols",
-        outputs: ["E2E_FLOW1_SYMBOL", "E2E_FLOW2_SYMBOL"],
-        run: "scripts/e2e-symbols.ts",
-        timeoutSeconds: 45
-      },
-      { name: "second", outputs: ["SECOND"], run: "second.ts", timeoutSeconds: 60 }
-    ]);
   });
 
   it.each([

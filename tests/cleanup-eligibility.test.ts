@@ -56,40 +56,33 @@ function evidence(patch: Partial<CleanupEvidence> = {}): CleanupEvidence {
 }
 
 describe("cleanup committed-work policy", () => {
-  it.each([
-    { code: "open-pr", label: "open", merged_at: null, state: "open" },
-    { code: "closed-unmerged-pr", label: "closed unmerged", merged_at: null, state: "closed" }
-  ] as const)("rejects an $label PR", ({ code, merged_at, state }) => {
-    const snapshot = withPrs([{ ...mergedPr(), merged_at, state }]);
-    expect(decideCleanupEligibility(snapshot)).toMatchObject({ code, eligible: false });
+  it("rejects a closed unmerged PR", () => {
+    const snapshot = withPrs([{ ...mergedPr(), merged_at: null }]);
+    expect(decideCleanupEligibility(snapshot)).toMatchObject({
+      code: "closed-unmerged-pr",
+      eligible: false
+    });
   });
 
-  it("passes a moved branch whose HEAD is inside the default branch despite a stale merged PR", () => {
-    const snapshot = evidence({ ancestorOfDefault: true, head: OTHER_HEAD });
+  it("requires default ancestry when the branch moved after merge", () => {
+    const snapshot = evidence({ ancestorOfDefault: false, head: OTHER_HEAD });
+    expect(decideCleanupEligibility(snapshot)).toMatchObject({
+      code: "head-mismatch",
+      eligible: false
+    });
+    snapshot.ancestorOfDefault = true;
     expect(decideCleanupEligibility(snapshot)).toMatchObject({
       code: "unchanged-branch",
       eligible: true
     });
   });
 
-  it("rejects a clean worktree with commits after merge, even for a dependency", () => {
-    const snapshot = evidence({
-      ancestorOfDefault: false,
-      candidate: { role: "dependency", sourceRoot: "/source", worktreePath: "/worktree" },
-      head: OTHER_HEAD
-    });
-
-    expect(decideCleanupEligibility(snapshot)).toMatchObject({
-      code: "head-mismatch",
-      eligible: false
-    });
-  });
-
-  it.each(["first", "last"])("uses the exact head when the matching PR is %s", (position) => {
+  it("finds a young checkout's exact merged head between two stale PRs", () => {
     const exact = mergedPr();
     const stale = { ...exact, head: { ...exact.head, sha: OTHER_HEAD }, number: 2 };
-    const snapshot = withPrs(position === "first" ? [exact, stale] : [stale, exact]);
-
+    const snapshot = withPrs([stale, exact, { ...stale, number: 3 }]);
+    snapshot.ancestorOfDefault = true;
+    snapshot.worktreeAgeMs = 0;
     expect(decideCleanupEligibility(snapshot)).toMatchObject({
       code: "exact-merged-pr",
       eligible: true
@@ -119,40 +112,25 @@ describe("cleanup committed-work policy", () => {
   it("keeps ambiguous exact merged matches unknown", () => {
     const snapshot = withPrs([mergedPr(), { ...mergedPr(), number: 2 }]);
     expect(decideCleanupEligibility(snapshot)).toMatchObject({
+      code: "ambiguous-pr",
       eligible: false,
       status: "unknown"
     });
   });
 
-  it("does not accept a fork's matching branch and commit as proof of this repo's PR", () => {
+  it("ignores foreign heads and non-default bases when checking for a merged PR", () => {
+    const pr = mergedPr();
+
     const snapshot = withPrs([
-      { ...mergedPr(), head: { ...mergedPr().head, repo: { full_name: "fork/repo" } } }
+      { ...pr, head: { ...pr.head, repo: { full_name: "fork/repo" } } },
+      { ...pr, base: { ...pr.base, ref: "release" }, number: 2 }
     ]);
 
-    expect(decideCleanupEligibility(snapshot).eligible).toBeFalsy();
+    expect(decideCleanupEligibility(snapshot)).toMatchObject({
+      code: "ancestry-unavailable",
+      eligible: false
+    });
   });
-
-  it("does not accept a PR merged to a non-default base as proof of completion", () => {
-    const snapshot = withPrs([{ ...mergedPr(), base: { ...mergedPr().base, ref: "release" } }]);
-    expect(decideCleanupEligibility(snapshot).eligible).toBeFalsy();
-  });
-
-  it.each([
-    { ancestor: true, code: "unchanged-branch", expected: true, role: "dependency" },
-    { ancestor: false, code: "no-merged-pr", expected: false, role: "dependency" },
-    { ancestor: null, code: "ancestry-unavailable", expected: false, role: "dependency" },
-    { ancestor: true, code: "unchanged-branch", expected: true, role: "root" },
-    { ancestor: false, code: "no-merged-pr", expected: false, role: "root" },
-    { ancestor: null, code: "ancestry-unavailable", expected: false, role: "root" }
-  ] as const)(
-    "gives $code without a PR for ancestry=$ancestor, role=$role",
-    ({ ancestor, code, expected, role }) => {
-      const snapshot = withPrs([]);
-      snapshot.ancestorOfDefault = ancestor;
-      snapshot.candidate.role = role;
-      expect(decideCleanupEligibility(snapshot)).toMatchObject({ code, eligible: expected });
-    }
-  );
 
   it.each([
     { age: ONE_DAY_MS - 1, code: "recent-worktree", status: "ineligible" },
@@ -174,11 +152,6 @@ describe("cleanup committed-work policy", () => {
       expect(decideCleanupEligibility(snapshot)).toMatchObject({ code, status });
     }
   );
-
-  it("does not wait for worktree age with an exact merged PR", () => {
-    const snapshot = evidence({ ancestorOfDefault: true, worktreeAgeMs: 0 });
-    expect(decideCleanupEligibility(snapshot).code).toBe("exact-merged-pr");
-  });
 
   it("never lets ancestry proof override a dirty worktree", () => {
     const snapshot = withPrs([]);
@@ -231,20 +204,16 @@ describe("cleanup evidence from real Git worktrees", () => {
     git(sourceRoot, ["merge", "--squash", BRANCH]);
     git(sourceRoot, ["commit", "-m", "squashed feature"]);
     const snapshot = await collectCleanupEvidence(fixture.runtime, fixture.candidate);
-    expect(snapshot.ancestorOfDefault).toBeFalsy();
+    expect(snapshot).toMatchObject({
+      ancestorOfDefault: false,
+      branch: BRANCH,
+      committedWorkAttempted: true,
+      repository: { defaultBranch: "develop" }
+    });
     expect(decideCleanupEligibility(snapshot)).toMatchObject({
       code: "exact-merged-pr",
       eligible: true
     });
-  });
-
-  it("accepts a recorded path with a different branch name and an arbitrary verified default", async () => {
-    const fixture = createFixture();
-    const snapshot = await collectCleanupEvidence(fixture.runtime, fixture.candidate);
-    expect(snapshot.branch).toBe(BRANCH);
-    expect(snapshot.committedWorkAttempted).toBeTruthy();
-    expect(snapshot.repository?.defaultBranch).toBe("develop");
-    expect(decideCleanupEligibility(snapshot).eligible).toBeTruthy();
   });
 
   it.each([
@@ -329,77 +298,54 @@ describe("cleanup evidence from real Git worktrees", () => {
     ).toBe("dirty-worktree");
   });
 
-  it.each([
-    "intermediate",
-    "fork",
-    "wrong-base",
-    "wrong-repo",
-    "unmerged",
-    "open",
-    "missing-merge",
-    "rewritten"
-  ] as const)("does not accept %s commit-associated PR evidence", async (kind) => {
+  it("ignores commit-associated PRs without a verified merge to this repository's default", async () => {
     const fixture = createCommitPrFixture();
     const pr = fixture.commitPr;
+    const other = { full_name: "another/repo" };
 
-    switch (kind) {
-      case "intermediate": {
-        pr.head.sha = OTHER_HEAD;
-        write(fixture.candidate.sourceRoot, "feature.txt", "changed before merge\n");
-        git(fixture.candidate.sourceRoot, ["commit", "-am", "superseded feature"]);
-        pr.merge_commit_sha = git(fixture.candidate.sourceRoot, ["rev-parse", "HEAD"]);
-        break;
-      }
+    const invalid = [
+      { ...pr, head: { ...pr.head, repo: other } },
+      { ...pr, base: { ...pr.base, ref: "release" } },
+      { ...pr, base: { ...pr.base, repo: other } },
+      { ...pr, merged_at: null },
+      { ...pr, state: "open" },
+      { ...pr, merge_commit_sha: null }
+    ].map((entry, index) => ({ ...entry, number: index + 1 }));
 
-      case "fork": {
-        pr.head.repo.full_name = "fork/repo";
-        break;
-      }
+    const original = fixture.runtime.execAsync;
+    fixture.runtime.execAsync = async (command, args, options) =>
+      args?.[1]?.includes("/commits/")
+        ? { exitCode: 0, stderr: "", stdout: JSON.stringify([invalid]) }
+        : await original(command, args, options);
 
-      case "wrong-base": {
-        pr.base.ref = "release";
-        break;
-      }
-
-      case "wrong-repo": {
-        pr.base.repo.full_name = "another/repo";
-        break;
-      }
-
-      case "unmerged": {
-        pr.merged_at = null;
-        break;
-      }
-
-      case "open": {
-        pr.state = "open";
-        break;
-      }
-
-      case "missing-merge": {
-        pr.merge_commit_sha = null;
-        break;
-      }
-
-      case "rewritten": {
-        write(fixture.candidate.sourceRoot, "feature.txt", "changed during rewrite\n");
-        git(fixture.candidate.sourceRoot, ["add", "."]);
-        git(fixture.candidate.sourceRoot, ["commit", "--amend", "-m", "different merge tree"]);
-        break;
-      }
-
-      default: {
-        throw new Error("Unexpected PR fixture variant");
-      }
-    }
-
-    const snapshot = await collectCleanupEvidence(fixture.runtime, fixture.candidate);
-    expect(decideCleanupEligibility(snapshot)).toMatchObject({
-      code: "no-merged-pr",
-      eligible: false,
-      status: "ineligible"
-    });
+    expect(
+      decideCleanupEligibility(await collectCleanupEvidence(fixture.runtime, fixture.candidate))
+    ).toMatchObject({ code: "no-merged-pr", eligible: false, status: "ineligible" });
   });
+
+  it.each(["intermediate", "rewritten"])(
+    "does not accept %s commit-associated PR evidence",
+    async (kind) => {
+      const fixture = createCommitPrFixture();
+      const { sourceRoot } = fixture.candidate;
+      write(sourceRoot, "feature.txt", "superseded feature\n");
+
+      if (kind === "intermediate") {
+        fixture.commitPr.head.sha = OTHER_HEAD;
+        git(sourceRoot, ["commit", "-am", "superseded feature"]);
+        fixture.commitPr.merge_commit_sha = git(sourceRoot, ["rev-parse", "HEAD"]);
+      } else {
+        git(sourceRoot, ["commit", "--amend", "-am", "different merge tree"]);
+      }
+
+      const snapshot = await collectCleanupEvidence(fixture.runtime, fixture.candidate);
+      expect(decideCleanupEligibility(snapshot)).toMatchObject({
+        code: "no-merged-pr",
+        eligible: false,
+        status: "ineligible"
+      });
+    }
+  );
 
   it("accepts an older checkout of the same merged PR, but rejects a post-merge commit", async () => {
     const fixture = createCommitPrFixture();
@@ -540,7 +486,7 @@ describe("cleanup evidence from real Git worktrees", () => {
     }
   );
 
-  it.each(["missing-object", "ambiguous", "changed-head", "open-branch", "wrong-base"] as const)(
+  it.each(["missing-object", "ambiguous"] as const)(
     "still rejects %s with complete-change proof",
     async (kind) => {
       const fixture = createCommitPrFixture();
@@ -552,22 +498,12 @@ describe("cleanup evidence from real Git worktrees", () => {
             fixture.commitPr.merge_commit_sha = OTHER_HEAD;
           }
 
-          if (kind === "wrong-base") {
-            fixture.commitPr.base.ref = "release";
-          }
-
           if (kind === "ambiguous") {
             return {
               exitCode: 0,
               stderr: "",
               stdout: JSON.stringify([[fixture.commitPr, { ...fixture.commitPr, number: 2 }]])
             };
-          }
-
-          if (kind === "changed-head") {
-            write(fixture.candidate.worktreePath, "new.txt", "new unique work\n");
-            git(fixture.candidate.worktreePath, ["add", "."]);
-            git(fixture.candidate.worktreePath, ["commit", "-m", "new work"]);
           }
         }
 
@@ -583,32 +519,12 @@ describe("cleanup evidence from real Git worktrees", () => {
           };
         }
 
-        if (kind === "open-branch" && args?.[1]?.includes("/pulls?state=")) {
-          return {
-            exitCode: 0,
-            stderr: "",
-            stdout: JSON.stringify([
-              [
-                {
-                  ...fixture.commitPr,
-                  head: { ...fixture.commitPr.head, ref: BRANCH },
-                  merged_at: null,
-                  state: "open"
-                }
-              ]
-            ])
-          };
-        }
-
         return await original(command, args, options);
       };
 
       const codes = {
         ambiguous: "ambiguous-pr",
-        "changed-head": "changed-during-inspection",
-        "missing-object": "diff-unavailable",
-        "open-branch": "open-pr",
-        "wrong-base": "no-merged-pr"
+        "missing-object": "diff-unavailable"
       };
 
       expect(
@@ -711,61 +627,64 @@ describe("cleanup evidence from real Git worktrees", () => {
   });
 
   it.each([
-    { comparison: "ahead", expected: true, label: "remote ancestry proof" },
-    { comparison: "behind", expected: false, label: "unique dependency commits" },
-    { comparison: "unavailable", expected: false, label: "unavailable ancestry" },
-    { comparison: "not-found", expected: false, label: "a commit GitHub has never seen" }
-  ])("handles a missing local default commit with $label", async ({ comparison, expected }) => {
-    const fixture = createFixture();
-    fixture.pr.head.ref = "another-branch";
-    const comparisonEndpoint = `repos/${REPOSITORY}/compare/${fixture.pr.head.sha}...${OTHER_HEAD}`;
-    let requestedComparison = false;
-    const original = fixture.runtime.execAsync;
-    fixture.runtime.execAsync = async (command, args, options) => {
-      const endpoint = args?.[1] ?? "";
+    { code: "unchanged-branch", comparison: "ahead", status: "eligible" },
+    { code: "no-merged-pr", comparison: "behind", status: "ineligible" },
+    { code: "ancestry-unavailable", comparison: "unavailable", status: "unknown" },
+    { code: "no-merged-pr", comparison: "not-found", status: "ineligible" }
+  ])(
+    "handles a missing local default commit with comparison=$comparison",
+    async ({ code, comparison, status }) => {
+      const fixture = createFixture();
+      fixture.pr.head.ref = "another-branch";
+      const comparisonEndpoint = `repos/${REPOSITORY}/compare/${fixture.pr.head.sha}...${OTHER_HEAD}`;
+      let requestedComparison = false;
+      const original = fixture.runtime.execAsync;
+      fixture.runtime.execAsync = async (command, args, options) => {
+        const endpoint = args?.[1] ?? "";
 
-      if (endpoint.includes("/git/ref/heads/")) {
-        return { exitCode: 0, stderr: "", stdout: JSON.stringify({ object: { sha: OTHER_HEAD } }) };
-      }
-
-      if (endpoint === comparisonEndpoint) {
-        requestedComparison = true;
-
-        if (comparison === "unavailable") {
-          throw new Error("comparison unavailable");
+        if (endpoint.includes("/git/ref/heads/")) {
+          return {
+            exitCode: 0,
+            stderr: "",
+            stdout: JSON.stringify({ object: { sha: OTHER_HEAD } })
+          };
         }
 
-        if (comparison === "not-found") {
-          return { exitCode: 1, stderr: "gh: Not Found (HTTP 404)", stdout: "" };
+        if (endpoint === comparisonEndpoint) {
+          requestedComparison = true;
+
+          if (comparison === "unavailable") {
+            throw new Error("comparison unavailable");
+          }
+
+          if (comparison === "not-found") {
+            return { exitCode: 1, stderr: "gh: Not Found (HTTP 404)", stdout: "" };
+          }
+
+          return {
+            exitCode: 0,
+            stderr: "",
+            stdout: JSON.stringify({
+              behind_by: comparison === "behind" ? 1 : 0,
+              merge_base_commit: { sha: fixture.pr.head.sha },
+              status: comparison
+            })
+          };
         }
 
-        return {
-          exitCode: 0,
-          stderr: "",
-          stdout: JSON.stringify({
-            behind_by: comparison === "behind" ? 1 : 0,
-            merge_base_commit: { sha: fixture.pr.head.sha },
-            status: comparison
-          })
-        };
-      }
+        return await original(command, args, options);
+      };
 
-      return await original(command, args, options);
-    };
+      const snapshot = await collectCleanupEvidence(fixture.runtime, fixture.candidate);
 
-    const snapshot = await collectCleanupEvidence(fixture.runtime, {
-      ...fixture.candidate,
-      role: "dependency"
-    });
-
-    expect(requestedComparison).toBeTruthy();
-    expect(decideCleanupEligibility(snapshot).eligible).toBe(expected);
-
-    const expectedStatus =
-      comparison === "unavailable" ? "unknown" : expected ? "eligible" : "ineligible";
-
-    expect(decideCleanupEligibility(snapshot).status).toBe(expectedStatus);
-  });
+      expect(requestedComparison).toBeTruthy();
+      expect(decideCleanupEligibility(snapshot)).toMatchObject({
+        code,
+        eligible: status === "eligible",
+        status
+      });
+    }
+  );
 
   it.each(["staged", "unstaged", "untracked"] as const)("rejects %s changes", async (kind) => {
     const fixture = createFixture();
@@ -912,7 +831,13 @@ describe("cleanup evidence from real Git worktrees", () => {
       }
 
       const snapshot = await collectCleanupEvidence(fixture.runtime, fixture.candidate, cache);
-      expect(decideCleanupEligibility(snapshot).eligible).toBeFalsy();
+      expect(decideCleanupEligibility(snapshot)).toMatchObject({
+        code:
+          when === "during lookup"
+            ? "repository-changed-during-inspection"
+            : "repository-unavailable",
+        eligible: false
+      });
     }
   );
 

@@ -23,17 +23,13 @@ import type {
   RepoMaterializationResult,
   ResourceCommandState,
   Runtime,
-  SessionMaterializationCheckpoint,
   SessionRepoState
 } from "./types.ts";
 
 interface MaterializeRepoOptions {
   dependencyResults: Map<string, RepoMaterializationResult>;
   existingState: SessionRepoState | undefined;
-  persistRepoState: (
-    repoState: SessionRepoState,
-    checkpoint: RepoMaterializationProgressCheckpoint
-  ) => void;
+  persistRepoState: (repoState: SessionRepoState) => void;
   repoConfig: RepoConfig;
   retryCommand: string;
   rootSourceRoot: string;
@@ -62,16 +58,6 @@ interface RepoMaterializationCheckpoint {
   assignedPorts: AssignedPort[];
   cleanupObligated: boolean;
 }
-
-type RepoMaterializationCheckpointName = Extract<
-  SessionMaterializationCheckpoint,
-  "cleanup-obligation" | "repo-progress" | "repo-result" | "resource-command-output"
->;
-
-type RepoMaterializationProgressCheckpoint = Exclude<
-  RepoMaterializationCheckpointName,
-  "repo-result"
->;
 
 export async function materializeRepo(options: MaterializeRepoOptions) {
   const unlock = acquireCheckoutResourceLock(options.store.home, options.worktreePath);
@@ -131,14 +117,10 @@ function beginRepoMaterialization(options: MaterializeRepoOptions): RepoMaterial
 
   resources.resourceValues = context.resolvedResourceValues.values;
   resourceStore.save(resources);
-  persistRepoMaterializationState(
-    context,
-    {
-      assignedPorts: options.existingState?.assignedPorts ?? [],
-      cleanupObligated: options.existingState?.cleanupObligated ?? false
-    },
-    "repo-progress"
-  );
+  persistRepoMaterializationState(context, {
+    assignedPorts: options.existingState?.assignedPorts ?? [],
+    cleanupObligated: options.existingState?.cleanupObligated ?? false
+  });
 
   return context;
 }
@@ -264,14 +246,10 @@ function resolveRepoResourceCommands(
       }
 
       context.resourceStore.save(context.resources);
-      persistRepoMaterializationState(
-        context,
-        {
-          assignedPorts,
-          cleanupObligated: true
-        },
-        "resource-command-output"
-      );
+      persistRepoMaterializationState(context, {
+        assignedPorts,
+        cleanupObligated: true
+      });
     },
     repoConfig: context.repoConfig,
     resourceValues: context.resolvedResourceValues.values,
@@ -292,27 +270,21 @@ function establishReplacementCleanupAuthority(
   }
 
   context.replacementCleanupAuthorityEstablished = true;
-  persistRepoMaterializationState(
-    context,
-    {
-      assignedPorts,
-      cleanupObligated: true
-    },
-    "cleanup-obligation"
-  );
+  persistRepoMaterializationState(context, {
+    assignedPorts,
+    cleanupObligated: true
+  });
 }
 
 function persistRepoMaterializationState(
   context: RepoMaterializationContext,
-  state: RepoMaterializationCheckpoint,
-  checkpoint: Exclude<RepoMaterializationCheckpointName, "repo-result">
+  state: RepoMaterializationCheckpoint
 ) {
   context.persistRepoState(
     createRepoMaterializationState(context, {
       ...state,
       materializationStatus: "pending"
-    }),
-    checkpoint
+    })
   );
 }
 

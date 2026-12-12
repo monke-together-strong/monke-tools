@@ -71,9 +71,7 @@ describe("Tegami release entries", () => {
     for (const manifest of manifests) {
       expect(discovered).toContain(path.dirname(path.join(repositoryRoot, manifest)));
     }
-  });
 
-  it("has at least one publishable workspace package", () => {
     expect(published.size).toBeGreaterThan(0);
   });
 

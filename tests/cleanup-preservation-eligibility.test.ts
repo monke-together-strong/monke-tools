@@ -123,17 +123,23 @@ describe("cleanup preservation collection", () => {
         eligible: true
       });
       expect(revalidateCleanupEvidence(item.runtime, snapshot)).toBeNull();
-    });
 
-    it("does not apply pending-work exceptions to an ordinary worktree", async () => {
-      const item = fixture({ ordinary: true });
-      landPending(item);
-      const snapshot = await collectCleanupEvidence(item.runtime, item.candidate);
-      expect(snapshot.pendingWork).toBeUndefined();
-      expect(decideCleanupEligibility(snapshot)).toMatchObject({
+      const ordinary = await collectCleanupEvidence(item.runtime, {
+        sourceRoot: item.sourceRoot,
+        worktreePath: item.worktreePath
+      });
+
+      expect(ordinary.pendingWork).toBeUndefined();
+      expect(decideCleanupEligibility(ordinary)).toMatchObject({
         code: "dirty-worktree",
         eligible: false
       });
+      const status = git(item.worktreePath, ["status", "--porcelain=v1"]);
+      write(item.worktreePath, "tracked.txt", "unique!\n");
+      expect(revalidateCleanupEvidence(item.runtime, snapshot)?.code).toBe(
+        "changed-during-inspection"
+      );
+      expect(git(item.worktreePath, ["status", "--porcelain=v1"])).toBe(status);
     });
 
     it("does not let a merged PR waive the age gate for accepted dirt", async () => {
@@ -177,19 +183,6 @@ describe("cleanup preservation collection", () => {
         code: "changed-during-inspection",
         eligible: false
       });
-      expect(git(item.worktreePath, ["status", "--porcelain=v1"])).toBe(status);
-    });
-
-    it("rejects changed dirty bytes with identical status after collection", async () => {
-      const item = fixture();
-      landPending(item);
-      const status = git(item.worktreePath, ["status", "--porcelain=v1"]);
-      const snapshot = await collectCleanupEvidence(item.runtime, item.candidate);
-      expect(decideCleanupEligibility(snapshot).eligible).toBeTruthy();
-      write(item.worktreePath, "tracked.txt", "unique!\n");
-      expect(revalidateCleanupEvidence(item.runtime, snapshot)?.code).toBe(
-        "changed-during-inspection"
-      );
       expect(git(item.worktreePath, ["status", "--porcelain=v1"])).toBe(status);
     });
 

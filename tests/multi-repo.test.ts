@@ -270,62 +270,7 @@ external:
     }
   });
 
-  it("carries dirty state across multi-repo graph on spawn by default", () => {
-    const sandbox = makeTempDir("multi-repo-dirty-carry");
-    const binDirectory = path.join(sandbox, "bin");
-    const home = path.join(sandbox, "home");
-
-    const depRoot = createRepo(path.join(sandbox, "dep"), {
-      "dep.txt": "clean dep\n",
-      "monke.yml": `apps:
-  db:
-    path: services/db
-    envFile: .env.local
-    mappings:
-      - port: DEP_PORT
-        env: PORT
-`,
-      "services/db/.env.local": "PORT=5432\n"
-    });
-
-    const root = createRepo(path.join(sandbox, "root"), {
-      "apps/api/.env.local": "DATABASE_URL=postgres://localhost:5432/app\n",
-      "monke.yml": `apps:
-  api:
-    path: apps/api
-    envFile: .env.local
-    mappings: []
-external:
-  dep:
-    path: ../dep
-    pathEnv: DEP_DIR
-    mappings:
-      - port: DEP_PORT
-        app: api
-        env: DATABASE_URL
-`,
-      "root.txt": "clean root\n"
-    });
-
-    write(depRoot, "dep.txt", "dirty dep\n");
-    write(root, "root.txt", "dirty root\n");
-
-    runMonke({
-      args: ["spawn", "dirty-graph"],
-      binDirectory,
-      cwd: root,
-      monkeHome: home
-    });
-
-    expect(read(getExpectedWorktreePath(home, depRoot, "dirty-graph"), "dep.txt")).toBe(
-      "dirty dep\n"
-    );
-    expect(read(getExpectedWorktreePath(home, root, "dirty-graph"), "root.txt")).toBe(
-      "dirty root\n"
-    );
-  });
-
-  it("fails dirty spawn before creating any graph worktrees when a dependency session branch diverged", () => {
+  it("preflights dirty carry across the graph before applying edits to a fresh Session", () => {
     const sandbox = makeTempDir("multi-repo-dirty-diverged-dep");
     const binDirectory = path.join(sandbox, "bin");
     const home = path.join(sandbox, "home");
@@ -367,7 +312,9 @@ external:
     write(depRoot, "dep.txt", "session branch dep\n");
     git(depRoot, ["add", "dep.txt"]);
     git(depRoot, ["commit", "-m", "diverge banana"]);
+    const branchTip = git(depRoot, ["rev-parse", "banana"]);
     git(depRoot, ["switch", "main"]);
+    write(root, "root.txt", "dirty root\n");
     write(depRoot, "dep.txt", "dirty dep\n");
 
     expect(() =>
@@ -377,21 +324,35 @@ external:
         cwd: root,
         monkeHome: home
       })
-    ).toThrow(/Session branch "banana" already exists.*diverged branch is unsafe/su);
+    ).toThrow(
+      /Session branch "banana" already exists.*carrying dirty changes onto a diverged branch is unsafe.*fresh Session name.*stash.*untracked files.*--no-dirty/su
+    );
 
     expect(existsSync(getExpectedWorktreePath(home, depRoot, "banana"))).toBeFalsy();
     expect(existsSync(getExpectedWorktreePath(home, root, "banana"))).toBeFalsy();
     expect(existsSync(getSessionStateFilePath(home, root, "banana"))).toBeFalsy();
+    expect(git(depRoot, ["rev-parse", "banana"])).toBe(branchTip);
+
+    runMonke({ args: ["spawn", "dirty-graph"], cwd: root, monkeHome: home });
+    expect(read(getExpectedWorktreePath(home, depRoot, "dirty-graph"), "dep.txt")).toBe(
+      "dirty dep\n"
+    );
+    expect(read(getExpectedWorktreePath(home, root, "dirty-graph"), "root.txt")).toBe(
+      "dirty root\n"
+    );
   });
 
-  it("discovers dependencies from default branch config for spawn -m", () => {
-    const sandbox = makeTempDir("multi-repo-main-config");
-    const binDirectory = path.join(sandbox, "bin");
-    const home = path.join(sandbox, "home");
+  it(
+    "spawn -m resolves each default separately and uses tracked dependency env over Source edits",
+    { timeout: 30_000 },
+    () => {
+      const sandbox = makeTempDir("multi-repo-main-config");
+      const binDirectory = path.join(sandbox, "bin");
+      const home = path.join(sandbox, "home");
 
-    const depRoot = createRepo(path.join(sandbox, "dep"), {
-      "default-only.txt": "default dep\n",
-      "monke.yml": `seedPaths:
+      const depRoot = createRepo(path.join(sandbox, "dep"), {
+        "default-only.txt": "default dep\n",
+        "monke.yml": `seedPaths:
   - default-only.txt
 apps:
   db:
@@ -401,12 +362,15 @@ apps:
       - port: DEP_POSTGRES_PORT
         env: PORT
 `,
-      "services/db/.env.local": "PORT=5432\n"
-    });
+        "services/db/.env.local": "PORT=5432\nMASTER_DEFAULT=1\n"
+      });
 
-    const root = createRepo(path.join(sandbox, "root"), {
-      "apps/api/.env.local": "DATABASE_URL=postgres://localhost:5432/app\n",
-      "monke.yml": `apps:
+      git(depRoot, ["branch", "-m", "master"]);
+      write(depRoot, "services/db/.env.local", "PORT=10000\nLOCAL_ONLY=1\n");
+
+      const root = createRepo(path.join(sandbox, "root"), {
+        "apps/api/.env.local": "DATABASE_URL=postgres://localhost:5432/app\n",
+        "monke.yml": `apps:
   api:
     path: apps/api
     envFile: .env.local
@@ -420,13 +384,13 @@ external:
         app: api
         env: DATABASE_URL
 `
-    });
+      });
 
-    git(root, ["switch", "-c", "feature"]);
-    write(
-      root,
-      "monke.yml",
-      `apps:
+      git(root, ["switch", "-c", "feature"]);
+      write(
+        root,
+        "monke.yml",
+        `apps:
   api:
     path: apps/api
     envFile: .env.local
@@ -434,183 +398,67 @@ external:
       - port: API_PORT
         env: DATABASE_URL
 `
-    );
+      );
 
-    runMonke({
-      args: ["spawn", "default-graph", "-m"],
-      binDirectory,
-      cwd: root,
-      monkeHome: home
-    });
+      runMonke({
+        args: ["spawn", "default-graph", "-m"],
+        binDirectory,
+        cwd: root,
+        monkeHome: home
+      });
 
-    const rootWorktree = getExpectedWorktreePath(home, root, "default-graph");
-    const depWorktree = getExpectedWorktreePath(home, depRoot, "default-graph");
+      const rootWorktree = getExpectedWorktreePath(home, root, "default-graph");
+      const depWorktree = getExpectedWorktreePath(home, depRoot, "default-graph");
 
-    const depPort = assignedPort(
-      loadSessionState(home, root, "default-graph"),
-      depRoot,
-      "DEP_POSTGRES_PORT"
-    );
+      const depPort = assignedPort(
+        loadSessionState(home, root, "default-graph"),
+        depRoot,
+        "DEP_POSTGRES_PORT"
+      );
 
-    expect(read(depWorktree, ".env")).toBe(`DEP_POSTGRES_PORT=${depPort}\n`);
-    expect(read(rootWorktree, ".env")).toBe(
-      `DEP_DIR=${path.relative(rootWorktree, depWorktree)}\nDEP_POSTGRES_PORT=${depPort}\n`
-    );
+      expect(depPort).not.toBe(10_000);
+      expect(read(depWorktree, "services/db/.env.local")).toBe(
+        `PORT=${depPort}\nMASTER_DEFAULT=1\n`
+      );
+      expect(read(rootWorktree, "apps/api/.env.local")).toBe(
+        `DATABASE_URL=postgres://localhost:${depPort}/app\n`
+      );
+      expect(read(depWorktree, ".env")).toBe(`DEP_POSTGRES_PORT=${depPort}\n`);
+      expect(read(rootWorktree, ".env")).toBe(
+        `DEP_DIR=${path.relative(rootWorktree, depWorktree)}\nDEP_POSTGRES_PORT=${depPort}\n`
+      );
 
-    const sessionState = readSingleYamlFile(path.join(home, "sessions"), SessionStateSchema);
-    expect(sessionState.graphSource).toBe("session-branch");
-    expect(sessionState.repos.map((repo) => repo.sourceRoot)).toStrictEqual([depRoot, root]);
+      const sessionState = readSingleYamlFile(path.join(home, "sessions"), SessionStateSchema);
+      expect(sessionState.graphSource).toBe("session-branch");
+      expect(sessionState.repos.map((repo) => repo.sourceRoot)).toStrictEqual([depRoot, root]);
 
-    write(depRoot, "default-only.txt", "dirty dep source\n");
-    git(depRoot, ["worktree", "remove", "--force", depWorktree]);
-    runMonke({
-      args: ["materialize"],
-      binDirectory,
-      cwd: rootWorktree,
-      monkeHome: home
-    });
-    expect(read(rootWorktree, ".env")).toBe(
-      `DEP_DIR=${path.relative(rootWorktree, depWorktree)}\nDEP_POSTGRES_PORT=${depPort}\n`
-    );
-    expect(read(depWorktree, "default-only.txt")).toBe("default dep\n");
+      write(depRoot, "default-only.txt", "dirty dep source\n");
+      git(depRoot, ["worktree", "remove", "--force", depWorktree]);
+      runMonke({
+        args: ["materialize"],
+        binDirectory,
+        cwd: rootWorktree,
+        monkeHome: home
+      });
+      expect(read(rootWorktree, ".env")).toBe(
+        `DEP_DIR=${path.relative(rootWorktree, depWorktree)}\nDEP_POSTGRES_PORT=${depPort}\n`
+      );
+      expect(read(depWorktree, "default-only.txt")).toBe("default dep\n");
 
-    git(root, ["worktree", "remove", "--force", rootWorktree]);
-    git(depRoot, ["worktree", "remove", "--force", depWorktree]);
+      git(root, ["worktree", "remove", "--force", rootWorktree]);
+      git(depRoot, ["worktree", "remove", "--force", depWorktree]);
 
-    const cleanupResult = runMonke({
-      args: ["cleanup"],
-      binDirectory,
-      cwd: root,
-      monkeHome: home
-    });
+      const cleanupResult = runMonke({
+        args: ["cleanup"],
+        binDirectory,
+        cwd: root,
+        monkeHome: home
+      });
 
-    expect(cleanupResult.stdout).toContain("Cleaned: root / default-graph");
-    expect(cleanupResult.stderr).toBe("");
-  });
-
-  it("uses dependency resolved default branch env files for spawn -m", () => {
-    const sandbox = makeTempDir("multi-repo-main-local-env");
-    const binDirectory = path.join(sandbox, "bin");
-    const home = path.join(sandbox, "home");
-
-    const depRoot = createRepo(path.join(sandbox, "dep"), {
-      "monke.yml": `apps:
-  db:
-    path: services/db
-    envFile: .env.local
-    mappings:
-      - port: DEP_POSTGRES_PORT
-        env: PORT
-`,
-      "services/db/.env.local": "PORT=5432\nDEFAULT_ONLY=1\n"
-    });
-
-    write(depRoot, "services/db/.env.local", "PORT=10000\nLOCAL_ONLY=1\n");
-
-    const root = createRepo(path.join(sandbox, "root"), {
-      "apps/api/.env.local": "DATABASE_URL=postgres://localhost:5432/app\n",
-      "monke.yml": `apps:
-  api:
-    path: apps/api
-    envFile: .env.local
-    mappings: []
-external:
-  dep:
-    path: ../dep
-    pathEnv: DEP_DIR
-    mappings:
-      - port: DEP_POSTGRES_PORT
-        app: api
-        env: DATABASE_URL
-`
-    });
-
-    git(root, ["switch", "-c", "feature"]);
-
-    runMonke({
-      args: ["spawn", "local-env", "-m"],
-      binDirectory,
-      cwd: root,
-      monkeHome: home
-    });
-
-    const rootWorktree = getExpectedWorktreePath(home, root, "local-env");
-    const depWorktree = getExpectedWorktreePath(home, depRoot, "local-env");
-
-    const depPort = assignedPort(
-      loadSessionState(home, root, "local-env"),
-      depRoot,
-      "DEP_POSTGRES_PORT"
-    );
-
-    expect(depPort).not.toBe(10_000);
-    expect(read(depWorktree, "services/db/.env.local")).toBe(`PORT=${depPort}\nDEFAULT_ONLY=1\n`);
-    expect(read(rootWorktree, "apps/api/.env.local")).toBe(
-      `DATABASE_URL=postgres://localhost:${depPort}/app\n`
-    );
-    expect(read(rootWorktree, ".env")).toBe(
-      `DEP_DIR=${path.relative(rootWorktree, depWorktree)}\nDEP_POSTGRES_PORT=${depPort}\n`
-    );
-  });
-
-  it("materializes mixed main and master repos in one graph for spawn -m", () => {
-    const sandbox = makeTempDir("multi-repo-main-master");
-    const binDirectory = path.join(sandbox, "bin");
-    const home = path.join(sandbox, "home");
-
-    const depRoot = createRepo(path.join(sandbox, "dep"), {
-      "monke.yml": `apps:
-  db:
-    path: services/db
-    envFile: .env.local
-    mappings:
-      - port: DEP_POSTGRES_PORT
-        env: PORT
-`,
-      "services/db/.env.local": "PORT=5432\nMASTER_DEFAULT=1\n"
-    });
-
-    git(depRoot, ["branch", "-m", "master"]);
-
-    const root = createRepo(path.join(sandbox, "root"), {
-      "apps/api/.env.local": "DATABASE_URL=postgres://localhost:5432/app\n",
-      "monke.yml": `apps:
-  api:
-    path: apps/api
-    envFile: .env.local
-    mappings: []
-external:
-  dep:
-    path: ../dep
-    pathEnv: DEP_DIR
-    mappings:
-      - port: DEP_POSTGRES_PORT
-        app: api
-        env: DATABASE_URL
-`
-    });
-
-    runMonke({
-      args: ["spawn", "mixed-defaults", "-m"],
-      binDirectory,
-      cwd: root,
-      monkeHome: home
-    });
-
-    const rootWorktree = getExpectedWorktreePath(home, root, "mixed-defaults");
-    const depWorktree = getExpectedWorktreePath(home, depRoot, "mixed-defaults");
-
-    const depPort = assignedPort(
-      loadSessionState(home, root, "mixed-defaults"),
-      depRoot,
-      "DEP_POSTGRES_PORT"
-    );
-
-    expect(read(depWorktree, "services/db/.env.local")).toBe(`PORT=${depPort}\nMASTER_DEFAULT=1\n`);
-    expect(read(rootWorktree, ".env")).toBe(
-      `DEP_DIR=${path.relative(rootWorktree, depWorktree)}\nDEP_POSTGRES_PORT=${depPort}\n`
-    );
-  });
+      expect(cleanupResult.stdout).toContain("Cleaned: root / default-graph");
+      expect(cleanupResult.stderr).toBe("");
+    }
+  );
 
   it("fails spawn clearly when two repos collide on repo-name session worktree paths", () => {
     const sandbox = makeTempDir("multi-repo-worktree-collision");
@@ -658,15 +506,14 @@ external:
     expect(existsSync(path.join(home, "worktrees", "root", "collision"))).toBeFalsy();
   });
 
-  describe("Resource command outputs across Root repos", () => {
-    function spawnFirstSession() {
-      const sandbox = makeTempDir("multi-repo-resource-command-declaring-scope");
-      const binDirectory = path.join(sandbox, "bin");
-      installShShim(binDirectory);
-      const home = path.join(sandbox, "home");
+  it("shares allocations across Root repos only for the owning Session and reuses them on retry", () => {
+    const sandbox = makeTempDir("multi-repo-resource-command-declaring-scope");
+    const binDirectory = path.join(sandbox, "bin");
+    installShShim(binDirectory);
+    const home = path.join(sandbox, "home");
 
-      const depRoot = createRepo(path.join(sandbox, "dep"), {
-        "monke.yml": `resources:
+    const depRoot = createRepo(path.join(sandbox, "dep"), {
+      "monke.yml": `resources:
   commands:
     e2e-symbols:
       run: ./scripts/e2e-symbols.ts
@@ -680,7 +527,7 @@ apps:
       - port: DEP_POSTGRES_PORT
         env: PORT
 `,
-        "scripts/e2e-symbols.ts": `import { appendFileSync, writeFileSync } from "node:fs";
+      "scripts/e2e-symbols.ts": `import { appendFileSync, writeFileSync } from "node:fs";
 
 export default function ({ previous }) {
   appendFileSync("command-runs.log", "run\\n");
@@ -691,12 +538,12 @@ export default function ({ previous }) {
   return { E2E_FLOW1_SYMBOL: value };
 }
 `,
-        "services/db/.env.local": "PORT=5432\n"
-      });
+      "services/db/.env.local": "PORT=5432\n"
+    });
 
-      const rootFiles = {
-        "apps/api/.env.local": "DATABASE_URL=postgres://localhost:5432/app\n",
-        "monke.yml": `apps:
+    const rootFiles = {
+      "apps/api/.env.local": "DATABASE_URL=postgres://localhost:5432/app\n",
+      "monke.yml": `apps:
   api:
     path: apps/api
     envFile: .env.local
@@ -710,64 +557,53 @@ external:
         app: api
         env: DATABASE_URL
 `
+    };
+
+    const rootA = createRepo(path.join(sandbox, "root-a"), rootFiles);
+    const rootB = createRepo(path.join(sandbox, "root-b"), rootFiles);
+
+    const spawn = (cwd: string, session: string) =>
+      runMonke({ args: ["spawn", session], binDirectory, cwd, monkeHome: home });
+
+    spawn(rootA, "alpha");
+
+    function allocation(session: string) {
+      const worktree = getExpectedWorktreePath(home, depRoot, session);
+      const previous: unknown = JSON.parse(read(worktree, "command-stdin.json"));
+
+      const record = new CheckoutResourceStore(home).get(resourceOwner(depRoot, worktree, session));
+
+      return {
+        env: read(worktree, ".env"),
+        outputs: record.resourceCommandOutputs,
+        previous,
+        runs: read(worktree, "command-runs.log")
       };
-
-      const rootA = createRepo(path.join(sandbox, "root-a"), rootFiles);
-      const rootB = createRepo(path.join(sandbox, "root-b"), rootFiles);
-
-      const spawn = (cwd: string, session: string) =>
-        runMonke({ args: ["spawn", session], binDirectory, cwd, monkeHome: home });
-
-      spawn(rootA, "alpha");
-
-      function allocation(session: string) {
-        const worktree = getExpectedWorktreePath(home, depRoot, session);
-        const previous: unknown = JSON.parse(read(worktree, "command-stdin.json"));
-
-        const record = new CheckoutResourceStore(home).get(
-          resourceOwner(depRoot, worktree, session)
-        );
-
-        return {
-          env: read(worktree, ".env"),
-          outputs: record.resourceCommandOutputs,
-          previous,
-          runs: read(worktree, "command-runs.log")
-        };
-      }
-
-      return { allocation, home, rootA, rootB, spawn };
     }
 
-    it("rejects a competing owner and reuses the allocation on retry from the owning Root repo", () => {
-      const { allocation, home, rootA, rootB, spawn } = spawnFirstSession();
-      const original = allocation("alpha");
-      expect(() => spawn(rootB, "alpha")).toThrow(`recorded by Session alpha at ${rootA}`);
-      expect(existsSync(getSessionStateFilePath(home, rootB, "alpha"))).toBeFalsy();
-      expect(existsSync(getExpectedWorktreePath(home, rootB, "alpha"))).toBeFalsy();
+    const original = allocation("alpha");
+    expect(() => spawn(rootB, "alpha")).toThrow(`recorded by Session alpha at ${rootA}`);
+    expect(existsSync(getSessionStateFilePath(home, rootB, "alpha"))).toBeFalsy();
+    expect(existsSync(getExpectedWorktreePath(home, rootB, "alpha"))).toBeFalsy();
 
-      expect(allocation("alpha")).toStrictEqual(original);
-      spawn(rootA, "alpha");
-      expect(allocation("alpha")).toStrictEqual(original);
-      expect(original.previous).toStrictEqual({ E2E_FLOW1_SYMBOL: [] });
-      expect(original.runs).toBe("run\n");
-      expect(original.env).not.toContain("E2E_FLOW1_SYMBOL=");
-      expect(original.outputs).toMatchObject([
-        { name: "e2e-symbols", outputs: [{ env: "E2E_FLOW1_SYMBOL", value: "SOL/USDT:USDT" }] }
-      ]);
-    });
+    expect(allocation("alpha")).toStrictEqual(original);
+    spawn(rootA, "alpha");
+    expect(allocation("alpha")).toStrictEqual(original);
+    expect(original.previous).toStrictEqual({ E2E_FLOW1_SYMBOL: [] });
+    expect(original.runs).toBe("run\n");
+    expect(original.env).not.toContain("E2E_FLOW1_SYMBOL=");
+    expect(original.outputs).toMatchObject([
+      { name: "e2e-symbols", outputs: [{ env: "E2E_FLOW1_SYMBOL", value: "SOL/USDT:USDT" }] }
+    ]);
 
-    it("allocates separately for a different Session sharing the Dependency repo", () => {
-      const { allocation, rootB, spawn } = spawnFirstSession();
-      spawn(rootB, "beta");
-      const next = allocation("beta");
-      expect(next.previous).toStrictEqual({ E2E_FLOW1_SYMBOL: ["SOL/USDT:USDT"] });
-      expect(next.runs).toBe("run\n");
-      expect(next.env).not.toContain("E2E_FLOW1_SYMBOL=");
-      expect(next.outputs).toMatchObject([
-        { name: "e2e-symbols", outputs: [{ env: "E2E_FLOW1_SYMBOL", value: "LINK/USDT:USDT" }] }
-      ]);
-    });
+    spawn(rootB, "beta");
+    const next = allocation("beta");
+    expect(next.previous).toStrictEqual({ E2E_FLOW1_SYMBOL: ["SOL/USDT:USDT"] });
+    expect(next.runs).toBe("run\n");
+    expect(next.env).not.toContain("E2E_FLOW1_SYMBOL=");
+    expect(next.outputs).toMatchObject([
+      { name: "e2e-symbols", outputs: [{ env: "E2E_FLOW1_SYMBOL", value: "LINK/USDT:USDT" }] }
+    ]);
   });
 
   it("records an incomplete root repo on resource command return violation and heals external path env on rerun", () => {
@@ -827,7 +663,7 @@ external:
         cwd: root,
         monkeHome: home
       })
-    ).toThrow(/kind: return contract violation/u);
+    ).toThrow(/kind: return contract violation[\s\S]*stdout:[\s\S]*install progress/u);
 
     const rootWorktree = getExpectedWorktreePath(home, root, "partial");
     const depWorktree = getExpectedWorktreePath(home, depRoot, "partial");
@@ -873,76 +709,6 @@ external:
     expect(record.resourceCommandOutputs).toMatchObject([
       { name: "e2e-channel", outputs: [{ env: "E2E_CHANNEL_ID", value: "123" }] }
     ]);
-  });
-
-  it("fans out one dependency-owned port to multiple local targets on spawn", () => {
-    const sandbox = makeTempDir("multi-repo-fanout");
-    const binDirectory = path.join(sandbox, "bin");
-    const home = path.join(sandbox, "home");
-
-    const depRoot = createRepo(path.join(sandbox, "dep"), {
-      "monke.yml": `apps:
-  db:
-    path: services/db
-    envFile: .env.local
-    mappings:
-      - port: DEP_POSTGRES_PORT
-        env: PORT
-`,
-      "services/db/.env.local": "PORT=5432\n"
-    });
-
-    const root = createRepo(path.join(sandbox, "root"), {
-      "apps/api/.env.local": "DATABASE_URL=postgres://localhost:5432/api\n",
-      "apps/worker/.env.local": "DATABASE_URL=postgres://localhost:5432/worker\n",
-      "monke.yml": `apps:
-  api:
-    path: apps/api
-    envFile: .env.local
-    mappings: []
-  worker:
-    path: apps/worker
-    envFile: .env.local
-    mappings: []
-external:
-  dep:
-    path: ../dep
-    pathEnv: DEP_DIR
-    mappings:
-      - port: DEP_POSTGRES_PORT
-        app: api
-        env: DATABASE_URL
-      - port: DEP_POSTGRES_PORT
-        app: worker
-        env: DATABASE_URL
-`
-    });
-
-    runMonke({
-      args: ["spawn", "swing"],
-      binDirectory,
-      cwd: root,
-      monkeHome: home
-    });
-
-    const rootWorktree = getExpectedWorktreePath(home, root, "swing");
-    const depWorktree = getExpectedWorktreePath(home, depRoot, "swing");
-
-    const depPort = assignedPort(
-      loadSessionState(home, root, "swing"),
-      depRoot,
-      "DEP_POSTGRES_PORT"
-    );
-
-    expect(read(rootWorktree, "apps/api/.env.local")).toBe(
-      `DATABASE_URL=postgres://localhost:${depPort}/api\n`
-    );
-    expect(read(rootWorktree, "apps/worker/.env.local")).toBe(
-      `DATABASE_URL=postgres://localhost:${depPort}/worker\n`
-    );
-    expect(read(rootWorktree, ".env")).toBe(
-      `DEP_DIR=${path.relative(rootWorktree, depWorktree)}\nDEP_POSTGRES_PORT=${depPort}\n`
-    );
   });
 
   it("refreshes stale path env values only when the retained Session owns its worktrees", () => {
@@ -1111,6 +877,7 @@ apps:
 
     const root = createRepo(path.join(sandbox, "root"), {
       "apps/api/.env.local": "DATABASE_URL=postgres://localhost:5432/app\n",
+      "apps/worker/.env.local": "DATABASE_URL=postgres://localhost:5432/worker\n",
       "monke.yml": `bootstrapCommand: |
   set -e
   printf "%s" "$DEP_DIR" > inherited-path
@@ -1123,6 +890,10 @@ apps:
     path: apps/api
     envFile: .env.local
     mappings: []
+  worker:
+    path: apps/worker
+    envFile: .env.local
+    mappings: []
 external:
   dep:
     path: ../dep
@@ -1130,6 +901,9 @@ external:
     mappings:
       - port: DEP_POSTGRES_PORT
         app: api
+        env: DATABASE_URL
+      - port: DEP_POSTGRES_PORT
+        app: worker
         env: DATABASE_URL
 `
     });
@@ -1144,68 +918,24 @@ external:
     const depWorktree = getExpectedWorktreePath(home, depRoot, "swing");
     const rootWorktree = getExpectedWorktreePath(home, root, "swing");
 
+    const depPort = assignedPort(
+      loadSessionState(home, root, "swing"),
+      depRoot,
+      "DEP_POSTGRES_PORT"
+    );
+
+    expect(read(rootWorktree, "apps/api/.env.local")).toBe(
+      `DATABASE_URL=postgres://localhost:${depPort}/app\n`
+    );
+    expect(read(rootWorktree, "apps/worker/.env.local")).toBe(
+      `DATABASE_URL=postgres://localhost:${depPort}/worker\n`
+    );
+    expect(read(rootWorktree, ".env")).toBe(
+      `DEP_DIR=${path.relative(rootWorktree, depWorktree)}\nDEP_POSTGRES_PORT=${depPort}\n`
+    );
     expect(read(rootWorktree, "inherited-path")).toBe(path.relative(rootWorktree, depWorktree));
     expect(read(depWorktree, ".dep-ready")).toBe("");
     expect(read(rootWorktree, "root-saw-dep")).toBe(path.relative(rootWorktree, depWorktree));
-  });
-
-  it("leaves the Root repo Session worktree prepared after current-head Dependency repo bootstrap failure", () => {
-    const sandbox = makeTempDir("multi-repo-failed-dependency-preparation");
-    const binDirectory = path.join(sandbox, "bin");
-    const home = path.join(sandbox, "home");
-
-    const depRoot = createRepo(path.join(sandbox, "dep"), {
-      "monke.yml": `bootstrapCommand: exit 9
-apps:
-  db:
-    path: services/db
-    envFile: .env.local
-    mappings:
-      - port: DEP_POSTGRES_PORT
-        env: PORT
-`,
-      "services/db/.env.local": "PORT=5432\n"
-    });
-
-    const root = createRepo(path.join(sandbox, "root"), {
-      ".gitignore": ".env.local\nseed-data/\n",
-      "apps/api/.env.local": "DATABASE_URL=postgres://localhost:5432/app\n",
-      "monke.yml": `bootstrapCommand: ': > .root-materialized'
-seedPaths:
-  - seed-data
-apps:
-  api:
-    path: apps/api
-    envFile: .env.local
-    mappings: []
-external:
-  dep:
-    path: ../dep
-    pathEnv: DEP_DIR
-    mappings:
-      - port: DEP_POSTGRES_PORT
-        app: api
-        env: DATABASE_URL
-`,
-      "seed-data/browser-profile": "authenticated\n"
-    });
-
-    expect(() =>
-      runMonke({
-        args: ["spawn", "failed-dependency"],
-        binDirectory,
-        cwd: root,
-        monkeHome: home
-      })
-    ).toThrow(/Bootstrap command failed/u);
-
-    const rootWorktree = getExpectedWorktreePath(home, root, "failed-dependency");
-    expect(read(rootWorktree, "apps/api/.env.local")).toBe(
-      "DATABASE_URL=postgres://localhost:5432/app\n"
-    );
-    expect(read(rootWorktree, "seed-data/browser-profile")).toBe("authenticated\n");
-    expect(existsSync(path.join(rootWorktree, ".root-materialized"))).toBeFalsy();
-    expect(existsSync(getExpectedWorktreePath(home, depRoot, "failed-dependency"))).toBeTruthy();
   });
 
   it("continues independent materialization past a failed sibling and reuses the successful sibling's checkpoint on retry", () => {
@@ -1246,8 +976,10 @@ apps:
     });
 
     const root = createRepo(path.join(sandbox, "root"), {
+      ".gitignore": "seed-data/\napp/.env\n",
       "app/.env": "FAILING_PORT=4100\nSUCCESSFUL_PORT=4200\n",
       "monke.yml": `bootstrapCommand: touch root-materialized
+seedPaths: [seed-data]
 apps:
   root:
     path: app
@@ -1268,7 +1000,8 @@ external:
       - port: SUCCESSFUL_PORT
         app: root
         env: SUCCESSFUL_PORT
-`
+`,
+      "seed-data/profile": "authenticated\n"
     });
 
     const failed = runMonkeCapturingFailure({
@@ -1278,7 +1011,14 @@ external:
       monkeHome: home
     });
 
-    expect(failed.error).not.toBeNull();
+    expect(failed.error?.message).toMatch(/Bootstrap command failed/u);
+    const rootWorktree = getExpectedWorktreePath(home, root, "quiescent");
+    expect(read(rootWorktree, "app/.env")).toBe("FAILING_PORT=4100\nSUCCESSFUL_PORT=4200\n");
+    expect(read(rootWorktree, "seed-data/profile")).toBe("authenticated\n");
+    expect(existsSync(path.join(rootWorktree, "root-materialized"))).toBeFalsy();
+    expect(() =>
+      runMonke({ args: ["spawn", "quiescent", "-m"], cwd: root, monkeHome: home })
+    ).toThrow(/incomplete Spawn using current HEAD with dirty carry/u);
     expect(existsSync(settledMarker)).toBeTruthy();
     expect(failed.stderr).toContain(`${failingRoot}: failed (repo materialization; prepared)`);
     expect(failed.stderr).toContain(`${successfulRoot}: materialized`);

@@ -216,7 +216,10 @@ describe("Session cleanup explanations", () => {
   });
 
   it("reports a failed Session removal's step and repo without claiming the whole Session was retained", () => {
-    const report = reportFor(fixture(), {
+    const snapshot = fixture();
+    expect(reportFor(snapshot).outcome).toBe("eligible");
+
+    const report = reportFor(snapshot, {
       message: "Channel deletion failed",
       outcome: "failed",
       sourceRoot: "/sources/root",
@@ -228,11 +231,6 @@ describe("Session cleanup explanations", () => {
     expect(text).toContain("cleanup-command failed in /sources/root: Channel deletion failed");
     expect(text).toContain("earlier steps may have succeeded");
     expect(text).not.toContain("Entire Session retained");
-  });
-
-  it("labels a Session cleaned only from an execution result", () => {
-    const snapshot = fixture();
-    expect(reportFor(snapshot).outcome).toBe("eligible");
     expect(reportFor(snapshot, { outcome: "cleaned" }).outcome).toBe("cleaned");
   });
 });

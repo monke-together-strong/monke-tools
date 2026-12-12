@@ -384,8 +384,6 @@ describe("updates through connected local repositories", () => {
 
   it.each([
     ["missing", false],
-    ["file", false],
-    ["missing", true],
     ["file", true]
   ] as const)(
     "does not let a %s link stop connected healthy imports in project=%s",

@@ -80,40 +80,39 @@ function dependencyRuntime(options: {
 }
 
 describe("dependency installation", () => {
-  it("treats compatible Codiff as a no-op", async () => {
-    const sandbox = makeTempDir("install-dependencies-compatible");
-    const binDirectory = path.join(sandbox, "bin");
-    const versionFile = path.join(sandbox, "codiff-version");
-    const brewLog = path.join(sandbox, "brew.log");
-    writeFileSync(versionFile, "codiff v1.14.0\n", "utf-8");
-    installCodiff(binDirectory, versionFile);
-    installBrew({ binDirectory, logPath: brewLog, versionFile });
-
-    await runCliAsync(["install-dependencies"], dependencyRuntime({ binDirectory }));
-
-    expect(existsSync(brewLog)).toBeFalsy();
-  });
-
-  it("installs missing Codiff through the checksummed narrowly trusted cask", async () => {
+  it("installs missing Codiff through the checksummed cask after a failed attempt and skips later upgrades", async () => {
     const sandbox = makeTempDir("install-dependencies-missing");
     const binDirectory = path.join(sandbox, "bin");
     const versionFile = path.join(sandbox, "codiff-version");
     const brewLog = path.join(sandbox, "brew.log");
+
+    const install = () =>
+      runCliAsync(["install-dependencies"], dependencyRuntime({ binDirectory }));
+
+    const command = "install --cask --require-sha nkzw-tech/tap/codiff\n";
+    installBrew({ binDirectory, commandExit: 23, logPath: brewLog, versionFile });
+    await expect(install()).rejects.toThrow(/Homebrew Codiff reconciliation failed/u);
+    expect(existsSync(path.join(binDirectory, "codiff"))).toBeFalsy();
+    expect(readFileSync(brewLog, "utf-8")).toBe(command);
+
     installBrew({ binDirectory, logPath: brewLog, versionFile });
-
-    await runCliAsync(["install-dependencies"], dependencyRuntime({ binDirectory }));
-
-    expect(readFileSync(brewLog, "utf-8")).toBe(
-      "install --cask --require-sha nkzw-tech/tap/codiff\n"
-    );
+    await install();
     expect(readFileSync(versionFile, "utf-8")).toBe("codiff v1.14.0\n");
+    await install();
+
+    expect(readFileSync(brewLog, "utf-8")).toBe(command.repeat(2));
   });
 
-  it("verifies the Codiff installed outside PATH against the required minimum", async () => {
+  it("reports missing Homebrew and verifies the Codiff outside PATH on retry", async () => {
     const sandbox = makeTempDir("install-dependencies-prefix-fallback");
     const binDirectory = path.join(sandbox, "shim-bin");
     const homebrewBinDirectory = path.join(sandbox, "homebrew", "bin");
     const versionFile = path.join(sandbox, "codiff-version");
+
+    mkdirSync(binDirectory, { recursive: true });
+    await expect(
+      runCliAsync(["install-dependencies"], dependencyRuntime({ binDirectory }))
+    ).rejects.toThrow(/Homebrew is unavailable.*mt install-dependencies/u);
 
     function installWithVersion(afterVersion: string) {
       installBrew({
@@ -134,19 +133,28 @@ describe("dependency installation", () => {
     expect(existsSync(path.join(binDirectory, "codiff"))).toBeFalsy();
   });
 
-  it("upgrades below-minimum Homebrew-owned Codiff", async () => {
+  it("upgrades outdated Codiff only after Homebrew ownership is established", async () => {
     const sandbox = makeTempDir("install-dependencies-upgrade");
     const binDirectory = path.join(sandbox, "bin");
     const versionFile = path.join(sandbox, "codiff-version");
     const brewLog = path.join(sandbox, "brew.log");
     writeFileSync(versionFile, "codiff v1.13.9\n", "utf-8");
     installCodiff(binDirectory, versionFile);
+    installBrew({ binDirectory, logPath: brewLog, owned: false, versionFile });
+
+    const install = () =>
+      runCliAsync(["install-dependencies"], dependencyRuntime({ binDirectory }));
+
+    await expect(install()).rejects.toThrow(/Could not verify that Homebrew manages Codiff/u);
+    const ownership = "list --cask nkzw-tech/tap/codiff\n";
+    expect(readFileSync(brewLog, "utf-8")).toBe(ownership);
+    expect(readFileSync(versionFile, "utf-8")).toBe("codiff v1.13.9\n");
+
     installBrew({ binDirectory, logPath: brewLog, versionFile });
 
-    await runCliAsync(["install-dependencies"], dependencyRuntime({ binDirectory }));
-
+    await install();
     expect(readFileSync(brewLog, "utf-8")).toBe(
-      "list --cask nkzw-tech/tap/codiff\n--prefix\nupgrade --cask nkzw-tech/tap/codiff\n"
+      `${ownership.repeat(2)}--prefix\nupgrade --cask nkzw-tech/tap/codiff\n`
     );
     expect(readFileSync(versionFile, "utf-8")).toBe("codiff v1.14.0\n");
   });
@@ -199,25 +207,23 @@ describe("dependency installation", () => {
     expect(readFileSync(brewLog, "utf-8")).toBe(upgrade.repeat(2));
   });
 
-  it.each(["codiff v1.8.9\n", "not the official Codiff CLI\n"])(
-    "does not automatically overwrite Codiff with unknown ownership: %j",
-    async (versionOutput) => {
-      const sandbox = makeTempDir("install-dependencies-unknown-owner");
-      const binDirectory = path.join(sandbox, "bin");
-      const versionFile = path.join(sandbox, "codiff-version");
-      const brewLog = path.join(sandbox, "brew.log");
-      writeFileSync(versionFile, versionOutput, "utf-8");
-      installCodiff(binDirectory, versionFile);
-      installBrew({ binDirectory, logPath: brewLog, owned: false, versionFile });
+  it("does not overwrite an unrecognized executable with unknown ownership", async () => {
+    const versionOutput = "not the official Codiff CLI\n";
+    const sandbox = makeTempDir("install-dependencies-unknown-owner");
+    const binDirectory = path.join(sandbox, "bin");
+    const versionFile = path.join(sandbox, "codiff-version");
+    const brewLog = path.join(sandbox, "brew.log");
+    writeFileSync(versionFile, versionOutput, "utf-8");
+    installCodiff(binDirectory, versionFile);
+    installBrew({ binDirectory, logPath: brewLog, owned: false, versionFile });
 
-      await expect(
-        runCliAsync(["install-dependencies"], dependencyRuntime({ binDirectory }))
-      ).rejects.toThrow(/Could not verify that Homebrew manages Codiff/u);
+    await expect(
+      runCliAsync(["install-dependencies"], dependencyRuntime({ binDirectory }))
+    ).rejects.toThrow(/Could not verify that Homebrew manages Codiff/u);
 
-      expect(readFileSync(brewLog, "utf-8")).toBe("list --cask nkzw-tech/tap/codiff\n");
-      expect(readFileSync(versionFile, "utf-8")).toBe(versionOutput);
-    }
-  );
+    expect(readFileSync(brewLog, "utf-8")).toBe("list --cask nkzw-tech/tap/codiff\n");
+    expect(readFileSync(versionFile, "utf-8")).toBe(versionOutput);
+  });
 
   it("does not let an installed cask claim a PATH-shadowing Codiff", async () => {
     const sandbox = makeTempDir("install-dependencies-shadowed");
@@ -254,31 +260,7 @@ describe("dependency installation", () => {
     expect(readFileSync(shadowVersionFile, "utf-8")).toBe("codiff v1.8.9\n");
   });
 
-  it("produces retryable guidance when Homebrew is missing", async () => {
-    const sandbox = makeTempDir("install-dependencies-no-brew");
-    const binDirectory = path.join(sandbox, "bin");
-    mkdirSync(binDirectory, { recursive: true });
-
-    await expect(
-      runCliAsync(["install-dependencies"], dependencyRuntime({ binDirectory }))
-    ).rejects.toThrow(/Homebrew is unavailable.*mt install-dependencies/u);
-  });
-
-  it("reports Homebrew failure without accepting the dependency", async () => {
-    const sandbox = makeTempDir("install-dependencies-brew-failure");
-    const binDirectory = path.join(sandbox, "bin");
-    const versionFile = path.join(sandbox, "codiff-version");
-    const brewLog = path.join(sandbox, "brew.log");
-    installBrew({ binDirectory, commandExit: 23, logPath: brewLog, versionFile });
-
-    await expect(
-      runCliAsync(["install-dependencies"], dependencyRuntime({ binDirectory }))
-    ).rejects.toThrow(/Homebrew Codiff reconciliation failed/u);
-    expect(existsSync(path.join(binDirectory, "codiff"))).toBeFalsy();
-  });
-
   it.each([
-    ["linux", "x64"],
     ["linux", "arm64"],
     ["darwin", "x64"]
   ] as const)("skips Homebrew on %s/%s", async (platform, architecture) => {

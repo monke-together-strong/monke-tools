@@ -1,97 +1,33 @@
-import { spawnSync } from "node:child_process";
-import path from "node:path";
-
 import { describe, expect, it } from "vite-plus/test";
-import * as z from "zod";
 
-import type { CreateOxlintConfigOptions } from "../packages/oxc-config/src/oxlint.ts";
-import { createOxlintConfig } from "../packages/oxc-config/src/oxlint.ts";
-import { makeTempDir, write } from "./helpers.ts";
-
-const oxlint = path.resolve(import.meta.dirname, "../packages/oxc-config/node_modules/.bin/oxlint");
-
-const oxlintReportSchema = z.object({
-  diagnostics: z.array(
-    z.object({
-      code: z.string(),
-      labels: z.tuple([z.object({ span: z.object({ line: z.number() }) })]).rest(z.unknown())
-    })
-  )
-});
-
-// `vp test` sets VP_VERSION, which makes Oxlint expect a Vite+ config with a `lint` field.
-const oxlintEnv = Object.fromEntries(
-  Object.entries(process.env).filter(([key]) => key !== "VP_VERSION")
-);
-
-function lintDiagnostics(
-  relativePath: string,
-  source: string,
-  overrides: CreateOxlintConfigOptions["overrides"] = []
-) {
-  const root = makeTempDir("oxc-cleanup-rules");
-  write(root, relativePath, source);
-
-  const config = createOxlintConfig({
-    options: { typeAware: false, typeCheck: false },
-    overrides,
-    root
-  });
-
-  write(root, "oxlint.config.mjs", `export default ${JSON.stringify(config)};\n`);
-
-  const result = spawnSync(oxlint, ["-c", "oxlint.config.mjs", "-f", "json", relativePath], {
-    cwd: root,
-    encoding: "utf-8",
-    env: oxlintEnv,
-    timeout: 20_000
-  });
-
-  const lines = source.split("\n");
-
-  return oxlintReportSchema
-    .parse(JSON.parse(result.stdout))
-    .diagnostics.map(({ code, labels }) => ({
-      code,
-      line: labels[0].span.line,
-      source: lines[labels[0].span.line - 1]?.trim()
-    }));
-}
-
-function reportedLines(diagnostics: ReturnType<typeof lintDiagnostics>, code: string) {
-  return diagnostics
-    .filter((diagnostic) => diagnostic.code === code)
-    .toSorted((left, right) => left.line - right.line)
-    .map((diagnostic) => diagnostic.source);
-}
+import { lintDiagnostics, reportedLines } from "./oxlint-fixtures.ts";
 
 describe("oxc-config test cleanup rules", () => {
-  it.each([
-    ["named fs import", 'import { mkdtempSync } from "node:fs";', 'mkdtempSync("/tmp/x-");'],
-    ["promises import", 'import { mkdtemp } from "fs/promises";', 'await mkdtemp("/tmp/x-");'],
-    ["default fs import", 'import fs from "node:fs";', 'fs.mkdtempSync("/tmp/x-");'],
-    ["namespace fs import", 'import * as fs from "fs";', 'fs.mkdtemp("/tmp/x-", () => {});'],
-    ["fs.promises member", 'import fs from "node:fs";', 'await fs.promises.mkdtemp("/tmp/x-");'],
-    ["Effect non-scoped temp dir", "declare const fs: any;", "fs.makeTempDirectory();"]
-  ])("reports raw temp dirs in tests: %s", (_label, setup, call) => {
-    const diagnostics = lintDiagnostics("tests/input.test.ts", `${setup}\n${call}\n`);
-    expect(reportedLines(diagnostics, "mts(no-raw-temp-dir)")).toStrictEqual([call]);
-  });
+  it("reports raw temp dirs in tests but accepts scoped, disposable and unrelated calls", () => {
+    const raw = [
+      'rawTempDir("/tmp/x-");',
+      'await mkdtemp("/tmp/x-");',
+      'fs.mkdtempSync("/tmp/x-");',
+      'nodeFs.mkdtemp("/tmp/x-", () => {});',
+      'await fs.promises.mkdtemp("/tmp/x-");',
+      "effectFs.makeTempDirectory();"
+    ];
 
-  it("accepts scoped and disposable temp dirs and ignores production code", () => {
     const testCodes = lintDiagnostics(
       "tests/input.test.ts",
-      `import { mkdtempDisposableSync, mkdtempSync as rawTempDir } from "node:fs";
-export { rawTempDir };
-declare const fs: any;
-fs.makeTempDirectoryScoped();
+      `import fs, { mkdtempDisposableSync, mkdtempSync as rawTempDir } from "node:fs";
+import { mkdtemp } from "fs/promises";
+import * as nodeFs from "fs";
+declare const effectFs: any;
+${raw.join("\n")}
+effectFs.makeTempDirectoryScoped();
 using dir = mkdtempDisposableSync("/tmp/x-");
 const mkdtempSync = (prefix: string) => prefix;
 mkdtempSync("not-fs");
 `
     );
 
-    expect(reportedLines(testCodes, "mts(no-raw-temp-dir)")).toHaveLength(0);
+    expect(reportedLines(testCodes, "mts(no-raw-temp-dir)")).toStrictEqual(raw);
     expect(reportedLines(testCodes, "mts(require-disposable-using)")).toHaveLength(0);
 
     const productionCodes = lintDiagnostics(
@@ -148,12 +84,14 @@ export { fixture, managed };
       reportedLines(lintDiagnostics("tests/input.test.ts", source), "mts(require-disposable-using)")
     ).toHaveLength(0);
 
-    const diagnostics = lintDiagnostics("tests/input.test.ts", source, [
-      {
-        files: ["tests/**"],
-        rules: { "mts/require-disposable-using": ["error", { functions: ["makeFixture"] }] }
-      }
-    ]);
+    const diagnostics = lintDiagnostics("tests/input.test.ts", source, {
+      overrides: [
+        {
+          files: ["tests/**"],
+          rules: { "mts/require-disposable-using": ["error", { functions: ["makeFixture"] }] }
+        }
+      ]
+    });
 
     expect(reportedLines(diagnostics, "mts(require-disposable-using)")).toStrictEqual([
       "const fixture = makeFixture();"

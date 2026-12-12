@@ -34,8 +34,17 @@ vi.mock(import("node:fs"), async (importOriginal) => {
   return { ...actual, renameSync: vi.fn<typeof renameSync>(actual.renameSync) };
 });
 
-function releaseAssetResponse(contents: Uint8Array) {
-  return new Response(contents);
+function releaseDistribution(candidate: ReturnType<typeof prepareReleaseAsset>) {
+  return {
+    async downloadReleaseAsset(url: string) {
+      return new Response(
+        url.endsWith(candidate.archiveName) ? candidate.archive : candidate.checksums
+      );
+    },
+    async listReleases(page: number) {
+      return page === 1 ? [candidate.metadata] : [];
+    }
+  };
 }
 
 describe("Release update", () => {
@@ -55,16 +64,7 @@ describe("Release update", () => {
         onStderr() {},
         onStdout() {},
         platform: "linux",
-        releaseDistribution: {
-          async downloadReleaseAsset(url) {
-            return releaseAssetResponse(
-              url.endsWith(candidate.archiveName) ? candidate.archive : candidate.checksums
-            );
-          },
-          async listReleases(page) {
-            return page === 1 ? [candidate.metadata] : [];
-          }
-        },
+        releaseDistribution: releaseDistribution(candidate),
         toolBuildIdentity: "1.2.3",
         toolInstallRoot: installRoot
       });
@@ -179,46 +179,6 @@ describe("Release update", () => {
       path.join("installs", "release-1.2.3-linux-x64")
     );
     expect(existsSync(path.join(monkeHome, "install-staging"))).toBeFalsy();
-  });
-
-  it("shows colored progress for interactive checks while redirected output stays stable", async () => {
-    const sandbox = makeTempDir("release-update-tty");
-    const monkeHome = path.join(sandbox, "monke-home");
-    const installRoot = prepareActiveRelease(monkeHome, "1.2.3");
-    let stderr = "";
-
-    await runCliAsync(
-      ["update", "--check"],
-      createTestRuntime({
-        architecture: "x64",
-        cwd: sandbox,
-        env: {
-          FORCE_COLOR: "1",
-          HOME: path.join(sandbox, "home"),
-          MONKE_HOME: monkeHome,
-          NO_COLOR: undefined
-        },
-        onStderr(text) {
-          stderr += text;
-        },
-        onStdout() {},
-        platform: "linux",
-        releaseDistribution: {
-          async downloadReleaseAsset() {
-            throw new Error("check must not download Release assets");
-          },
-          async listReleases(page) {
-            return page === 1 ? [release("1.2.4")] : [];
-          }
-        },
-        stderrIsTTY: true,
-        toolBuildIdentity: "1.2.3",
-        toolInstallRoot: installRoot
-      })
-    );
-
-    expect(stderr).toContain("Checking for a stable monke-tools release");
-    expect(stderr).toContain("\u001B[");
   });
 
   it("verifies and atomically activates a complete Release through a symlinked Monke home while retaining its predecessor", async () => {
@@ -387,7 +347,7 @@ describe("Release update", () => {
           async downloadReleaseAsset(url) {
             write(installRoot, "skills/internal/example/SKILL.md", "edited during download\n");
 
-            return releaseAssetResponse(
+            return new Response(
               url.endsWith(candidate.archiveName) ? candidate.archive : candidate.checksums
             );
           },
@@ -412,9 +372,8 @@ describe("Release update", () => {
   });
 
   it.each([
-    ["dirty", true, SOURCE_COMMIT],
-    ["clean at the Release commit", false, SOURCE_COMMIT],
-    ["clean at a different commit", false, "f".repeat(40)]
+    ["dirty at a different commit", true, "f".repeat(40)],
+    ["clean at the Release commit", false, SOURCE_COMMIT]
   ])(
     "replaces a %s Local tool install during a Release update without touching its source checkout",
     async (_state, sourceDirty, sourceCommit) => {
@@ -447,16 +406,7 @@ describe("Release update", () => {
           },
           onStdout() {},
           platform: "linux",
-          releaseDistribution: {
-            async downloadReleaseAsset(url) {
-              return releaseAssetResponse(
-                url.endsWith(candidate.archiveName) ? candidate.archive : candidate.checksums
-              );
-            },
-            async listReleases(page) {
-              return page === 1 ? [candidate.metadata] : [];
-            }
-          },
+          releaseDistribution: releaseDistribution(candidate),
           toolBuildIdentity: `local+${sourceCommit.slice(0, 7)}${sourceDirty ? "-dirty" : ""}`,
           toolInstallRoot: localInstall
         })
@@ -502,16 +452,7 @@ describe("Release update", () => {
         },
         onStdout() {},
         platform: "linux",
-        releaseDistribution: {
-          async downloadReleaseAsset(url) {
-            return releaseAssetResponse(
-              url.endsWith(candidate.archiveName) ? candidate.archive : candidate.checksums
-            );
-          },
-          async listReleases(page) {
-            return page === 1 ? [candidate.metadata] : [];
-          }
-        },
+        releaseDistribution: releaseDistribution(candidate),
         toolBuildIdentity: "local+0123456-dirty",
         toolInstallRoot: localInstall
       })
@@ -534,6 +475,7 @@ describe("Release update", () => {
       const sandbox = makeTempDir("release-update-current");
       const monkeHome = path.join(sandbox, "monke-home");
       const installRoot = prepareActiveRelease(monkeHome, "1.2.3");
+      const check = command.includes("--check");
       const aliasedHome = path.join(sandbox, "aliased-monke-home");
       symlinkSync(monkeHome, aliasedHome, "dir");
 
@@ -553,8 +495,10 @@ describe("Release update", () => {
           architecture: "x64",
           cwd: sandbox,
           env: {
+            FORCE_COLOR: "1",
             HOME: path.join(sandbox, "home"),
-            MONKE_HOME: command.includes("--check") ? aliasedHome : monkeHome
+            MONKE_HOME: check ? aliasedHome : monkeHome,
+            NO_COLOR: undefined
           },
           onStderr(text) {
             stderr += text;
@@ -569,20 +513,23 @@ describe("Release update", () => {
               return page === 1 ? [release("1.2.3")] : [];
             }
           },
+          stderrIsTTY: check,
           toolBuildIdentity: "1.2.3",
           toolInstallRoot: installRoot
         })
       );
 
+      expect(stderr.includes("Checking for a stable monke-tools release")).toBe(check);
+      expect(stderr.includes("\u001B[")).toBe(check);
       expect(stderr).toContain(
         "monke-tools 1.2.3 is installed. No newer stable release is available."
       );
       expect(readlinkSync(path.join(monkeHome, "current"))).toBe(
         path.join("installs", "release-1.2.3-linux-x64")
       );
-      expect(existsSync(path.join(monkeHome, "install-backups"))).toBe(command.includes("--check"));
+      expect(existsSync(path.join(monkeHome, "install-backups"))).toBe(check);
       expect(existsSync(predecessor)).toBe(predecessorPresent);
-      expect(existsSync(oldestInstall)).toBe(command.includes("--check"));
+      expect(existsSync(oldestInstall)).toBe(check);
       expect(existsSync(path.join(monkeHome, "install-staging"))).toBeFalsy();
     }
   );
@@ -653,7 +600,7 @@ describe("Release update", () => {
       async downloadReleaseAsset(url: string) {
         downloads += 1;
 
-        return releaseAssetResponse(
+        return new Response(
           url.endsWith(candidate.archiveName) ? candidate.archive : candidate.checksums
         );
       },
@@ -801,7 +748,7 @@ describe("Release update", () => {
           platform: "linux",
           releaseDistribution: {
             async downloadReleaseAsset(url) {
-              return releaseAssetResponse(
+              return new Response(
                 url.endsWith(candidate.archiveName) ? candidate.archive : candidate.checksums
               );
             },
@@ -884,16 +831,7 @@ describe("Release update", () => {
           onStderr() {},
           onStdout() {},
           platform: "linux",
-          releaseDistribution: {
-            async downloadReleaseAsset(url) {
-              return releaseAssetResponse(
-                url.endsWith(candidate.archiveName) ? candidate.archive : candidate.checksums
-              );
-            },
-            async listReleases(page) {
-              return page === 1 ? [candidate.metadata] : [];
-            }
-          },
+          releaseDistribution: releaseDistribution(candidate),
           toolBuildIdentity: "1.2.3",
           toolInstallRoot: predecessor
         })
@@ -924,7 +862,7 @@ describe("Release update", () => {
     ["force replacement", ["update", "--force"]],
     ["quiet mode", ["update", "--quiet"]],
     ["channels", ["update", "--channel", "stable"]]
-  ])("rejects %s in the v1 CLI", async (_feature, arguments_) => {
+  ])("rejects %s in the v1 CLI", async (feature, arguments_) => {
     const sandbox = makeTempDir("release-update-cli-surface");
     let catalogCalled = false;
 
@@ -948,7 +886,9 @@ describe("Release update", () => {
       })
     );
 
-    await expect(command).rejects.toThrow(/too many arguments|unknown option/u);
+    await expect(command).rejects.toThrow(
+      feature === "exact versions" ? /too many arguments/u : `unknown option '${arguments_[1]}'`
+    );
     expect(catalogCalled).toBeFalsy();
   });
 

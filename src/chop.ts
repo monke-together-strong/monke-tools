@@ -40,7 +40,6 @@ type ChopTarget = OrdinaryChopTarget | SessionChopTarget;
 interface ChopOptions {
   cleanupFromSource?: boolean;
   force: boolean;
-  recoveryCommand?: string;
 }
 
 /** Remove one selected Session or Ordinary worktree while preserving local branches. */
@@ -315,12 +314,8 @@ function findRetainedSessionForSource(states: SessionState[], session: string, s
 function resolveOrdinaryTarget(
   runtime: Runtime,
   invocation: ReturnType<typeof resolveRepoContext>,
-  target: string | undefined
+  target: string
 ) {
-  if (target === undefined) {
-    return { path: invocation.worktreeRoot, registered: true };
-  }
-
   const worktrees = listWorktrees(runtime, invocation.sourceRoot);
   const branchMatches = worktrees.filter((worktree) => worktree.branch === target);
   const unresolvedTargetPath = path.isAbsolute(target) ? target : path.resolve(runtime.cwd, target);

@@ -16,8 +16,6 @@ export interface Runtime {
   readLine: (prompt: string) => string;
   readonly releaseDistribution: ReleaseDistribution;
   select: (prompt: SelectPrompt) => Promise<string>;
-  /** Optional injected boundary invoked immediately after a Session checkpoint is persisted. */
-  readonly sessionMaterializationBoundary?: (checkpoint: SessionMaterializationCheckpoint) => void;
   readonly stderrIsTTY: boolean;
   /** Identity compiled into this mt executable. */
   readonly toolBuildIdentity: string;
@@ -26,16 +24,6 @@ export interface Runtime {
   writeStderr: (text: string) => void;
   writeStdout: (text: string) => void;
 }
-
-export type SessionMaterializationCheckpoint =
-  | "cleanup-obligation"
-  | "generation-completion"
-  | "generation-start"
-  | "preparation"
-  | "repo-progress"
-  | "repo-result"
-  | "resource-command-output"
-  | "worktree-ready";
 
 export interface ReleaseDistribution {
   /** Open a streaming response for one asset selected from an official GitHub Release. */

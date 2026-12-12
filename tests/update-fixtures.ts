@@ -61,7 +61,7 @@ export function prepareActiveLocal(
 ) {
   const sourceCommit = options.sourceCommit ?? SOURCE_COMMIT;
   const sourceDirty = options.sourceDirty ?? true;
-  const installId = localInstallId(sourceDirty, sourceCommit);
+  const installId = sourceDirty ? "local-dirty" : "local-clean";
   const toolBuildIdentity = `local+${sourceCommit.slice(0, 7)}${sourceDirty ? "-dirty" : ""}`;
   const installRoot = path.join(monkeHome, "installs", installId);
   writeExecutable(path.join(installRoot, "mt"), "#!/bin/sh\nexit 0\n");
@@ -86,14 +86,6 @@ export function prepareActiveLocal(
   symlinkSync(path.relative(monkeHome, installRoot), path.join(monkeHome, "current"), "dir");
 
   return installRoot;
-}
-
-function localInstallId(sourceDirty: boolean, sourceCommit: string) {
-  if (sourceDirty) {
-    return "local-dirty";
-  }
-
-  return sourceCommit === SOURCE_COMMIT ? "local-clean-same" : "local-clean-different";
 }
 
 export function release(version: string, options: { draft?: boolean; prerelease?: boolean } = {}) {

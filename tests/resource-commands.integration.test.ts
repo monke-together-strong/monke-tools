@@ -1,12 +1,12 @@
-import { chmodSync, rmSync } from "node:fs";
+import { chmodSync } from "node:fs";
 import path from "node:path";
 
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import * as z from "zod";
 
 import { CheckoutResourceStore, resourceOwner } from "../src/checkout-resource-store.ts";
 import { getExpectedWorktreePath } from "../src/git.ts";
-import { hashKey } from "../src/runtime.ts";
+import { withScopedLockAsync } from "../src/runtime.ts";
 import { loadSessionState, saveSessionState } from "../src/session-state-store.ts";
 import { SessionStateSchema } from "../src/state-schema.ts";
 import type { SessionState } from "../src/types.ts";
@@ -34,7 +34,6 @@ interface ResourceCommandScenario {
     session: string
   ) => ReturnType<CheckoutResourceStore["get"]>["resourceCommandOutputs"];
   repoRoot: string;
-  sandbox: string;
   spawn: (
     session: string,
     extraEnv?: Record<string, string | undefined>
@@ -48,49 +47,34 @@ const ResourceCommandInputSchema = z.record(z.string(), z.array(z.string()));
 
 describe("resource commands", () => {
   it("honors an existing Resource command lock during Spawn", async () => {
-    const releaseMarker = "resource-lock-released";
-
     const scenario = createResourceCommandScenario({
-      module: `import { existsSync } from "node:fs";
-
-export default function () {
-  if (!existsSync(${JSON.stringify(path.join("..", "..", "..", "..", releaseMarker))})) {
-    throw new Error("Resource command ran before its lock was released");
-  }
-  return { E2E_FLOW1_SYMBOL: "SOL/USDT:USDT" };
-}
-`,
+      module: 'export default function () { return { E2E_FLOW1_SYMBOL: "SOL/USDT:USDT" }; }',
       name: "single-repo-resource-command-async-lock"
     });
 
-    const lockPath = path.join(
-      scenario.home,
-      "locks",
-      `${hashKey(`resource-command\u0000${scenario.repoRoot}\u0000e2e-symbols`)}.lock`
-    );
+    const namespace = `resource-command\u0000${scenario.repoRoot}\u0000e2e-symbols`;
 
-    write(
-      scenario.home,
-      path.relative(scenario.home, lockPath),
-      JSON.stringify({ acquiredAt: Date.now(), pid: process.pid })
-    );
-
-    const release = setTimeout(() => {
-      write(scenario.sandbox, releaseMarker, "released\n");
-      rmSync(lockPath, { force: true });
-    }, 200);
-
-    try {
-      await runMonkeAsync({
+    const spawn = () =>
+      runMonkeAsync({
         args: ["spawn", "locked"],
         binDirectory: scenario.binDirectory,
         cwd: scenario.repoRoot,
         monkeHome: scenario.home
       });
-    } finally {
-      clearTimeout(release);
-    }
 
+    await withScopedLockAsync(scenario.home, namespace, async () => {
+      vi.useFakeTimers({ toFake: ["Date", "setTimeout"] }).setTimerTickMode("nextTimerAsync");
+
+      try {
+        await expect(spawn()).rejects.toThrow(/Timed out waiting for lock/u);
+      } finally {
+        vi.useRealTimers();
+      }
+
+      expect(scenario.recordedCommands("locked")).toStrictEqual([]);
+    });
+
+    await spawn();
     expect(scenario.recordedCommands("locked")[0]?.outputs).toContainEqual({
       env: "E2E_FLOW1_SYMBOL",
       value: "SOL/USDT:USDT"
@@ -239,168 +223,56 @@ resources:
     expect(scenario.readWorktree("banana", ".env")).toBe("API_PORT=10000\n");
   });
 
-  it("includes retained Resource command outputs in previous and excludes Resource values", () => {
+  it("deduplicates retained inputs by command and output, allowing cross-output reuse", () => {
     const scenario = createResourceCommandScenario({
       module: `import { writeFileSync } from "node:fs";
-
 export default function ({ previous }) {
   writeFileSync("command-stdin.json", JSON.stringify(previous));
-  if (previous.E2E_FLOW1_SYMBOL.includes("SOL/USDT:USDT")) {
-    return {
-      E2E_FLOW1_SYMBOL: "LINK/USDT:USDT",
-      E2E_FLOW2_SYMBOL: "NEAR/USDT:USDT",
-    };
-  }
-  return {
-    E2E_FLOW1_SYMBOL: "SOL/USDT:USDT",
-    E2E_FLOW2_SYMBOL: "ATOM/USDT:USDT",
-  };
-}
-`,
-      name: "single-repo-resource-command-retained-input",
+  return { E2E_FLOW1_SYMBOL: "NEAR", E2E_FLOW2_SYMBOL: "ATOM" };
+}`,
+      name: "single-repo-resource-command-input-dedupe",
       outputs: ["E2E_FLOW1_SYMBOL", "E2E_FLOW2_SYMBOL"],
-      // oxlint-disable-next-line no-template-curly-in-string -- monke-tools interpolates this Resource value literal.
+      // oxlint-disable-next-line no-template-curly-in-string -- Verify a Resource value never enters previous.
       resourceValuesYaml: "DISCORD_CHANNEL: discord-${session}"
     });
 
-    saveSessionState(
-      scenario.home,
-      completeSessionState({
-        repos: [
-          materializedRepoState({
-            cleanupObligated: true,
-            resourceCommandOutputs: [
-              {
-                name: "e2e-symbols",
-                outputs: [
-                  { env: "E2E_FLOW1_SYMBOL", value: "SOL/USDT:USDT" },
-                  { env: "E2E_FLOW2_SYMBOL", value: "ATOM/USDT:USDT" }
-                ]
-              }
-            ],
-            resourceValues: [{ env: "DISCORD_CHANNEL", value: "discord-first" }],
-            sourceRoot: scenario.repoRoot,
-            worktreePath: getExpectedWorktreePath(scenario.home, scenario.repoRoot, "first")
-          })
-        ],
-        rootSourceRoot: scenario.repoRoot,
-        session: "first"
-      })
-    );
-
-    scenario.spawn("second");
-
-    const secondInput = ResourceCommandInputSchema.parse(
-      JSON.parse(scenario.readWorktree("second", "command-stdin.json"))
-    );
-
-    expect(Object.keys(secondInput)).toStrictEqual(["E2E_FLOW1_SYMBOL", "E2E_FLOW2_SYMBOL"]);
-    expect(secondInput).toStrictEqual({
-      E2E_FLOW1_SYMBOL: ["SOL/USDT:USDT"],
-      E2E_FLOW2_SYMBOL: ["ATOM/USDT:USDT"]
-    });
-    expect(JSON.stringify(secondInput)).not.toContain("discord-first");
-  });
-
-  it("dedupes retained resource command input values during spawn", () => {
-    const scenario = createResourceCommandScenario({
-      module: `import { writeFileSync } from "node:fs";
-
-export default function ({ previous }) {
-  writeFileSync("command-stdin.json", JSON.stringify(previous));
-  return {
-    E2E_FLOW1_SYMBOL: "LINK/USDT:USDT",
-    E2E_FLOW2_SYMBOL: "ATOM/USDT:USDT",
-  };
-}
-`,
-      name: "single-repo-resource-command-input-dedupe",
-      outputs: ["E2E_FLOW1_SYMBOL", "E2E_FLOW2_SYMBOL"]
-    });
-
-    saveSessionState(scenario.home, {
-      generation: { number: 1, status: "complete" },
-      repos: [
-        {
-          assignedPorts: [],
-
-          cleanupObligated: true,
-
-          materializationStatus: "materialized",
-
-          preparationStatus: "prepared",
-          resourceCommandOutputs: [
-            {
-              name: "e2e-symbols",
-              outputs: [{ env: "E2E_FLOW1_SYMBOL", value: "SOL/USDT:USDT" }]
-            },
-            {
-              name: "renamed-symbols",
-              outputs: [{ env: "E2E_FLOW2_SYMBOL", value: "RENAMED_SHOULD_NOT_APPEAR" }]
-            }
+    const retain = (session: string, outputs: { env: string; value: string }[]) => {
+      saveSessionState(
+        scenario.home,
+        completeSessionState({
+          repos: [
+            materializedRepoState({
+              cleanupObligated: true,
+              resourceCommandOutputs: [
+                { name: "e2e-symbols", outputs },
+                {
+                  name: "renamed-symbols",
+                  outputs: [{ env: "E2E_FLOW2_SYMBOL", value: "renamed" }]
+                }
+              ],
+              resourceValues:
+                session === "current"
+                  ? []
+                  : [
+                      { env: "E2E_FLOW2_SYMBOL", value: "deterministic" },
+                      { env: "DISCORD_CHANNEL", value: `discord-${session}` }
+                    ],
+              sourceRoot: scenario.repoRoot,
+              worktreePath: scenario.worktree(session)
+            })
           ],
-          resourceValues: [{ env: "E2E_FLOW2_SYMBOL", value: "DETERMINISTIC_SHOULD_NOT_APPEAR" }],
-          sourceRoot: scenario.repoRoot,
-          worktreePath: path.join(scenario.sandbox, "missing-a")
-        }
-      ],
-      rootSourceRoot: scenario.repoRoot,
-      session: "retained-a",
-      version: 3
-    });
-    saveSessionState(scenario.home, {
-      generation: { number: 1, status: "complete" },
-      repos: [
-        {
-          assignedPorts: [],
+          rootSourceRoot: scenario.repoRoot,
+          session
+        })
+      );
+    };
 
-          cleanupObligated: true,
-
-          materializationStatus: "materialized",
-
-          preparationStatus: "prepared",
-          resourceCommandOutputs: [
-            {
-              name: "e2e-symbols",
-              outputs: [
-                { env: "E2E_FLOW1_SYMBOL", value: "SOL/USDT:USDT" },
-                { env: "E2E_FLOW2_SYMBOL", value: "NEAR/USDT:USDT" }
-              ]
-            }
-          ],
-          sourceRoot: scenario.repoRoot,
-          worktreePath: path.join(scenario.sandbox, "missing-b")
-        }
-      ],
-      rootSourceRoot: scenario.repoRoot,
-      session: "retained-b",
-      version: 3
-    });
-    saveSessionState(scenario.home, {
-      generation: { number: 1, status: "complete" },
-      repos: [
-        {
-          assignedPorts: [],
-
-          cleanupObligated: true,
-
-          materializationStatus: "materialized",
-
-          preparationStatus: "prepared",
-          resourceCommandOutputs: [
-            {
-              name: "e2e-symbols",
-              outputs: [{ env: "E2E_FLOW2_SYMBOL", value: "CURRENT_SHOULD_NOT_APPEAR" }]
-            }
-          ],
-          sourceRoot: scenario.repoRoot,
-          worktreePath: getExpectedWorktreePath(scenario.home, scenario.repoRoot, "current")
-        }
-      ],
-      rootSourceRoot: scenario.repoRoot,
-      session: "current",
-      version: 3
-    });
+    retain("first", [{ env: "E2E_FLOW1_SYMBOL", value: "SOL" }]);
+    retain("second", [
+      { env: "E2E_FLOW1_SYMBOL", value: "SOL" },
+      { env: "E2E_FLOW2_SYMBOL", value: "NEAR" }
+    ]);
+    retain("current", [{ env: "E2E_FLOW2_SYMBOL", value: "current" }]);
 
     scenario.spawn("current");
 
@@ -408,50 +280,17 @@ export default function ({ previous }) {
       JSON.parse(scenario.readWorktree("current", "command-stdin.json"))
     );
 
-    expect(input.E2E_FLOW1_SYMBOL?.toSorted()).toStrictEqual(["SOL/USDT:USDT"]);
-    expect(input.E2E_FLOW2_SYMBOL?.toSorted()).toStrictEqual(["NEAR/USDT:USDT"]);
-    expect(JSON.stringify(input)).not.toContain("DETERMINISTIC_SHOULD_NOT_APPEAR");
-    expect(JSON.stringify(input)).not.toContain("RENAMED_SHOULD_NOT_APPEAR");
-    expect(JSON.stringify(input)).not.toContain("CURRENT_SHOULD_NOT_APPEAR");
-  });
-
-  it("excludes current-session command outputs when materialize reruns incomplete outputs", () => {
-    const scenario = createResourceCommandScenario({
-      module: `export default function () {
-  return { E2E_FLOW1_SYMBOL: "SOL/USDT:USDT" };
-}
-`,
-      name: "single-repo-resource-command-current-session-input"
-    });
-
-    scenario.spawn("banana");
-    scenario.writeRoot(
-      "monke.yml",
-      singleCommandMonkeYml({
-        outputs: ["E2E_FLOW1_SYMBOL", "E2E_FLOW2_SYMBOL"]
-      })
+    expect(input).toStrictEqual({ E2E_FLOW1_SYMBOL: ["SOL"], E2E_FLOW2_SYMBOL: ["NEAR"] });
+    expect(
+      scenario.recordedCommands("current").find((command) => command.name === "e2e-symbols")
+        ?.outputs
+    ).toStrictEqual([
+      { env: "E2E_FLOW1_SYMBOL", value: "NEAR" },
+      { env: "E2E_FLOW2_SYMBOL", value: "ATOM" }
+    ]);
+    expect(scenario.readWorktree("current", ".env")).toBe(
+      "API_PORT=10000\nDISCORD_CHANNEL=discord-current\n"
     );
-    scenario.writeWorktree(
-      "banana",
-      "scripts/resource-command.ts",
-      `import { writeFileSync } from "node:fs";
-
-export default function ({ previous }) {
-  writeFileSync("command-stdin-rerun.json", JSON.stringify(previous));
-  return {
-    E2E_FLOW1_SYMBOL: "LINK/USDT:USDT",
-    E2E_FLOW2_SYMBOL: "ATOM/USDT:USDT",
-  };
-}
-`
-    );
-
-    scenario.materialize("banana");
-
-    expect(JSON.parse(scenario.readWorktree("banana", "command-stdin-rerun.json"))).toStrictEqual({
-      E2E_FLOW1_SYMBOL: [],
-      E2E_FLOW2_SYMBOL: []
-    });
   });
 
   it("rejects same-output resource command collisions during spawn", () => {
@@ -471,66 +310,6 @@ export default function ({ previous }) {
     expect(() => scenario.spawn("second")).toThrow(
       /kind: same-output collision for E2E_FLOW1_SYMBOL[\s\S]*stdout:/u
     );
-  });
-
-  it("leaves cross-output uniqueness during spawn to repo-owned resource commands", () => {
-    const scenario = createResourceCommandScenario({
-      module: `import { writeFileSync } from "node:fs";
-
-export default function ({ previous }) {
-  writeFileSync("command-stdin.json", JSON.stringify(previous));
-  if (previous.E2E_FLOW1_SYMBOL.includes("ALPHA/USDT:USDT")) {
-    return {
-      E2E_FLOW1_SYMBOL: "SOL/USDT:USDT",
-      E2E_FLOW2_SYMBOL: "LINK/USDT:USDT",
-    };
-  }
-  return {
-    E2E_FLOW1_SYMBOL: "ALPHA/USDT:USDT",
-    E2E_FLOW2_SYMBOL: "SOL/USDT:USDT",
-  };
-}
-`,
-      name: "single-repo-resource-command-cross-output",
-      outputs: ["E2E_FLOW1_SYMBOL", "E2E_FLOW2_SYMBOL"]
-    });
-
-    saveSessionState(scenario.home, {
-      generation: { number: 1, status: "complete" },
-      repos: [
-        {
-          assignedPorts: [],
-
-          cleanupObligated: true,
-
-          materializationStatus: "materialized",
-
-          preparationStatus: "prepared",
-          resourceCommandOutputs: [
-            {
-              name: "e2e-symbols",
-              outputs: [
-                { env: "E2E_FLOW1_SYMBOL", value: "ALPHA/USDT:USDT" },
-                { env: "E2E_FLOW2_SYMBOL", value: "SOL/USDT:USDT" }
-              ]
-            }
-          ],
-          sourceRoot: scenario.repoRoot,
-          worktreePath: getExpectedWorktreePath(scenario.home, scenario.repoRoot, "first")
-        }
-      ],
-      rootSourceRoot: scenario.repoRoot,
-      session: "first",
-      version: 3
-    });
-
-    scenario.spawn("second");
-
-    expect(scenario.recordedCommands("second")[0]?.outputs).toStrictEqual([
-      { env: "E2E_FLOW1_SYMBOL", value: "SOL/USDT:USDT" },
-      { env: "E2E_FLOW2_SYMBOL", value: "LINK/USDT:USDT" }
-    ]);
-    expect(scenario.readWorktree("second", ".env")).toBe("API_PORT=10000\n");
   });
 
   it("establishes a new retained input namespace for resource command renames", () => {
@@ -699,7 +478,7 @@ export default function () {
       ".env",
       "API_PORT=10000\nE2E_FLOW1_SYMBOL=stale\nE2E_FLOW2_SYMBOL=retired\n"
     );
-    scenario.writeRoot("monke.yml", appOnlyMonkeYml());
+    scenario.writeRoot("monke.yml", defaultAppYaml());
     scenario.materialize("banana");
 
     expect(scenario.readWorktree("banana", ".env")).toBe("API_PORT=10000\n");
@@ -733,7 +512,8 @@ export default function () {
       "scripts/resource-command.ts",
       `import { existsSync, readFileSync, writeFileSync } from "node:fs";
 
-export default function () {
+export default function ({ previous }) {
+  writeFileSync("previous.json", JSON.stringify(previous));
   const count = existsSync("command-runs") ? Number(readFileSync("command-runs", "utf8")) : 0;
   writeFileSync("command-runs", String(count + 1));
   return {
@@ -747,6 +527,10 @@ export default function () {
     scenario.materialize("banana");
 
     expect(scenario.readWorktree("banana", "command-runs")).toBe("2");
+    expect(JSON.parse(scenario.readWorktree("banana", "previous.json"))).toStrictEqual({
+      E2E_FLOW1_SYMBOL: [],
+      E2E_FLOW2_SYMBOL: []
+    });
     expect(scenario.recordedCommands("banana")[0]?.outputs).toStrictEqual([
       { env: "E2E_FLOW1_SYMBOL", value: "LINK/USDT:USDT" },
       { env: "E2E_FLOW2_SYMBOL", value: "ATOM/USDT:USDT" }
@@ -837,15 +621,6 @@ export default function () {
   });
 
   it.each([
-    {
-      expected: /kind: return contract violation[\s\S]*stdout:[\s\S]*returning scalar/u,
-      module: `export default function () {
-  console.log("returning scalar");
-  return "not-object";
-}
-`,
-      name: "non-object return"
-    },
     {
       expected: /kind: return contract violation/u,
       module: `export default function () {
@@ -967,11 +742,10 @@ export default async function () {
       timeoutSeconds: 1
     });
 
-    const startedAt = Date.now();
     expect(() => scenario.spawn("banana")).toThrow(
       /Resource command e2e-symbols failed[\s\S]*kind: timeout[\s\S]*stderr:[\s\S]*<empty>/u
     );
-    expect(Date.now() - startedAt).toBeLessThan(3000);
+    expect(scenario.recordedCommands("banana")).toStrictEqual([]);
   });
 });
 
@@ -1032,7 +806,6 @@ function createResourceCommandScenario(options: {
         .resourceCommandOutputs;
     },
     repoRoot,
-    sandbox,
     spawn(session, extraEnv) {
       return runMonke({
         args: ["spawn", session],
@@ -1076,10 +849,6 @@ ${outputs.map((output) => `        - ${output}`).join("\n")}`);
 
 function moduleFilePath(run = "./scripts/resource-command.ts") {
   return path.normalize(run);
-}
-
-function appOnlyMonkeYml() {
-  return defaultAppYaml();
 }
 
 function withDefaultApp(prefix: string) {

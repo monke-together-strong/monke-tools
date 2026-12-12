@@ -5,7 +5,7 @@ import type { LimitFunction } from "p-limit";
 
 import { errorMessage, MonkeError, ThrownValueSchema } from "./errors.ts";
 import type { SessionStateStore } from "./session-state-store.ts";
-import type { SessionMaterializationCheckpoint, SessionRepoState, SessionState } from "./types.ts";
+import type { SessionRepoState, SessionState } from "./types.ts";
 
 // Use separate limits so Repo materialization can run while other worktrees are prepared.
 const MAX_CONCURRENT_WORKTREE_PREPARATIONS = 4;
@@ -26,7 +26,7 @@ export interface SessionMaterializationNode<TPrepared, TResult> {
   dependencyRoots: string[];
   initialState: SessionRepoState;
   materialize: (options: {
-    checkpoint: (state: SessionRepoState, phase: SessionMaterializationCheckpoint) => void;
+    checkpoint: (state: SessionRepoState) => void;
     dependencyResults: Map<string, TResult>;
     existingState: SessionRepoState;
     prepared: TPrepared;
@@ -41,7 +41,6 @@ export interface SessionMaterializationNode<TPrepared, TResult> {
 
 export interface RunSessionMaterializationOptions<TPrepared, TResult> {
   nodes: SessionMaterializationNode<TPrepared, TResult>[];
-  onCheckpoint?: (checkpoint: SessionMaterializationCheckpoint) => void;
   retryCommand: string;
   rootSourceRoot: string;
   state: SessionState;
@@ -51,11 +50,7 @@ export interface RunSessionMaterializationOptions<TPrepared, TResult> {
 export async function runSessionMaterialization<TPrepared, TResult>(
   options: RunSessionMaterializationOptions<TPrepared, TResult>
 ) {
-  const owner = new SessionStateOwner(
-    options.store,
-    beginGeneration(options.state, options.nodes),
-    options.onCheckpoint
-  );
+  const owner = new SessionStateOwner(options.store, beginGeneration(options.state, options.nodes));
 
   const prepared = new Map<string, TPrepared>();
   const results = new Map<string, TResult>();
@@ -74,7 +69,7 @@ export async function runSessionMaterialization<TPrepared, TResult>(
       runPreparation(async () => {
         try {
           const completed = await node.prepare(owner.repo(node.sourceRoot), (state) => {
-            owner.replaceRepo(state, "worktree-ready");
+            owner.replaceRepo(state);
           });
 
           prepared.set(node.sourceRoot, completed.value);
@@ -83,8 +78,7 @@ export async function runSessionMaterialization<TPrepared, TResult>(
               phase: "prepared",
               reused: reusableRoots.has(node.sourceRoot),
               warnings: completed.warnings
-            }),
-            "preparation"
+            })
           );
 
           return true;
@@ -94,8 +88,7 @@ export async function runSessionMaterialization<TPrepared, TResult>(
               message: errorMessage(ThrownValueSchema.parse(cause)),
               phase: "preparation-failed",
               reused: reusableRoots.has(node.sourceRoot)
-            }),
-            "preparation"
+            })
           );
 
           return false;
@@ -147,13 +140,10 @@ export async function runSessionMaterialization<TPrepared, TResult>(
       (repo.preparationStatus === "prepared" || repo.preparationStatus === "warning")
   );
 
-  owner.replaceState(
-    {
-      ...owner.state,
-      generation: { ...owner.state.generation, status: complete ? "complete" : "incomplete" }
-    },
-    "generation-completion"
-  );
+  owner.replaceState({
+    ...owner.state,
+    generation: { ...owner.state.generation, status: complete ? "complete" : "incomplete" }
+  });
 
   if (!complete) {
     throw new MonkeError(formatFailureReceipt(owner.state, options));
@@ -191,8 +181,7 @@ async function materializeAfterPrerequisites<TPrepared, TResult>(options: {
     const blockedBy = options.node.dependencyRoots[blockingIndex];
     ok(blockedBy, "A blocked repo must identify its dependency");
     options.owner.replaceRepo(
-      transitionRepo(options.owner.repo(options.node.sourceRoot), { blockedBy, phase: "blocked" }),
-      "repo-result"
+      transitionRepo(options.owner.repo(options.node.sourceRoot), { blockedBy, phase: "blocked" })
     );
 
     return "blocked";
@@ -214,8 +203,8 @@ async function materializeAfterPrerequisites<TPrepared, TResult>(options: {
 
     try {
       const completed = await options.node.materialize({
-        checkpoint: (state, phase) => {
-          options.owner.replaceRepo(state, phase);
+        checkpoint: (state) => {
+          options.owner.replaceRepo(state);
         },
         dependencyResults: options.results,
         existingState: options.owner.repo(options.node.sourceRoot),
@@ -223,10 +212,7 @@ async function materializeAfterPrerequisites<TPrepared, TResult>(options: {
       });
 
       options.results.set(options.node.sourceRoot, completed.value);
-      options.owner.replaceRepo(
-        transitionRepo(completed.state, { phase: "materialized" }),
-        "repo-result"
-      );
+      options.owner.replaceRepo(transitionRepo(completed.state, { phase: "materialized" }));
 
       return "materialized";
     } catch (cause) {
@@ -234,8 +220,7 @@ async function materializeAfterPrerequisites<TPrepared, TResult>(options: {
         transitionRepo(options.owner.repo(options.node.sourceRoot), {
           message: errorMessage(ThrownValueSchema.parse(cause)),
           phase: "materialization-failed"
-        }),
-        "repo-result"
+        })
       );
 
       return "failed";
@@ -405,12 +390,10 @@ class SessionStateOwner {
 
   constructor(
     private readonly store: SessionStateStore,
-    state: SessionState,
-    private readonly onCheckpoint?: (checkpoint: SessionMaterializationCheckpoint) => void
+    state: SessionState
   ) {
     this.#state = state;
     this.store.checkpoint(state);
-    this.onCheckpoint?.("generation-start");
   }
 
   get state() {
@@ -424,7 +407,7 @@ class SessionStateOwner {
     return repo;
   }
 
-  replaceRepo(repo: SessionRepoState, checkpoint: SessionMaterializationCheckpoint) {
+  replaceRepo(repo: SessionRepoState) {
     const index = this.#state.repos.findIndex(
       (candidate) => candidate.sourceRoot === repo.sourceRoot
     );
@@ -432,12 +415,11 @@ class SessionStateOwner {
     ok(index !== -1, `Missing Session lifecycle state for ${repo.sourceRoot}`);
     const repos = [...this.#state.repos];
     repos[index] = repo;
-    this.replaceState({ ...this.#state, repos }, checkpoint);
+    this.replaceState({ ...this.#state, repos });
   }
 
-  replaceState(state: SessionState, checkpoint: SessionMaterializationCheckpoint) {
+  replaceState(state: SessionState) {
     this.store.checkpoint(state);
     this.#state = state;
-    this.onCheckpoint?.(checkpoint);
   }
 }

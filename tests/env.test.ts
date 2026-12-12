@@ -5,7 +5,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { rewriteManagedEnvFiles, seedWorktreeFiles } from "../src/env.ts";
 import type { AppConfig, RepoConfig } from "../src/types.ts";
-import { makeTempDir, read, write } from "./helpers.ts";
+import { captureThrowMessage, makeTempDir, read, write } from "./helpers.ts";
 
 describe("environment rewriting", () => {
   it("discovers env and local agent files with seedWorktreeFiles while pruning managed and dependency trees", () => {
@@ -73,35 +73,28 @@ IGNORED=keep
 `);
   });
 
-  it("rejects malformed or portless values in rewriteManagedEnvFiles", () => {
-    const sandbox = makeTempDir("env-invalid");
-    write(
-      sandbox,
-      "app/.env.local",
-      "DATABASE_URL=postgres://localhost/app\nBROKEN=localhost:5432\n"
-    );
-
-    expect(() => {
-      rewriteAppEnv(sandbox, new Map([["DATABASE_URL", 12_000]]));
-    }).toThrow(/Expected explicit port/u);
-
-    expect(() => {
-      rewriteAppEnv(sandbox, new Map([["BROKEN", 12_001]]));
-    }).toThrow(/Unsupported env value/u);
-  });
-
   it("redacts invalid managed env values in rewriteManagedEnvFiles errors", () => {
     const sandbox = makeTempDir("env-redacted-invalid");
     const envPath = path.join(sandbox, "app/.env.local");
-    const unsupportedValue = "fake_token_without_scheme_123";
+    const unsupportedValue = "localhost:5432";
+    const portless = "postgres://fake_user:secret@localhost/app";
     const malformedDsn = "postgres://fake_user:fake_password@[::1:5432/app";
     write(
       sandbox,
       "app/.env.local",
       `API_TOKEN=${unsupportedValue}
 DATABASE_URL=${malformedDsn}
+PORTLESS=${portless}
 `
     );
+
+    const portlessMessage = captureThrowMessage(() => {
+      rewriteAppEnv(sandbox, new Map([["PORTLESS", 12_002]]));
+    });
+
+    expect(portlessMessage).toContain(`Expected explicit port at ${envPath}:PORTLESS`);
+    expect(portlessMessage).toContain(`<redacted length=${portless.length}>`);
+    expect(portlessMessage).not.toContain("secret");
 
     const unsupportedMessage = captureThrowMessage(() => {
       rewriteAppEnv(sandbox, new Map([["API_TOKEN", 12_000]]));
@@ -150,14 +143,4 @@ function rewriteAppEnv(root: string, ports: Map<string, number>) {
   };
 
   rewriteManagedEnvFiles(repoConfig(root, [app]), root, ports, []);
-}
-
-function captureThrowMessage(action: () => void) {
-  try {
-    action();
-  } catch (cause) {
-    return cause instanceof Error ? cause.message : String(cause);
-  }
-
-  throw new Error("Expected action to throw");
 }

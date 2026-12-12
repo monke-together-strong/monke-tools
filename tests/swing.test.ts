@@ -22,7 +22,7 @@ import {
   installCodexUrlOpenShim,
   installWindowsCmdShim,
   makeTempDir,
-  readSpawnHintArguments,
+  readMtHintArguments,
   runMonke,
   runMonkeAsync,
   runMonkeCapturingFailure,
@@ -31,24 +31,6 @@ import {
 } from "./helpers.ts";
 
 describe("Swing", () => {
-  it("navigates via swing to an existing root repo Session worktree without creating one", () => {
-    const sandbox = makeTempDir("swing-session");
-    const home = path.join(sandbox, "home");
-
-    const repoRoot = createRepo(path.join(sandbox, "root"), {
-      "README.md": "hello\n"
-    });
-
-    runMonke({ args: ["spawn", "banana"], cwd: repoRoot, monkeHome: home });
-
-    const result = runMonke({ args: ["swing", "banana"], cwd: repoRoot, monkeHome: home });
-
-    const worktreeRoot = getExpectedWorktreePath(home, repoRoot, "banana");
-    expect(result.stdout).toBe(`${worktreeRoot}\n`);
-    expect(result.stderr).toContain(`Recorded Swing target ${worktreeRoot}`);
-    expect(result.stderr).toContain(`Switch to ${worktreeRoot}`);
-  });
-
   it("navigates from the swing picker to a Session worktree on another branch and warns", async () => {
     const sandbox = makeTempDir("swing-session-branch-mismatch");
     const home = path.join(sandbox, "home");
@@ -72,43 +54,10 @@ describe("Swing", () => {
     expect(result.stderr).toContain(
       `Session banana worktree ${worktreeRoot} is on branch unexpected instead of banana; swinging to it anyway`
     );
-  });
 
-  it("lets swing leave a managed Session worktree after its branch changes", () => {
-    const sandbox = makeTempDir("swing-current-session-branch-mismatch");
-    const home = path.join(sandbox, "home");
-
-    const repoRoot = createRepo(path.join(sandbox, "root"), {
-      "README.md": "hello\n"
-    });
-
-    runMonke({ args: ["spawn", "banana"], cwd: repoRoot, monkeHome: home });
-    const worktreeRoot = getExpectedWorktreePath(home, repoRoot, "banana");
-    git(worktreeRoot, ["switch", "-c", "unexpected"]);
-
-    const result = runMonke({ args: ["swing", "^"], cwd: worktreeRoot, monkeHome: home });
-
-    expect(result.stdout).toBe(`${repoRoot}\n`);
-    expect(result.stderr).toContain(`Switch to ${repoRoot}`);
-  });
-
-  it("detects a linked worktree outside Monke home by branch name during swing", () => {
-    const sandbox = makeTempDir("swing-linked-worktree");
-    const home = path.join(sandbox, "home");
-
-    const repoRoot = createRepo(path.join(sandbox, "root"), {
-      "README.md": "hello\n"
-    });
-
-    const worktreeRoot = path.join(sandbox, "ordinary-worktrees", "banana");
-    git(repoRoot, ["branch", "banana"]);
-    git(repoRoot, ["worktree", "add", worktreeRoot, "banana"]);
-
-    const result = runMonke({ args: ["swing", "banana"], cwd: repoRoot, monkeHome: home });
-
-    expect(result.stdout).toBe(`${worktreeRoot}\n`);
-    expect(result.stderr).toContain(`Recorded Swing target ${worktreeRoot}`);
-    expect(result.stderr).toContain(`Switch to ${worktreeRoot}`);
+    const back = runMonke({ args: ["swing", "^"], cwd: worktreeRoot, monkeHome: home });
+    expect(back.stdout).toBe(`${repoRoot}\n`);
+    expect(back.stderr).toContain(`Switch to ${repoRoot}`);
   });
 
   it("includes linked worktrees outside Monke home in the swing picker", async () => {
@@ -120,9 +69,13 @@ describe("Swing", () => {
     });
 
     runMonke({ args: ["spawn", "mango"], cwd: repoRoot, monkeHome: home });
-    const worktreeRoot = path.join(sandbox, "ordinary-worktrees", "banana");
-    git(repoRoot, ["branch", "banana"]);
-    git(repoRoot, ["worktree", "add", worktreeRoot, "banana"]);
+    const worktreeRoot = path.join(sandbox, "ordinary-worktrees", "z-ordinary");
+    git(repoRoot, ["branch", "z-ordinary"]);
+    git(repoRoot, ["worktree", "add", worktreeRoot, "z-ordinary"]);
+    git(worktreeRoot, ["commit", "--allow-empty", "-m", "newer"], {
+      GIT_AUTHOR_DATE: "2035-01-02T00:00:00Z",
+      GIT_COMMITTER_DATE: "2035-01-02T00:00:00Z"
+    });
     let prompt: SelectPrompt | undefined;
 
     const result = await runMonkeAsync({
@@ -132,12 +85,14 @@ describe("Swing", () => {
       onSelect(value) {
         prompt = value;
       },
-      selectValues: ["banana"]
+      selectValues: ["z-ordinary"]
     });
 
-    expect(prompt?.options.map((option) => option.value)).toStrictEqual(["mango", "banana"]);
-    expect(prompt?.options.map((option) => option.label)).toStrictEqual(["mango", "banana"]);
-    expect(result.stdout.endsWith(`${worktreeRoot}\n`)).toBeTruthy();
+    expect(prompt?.options.map((option) => option.value)).toStrictEqual(["z-ordinary", "mango"]);
+    expect(prompt?.options.map((option) => option.label)).toStrictEqual(["z-ordinary", "mango"]);
+    expect(result.stdout).toBe(`${worktreeRoot}\n`);
+    expect(result.stderr).toContain(`Recorded Swing target ${worktreeRoot}`);
+    expect(result.stderr).toContain(`Switch to ${worktreeRoot}`);
   });
 
   it("hides paths and lists recently updated Sessions first in the swing picker", async () => {
@@ -178,62 +133,6 @@ describe("Swing", () => {
     expect(prompt?.options.every((option) => option.hint === undefined)).toBeTruthy();
   });
 
-  it("sorts Sessions and ordinary worktrees by shared recency in the swing picker", async () => {
-    const sandbox = makeTempDir("swing-picker-shared-recency");
-    const home = path.join(sandbox, "home");
-
-    const repoRoot = createRepo(path.join(sandbox, "root"), {
-      "README.md": "hello\n"
-    });
-
-    runMonke({ args: ["spawn", "managed-older"], cwd: repoRoot, monkeHome: home });
-    const worktreeRoot = path.join(sandbox, "ordinary-worktrees", "ordinary-newer");
-    git(repoRoot, ["branch", "ordinary-newer"]);
-    git(repoRoot, ["worktree", "add", worktreeRoot, "ordinary-newer"]);
-    git(worktreeRoot, ["commit", "--allow-empty", "-m", "newer"], {
-      GIT_AUTHOR_DATE: "2035-01-02T00:00:00Z",
-      GIT_COMMITTER_DATE: "2035-01-02T00:00:00Z"
-    });
-    let prompt: SelectPrompt | undefined;
-
-    await runMonkeAsync({
-      args: ["swing"],
-      cwd: repoRoot,
-      monkeHome: home,
-      onSelect(value) {
-        prompt = value;
-      },
-      selectValues: ["managed-older"]
-    });
-
-    expect(prompt?.options.map((option) => option.value)).toStrictEqual([
-      "ordinary-newer",
-      "managed-older"
-    ]);
-  });
-
-  it("lets the swing picker select the Source checkout from a Session worktree", async () => {
-    const sandbox = makeTempDir("swing-picker-source");
-    const home = path.join(sandbox, "home");
-
-    const repoRoot = createRepo(path.join(sandbox, "root"), {
-      "README.md": "hello\n"
-    });
-
-    runMonke({ args: ["spawn", "banana"], cwd: repoRoot, monkeHome: home });
-    const worktreeRoot = getExpectedWorktreePath(home, repoRoot, "banana");
-
-    const result = await runMonkeAsync({
-      args: ["swing"],
-      cwd: worktreeRoot,
-      monkeHome: home,
-      selectValues: ["^"]
-    });
-
-    expect(result.stdout.endsWith(`${repoRoot}\n`)).toBeTruthy();
-    expect(result.stderr).toContain(repoRoot);
-  });
-
   it("omits the current target from the swing picker", async () => {
     const sandbox = makeTempDir("swing-picker-current-history");
     const home = path.join(sandbox, "home");
@@ -265,7 +164,8 @@ describe("Swing", () => {
     });
 
     expect(prompt?.options.map((option) => option.value)).toStrictEqual(["^", "banana"]);
-    expect(backToSource.stdout.endsWith(`${repoRoot}\n`)).toBeTruthy();
+    expect(backToSource.stdout).toBe(`${repoRoot}\n`);
+    expect(backToSource.stderr).toContain(`Switch to ${repoRoot}`);
   });
 
   it("suggests a runnable Spawn command when the Session does not exist", () => {
@@ -291,7 +191,7 @@ describe("Swing", () => {
     const hint = result.error?.message.match(/Run (?<command>mt spawn .+) to create it\./u)?.groups
       ?.command;
 
-    expect(readSpawnHintArguments(hint)).toStrictEqual(["spawn", session]);
+    expect(readMtHintArguments(hint)).toStrictEqual(["spawn", session]);
   });
 
   it("treats @ inside Session names as ordinary branch text during swing", () => {
@@ -307,6 +207,7 @@ describe("Swing", () => {
     const result = runMonke({ args: ["swing", "feature@alice"], cwd: repoRoot, monkeHome: home });
 
     const worktreeRoot = getExpectedWorktreePath(home, repoRoot, "feature@alice");
+    expect(result.stderr).toContain(`Recorded Swing target ${worktreeRoot}`);
     expect(result.stdout).toBe(`${worktreeRoot}\n`);
     expect(result.stderr).toContain(`Switch to ${worktreeRoot}`);
   });
@@ -774,6 +675,17 @@ apps:
       cwd: repoRoot,
       monkeHome: home
     });
+
+    const secondSwing = runMonke({
+      args: ["swing", "pr:84"],
+      binDirectory,
+      cwd: repoRoot,
+      monkeHome: home
+    });
+
+    expect(secondSwing.stdout).toBe(`${worktreeRoot}\n`);
+    expect(secondSwing.stderr).toContain(`Recorded Swing target ${worktreeRoot}`);
+
     const originalHead = git(worktreeRoot, ["rev-parse", "HEAD"]);
     git(repoRoot, ["switch", "-c", upstreamBranch, prBranch]);
     writeFileSync(path.join(repoRoot, "README.md"), "updated pr head\n", "utf-8");
@@ -792,50 +704,6 @@ apps:
     ).toThrow(`Local branch "${prBranch}" differs from PR #84 head`);
     expect(git(worktreeRoot, ["rev-parse", "HEAD"])).toBe(originalHead);
     expect(readFileSync(path.join(worktreeRoot, "README.md"), "utf-8")).toBe("pr head\n");
-  });
-
-  it("navigates via swing to an existing in-sync PR Session after re-fetching", () => {
-    const sandbox = makeTempDir("swing-pr-existing-in-sync");
-    const home = path.join(sandbox, "home");
-    const binDirectory = path.join(sandbox, "bin");
-    const prBranch = "feature/in-sync-pr";
-
-    const repoRoot = createRepo(path.join(sandbox, "root"), {
-      "README.md": "main\n"
-    });
-
-    installBareOrigin(sandbox, repoRoot);
-    pushReadmePullRequestHead(repoRoot, {
-      branch: prBranch,
-      contents: "pr head\n",
-      message: "pr head",
-      number: 85
-    });
-    installSwingGhShim(binDirectory, {
-      "85": {
-        headRefName: prBranch,
-        headRepository: { name: "root" },
-        headRepositoryOwner: { login: "owner" }
-      }
-    });
-    const worktreeRoot = getExpectedWorktreePath(home, repoRoot, prBranch);
-
-    runMonke({
-      args: ["swing", "pr:85"],
-      binDirectory,
-      cwd: repoRoot,
-      monkeHome: home
-    });
-
-    const secondSwing = runMonke({
-      args: ["swing", "pr:85"],
-      binDirectory,
-      cwd: repoRoot,
-      monkeHome: home
-    });
-
-    expect(secondSwing.stdout).toBe(`${worktreeRoot}\n`);
-    expect(secondSwing.stderr).toContain(`Recorded Swing target ${worktreeRoot}`);
   });
 
   it("rejects swing to a missing PR Session when a local PR branch diverges", () => {

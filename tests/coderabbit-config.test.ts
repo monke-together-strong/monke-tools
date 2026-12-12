@@ -179,7 +179,14 @@ reviews:
       "skills/references/internal/CODING_STANDARDS.md",
       `# Team baseline
 
-Follow the [shared rules](../imported/shared.md).
+Follow the [shared rules][shared].
+[External](https://example.com/rules.md)
+![Diagram](../imported/missing.md)
+[Section](#section)
+[Text](../imported/missing.txt)
+
+[shared]: ../imported/shared.md
+[unused]: ../imported/missing.md
 `
     );
     write(
@@ -195,7 +202,7 @@ Follow the [shared rules](../imported/shared.md).
     write(
       repoRoot,
       "skills/references/imported/naming.md",
-      "Use names from the domain glossary.\n"
+      "Use names from the domain glossary.\nReturn to the [baseline](../internal/CODING_STANDARDS.md).\n"
     );
 
     const rendered = renderConfig(repoRoot, "0123456789abcdef0123456789abcdef01234567");
@@ -224,28 +231,6 @@ Follow the [shared rules](../imported/shared.md).
     expect(rendered.yaml).toContain(
       "Generated from monke-together-strong/monke-tools@0123456789abcdef0123456789abcdef01234567"
     );
-  });
-
-  it("terminates cycles and follows used reference-style Markdown links once", () => {
-    const repoRoot = makeCodeRabbitRepo("coderabbit-config-cycle");
-    write(repoRoot, "config/coderabbit/template.yaml", "reviews:\n  path_instructions: []\n");
-    write(
-      repoRoot,
-      "skills/references/internal/CODING_STANDARDS.md",
-      "Read [shared].\n\n[shared]: ../imported/shared.md\n[unused]: ../imported/missing.md\n"
-    );
-    write(
-      repoRoot,
-      "skills/references/imported/shared.md",
-      "Return to the [baseline][root].\n\n[root]: ../internal/CODING_STANDARDS.md\n"
-    );
-
-    const rendered = renderConfig(repoRoot);
-
-    expect(rendered.sources).toStrictEqual([
-      "skills/references/internal/CODING_STANDARDS.md",
-      "skills/references/imported/shared.md"
-    ]);
   });
 
   it("fails clearly when a linked local Markdown file is missing", () => {
@@ -292,24 +277,6 @@ Follow the [shared rules](../imported/shared.md).
     expect(() => renderConfig(repoRoot)).toThrow(
       "Linked Markdown file is outside skills/references: skills/references/imported/outside.md"
     );
-  });
-
-  it("does not traverse external, image, anchor, or non-Markdown links", () => {
-    const repoRoot = makeCodeRabbitRepo("coderabbit-config-non-dependencies");
-    write(
-      repoRoot,
-      "skills/references/internal/CODING_STANDARDS.md",
-      [
-        "[External](https://example.com/rules.md)",
-        "![Diagram](../imported/missing.md)",
-        "[Section](#section)",
-        "[Text](../imported/missing.txt)"
-      ].join("\n")
-    );
-
-    const rendered = renderConfig(repoRoot);
-
-    expect(rendered.sources).toStrictEqual(["skills/references/internal/CODING_STANDARDS.md"]);
   });
 
   it("rejects a hand-authored path instruction that collides with the generated path", () => {

@@ -23,9 +23,7 @@ const SnapshotSchema = z.object({
   filePath: z.string(),
   members: z.array(
     z.object({
-      evidence: AuditEvidenceSchema.extend({
-        candidate: AuditEvidenceSchema.shape.candidate.partial({ role: true })
-      }).nullable(),
+      evidence: AuditEvidenceSchema.nullable(),
       mode: z.enum(["live", "gone", "stale", "unverified"]),
       sourceRoot: z.string(),
       worktreePath: z.string()
@@ -35,6 +33,7 @@ const SnapshotSchema = z.object({
   session: z.string().nullable()
 }) satisfies z.ZodType<SessionCleanupEvidence>;
 
+// Keep distinct blockers and ordered member outcomes from the capture at 0d9cd37.
 // An independent ownership audit supplied the expected decisions.
 // The anonymized fixture preserves which repos and worktrees belong to each Session.
 const inventory = z

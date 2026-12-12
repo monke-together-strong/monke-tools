@@ -41,10 +41,10 @@ import {
   prepareSource
 } from "./installation-fixtures.ts";
 import { createTestRuntime } from "./runtime-fixture.ts";
-import { prepareActiveRelease, release as catalogRelease } from "./update-fixtures.ts";
+import { release as catalogRelease } from "./update-fixtures.ts";
 
 describe("versioned installation lifecycle", () => {
-  it("preserves the original hashed lock when installing and seeding a legacy Release", async () => {
+  it("preserves the hashed lock when installing a legacy Release and detects later edits", async () => {
     const sandbox = makeTempDir("legacy-release-registry-seeding");
     const home = path.join(sandbox, "home");
     const monkeHome = path.join(sandbox, "monke-home");
@@ -118,27 +118,13 @@ describe("versioned installation lifecycle", () => {
     expect(
       readFileSync(path.join(home, ".codex/skills/monke-tools/imported/legacy/SKILL.md"), "utf-8")
     ).toBe(importedSkill);
-  });
 
-  it("lets current tooling check an unchanged legacy Release and detect changes to its lock", async () => {
-    const sandbox = makeTempDir("legacy-release-update-check");
-    const monkeHome = path.join(sandbox, "monke-home");
-    const installRoot = prepareActiveRelease(monkeHome, "1.2.3");
-    const legacyLock = '{"recipes":[],"version":3}\n';
-
-    const manifest = ReleaseInstallManifestSchema.parse(
-      JSON.parse(readFileSync(path.join(installRoot, "install-manifest.json"), "utf-8"))
-    );
-
-    manifest.guidanceHashes["skills.lock.json"] = hash("sha256", legacyLock, "hex");
-    write(installRoot, "skills.lock.json", legacyLock);
-    write(installRoot, "install-manifest.json", `${JSON.stringify(manifest)}\n`);
     let stderr = "";
 
     const runtime = createTestRuntime({
       architecture: "x64",
       cwd: sandbox,
-      env: { HOME: path.join(sandbox, "home"), MONKE_HOME: monkeHome },
+      env: { HOME: home, MONKE_HOME: monkeHome },
       onStderr(text) {
         stderr += text;
       },
@@ -427,78 +413,67 @@ describe("versioned installation lifecycle", () => {
     );
   });
 
-  it("asks for targets in an interactive Release install only after core activation", async () => {
-    const sandbox = makeTempDir("release-install-interactive");
-    const home = path.join(sandbox, "home");
-    const monkeHome = path.join(sandbox, "monke-home");
-    const release = prepareReleaseBundle(sandbox);
-    let activeWhenPrompted = false;
-
-    await activateRelease({
-      args: ["--interactive"],
-      bundleRoot: release.bundleRoot,
-      home,
-      monkeHome,
-      runtime: {
-        multiSelectValues: [["cursor"]],
-        onMultiSelect() {
-          activeWhenPrompted = existsSync(path.join(monkeHome, "current"));
-        }
-      },
-      sandbox
-    });
-
-    expect(activeWhenPrompted).toBeTruthy();
-    expect(readlinkSync(path.join(home, ".cursor", "skills", "monke-tools", "internal"))).toBe(
-      path.join(monkeHome, "installs", "release-1.2.3-linux-x64", "skills", "internal")
-    );
-  });
-
-  it("rejects known Global instruction failures before Release activation", async () => {
+  it("rejects known Global instruction and Skill conflicts across selected and deselected targets before activation", async () => {
     const sandbox = makeTempDir("release-install-preflight");
     const home = path.join(sandbox, "home");
     const monkeHome = path.join(sandbox, "monke-home");
     const release = prepareReleaseBundle(sandbox);
-    mkdirSync(path.join(home, ".codex", "AGENTS.md"), { recursive: true });
+    saveGlobalMonkeConfig(monkeHome, {
+      skillInstallPreference: { targets: [{ kind: "claude" }] },
+      version: 1
+    });
+    const claude = path.join(home, ".claude", "CLAUDE.md");
+    const codex = path.join(home, ".codex", "AGENTS.md");
+    const collision = path.join(home, ".cursor", "skills", "monke-tools", "internal");
+    mkdirSync(claude, { recursive: true });
+    mkdirSync(codex, { recursive: true });
+    mkdirSync(collision, { recursive: true });
 
-    await expect(
-      activateRelease({
-        args: ["--targets", "codex"],
-        bundleRoot: release.bundleRoot,
-        home,
-        monkeHome,
-        sandbox
-      })
-    ).rejects.toThrow(/Global agent instructions/u);
+    const activation = activateRelease({
+      args: ["--targets", "codex", "cursor"],
+      bundleRoot: release.bundleRoot,
+      home,
+      monkeHome,
+      runtime: { env: { CLAUDE_CONFIG_DIR: path.dirname(claude) } },
+      sandbox
+    });
 
+    await expect(activation).rejects.toThrow(`Global agent instructions at ${claude}`);
+    await expect(activation).rejects.toThrow(`Global agent instructions at ${codex}`);
+    await expect(activation).rejects.toThrow(
+      `Refusing to overwrite non-managed Skill folder at ${collision}`
+    );
     expect(existsSync(path.join(monkeHome, "current"))).toBeFalsy();
     expect(existsSync(path.join(monkeHome, "installs"))).toBeFalsy();
   });
 
-  it.each([
-    ["read-only", 0o555],
-    ["unsearchable", 0o666]
-  ])("rejects a %s Skill destination before Release activation", async (_state, mode) => {
+  it("rejects read-only and unsearchable Skill destinations before Release activation", async () => {
     const sandbox = makeTempDir("release-install-read-only-skills");
     const home = path.join(sandbox, "home");
     const monkeHome = path.join(sandbox, "monke-home");
     const release = prepareReleaseBundle(sandbox);
-    const skillRoot = path.join(home, ".codex", "skills");
-    mkdirSync(skillRoot, { recursive: true });
-    chmodSync(skillRoot, mode);
+    const readOnly = path.join(home, ".codex", "skills");
+    const unsearchable = path.join(home, ".cursor", "skills");
+    mkdirSync(readOnly, { recursive: true });
+    mkdirSync(unsearchable, { recursive: true });
 
     try {
-      await expect(
-        activateRelease({
-          args: ["--targets", "codex"],
-          bundleRoot: release.bundleRoot,
-          home,
-          monkeHome,
-          sandbox
-        })
-      ).rejects.toThrow(/destination preflight failed[\s\S]*not writable/u);
+      chmodSync(readOnly, 0o555);
+      chmodSync(unsearchable, 0o666);
+
+      const activation = activateRelease({
+        args: ["--targets", "codex", "cursor"],
+        bundleRoot: release.bundleRoot,
+        home,
+        monkeHome,
+        sandbox
+      });
+
+      await expect(activation).rejects.toThrow(`not writable and searchable: ${readOnly}`);
+      await expect(activation).rejects.toThrow(`not writable and searchable: ${unsearchable}`);
     } finally {
-      chmodSync(skillRoot, 0o755);
+      chmodSync(readOnly, 0o755);
+      chmodSync(unsearchable, 0o755);
     }
 
     expect(existsSync(path.join(monkeHome, "current"))).toBeFalsy();
@@ -525,138 +500,85 @@ describe("versioned installation lifecycle", () => {
     expect(existsSync(monkeHome)).toBeFalsy();
   });
 
-  it.each(["destination", "parent"])(
-    "rejects an unwritable Global instruction %s before Release activation",
-    async (unwritablePathKind) => {
-      const sandbox = makeTempDir("release-install-unwritable-instructions");
-      const home = path.join(sandbox, "home");
-      const monkeHome = path.join(sandbox, "monke-home");
-      const release = prepareReleaseBundle(sandbox);
-      const configDirectory = path.join(home, ".codex");
-      const instructionsPath = path.join(home, ".codex", "AGENTS.md");
-
-      if (unwritablePathKind === "destination") {
-        write(home, ".codex/AGENTS.md", "User instructions.\n");
-        chmodSync(instructionsPath, 0o444);
-      } else {
-        mkdirSync(configDirectory, { recursive: true });
-        chmodSync(configDirectory, 0o555);
-      }
-
-      try {
-        await expect(
-          activateRelease({
-            args: ["--targets", "codex"],
-            bundleRoot: release.bundleRoot,
-            home,
-            monkeHome,
-            sandbox
-          })
-        ).rejects.toThrow(/not writable/u);
-      } finally {
-        chmodSync(
-          unwritablePathKind === "destination" ? instructionsPath : configDirectory,
-          unwritablePathKind === "destination" ? 0o644 : 0o755
-        );
-      }
-
-      expect(existsSync(path.join(monkeHome, "current"))).toBeFalsy();
-      expect(existsSync(path.join(monkeHome, "installs"))).toBeFalsy();
-    }
-  );
-
-  it("preflights saved deselected Global instructions before Release activation", async () => {
-    const sandbox = makeTempDir("release-install-saved-target-preflight");
+  it("rejects unwritable Global instruction files and parents before Release activation", async () => {
+    const sandbox = makeTempDir("release-install-unwritable-instructions");
     const home = path.join(sandbox, "home");
     const monkeHome = path.join(sandbox, "monke-home");
     const release = prepareReleaseBundle(sandbox);
-    saveGlobalMonkeConfig(monkeHome, {
-      skillInstallPreference: { targets: [{ kind: "claude" }] },
-      version: 1
-    });
-    mkdirSync(path.join(home, ".claude", "CLAUDE.md"), { recursive: true });
+    const file = path.join(home, ".codex", "AGENTS.md");
+    // Keep the instruction parent separate so the Skill destination itself is writable.
+    const parent = path.join(sandbox, "claude-config");
+    write(home, ".codex/AGENTS.md", "User instructions.\n");
+    mkdirSync(parent);
 
-    await expect(
-      activateRelease({
-        args: ["--targets", "cursor"],
+    try {
+      chmodSync(file, 0o444);
+      chmodSync(parent, 0o555);
+
+      const activation = activateRelease({
+        args: ["--targets", "codex", "claude"],
         bundleRoot: release.bundleRoot,
         home,
         monkeHome,
+        runtime: { env: { CLAUDE_CONFIG_DIR: parent } },
         sandbox
-      })
-    ).rejects.toThrow(/Global agent instructions/u);
+      });
+
+      await expect(activation).rejects.toThrow(
+        `Global agent instructions are not writable: ${file}`
+      );
+      await expect(activation).rejects.toThrow(
+        `Global agent instructions parent is not writable and searchable: ${parent}`
+      );
+    } finally {
+      chmodSync(file, 0o644);
+      chmodSync(parent, 0o755);
+    }
 
     expect(existsSync(path.join(monkeHome, "current"))).toBeFalsy();
     expect(existsSync(path.join(monkeHome, "installs"))).toBeFalsy();
   });
 
-  it.each(["absent", "unmanaged"])(
-    "treats saved deselected %s Global instructions as a no-op during preflight",
-    async (instructionState) => {
-      const sandbox = makeTempDir("release-install-noop-removal-preflight");
-      const home = path.join(sandbox, "home");
-      const monkeHome = path.join(sandbox, "monke-home");
-      const release = prepareReleaseBundle(sandbox);
-      const claudeDirectory = path.join(home, ".claude");
-      const instructionsPath = path.join(claudeDirectory, "CLAUDE.md");
-      saveGlobalMonkeConfig(monkeHome, {
-        skillInstallPreference: { targets: [{ kind: "claude" }] },
-        version: 1
-      });
-
-      if (instructionState === "unmanaged") {
-        write(home, ".claude/CLAUDE.md", "User instructions.\n");
-        chmodSync(instructionsPath, 0o444);
-      } else {
-        mkdirSync(claudeDirectory, { recursive: true });
-        chmodSync(claudeDirectory, 0o555);
-      }
-
-      const protectedPath = instructionState === "unmanaged" ? instructionsPath : claudeDirectory;
-      const originalMode = lstatSync(protectedPath).mode;
-
-      try {
-        await activateRelease({
-          args: ["--targets", "cursor"],
-          bundleRoot: release.bundleRoot,
-          home,
-          monkeHome,
-          sandbox
-        });
-        expect(
-          existsSync(instructionsPath) ? readFileSync(instructionsPath, "utf-8") : undefined
-        ).toBe(instructionState === "unmanaged" ? "User instructions.\n" : undefined);
-        expect(lstatSync(protectedPath).mode).toBe(originalMode);
-      } finally {
-        chmodSync(protectedPath, instructionState === "unmanaged" ? 0o644 : 0o755);
-      }
-
-      expect(readlinkSync(path.join(monkeHome, "current"))).toBe(
-        path.join("installs", "release-1.2.3-linux-x64")
-      );
-    }
-  );
-
-  it("fails on predictable Skill projection collisions before Release activation", async () => {
-    const sandbox = makeTempDir("release-install-projection-failure");
+  it("treats saved deselected absent and unmanaged Global instructions as a no-op during preflight", async () => {
+    const sandbox = makeTempDir("release-install-noop-removal-preflight");
     const home = path.join(sandbox, "home");
     const monkeHome = path.join(sandbox, "monke-home");
     const release = prepareReleaseBundle(sandbox);
-    mkdirSync(path.join(home, ".codex", "skills", "monke-tools", "internal"), {
-      recursive: true
+    const claudeDirectory = path.join(home, ".claude");
+    const instructionsPath = path.join(home, ".codex", "AGENTS.md");
+    saveGlobalMonkeConfig(monkeHome, {
+      skillInstallPreference: { targets: [{ kind: "claude" }, { kind: "codex" }] },
+      version: 1
     });
 
-    await expect(
-      activateRelease({
-        args: ["--targets", "codex"],
+    mkdirSync(claudeDirectory, { recursive: true });
+    write(home, ".codex/AGENTS.md", "User instructions.\n");
+
+    try {
+      chmodSync(claudeDirectory, 0o555);
+      chmodSync(instructionsPath, 0o444);
+      const originalFileMode = lstatSync(instructionsPath).mode;
+      const originalDirectoryMode = lstatSync(claudeDirectory).mode;
+      await activateRelease({
+        args: ["--targets", "cursor"],
         bundleRoot: release.bundleRoot,
         home,
         monkeHome,
+        runtime: { env: { CLAUDE_CONFIG_DIR: claudeDirectory } },
         sandbox
-      })
-    ).rejects.toThrow(/preflight failed[\s\S]*Refusing to overwrite non-managed Skill folder/u);
+      });
+      expect(existsSync(path.join(claudeDirectory, "CLAUDE.md"))).toBeFalsy();
+      expect(readFileSync(instructionsPath, "utf-8")).toBe("User instructions.\n");
+      expect(lstatSync(instructionsPath).mode).toBe(originalFileMode);
+      expect(lstatSync(claudeDirectory).mode).toBe(originalDirectoryMode);
+    } finally {
+      chmodSync(instructionsPath, 0o644);
+      chmodSync(claudeDirectory, 0o755);
+    }
 
-    expect(existsSync(path.join(monkeHome, "current"))).toBeFalsy();
+    expect(readlinkSync(path.join(monkeHome, "current"))).toBe(
+      path.join("installs", "release-1.2.3-linux-x64")
+    );
   });
 
   it("leaves the new Release install active on Codiff failure after activation", async () => {
@@ -844,37 +766,50 @@ describe("versioned installation lifecycle", () => {
     chmodSync(path.join(home, ".local", "bin"), 0o755);
   });
 
-  it("replaces a Release install during Local install refresh and projects source-backed guidance", async () => {
+  it("replaces a Release install and keeps its post-activation target selection during Local refresh", async () => {
     const sandbox = makeTempDir("release-to-local-refresh");
     const home = path.join(sandbox, "home");
     const monkeHome = path.join(sandbox, "monke-home");
     const sourceCheckout = path.join(sandbox, "source");
     const release = prepareReleaseBundle(sandbox);
     prepareSource(sourceCheckout);
+    const releaseInstall = path.join(monkeHome, "installs", "release-1.2.3-linux-x64");
+    const projection = path.join(home, ".cursor", "skills", "monke-tools", "internal");
+    let activeWhenPrompted = false;
 
     await activateRelease({
-      args: ["--targets", "codex"],
+      args: ["--interactive"],
       bundleRoot: release.bundleRoot,
       home,
       monkeHome,
+      runtime: {
+        multiSelectValues: [["cursor"]],
+        onMultiSelect() {
+          activeWhenPrompted = existsSync(path.join(monkeHome, "current"));
+        }
+      },
       sandbox
     });
-    const releaseInstall = path.join(monkeHome, "installs", "release-1.2.3-linux-x64");
+    expect(activeWhenPrompted).toBeTruthy();
+    expect(readlinkSync(projection)).toBe(path.join(releaseInstall, "skills", "internal"));
 
     await activateLocal({
       home,
       installId: "local-after-release",
       monkeHome,
-      sourceCheckout
+      sourceCheckout,
+      targetKinds: []
     });
 
     expect(readlinkSync(path.join(monkeHome, "current"))).toBe(
       path.join("installs", "local-after-release")
     );
     expect(existsSync(releaseInstall)).toBeTruthy();
-    expect(readlinkSync(path.join(home, ".codex", "skills", "monke-tools", "internal"))).toBe(
-      path.join(sourceCheckout, "skills", "internal")
-    );
+    expect(loadGlobalMonkeConfig(monkeHome)).toStrictEqual({
+      skillInstallPreference: { targets: [{ kind: "cursor" }] },
+      version: 1
+    });
+    expect(readlinkSync(projection)).toBe(path.join(sourceCheckout, "skills", "internal"));
   });
 
   it("prints Monke home with mt home while the Installation mutation lock is held", async () => {
@@ -901,7 +836,7 @@ describe("versioned installation lifecycle", () => {
     expect(existsSync(lockPath)).toBeTruthy();
   });
 
-  it("keeps the stable command link and only one predecessor during Local install refresh", async () => {
+  it("keeps the stable command link and a single predecessor across failed and successful Local refreshes", async () => {
     const sandbox = makeTempDir("local-install-retention");
     const home = path.join(sandbox, "home");
     const monkeHome = path.join(sandbox, "monke-home");
@@ -923,62 +858,7 @@ describe("versioned installation lifecycle", () => {
     );
     writeCollisionRecovery(path.join(monkeHome, "install-backups", "local-first"), null);
     await activateLocal({ home, installId: "local-second", monkeHome, sourceCheckout });
-    await activateLocal({ home, installId: "local-third", monkeHome, sourceCheckout });
 
-    expect(readlinkSync(stableCommand)).toBe(path.join(monkeHome, "current", "mt"));
-    expect(lstatSync(stableCommand).ino).toBe(originalStableLink.ino);
-    expect(existsSync(path.join(monkeHome, "installs", "local-first"))).toBeFalsy();
-    expect(existsSync(path.join(monkeHome, "installs", "local-second"))).toBeTruthy();
-    expect(existsSync(path.join(monkeHome, "installs", "local-third"))).toBeTruthy();
-    expect(existsSync(path.join(monkeHome, "install-backups"))).toBeFalsy();
-    expect(existsSync(unvalidatedInstall)).toBeTruthy();
-    expect(
-      lstatSync(path.join(monkeHome, "installs", "release-external")).isSymbolicLink()
-    ).toBeTruthy();
-  });
-
-  it("preserves the configured Skill preference during Local install refresh", async () => {
-    const sandbox = makeTempDir("local-install-config");
-    const home = path.join(sandbox, "home");
-    const monkeHome = path.join(sandbox, "monke-home");
-    const sourceCheckout = path.join(sandbox, "source");
-    prepareSource(sourceCheckout);
-    write(
-      monkeHome,
-      "config.yml",
-      `version: 1
-skillInstallPreference:
-  targets:
-    - kind: cursor
-`
-    );
-
-    await activateLocal({
-      home,
-      installId: "local-preferred",
-      monkeHome,
-      sourceCheckout,
-      targetKinds: []
-    });
-
-    expect(loadGlobalMonkeConfig(monkeHome)).toStrictEqual({
-      skillInstallPreference: { targets: [{ kind: "cursor" }] },
-      version: 1
-    });
-    expect(readlinkSync(path.join(home, ".cursor", "skills", "monke-tools", "internal"))).toBe(
-      path.join(sourceCheckout, "skills", "internal")
-    );
-  });
-
-  it("preserves the previous Active tool install and skips cleanup on failed activation", async () => {
-    const sandbox = makeTempDir("local-install-failed-activation");
-    const home = path.join(sandbox, "home");
-    const monkeHome = path.join(sandbox, "monke-home");
-    const sourceCheckout = path.join(sandbox, "source");
-    prepareSource(sourceCheckout);
-
-    await activateLocal({ home, installId: "local-first", monkeHome, sourceCheckout });
-    await activateLocal({ home, installId: "local-second", monkeHome, sourceCheckout });
     const missingStage = path.join(monkeHome, "install-staging", "local-missing");
 
     await expect(
@@ -1020,6 +900,19 @@ skillInstallPreference:
     );
     expect(existsSync(path.join(monkeHome, "installs", "local-first"))).toBeTruthy();
     expect(existsSync(path.join(monkeHome, "installs", "local-second"))).toBeTruthy();
+
+    await activateLocal({ home, installId: "local-third", monkeHome, sourceCheckout });
+
+    expect(readlinkSync(stableCommand)).toBe(path.join(monkeHome, "current", "mt"));
+    expect(lstatSync(stableCommand).ino).toBe(originalStableLink.ino);
+    expect(existsSync(path.join(monkeHome, "installs", "local-first"))).toBeFalsy();
+    expect(existsSync(path.join(monkeHome, "installs", "local-second"))).toBeTruthy();
+    expect(existsSync(path.join(monkeHome, "installs", "local-third"))).toBeTruthy();
+    expect(existsSync(path.join(monkeHome, "install-backups"))).toBeFalsy();
+    expect(existsSync(unvalidatedInstall)).toBeTruthy();
+    expect(
+      lstatSync(path.join(monkeHome, "installs", "release-external")).isSymbolicLink()
+    ).toBeTruthy();
   });
 
   it("preflights predictable Skill collisions during Local install refresh before activation", async () => {

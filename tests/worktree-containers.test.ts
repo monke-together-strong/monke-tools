@@ -191,6 +191,11 @@ describe("worktree container cleanup", () => {
           running: false,
           workingDir: path.join(ordinaryPath, "apps/api")
         },
+        {
+          id: "cid-subdir",
+          project: "exp-proj",
+          workingDir: path.join(ordinaryPath, "removed-service")
+        },
         { id: "cid-source", project: "shared-proj", workingDir: root }
       ]
     });
@@ -203,6 +208,9 @@ describe("worktree container cleanup", () => {
     });
 
     expect(existsSync(ordinaryPath)).toBeFalsy();
+    expect(result.stderr).toContain("no longer exists (cid-subdir (exp-proj))");
+    expect(result.stderr).toContain("leaving it for explicit manual removal");
+    expect(result.stderr).not.toContain("Compose project exp-proj also has containers outside");
     expect(result.stderr).toContain("Compose project shared-proj also has containers outside");
 
     const calls = readDockerLog(logFile);
@@ -210,6 +218,7 @@ describe("worktree container cleanup", () => {
     expect(calls).toContain("rm cid-own");
     expect(calls).toContain("stop -t 10 cid-nested");
     expect(calls).toContain("rm cid-nested");
+    expect(calls.some((line) => line.includes("cid-subdir"))).toBeFalsy();
     expect(calls.some((line) => line.includes("cid-source"))).toBeFalsy();
     expect(calls.some((line) => line.startsWith("network "))).toBeFalsy();
     expect(calls.some((line) => line.startsWith("compose "))).toBeFalsy();
@@ -241,43 +250,6 @@ describe("worktree container cleanup", () => {
 
     const calls = readDockerLog(logFile);
     expect(calls.some((line) => line.startsWith("stop ") || line.startsWith("rm "))).toBeFalsy();
-  });
-
-  it("warns without deleting containers whose recorded subdirectory was deleted inside a live worktree", () => {
-    const sandbox = makeTempDir("containers-deleted-subdir");
-    const home = path.join(sandbox, "home");
-    const binDirectory = path.join(sandbox, "bin");
-    const logFile = path.join(sandbox, "docker.log");
-    const root = createRepo(path.join(sandbox, "root"), { "README.md": "base\n" });
-    const ordinaryPath = path.join(sandbox, "t3", "deleted-subdir");
-    git(root, ["worktree", "add", "-b", "feature/deleted-subdir", ordinaryPath]);
-    const deletedSubdir = path.join(ordinaryPath, "removed-service");
-
-    installDockerStub(binDirectory, logFile, {
-      containers: [
-        { id: "cid-live", project: "subdir-proj", workingDir: ordinaryPath },
-        { id: "cid-subdir", project: "subdir-proj", workingDir: deletedSubdir }
-      ]
-    });
-
-    const result = runMonke({
-      args: ["chop", ordinaryPath],
-      binDirectory,
-      cwd: root,
-      monkeHome: home
-    });
-
-    expect(existsSync(ordinaryPath)).toBeFalsy();
-    expect(result.stderr).toContain("no longer exists (cid-subdir (subdir-proj))");
-    expect(result.stderr).toContain("leaving it for explicit manual removal");
-    // The deleted subdirectory is inside the worktree, so the project is not shared with outside containers.
-    expect(result.stderr).not.toContain("also has containers outside");
-
-    const calls = readDockerLog(logFile);
-    expect(calls).toContain("rm cid-live");
-    expect(
-      calls.some((line) => line.includes("cid-subdir") && !line.startsWith("ps "))
-    ).toBeFalsy();
   });
 
   it("is a silent no-op when the docker binary is missing from PATH", () => {

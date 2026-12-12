@@ -484,7 +484,6 @@ async function updateSkills(
 
       // oxlint-disable-next-line no-await-in-loop -- Interactive slug-replacement prompts must complete before publishing the recipe.
       const stagedGuidance = await resolveUpdatedGuidance({
-        confirmSlugReplacement: promptForSlugReplacement,
         declaredGuidance: installOutput.declaredGuidance,
         interactive,
         preserveImportKinds: repo,
@@ -883,7 +882,6 @@ function validateImportedGuidanceDirectoriesAreTracked(
 }
 
 async function resolveUpdatedGuidance(options: {
-  confirmSlugReplacement: (request: SlugReplacementRequest) => boolean | Promise<boolean>;
   declaredGuidance: SkillImportRecipeSkill[];
   interactive: boolean;
   preserveImportKinds?: boolean;
@@ -922,7 +920,6 @@ async function resolveUpdatedGuidance(options: {
 }
 
 async function resolveStagedSkillReplacements(options: {
-  confirmSlugReplacement: (request: SlugReplacementRequest) => boolean | Promise<boolean>;
   interactive: boolean;
   recipe: SkillImportRecipe;
   source: string;
@@ -986,7 +983,7 @@ async function resolveStagedSkillReplacements(options: {
 
   for (const replacement of replacements) {
     // oxlint-disable-next-line no-await-in-loop -- Wait for each confirmation answer before showing the next prompt.
-    const accepted = await options.confirmSlugReplacement(replacement);
+    const accepted = await promptForSlugReplacement(replacement);
 
     if (!accepted) {
       throw new MonkeError(renderSlugMismatchMessage(recipe.source, missingSlugs, unexpectedSlugs));

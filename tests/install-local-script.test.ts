@@ -85,34 +85,6 @@ function parseActivation(line: string) {
 }
 
 describe("Local install refresh script", () => {
-  it("recovers an installation lock left by a dead process", () => {
-    const sandbox = makeTempDir("install-local-dead-lock");
-    const checkout = path.join(sandbox, "checkout");
-    const binDirectory = path.join(sandbox, "bin");
-    const monkeHome = path.join(sandbox, "monke-home");
-    const lockPath = path.join(monkeHome, "locks", "installation.lock");
-    prepareInstallFixture(checkout, binDirectory, false);
-    mkdirSync(path.dirname(lockPath), { recursive: true });
-    writeFileSync(lockPath, '{"acquiredAt":0,"pid":999999999}\n', "utf-8");
-
-    const result = spawnSync("sh", [path.join(checkout, "scripts", "install-local.sh")], {
-      cwd: checkout,
-      encoding: "utf-8",
-      env: {
-        ...process.env,
-        BUN_LOG: path.join(sandbox, "bun.log"),
-        HOME: path.join(sandbox, "home"),
-        MONKE_HOME: monkeHome,
-        MONKE_TOOLS_LOG: path.join(sandbox, "monke-tools.log"),
-        PATH: `${binDirectory}:/usr/bin:/bin`
-      }
-    });
-
-    expect(result.status).toBe(0);
-    expect(existsSync(lockPath)).toBeFalsy();
-    expect(existsSync(`${lockPath}.reclaim`)).toBeFalsy();
-  });
-
   it("builds a unique versioned Local install and delegates activation with provenance", () => {
     const sandbox = makeTempDir("install-local-script");
     const checkout = path.join(sandbox, "source checkout");
@@ -184,7 +156,7 @@ esac
     expect(existsSync(path.join(monkeHome, "locks", "installation.lock"))).toBeFalsy();
   });
 
-  it("gives two builds from the same commit distinct install identities", () => {
+  it("recovers a dead installation lock and gives repeated builds distinct install identities", () => {
     const sandbox = makeTempDir("install-local-unique");
     const checkout = path.join(sandbox, "checkout");
     const binDirectory = path.join(sandbox, "bin");
@@ -193,6 +165,10 @@ esac
     const bunLog = path.join(sandbox, "bun.log");
     const monkeToolsLog = path.join(sandbox, "monke-tools.log");
     prepareInstallFixture(checkout, binDirectory, false);
+
+    const lockPath = path.join(monkeHome, "locks", "installation.lock");
+    mkdirSync(path.dirname(lockPath), { recursive: true });
+    writeFileSync(lockPath, '{"acquiredAt":0,"pid":999999999}\n', "utf-8");
 
     const environment = {
       ...process.env,
@@ -211,6 +187,8 @@ esac
       });
 
       expect(result.status).toBe(0);
+      expect(existsSync(lockPath)).toBeFalsy();
+      expect(existsSync(`${lockPath}.reclaim`)).toBeFalsy();
     }
 
     const installIdentities = readFileSync(monkeToolsLog, "utf-8")
@@ -227,7 +205,7 @@ esac
 
   it.each([
     { label: "tracked source", name: "src/index.ts" },
-    ...["café.txt", "-notes.txt", "-"].map((name) => ({ label: `untracked ${name}`, name }))
+    ...["-café.txt", "-"].map((name) => ({ label: `untracked ${name}`, name }))
   ])("aborts before activation when $label changes during compilation", ({ name }) => {
     const sandbox = makeTempDir("install-local-source-change");
 
@@ -258,7 +236,10 @@ esac
     });
 
     expect(result.status).not.toBe(0);
-    expect(result.stderr).toContain("Source checkout changed while");
+    expect(readFileSync(changedFile, "utf-8")).toBe("after\n");
+    expect(result.stderr).toContain(
+      "Source checkout changed while the Local tool install was running"
+    );
     expect(existsSync(monkeToolsLog)).toBeFalsy();
     expect(existsSync(path.join(monkeHome, "current"))).toBeFalsy();
   });

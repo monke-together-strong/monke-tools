@@ -18,6 +18,7 @@ import { runCliAsync } from "../src/index.ts";
 import type { MultiSelectPrompt } from "../src/types.ts";
 import { makeTempDir, write, writeGlobalInstructionsSource } from "./helpers.ts";
 import { createTestRuntime } from "./runtime-fixture.ts";
+import { selectActiveLocalInstall, selectActiveReleaseInstall } from "./skills-fixtures.ts";
 
 function managedInstructions(body: string) {
   return `<!-- monke-rules:start -->
@@ -44,63 +45,13 @@ function skillsEnvironment(osHome: string, monkeHome: string) {
   };
 }
 
-function selectActiveLocalInstall(monkeHome: string, sourceCheckout: string) {
-  const installId = "local-fixture";
-  write(
-    monkeHome,
-    `installs/${installId}/install-manifest.json`,
-    `${JSON.stringify(
-      {
-        createdAt: "2026-08-20T12:34:56.000Z",
-        createdBy: "bun run install:local",
-        installId,
-        installKind: "local",
-        minimumCodiffVersion: "1.9.0",
-        platform: "darwin-arm64",
-        schemaVersion: 1,
-        sourceCheckout,
-        sourceCommit: "0123456789abcdef0123456789abcdef01234567",
-        sourceDirty: false,
-        toolBuildIdentity: "local+0123456"
-      },
-      null,
-      2
-    )}\n`
-  );
-  symlinkSync(path.join("installs", installId), path.join(monkeHome, "current"), "dir");
-}
-
-function selectActiveReleaseInstall(monkeHome: string) {
-  const installId = "release-1.2.3-linux-x64";
-  write(
-    monkeHome,
-    `installs/${installId}/install-manifest.json`,
-    `${JSON.stringify({
-      artifactDigest: "0".repeat(64),
-      artifactName: "monke-tools-v1.2.3-linux-x64.tar.gz",
-      createdAt: "2026-08-20T12:34:56.000Z",
-      guidanceHashes: {},
-      installKind: "release",
-      minimumCodiffVersion: "1.9.0",
-      platform: "linux-x64",
-      releaseTag: "monke-tools-v1.2.3",
-      releaseVersion: "1.2.3",
-      schemaVersion: 1,
-      sourceCommit: "0123456789abcdef0123456789abcdef01234567",
-      toolBuildIdentity: "1.2.3"
-    })}\n`
-  );
-  symlinkSync(path.join("installs", installId), path.join(monkeHome, "current"), "dir");
-}
-
 describe("skills CLI", () => {
   it("carries local sources and invocation policy into the new projection on target reconfiguration", async () => {
     const sandbox = makeTempDir("skills-configure-local-sources");
     const monkeHome = path.join(sandbox, "monke-home");
     const osHome = path.join(sandbox, "home");
     const source = path.join(sandbox, "private-skills");
-    selectActiveReleaseInstall(monkeHome);
-    writeSkillSource(path.join(monkeHome, "installs", "release-1.2.3-linux-x64"));
+    writeSkillSource(selectActiveReleaseInstall(monkeHome));
     write(
       source,
       "typography/SKILL.md",
@@ -253,64 +204,6 @@ describe("skills CLI", () => {
     expect(existsSync(flatManifest)).toBeFalsy();
   });
 
-  it("installs shared Global agent instructions for Codex, Claude, and Antigravity during mt skills local-install", async () => {
-    const sandbox = makeTempDir("skills-local-install-instructions");
-    const monkeHome = path.join(sandbox, "monke-home");
-    const osHome = path.join(sandbox, "home");
-    const sourceCheckout = path.join(sandbox, "source");
-    writeSkillSource(sourceCheckout);
-    selectActiveLocalInstall(monkeHome, sourceCheckout);
-
-    await runCliAsync(
-      [
-        "skills",
-        "local-install",
-        sourceCheckout,
-        "--targets",
-        "codex",
-        "claude",
-        "antigravity",
-        "cursor"
-      ],
-      createTestRuntime({
-        cwd: sandbox,
-        env: skillsEnvironment(osHome, monkeHome),
-        onStderr() {},
-        onStdout() {}
-      })
-    );
-
-    const expected = managedInstructions("Team baseline.\n");
-    expect(readFileSync(path.join(osHome, ".codex", "AGENTS.md"), "utf-8")).toBe(expected);
-    expect(readFileSync(path.join(osHome, ".claude", "CLAUDE.md"), "utf-8")).toBe(expected);
-    expect(readFileSync(path.join(osHome, ".gemini", "GEMINI.md"), "utf-8")).toBe(expected);
-    expect(existsSync(path.join(osHome, ".cursor", "AGENTS.md"))).toBeFalsy();
-  });
-
-  it("installs Global agent instructions for a Claude-only selection during mt skills local-install", async () => {
-    const sandbox = makeTempDir("skills-local-install-instructions-claude-only");
-    const monkeHome = path.join(sandbox, "monke-home");
-    const osHome = path.join(sandbox, "home");
-    const sourceCheckout = path.join(sandbox, "source");
-    writeSkillSource(sourceCheckout);
-    selectActiveLocalInstall(monkeHome, sourceCheckout);
-
-    await runCliAsync(
-      ["skills", "local-install", sourceCheckout, "--targets", "claude"],
-      createTestRuntime({
-        cwd: sandbox,
-        env: skillsEnvironment(osHome, monkeHome),
-        onStderr() {},
-        onStdout() {}
-      })
-    );
-
-    expect(readFileSync(path.join(osHome, ".claude", "CLAUDE.md"), "utf-8")).toContain(
-      "Team baseline."
-    );
-    expect(existsSync(path.join(osHome, ".codex", "AGENTS.md"))).toBeFalsy();
-  });
-
   it("leaves instructions untouched for a Custom-only selection during mt skills configure", async () => {
     const sandbox = makeTempDir("skills-configure-instructions-skills-only");
     const monkeHome = path.join(sandbox, "monke-home");
@@ -359,15 +252,15 @@ describe("skills CLI", () => {
     write(osHome, ".claude/CLAUDE.md", "Personal Claude guidance.\n");
     selectActiveLocalInstall(monkeHome, sourceCheckout);
 
-    await runCliAsync(
-      ["skills", "local-install", sourceCheckout, "--targets", "cursor"],
-      createTestRuntime({
-        cwd: sandbox,
-        env: skillsEnvironment(osHome, monkeHome),
-        onStderr() {},
-        onStdout() {}
-      })
-    );
+    const runtime = createTestRuntime({
+      cwd: sandbox,
+      env: skillsEnvironment(osHome, monkeHome),
+      onStderr() {},
+      onStdout() {}
+    });
+
+    await runCliAsync(["skills", "local-install", sourceCheckout, "--targets", "cursor"], runtime);
+    expect(existsSync(path.join(osHome, ".cursor", "skills", "monke-tools"))).toBeTruthy();
 
     expect(readFileSync(path.join(osHome, ".codex", "AGENTS.md"), "utf-8")).toBe(
       "Personal Codex guidance.\n"
@@ -375,6 +268,16 @@ describe("skills CLI", () => {
     expect(readFileSync(path.join(osHome, ".claude", "CLAUDE.md"), "utf-8")).toBe(
       "Personal Claude guidance.\n"
     );
+    writeGlobalInstructionsSource(sourceCheckout);
+    await runCliAsync(
+      ["skills", "local-install", sourceCheckout, "--targets", "codex", "claude"],
+      runtime
+    );
+
+    expect(loadGlobalMonkeConfig(monkeHome).skillInstallPreference).toStrictEqual({
+      targets: [{ kind: "codex" }, { kind: "claude" }]
+    });
+    expect(existsSync(path.join(osHome, ".cursor", "skills", "monke-tools"))).toBeFalsy();
   });
 
   it("preserves user guidance while mt skills local-install refreshes its Managed instruction section", async () => {
@@ -520,61 +423,37 @@ describe("skills CLI", () => {
     const instructions = path.join(osHome, ".claude", "CLAUDE.md");
     await runCliAsync(["skills", "local-install", sourceCheckout, "--targets", "claude"], runtime);
     expect(readFileSync(instructions, "utf-8")).toBe(personal + managedInstructions(personal));
+    expect(existsSync(path.join(osHome, ".codex", "AGENTS.md"))).toBeFalsy();
     await runCliAsync(["skills", "local-install", sourceCheckout, "--targets", "cursor"], runtime);
     expect(readFileSync(instructions, "utf-8")).toBe(personal);
   });
 
-  it("removes only Managed instruction sections when mt skills local-install deselects targets", async () => {
-    const sandbox = makeTempDir("skills-local-install-instructions-deselect");
-    const monkeHome = path.join(sandbox, "monke-home");
-    const osHome = path.join(sandbox, "home");
-    const sourceCheckout = path.join(sandbox, "source");
-    writeSkillSource(sourceCheckout);
-    write(osHome, ".claude/CLAUDE.md", "Personal Claude guidance.\n");
-    write(osHome, ".gemini/GEMINI.md", "Personal Antigravity guidance.\n");
-    selectActiveLocalInstall(monkeHome, sourceCheckout);
-
-    const runtime = createTestRuntime({
-      cwd: sandbox,
-      env: skillsEnvironment(osHome, monkeHome),
-      onStderr() {},
-      onStdout() {}
-    });
-
-    await runCliAsync(
-      ["skills", "local-install", sourceCheckout, "--targets", "codex", "claude", "antigravity"],
-      runtime
-    );
-    expect(readFileSync(path.join(osHome, ".gemini", "GEMINI.md"), "utf-8")).toBe(
-      `Personal Antigravity guidance.\n${managedInstructions("Team baseline.\n")}`
-    );
-    await runCliAsync(["skills", "local-install", sourceCheckout, "--targets", "cursor"], runtime);
-
-    expect(readFileSync(path.join(osHome, ".codex", "AGENTS.md"), "utf-8")).toBe("");
-    expect(readFileSync(path.join(osHome, ".claude", "CLAUDE.md"), "utf-8")).toBe(
-      "Personal Claude guidance.\n"
-    );
-    expect(readFileSync(path.join(osHome, ".gemini", "GEMINI.md"), "utf-8")).toBe(
-      "Personal Antigravity guidance.\n"
-    );
-  });
-
   it.each([
-    "",
-    "No trailing newline",
-    "One trailing newline\n",
-    "Two trailing newlines\n\n",
-    "One CRLF trailing newline\r\n",
-    "Two CRLF trailing newlines\r\n\r\n"
+    { claude: "One trailing newline\n", codex: "", gemini: "One CRLF trailing newline\r\n" },
+    {
+      claude: "Two trailing newlines\n\n",
+      codex: "No trailing newline",
+      gemini: "Two CRLF trailing newlines\r\n\r\n"
+    }
   ])(
-    "preserves user whitespace exactly when mt skills local-install deselects instructions: %j",
-    async (userGuidance) => {
-      const sandbox = makeTempDir("skills-local-install-instructions-whitespace");
+    "preserves user whitespace across instruction installation and deselection %#",
+    async ({ claude, codex, gemini }) => {
+      const sandbox = makeTempDir("skills-local-install-instructions-deselect");
       const monkeHome = path.join(sandbox, "monke-home");
       const osHome = path.join(sandbox, "home");
       const sourceCheckout = path.join(sandbox, "source");
       writeSkillSource(sourceCheckout);
-      write(osHome, ".codex/AGENTS.md", userGuidance);
+
+      const originals = {
+        ".claude/CLAUDE.md": claude,
+        ".codex/AGENTS.md": codex,
+        ".gemini/GEMINI.md": gemini
+      };
+
+      for (const [file, content] of Object.entries(originals)) {
+        write(osHome, file, content);
+      }
+
       selectActiveLocalInstall(monkeHome, sourceCheckout);
 
       const runtime = createTestRuntime({
@@ -584,15 +463,25 @@ describe("skills CLI", () => {
         onStdout() {}
       });
 
-      await runCliAsync(["skills", "local-install", sourceCheckout, "--targets", "codex"], runtime);
-      const installed = readFileSync(path.join(osHome, ".codex", "AGENTS.md"), "utf-8");
-      expect(installed.startsWith(`${userGuidance}<!-- monke-rules:start -->`)).toBeTruthy();
+      await runCliAsync(
+        ["skills", "local-install", sourceCheckout, "--targets", "codex", "claude", "antigravity"],
+        runtime
+      );
+
+      for (const [file, content] of Object.entries(originals)) {
+        expect(readFileSync(path.join(osHome, file), "utf-8")).toBe(
+          content + managedInstructions("Team baseline.\n")
+        );
+      }
+
       await runCliAsync(
         ["skills", "local-install", sourceCheckout, "--targets", "cursor"],
         runtime
       );
 
-      expect(readFileSync(path.join(osHome, ".codex", "AGENTS.md"), "utf-8")).toBe(userGuidance);
+      for (const [file, content] of Object.entries(originals)) {
+        expect(readFileSync(path.join(osHome, file), "utf-8")).toBe(content);
+      }
     }
   );
 
@@ -999,7 +888,16 @@ describe("skills CLI", () => {
     selectActiveLocalInstall(monkeHome, sourceCheckout);
 
     await runCliAsync(
-      ["skills", "local-install", sourceCheckout, "--targets", "claude", "cursor", "codex"],
+      [
+        "skills",
+        "local-install",
+        sourceCheckout,
+        "--targets",
+        "claude",
+        "cursor",
+        "codex",
+        "antigravity"
+      ],
       createTestRuntime({
         cwd: sandbox,
         env: skillsEnvironment(osHome, monkeHome),
@@ -1013,7 +911,12 @@ describe("skills CLI", () => {
 
     expect(loadGlobalMonkeConfig(monkeHome)).toStrictEqual({
       skillInstallPreference: {
-        targets: [{ kind: "claude" }, { kind: "cursor" }, { kind: "codex" }]
+        targets: [
+          { kind: "claude" },
+          { kind: "cursor" },
+          { kind: "codex" },
+          { kind: "antigravity" }
+        ]
       },
       version: 1
     });
@@ -1026,34 +929,11 @@ describe("skills CLI", () => {
     expect(
       lstatSync(path.join(osHome, ".codex", "skills", "monke-tools")).isDirectory()
     ).toBeTruthy();
-  });
-
-  it("replaces the saved preference during mt skills local-install when targets are explicit", async () => {
-    const sandbox = makeTempDir("skills-local-install-reconfigure");
-    const monkeHome = path.join(sandbox, "monke-home");
-    const osHome = path.join(sandbox, "home");
-    const sourceCheckout = path.join(sandbox, "source");
-    writeSkillSource(sourceCheckout);
-    selectActiveLocalInstall(monkeHome, sourceCheckout);
-
-    const runtime = createTestRuntime({
-      cwd: sandbox,
-      env: skillsEnvironment(osHome, monkeHome),
-      onStderr() {},
-      onStdout() {}
-    });
-
-    await runCliAsync(["skills", "local-install", sourceCheckout, "--targets", "cursor"], runtime);
-    expect(existsSync(path.join(osHome, ".cursor", "skills", "monke-tools"))).toBeTruthy();
-    await runCliAsync(
-      ["skills", "local-install", sourceCheckout, "--targets", "codex", "claude"],
-      runtime
-    );
-
-    expect(loadGlobalMonkeConfig(monkeHome).skillInstallPreference).toStrictEqual({
-      targets: [{ kind: "codex" }, { kind: "claude" }]
-    });
-    expect(existsSync(path.join(osHome, ".cursor", "skills", "monke-tools"))).toBeFalsy();
+    const expected = managedInstructions("Team baseline.\n");
+    expect(readFileSync(path.join(osHome, ".codex", "AGENTS.md"), "utf-8")).toBe(expected);
+    expect(readFileSync(path.join(osHome, ".claude", "CLAUDE.md"), "utf-8")).toBe(expected);
+    expect(readFileSync(path.join(osHome, ".gemini", "GEMINI.md"), "utf-8")).toBe(expected);
+    expect(existsSync(path.join(osHome, ".cursor", "AGENTS.md"))).toBeFalsy();
   });
 
   it("reuses an existing preference during mt skills local-install and relinks after a checkout move", async () => {

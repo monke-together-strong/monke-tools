@@ -48,19 +48,14 @@ function lint(source: string) {
 }
 
 describe("oxc-config error parameters", () => {
-  it("accepts cause: unknown in rejection callbacks", () => {
+  it("accepts cause in rejection callbacks, catch clauses and unknown error helpers", () => {
     const result = lint(`declare const pending: Promise<string>;
 
 export const handled = pending.catch((cause: unknown) =>
   cause instanceof Error ? cause.message : String(cause)
 );
-`);
 
-    expect(result).toMatchObject({ exitCode: 0 });
-  });
-
-  it("accepts cause in catch clauses and unknown error helpers", () => {
-    const result = lint(`export function describeCause(cause: unknown): string {
+export function describeCause(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause);
 }
 
@@ -76,32 +71,21 @@ export function caught(): string {
     expect(result).toMatchObject({ exitCode: 0 });
   });
 
-  it.each([
-    [
-      "unknown payload",
-      "export function describePayload(payload: unknown): string { return String(payload); }",
-      "anti-slop(no-unknown-parameters)"
-    ],
-    [
-      "property access before narrowing",
-      "declare const pending: Promise<string>;\n\nexport const handled = pending.catch((cause: unknown) => cause.message);",
-      "typescript(TS18046)"
-    ],
-    [
-      "missing unknown annotation",
-      "declare const pending: Promise<string>;\n\nexport const handled = pending.catch((cause) => String(cause));",
-      "typescript(use-unknown-in-catch-callback-variable)"
-    ],
-    [
-      "conflicting catch parameter name",
-      "declare const pending: Promise<string>;\n\nexport const handled = pending.catch((error: unknown) => String(error));",
-      "unicorn(catch-error-name)"
-    ]
-  ])("rejects %s", (_description, source, diagnostic) => {
-    const result = lint(source);
+  it("rejects unknown payloads, unsafe access, missing annotations and conflicting names", () => {
+    const result = lint(`declare const pending: Promise<string>;
+export function describePayload(payload: unknown): string { return String(payload); }
+export const unsafe = pending.catch((cause: unknown) => cause.message);
+export const untyped = pending.catch((cause) => String(cause));
+export const misnamed = pending.catch((error: unknown) => String(error));
+`);
 
     expect(result.exitCode).toBe(1);
-    expect(result.output).toContain(diagnostic);
+    expect(result.output).toMatch(/^input\.ts:2:.*\[Error\/anti-slop\(no-unknown-parameters\)\]/mu);
+    expect(result.output).toMatch(/^input\.ts:3:.*\[Error\/typescript\(TS18046\)\]/mu);
+    expect(result.output).toMatch(
+      /^input\.ts:4:.*\[Error\/typescript\(use-unknown-in-catch-callback-variable\)\]/mu
+    );
+    expect(result.output).toMatch(/^input\.ts:5:.*\[Error\/unicorn\(catch-error-name\)\]/mu);
   });
 });
 

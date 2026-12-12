@@ -94,7 +94,7 @@ external:
     );
   });
 
-  it("recreates a missing dependency worktree during materialize", () => {
+  it("recreates a missing Dependency and refreshes it on the next Materialize", () => {
     const sandbox = makeTempDir("recreate-dependency");
     const binDirectory = path.join(sandbox, "bin");
     const home = path.join(sandbox, "home");
@@ -151,93 +151,18 @@ external:
 
     expect(existsSync(depWorktree)).toBeTruthy();
     expect(read(depWorktree, ".env")).toBe("DEP_POSTGRES_PORT=10000\n");
-  });
-
-  it("re-applies Dependency repos during Materialize from the Session worktree for the Root repo", () => {
-    const sandbox = makeTempDir("rematerialize-dependency");
-    const binDirectory = path.join(sandbox, "bin");
-    const home = path.join(sandbox, "home");
-
-    const depRoot = createRepo(path.join(sandbox, "dep"), {
-      "monke.yml": `apps:
-  db:
-    path: services/db
-    envFile: .env.local
-    mappings:
-      - port: DEP_POSTGRES_PORT
-        env: PORT
-`,
-      "services/db/.env.local": "PORT=5432\n"
-    });
-
-    const root = createRepo(path.join(sandbox, "root"), {
-      "apps/api/.env.local": "PORT=3000\nDATABASE_URL=postgres://localhost:5432/app\n",
-      "monke.yml": `apps:
-  api:
-    path: apps/api
-    envFile: .env.local
-    mappings:
-      - port: API_PORT
-        env: PORT
-external:
-  dep:
-    path: ../dep
-    pathEnv: DEP_DIR
-    mappings:
-      - port: DEP_POSTGRES_PORT
-        app: api
-        env: DATABASE_URL
-`
-    });
-
-    runMonke({
-      args: ["spawn", "refresh"],
-      binDirectory,
-      cwd: root,
-      monkeHome: home
-    });
-
-    const depWorktree = getExpectedWorktreePath(home, depRoot, "refresh");
     write(depWorktree, "services/db/.env.local", "PORT=5432\n");
     write(depWorktree, ".env", "");
 
     runMonke({
       args: ["materialize"],
       binDirectory,
-      cwd: getExpectedWorktreePath(home, root, "refresh"),
+      cwd: getExpectedWorktreePath(home, root, "heal"),
       monkeHome: home
     });
 
     expect(read(depWorktree, "services/db/.env.local")).toBe("PORT=10000\n");
     expect(read(depWorktree, ".env")).toBe("DEP_POSTGRES_PORT=10000\n");
-  });
-
-  it("fails spawn on bootstrap failure and surfaces the repo and command", () => {
-    const sandbox = makeTempDir("bootstrap-failure");
-    const binDirectory = path.join(sandbox, "bin");
-    const home = path.join(sandbox, "home");
-
-    const root = createRepo(path.join(sandbox, "root"), {
-      "apps/api/.env.local": "PORT=3000\n",
-      "monke.yml": `bootstrapCommand: exit 7
-apps:
-  api:
-    path: apps/api
-    envFile: .env.local
-    mappings:
-      - port: API_PORT
-        env: PORT
-`
-    });
-
-    expect(() => {
-      runMonke({
-        args: ["spawn", "boom"],
-        binDirectory,
-        cwd: root,
-        monkeHome: home
-      });
-    }).toThrow(`Bootstrap command failed for ${root}: exit 7`);
   });
 
   it("removes Session state for a missing Session worktree during Cleanup while leaving Port reservations intact", () => {

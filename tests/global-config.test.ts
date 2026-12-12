@@ -5,7 +5,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { parse } from "yaml";
 
 import { loadGlobalMonkeConfig, saveGlobalMonkeConfig } from "../src/global-config.ts";
-import { makeTempDir, read, write } from "./helpers.ts";
+import { captureThrowMessage, makeTempDir, read, write } from "./helpers.ts";
 
 describe("global configuration", () => {
   it("stores preferences in global monke config without Active install identity", () => {
@@ -35,28 +35,46 @@ describe("global configuration", () => {
     });
   });
 
-  it.each([
-    [{ kind: "codex" }, { kind: "codex" }],
-    [{ kind: "all" }, { kind: "codex" }],
-    [
-      { kind: "custom", path: "/tmp/first" },
-      { kind: "custom", path: "/tmp/second" }
-    ]
-  ])("rejects repeated target kinds in global monke config: %j, %j", (first, second) => {
+  it("identifies both built-in and custom target conflicts at their repeated indexes", () => {
     const home = makeTempDir("global-config-duplicate-target");
     write(
       home,
       "config.yml",
-      JSON.stringify({ skillInstallPreference: { targets: [first, second] }, version: 1 })
+      `version: 1
+skillInstallPreference:
+  targets:
+    - kind: codex
+    - kind: codex
+    - { kind: custom, path: /tmp/first }
+    - { kind: custom, path: /tmp/second }
+`
     );
 
-    expect(() => loadGlobalMonkeConfig(home)).toThrow(/targets\[1\]\.kind/u);
+    const message = captureThrowMessage(() => {
+      loadGlobalMonkeConfig(home);
+    });
+
+    expect(message).toContain("targets[1].kind: Duplicate Skill install target codex");
+    expect(message).toContain("targets[3].kind: may contain at most one custom target");
+  });
+
+  it("rejects a built-in target already selected by all", () => {
+    const home = makeTempDir("global-config-all");
+    write(
+      home,
+      "config.yml",
+      "version: 1\nskillInstallPreference:\n  targets: [{ kind: all }, { kind: codex }]\n"
+    );
+    expect(() => loadGlobalMonkeConfig(home)).toThrow(
+      /targets\[1\]\.kind: all already includes codex/u
+    );
   });
 
   it("rejects empty preferences and relative custom paths in global monke config", () => {
     const emptyPreferenceHome = makeTempDir("global-config-empty-preference");
-    writeInvalidConfig(
+    write(
       emptyPreferenceHome,
+      "config.yml",
       `version: 1
 skillInstallPreference:
   targets: []
@@ -66,8 +84,9 @@ skillInstallPreference:
     expect(() => loadGlobalMonkeConfig(emptyPreferenceHome)).toThrow(/non-empty array/u);
 
     const relativeCustomHome = makeTempDir("global-config-relative-custom");
-    writeInvalidConfig(
+    write(
       relativeCustomHome,
+      "config.yml",
       `version: 1
 skillInstallPreference:
   targets:
@@ -81,12 +100,8 @@ skillInstallPreference:
 
   it("rejects unknown future global monke config versions with the file and field path", () => {
     const home = makeTempDir("global-config-future-version");
-    writeInvalidConfig(home, "version: 2\n");
+    write(home, "config.yml", "version: 2\n");
 
     expect(() => loadGlobalMonkeConfig(home)).toThrow(/config\.yml[\s\S]*version/u);
   });
 });
-
-function writeInvalidConfig(home: string, contents: string) {
-  write(home, "config.yml", contents);
-}

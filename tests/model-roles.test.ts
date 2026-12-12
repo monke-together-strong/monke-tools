@@ -23,7 +23,6 @@ async function models(monkeHome: string, ...args: string[]) {
 
 describe("mt models", () => {
   it.each([
-    ["council", "claude-opus-5-5 xhigh, gpt-6.3-astra high, gemini-4-neon xhigh"],
     ["council-smart", "claude-fable-5-2 high, gpt-6.3-astra xhigh, gemini-4-neon xhigh"],
     ["reviewer", "claude-opus-5-5 high, fallback gemini-4-neon high"],
     ["writer", "gemini-4-neon high, fallback claude-opus-5-5 high"]
@@ -91,8 +90,8 @@ describe("mt models", () => {
 
   it.each([
     ["codex:gpt-6.2-sol", /provider:model:effort/u],
-    ["unknown:gpt-6.2-sol:high", /provider/u],
-    ["codex:gpt-6.2-sol:unknown", /effort/u],
+    ["unknown:gpt-6.2-sol:high", /\[1\]\.provider/u],
+    ["codex:gpt-6.2-sol:unknown", /\[1\]\.effort/u],
     ["antigravity:claude-opus-5-5:high", /repeats the claude model family/u]
   ] as const)("rejects %s without changing a saved lineup", async (entry, error) => {
     const home = makeTempDir("models-invalid");

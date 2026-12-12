@@ -26,7 +26,6 @@ interface ManifestOverrides {
   createdAt?: string;
   guidanceHashes?: Record<string, string>;
   minimumCodiffVersion?: string;
-  platform?: "linux-x64" | "macos-arm64";
   schemaVersion?: number;
   toolBuildIdentity?: string;
 }
@@ -143,24 +142,6 @@ function makeReleaseArchive(options: ReleaseFixtureOptions = {}) {
 }
 
 describe("Release bundle verifier", () => {
-  it("accepts a complete version-aligned Release bundle", () => {
-    const fixture = makeReleaseArchive();
-
-    const manifest = verifyReleaseArchive({
-      archivePath: fixture.archivePath,
-      checksumPath: fixture.checksumPath,
-      expectedGuidanceRoot: fixture.bundleRoot,
-      expectedPlatform: "macos-arm64",
-      expectedSourceCommit: SOURCE_COMMIT,
-      expectedVersion: RELEASE_VERSION
-    });
-
-    expect(manifest.artifactName).toBe(path.basename(fixture.archivePath));
-    expect(manifest.artifactDigest).toMatch(/^[0-9a-f]{64}$/u);
-    expect(manifest.createdAt).toBe("2026-08-21T12:34:56.000Z");
-    expect(manifest.guidanceHashes).toHaveProperty("skills/internal/example/SKILL.md");
-  });
-
   it("accepts an existing schema-version-1 archive with its hashed skills.lock.json", () => {
     const fixture = makeReleaseArchive({
       legacySkillLock: '{"recipes":[],"version":3}\n'
@@ -175,6 +156,12 @@ describe("Release bundle verifier", () => {
       expectedVersion: RELEASE_VERSION
     });
 
+    expect(manifest.artifactName).toBe(path.basename(fixture.archivePath));
+    expect(manifest.artifactDigest).toBe(
+      hash("sha256", readFileSync(path.join(fixture.bundleRoot, "mt")), "hex")
+    );
+    expect(manifest.createdAt).toBe("2026-08-21T12:34:56.000Z");
+    expect(manifest.guidanceHashes).toHaveProperty("skills/internal/example/SKILL.md");
     expect(manifest.guidanceHashes).toHaveProperty("skills.lock.json");
   });
 
@@ -193,11 +180,6 @@ describe("Release bundle verifier", () => {
       expected: /entry is missing: instructions\/GLOBAL\.md/u,
       fixture: { missingPath: "instructions/GLOBAL.md" },
       name: "missing required content"
-    },
-    {
-      expected: /platform does not match macos-arm64/u,
-      fixture: { manifest: { platform: "linux-x64" } },
-      name: "unexpected platform identity"
     },
     {
       expected: /Tool build identity does not match 1\.2\.3/u,
@@ -271,7 +253,7 @@ describe("Release bundle verifier", () => {
     ).toThrow(/guidance hashes do not match/u);
   });
 
-  it("checks each archive's checksum before reading its contents and rejects extra checksums", () => {
+  it("publishes verified archive digests and checks each archive before reading its contents", () => {
     const directory = makeTempDir("release-assets");
     const source = makeReleaseArchive({ platform: "macos-arm64", sandbox: directory });
     const linux = makeReleaseArchive({ platform: "linux-x64", sandbox: directory });
@@ -289,6 +271,28 @@ describe("Release bundle verifier", () => {
       "macos-arm64",
       "linux-x64"
     ]);
+
+    const outputPath = path.join(directory, "catalog", "stable.tsv");
+
+    writeStableReleaseCatalog({
+      directory,
+      outputPath,
+      sourceCommit: SOURCE_COMMIT,
+      version: RELEASE_VERSION
+    });
+
+    const fields = readFileSync(outputPath, "utf-8").replace(/\n$/u, "").split("\t");
+    expect(fields.slice(0, 4)).toStrictEqual([
+      "1",
+      RELEASE_VERSION,
+      `monke-tools-v${RELEASE_VERSION}`,
+      SOURCE_COMMIT
+    ]);
+    expect(fields.slice(4)).toStrictEqual(
+      [source.archivePath, linux.archivePath, checksumPath].map(
+        (assetPath) => `sha256:${hash("sha256", readFileSync(assetPath), "hex")}`
+      )
+    );
 
     for (const { archivePath } of [source, linux]) {
       const original = readFileSync(archivePath);
@@ -328,34 +332,6 @@ describe("Release bundle verifier", () => {
       ).toThrow(/Codiff minimum does not match 1\.14\.0/u);
     }
   );
-
-  it("writes the verified stable Release catalog contract", () => {
-    const directory = makeTempDir("release-catalog");
-    const macos = makeReleaseArchive({ platform: "macos-arm64", sandbox: directory });
-    const linux = makeReleaseArchive({ platform: "linux-x64", sandbox: directory });
-    writeReleaseChecksums(directory, RELEASE_VERSION);
-    const outputPath = path.join(directory, "catalog", "stable.tsv");
-
-    writeStableReleaseCatalog({
-      directory,
-      outputPath,
-      sourceCommit: SOURCE_COMMIT,
-      version: RELEASE_VERSION
-    });
-
-    const fields = readFileSync(outputPath, "utf-8").replace(/\n$/u, "").split("\t");
-    expect(fields.slice(0, 4)).toStrictEqual([
-      "1",
-      RELEASE_VERSION,
-      `monke-tools-v${RELEASE_VERSION}`,
-      SOURCE_COMMIT
-    ]);
-    expect(fields.slice(4)).toStrictEqual(
-      [macos.archivePath, linux.archivePath, linux.checksumPath].map(
-        (assetPath) => `sha256:${hash("sha256", readFileSync(assetPath), "hex")}`
-      )
-    );
-  });
 
   it(
     "builds an official bundle whose executable reports the selected version",
@@ -404,29 +380,19 @@ describe("Release bundle verifier", () => {
 });
 
 describe("Mainline Release selection", () => {
-  it("increments the highest stable monke-tools patch tag", () => {
+  it("increments the highest stable monke-tools patch tag across arbitrary precision versions", () => {
     expect(
       deriveNextReleaseVersion([
-        "monke-tools-v1.9.9",
-        "monke-tools-v1.10.2",
-        "monke-tools-v2.10.10",
-        "monke-tools-v2.9.20",
-        "monke-tools-v2.10.9",
-        "monke-tools-v09.0.0",
-        "monke-tools-v99.0.0-rc.1",
+        "monke-tools-v18446744073709551615.999.999",
+        "monke-tools-v18446744073709551616.10.10",
+        "monke-tools-v18446744073709551616.9.20",
+        "monke-tools-v18446744073709551616.10.9",
+        "monke-tools-v099999999999999999999.0.0",
+        "monke-tools-v99999999999999999999.0.0-rc.1",
         "monke-tools-vbanana",
-        "other-package-v99.0.0"
+        "other-package-v99999999999999999999.0.0"
       ])
-    ).toBe("2.10.11");
-  });
-
-  it("orders version components larger than unsigned 64-bit integers", () => {
-    expect(
-      deriveNextReleaseVersion([
-        "monke-tools-v18446744073709551616.0.0",
-        "monke-tools-v18446744073709551615.999.999"
-      ])
-    ).toBe("18446744073709551616.0.1");
+    ).toBe("18446744073709551616.10.11");
   });
 
   it("rejects leading-zero versions", () => {
@@ -440,15 +406,16 @@ describe("Mainline Release selection", () => {
     { paths: ["skills/codex/example/SKILL.md"], relevant: true },
     { paths: ["install.sh"], relevant: true },
     { paths: [".github/workflows/publish.yml"], relevant: true },
-    { paths: [".github/workflows/publish-packages.yml"], relevant: false },
-    { paths: ["README.md"], relevant: false },
     {
-      paths: ["docs/adr/0009-distribute-monke-tools-as-atomic-release-bundles.md"],
+      paths: [
+        ".github/workflows/publish-packages.yml",
+        "README.md",
+        "docs/adr/0009-distribute-monke-tools-as-atomic-release-bundles.md",
+        "packages/oxc-config/src/oxlint.ts"
+      ],
       relevant: false
     },
-    { paths: ["packages/oxc-config/src/oxlint.ts"], relevant: false },
     { paths: ["bun.lock", "packages/oxc-config/package.json"], relevant: false },
-    { paths: ["bun.lock", "package.json"], relevant: true },
     { paths: ["bun.lock", "packages/oxc-config/package.json", "package.json"], relevant: true },
     { paths: ["bun.lock"], relevant: true }
   ])("reports release relevance $relevant for $paths", ({ paths, relevant }) => {

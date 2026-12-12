@@ -1,75 +1,6 @@
-import { spawnSync } from "node:child_process";
-import path from "node:path";
-
 import { describe, expect, it } from "vite-plus/test";
-import * as z from "zod";
 
-import type { CreateOxlintConfigOptions } from "../packages/oxc-config/src/oxlint.ts";
-import { createOxlintConfig } from "../packages/oxc-config/src/oxlint.ts";
-import { makeTempDir, write } from "./helpers.ts";
-
-const oxlint = path.resolve(import.meta.dirname, "../packages/oxc-config/node_modules/.bin/oxlint");
-
-const oxlintReportSchema = z.object({
-  diagnostics: z.array(
-    z.object({
-      code: z.string().optional(),
-      labels: z.tuple([z.object({ span: z.object({ line: z.number() }) })]).rest(z.unknown()),
-      message: z.string()
-    })
-  )
-});
-
-// `vp test` sets VP_VERSION, which makes Oxlint expect a Vite+ config with a `lint` field.
-const oxlintEnv = Object.fromEntries(
-  Object.entries(process.env).filter(([key]) => key !== "VP_VERSION")
-);
-
-function lintDiagnostics(
-  relativePath: string,
-  source: string,
-  configOptions: Omit<CreateOxlintConfigOptions, "root"> = {}
-) {
-  const root = makeTempDir("oxc-test-guardrails");
-  write(root, relativePath, source);
-
-  const config = createOxlintConfig({
-    ...configOptions,
-    options: {
-      typeAware: false,
-      typeCheck: false,
-      ...configOptions.options
-    },
-    root
-  });
-
-  write(root, "oxlint.config.mjs", `export default ${JSON.stringify(config)};\n`);
-
-  const result = spawnSync(oxlint, ["-c", "oxlint.config.mjs", "-f", "json", relativePath], {
-    cwd: root,
-    encoding: "utf-8",
-    env: oxlintEnv,
-    timeout: 20_000
-  });
-
-  const lines = source.split("\n");
-
-  return oxlintReportSchema
-    .parse(JSON.parse(result.stdout))
-    .diagnostics.map(({ code, labels, message }) => ({
-      code: code ?? "",
-      line: labels[0].span.line,
-      message,
-      source: lines[labels[0].span.line - 1]?.trim()
-    }));
-}
-
-function reportedLines(diagnostics: ReturnType<typeof lintDiagnostics>, code: string) {
-  return diagnostics
-    .filter((diagnostic) => diagnostic.code === code)
-    .toSorted((left, right) => left.line - right.line)
-    .map((diagnostic) => diagnostic.source);
-}
+import { lintDiagnostics, reportedLines } from "./oxlint-fixtures.ts";
 
 describe("mts/no-test-hooks-in-production", () => {
   it("reports test-only hook declarations in production code without flagging call sites or ordinary names", () => {
@@ -151,25 +82,6 @@ export { a, b, c, customMode, d, e, f, g, h, i, j, k, prod };
     expect(reportedLines(diagnostics, "mts(no-test-hooks-in-production)")).toStrictEqual(flagged);
   });
 
-  it.each([
-    "tests/store.test.ts",
-    "tests/helpers/store.ts",
-    "e2e/helpers/store.ts",
-    "vitest.config.ts",
-    "playwright.config.ts",
-    "scripts/ci/check.ts",
-    "src/store.test-d.ts"
-  ])("exempts non-production file %s", (filePath) => {
-    const diagnostics = lintDiagnostics(
-      filePath,
-      `export function resetForTests() {}
-export const isTest = process.env.NODE_ENV === "test" || Boolean(import.meta.vitest);
-`
-    );
-
-    expect(reportedLines(diagnostics, "mts(no-test-hooks-in-production)")).toHaveLength(0);
-  });
-
   it("can be disabled by consumer rules", () => {
     const diagnostics = lintDiagnostics("src/store.ts", "export function resetForTests() {}\n", {
       rules: { "mts/no-test-hooks-in-production": "off" }
@@ -181,24 +93,6 @@ export const isTest = process.env.NODE_ENV === "test" || Boolean(import.meta.vit
 
 describe("mts/no-test-sleep", () => {
   it("reports waitForTimeout and fixed sleeps exceeding maxMs in test files", () => {
-    const flagged = [
-      "await page.waitForTimeout(50);",
-      "page.waitForTimeout(0);",
-      "return page.waitForTimeout(ms);",
-      "Bun.sleepSync(1_000);",
-      "await Bun.sleep(1_000);",
-      "await Bun.sleep(5 * 1000);",
-      "await Bun.sleep(WAIT_MS);",
-      "await wait(1_000);",
-      "await timersPromises.setTimeout(1_000);",
-      "await timers.promises.setTimeout(1_000);",
-      "await delay(1_000);",
-      "await sleep(1_000);",
-      "await new Promise((resolve) => setTimeout(resolve, 1_000));",
-      "await new Promise((resolve) => { setTimeout(() => resolve(), 1_000); });",
-      "export const pause = () => new Promise((resolve) => setTimeout(resolve, 1_000));"
-    ];
-
     const diagnostics = lintDiagnostics(
       "tests/timing.test.ts",
       `import timers from "node:timers";
@@ -263,7 +157,6 @@ export async function allowed() {
       "export const pause = () => new Promise((resolve) => setTimeout(resolve, 1_000));"
     ];
 
-    expect(expectedInOrder).toHaveLength(flagged.length);
     expect(reportedLines(diagnostics, "mts(no-test-sleep)")).toStrictEqual(expectedInOrder);
   });
 
@@ -601,22 +494,45 @@ export type UsedTypes = [TestContext, ExpectStatic];
 
     expect(reportedLines(diagnostics, "mts(no-test-imports-in-production)")).toStrictEqual(flagged);
   });
+});
 
-  it.each([
-    "tests/feature.test.ts",
-    "tests/helpers/setup.ts",
-    "e2e/helpers/login.ts",
-    "vitest.config.ts",
-    "playwright.config.ts",
-    "scripts/benchmark.ts",
-    "src/feature.test-d.ts"
-  ])("exempts non-production file %s", (filePath) => {
+describe("production guards", () => {
+  it("flags hooks and test imports only in production files", () => {
+    const files = [
+      "src/store.ts",
+      "src/store.test.ts",
+      "tests/helpers/store.ts",
+      "e2e/helpers/store.ts",
+      "vitest.config.ts",
+      "playwright.config.ts",
+      "scripts/ci/check.ts",
+      "src/store.test-d.ts"
+    ];
+
     const diagnostics = lintDiagnostics(
-      filePath,
-      'import { expect } from "vitest";\nexport { expect };\n'
+      files,
+      `import { expect } from "vitest";
+export var sentinel = 1;
+export function resetForTests() {}
+export const isTest = process.env.NODE_ENV === "test" || Boolean(import.meta.vitest);
+export { expect };
+`
     );
 
-    expect(reportedLines(diagnostics, "mts(no-test-imports-in-production)")).toHaveLength(0);
+    const filesFor = (rule: string) =>
+      diagnostics
+        .filter(({ code }) => code === rule)
+        .map(({ filename }) => filename)
+        .toSorted();
+
+    // A missing or ignored file must not count as an exemption.
+    expect(filesFor("eslint(no-var)")).toStrictEqual(files.toSorted());
+    expect(filesFor("mts(no-test-hooks-in-production)")).toStrictEqual([
+      "src/store.ts",
+      "src/store.ts",
+      "src/store.ts"
+    ]);
+    expect(filesFor("mts(no-test-imports-in-production)")).toStrictEqual(["src/store.ts"]);
   });
 });
 
@@ -628,18 +544,14 @@ export const value = 1;
 
     const defaultDiagnostics = lintDiagnostics("src/unused-disable.ts", source);
 
-    expect(
-      defaultDiagnostics.some((diagnostic) => diagnostic.message.toLowerCase().includes("unused"))
-    ).toBeTruthy();
+    expect(defaultDiagnostics).toHaveLength(1);
+    expect(defaultDiagnostics[0]?.message).toMatch(/unused/iu);
+    expect(defaultDiagnostics[0]?.severity).toBe("error");
 
     const overriddenDiagnostics = lintDiagnostics("src/unused-disable.ts", source, {
       options: { reportUnusedDisableDirectives: "off" }
     });
 
-    expect(
-      overriddenDiagnostics.some((diagnostic) =>
-        diagnostic.message.toLowerCase().includes("unused")
-      )
-    ).toBeFalsy();
+    expect(overriddenDiagnostics).toStrictEqual([]);
   });
 });

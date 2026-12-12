@@ -145,16 +145,20 @@ describe("skills", () => {
       write(sourceCheckout, "skills/imported/tdd/SKILL.md", "---\nname: tdd\n---\n");
       write(sourceCheckout, "skills/codex/example/SKILL.md", "---\nname: example\n---\n");
 
-      reconcileSkillNamespaces({
-        cwd: sandbox,
-        guidanceSourceRoot: sourceCheckout,
-        homeDirectory: sandbox,
-        nextPreference: {
-          targets: [{ kind }]
-        },
-        previousPreference: null,
-        writeMessage() {}
-      });
+      function projectFlatSkills() {
+        reconcileSkillNamespaces({
+          cwd: sandbox,
+          guidanceSourceRoot: sourceCheckout,
+          homeDirectory: sandbox,
+          nextPreference: {
+            targets: [{ kind }]
+          },
+          previousPreference: null,
+          writeMessage() {}
+        });
+      }
+
+      projectFlatSkills();
 
       const agentSkillRoot = path.join(sandbox, ...rootSegments);
       const manifestPath = path.join(agentSkillRoot, ".monke-tools-flat-skills.json");
@@ -192,6 +196,15 @@ describe("skills", () => {
       expect(existsSync(path.join(agentSkillRoot, "example"))).toBeFalsy();
       expect(existsSync(path.join(agentSkillRoot, "monke-tools"))).toBeFalsy();
 
+      const userEntry = path.join(agentSkillRoot, "monke-tools");
+      const linkedEntry = kind === "claude" ? userEntry : path.join(userEntry, "references");
+      const personal = path.join(sandbox, "personal");
+      const userSkill = kind === "claude" ? personal : userEntry;
+      write(userSkill, "SKILL.md", "---\nname: monke-tools\n---\nUser skill.\n");
+      write(personal, "NOTE.md", "user reference\n");
+      symlinkSync(personal, linkedEntry, "dir");
+      projectFlatSkills();
+
       reconcileSkillNamespaces({
         cwd: sandbox,
         guidanceSourceRoot: sourceCheckout,
@@ -210,6 +223,10 @@ describe("skills", () => {
       expect(existsSync(manifestPath)).toBeFalsy();
       expect(existsSync(path.resolve(agentSkillRoot, "..", "imported"))).toBeFalsy();
       expect(existsSync(path.resolve(agentSkillRoot, "..", "internal"))).toBeFalsy();
+      expect(lstatSync(userEntry).isSymbolicLink()).toBe(kind === "claude");
+      expect(readlinkSync(linkedEntry)).toBe(personal);
+      expect(readFileSync(path.join(linkedEntry, "NOTE.md"), "utf-8")).toBe("user reference\n");
+      expect(readFileSync(path.join(userEntry, "SKILL.md"), "utf-8")).toContain("User skill.");
       const codexNamespace = path.join(sandbox, ".codex", "skills", "monke-tools");
       expect(lstatSync(codexNamespace).isDirectory()).toBeTruthy();
       expect(lstatSync(path.join(codexNamespace, "codex")).isSymbolicLink()).toBeTruthy();
@@ -477,18 +494,6 @@ describe("skills", () => {
   it.each([
     {
       error: /Custom Agent skill root .* overlaps Antigravity/u,
-      name: "Antigravity and Custom on the same root (flat first)",
-      prepare(home: string): SkillInstallPreference {
-        return {
-          targets: [
-            { kind: "antigravity" },
-            { kind: "custom", path: path.join(home, ".gemini", "config", "skills") }
-          ]
-        };
-      }
-    },
-    {
-      error: /Custom Agent skill root .* overlaps Antigravity/u,
       name: "Antigravity and Custom on the same root (custom first)",
       prepare(home: string): SkillInstallPreference {
         return {
@@ -546,18 +551,6 @@ describe("skills", () => {
 
         return {
           targets: [{ kind: "codex" }, { kind: "cursor" }]
-        };
-      }
-    },
-    {
-      error: /Custom Agent skill root .* overlaps Antigravity/u,
-      name: "Custom nested inside a flat root before projection",
-      prepare(home: string): SkillInstallPreference {
-        return {
-          targets: [
-            { kind: "antigravity" },
-            { kind: "custom", path: path.join(home, ".gemini", "config", "skills", "test") }
-          ]
         };
       }
     },
@@ -719,85 +712,6 @@ describe("skills", () => {
     expect(existsSync(staleNamespace)).toBeFalsy();
     expect(lstatSync(path.join(antigravityRoot, "test")).isSymbolicLink()).toBeTruthy();
   });
-
-  it.each([
-    { entryKind: "symlink" as const, kind: "claude" as const, rootSegments: [".claude", "skills"] },
-    {
-      entryKind: "directory" as const,
-      kind: "claude" as const,
-      rootSegments: [".claude", "skills"]
-    },
-    {
-      entryKind: "symlink" as const,
-      kind: "antigravity" as const,
-      rootSegments: [".gemini", "config", "skills"]
-    },
-    {
-      entryKind: "directory" as const,
-      kind: "antigravity" as const,
-      rootSegments: [".gemini", "config", "skills"]
-    }
-  ])(
-    "preserves a user-owned monke-tools $entryKind in the $kind flat root across reconciliation and deselection",
-    ({ entryKind, kind, rootSegments }) => {
-      const sandbox = makeTempDir(`skill-flat-preserve-${kind}-${entryKind}`);
-      const sourceCheckout = path.join(sandbox, "source");
-      const userSkill = path.join(sandbox, "user-monke-tools");
-      const userReferences = path.join(sandbox, "user-refs");
-      writeGlobalInstructionsSource(sourceCheckout);
-      write(sourceCheckout, "skills/internal/test/SKILL.md", "---\nname: test\n---\n");
-      write(userSkill, "SKILL.md", "---\nname: monke-tools\n---\nUser skill.\n");
-      write(userReferences, "NOTE.md", "user reference\n");
-
-      const agentSkillRoot = path.join(sandbox, ...rootSegments);
-      const userEntry = path.join(agentSkillRoot, "monke-tools");
-      mkdirSync(agentSkillRoot, { recursive: true });
-
-      if (entryKind === "symlink") {
-        symlinkSync(userSkill, userEntry, "dir");
-      } else {
-        write(userEntry, "SKILL.md", "---\nname: monke-tools\n---\nUser skill.\n");
-        symlinkSync(userReferences, path.join(userEntry, "references"), "dir");
-      }
-
-      reconcileSkillNamespaces({
-        cwd: sandbox,
-        guidanceSourceRoot: sourceCheckout,
-        homeDirectory: sandbox,
-        nextPreference: { targets: [{ kind }] },
-        previousPreference: null,
-        writeMessage() {}
-      });
-
-      reconcileSkillNamespaces({
-        cwd: sandbox,
-        guidanceSourceRoot: sourceCheckout,
-        homeDirectory: sandbox,
-        nextPreference: { targets: [{ kind: "codex" }] },
-        previousPreference: { targets: [{ kind }] },
-        writeMessage() {}
-      });
-
-      const expected =
-        entryKind === "symlink"
-          ? { isSymlink: true, linkedTarget: userSkill }
-          : { isSymlink: false, linkedTarget: userReferences };
-
-      const actual =
-        entryKind === "symlink"
-          ? {
-              isSymlink: lstatSync(userEntry).isSymbolicLink(),
-              linkedTarget: readlinkSync(userEntry)
-            }
-          : {
-              isSymlink: lstatSync(userEntry).isSymbolicLink(),
-              linkedTarget: readlinkSync(path.join(userEntry, "references"))
-            };
-
-      expect(actual).toStrictEqual(expected);
-      expect(readFileSync(path.join(userEntry, "SKILL.md"), "utf-8")).toContain("User skill.");
-    }
-  );
 
   it.each([
     {

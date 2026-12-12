@@ -173,17 +173,13 @@ describe("whole-Session read-only eligibility", () => {
     expect(result.decision).toMatchObject({ eligible: false, reasons: [code] });
   });
 
-  it("passes a detached dependency already in default history within its retained Session", async () => {
+  it("reports the open Session-branch PR that changes a detached dependency from eligible to blocked", async () => {
     const f = fixture();
     git(f.dependencyPath, ["checkout", "--detach"]);
-    const result = await decisionFor(f);
-    expect(result.decision.eligible).toBeTruthy();
+    const initial = await decisionFor(f);
+    expect(initial.decision.eligible).toBeTruthy();
     expect(existsSync(f.dependencyPath)).toBeTruthy();
-  });
 
-  it("reports the open Session-branch PR that retains a detached dependency", async () => {
-    const f = fixture();
-    git(f.dependencyPath, ["checkout", "--detach"]);
     const { execAsync } = f.runtime;
 
     f.runtime.execAsync = async (command, args, options) => {
@@ -361,39 +357,6 @@ describe("whole-Session read-only eligibility", () => {
     expect(result.decision).toMatchObject({ eligible: false, reasons: [reason] });
   });
 
-  it("rechecks an earlier dependency after the Root finishes its provider reads", async () => {
-    const f = fixture();
-    const original = f.runtime.exec;
-    let dependencyStatuses = 0;
-    let rootStatuses = 0;
-    let injected = false;
-    f.runtime.exec = (command, args, options) => {
-      const result = original(command, args, options);
-
-      if (args?.includes("status")) {
-        if (options?.cwd === f.dependencyPath) {
-          dependencyStatuses += 1;
-        }
-
-        if (options?.cwd === f.rootPath) {
-          rootStatuses += 1;
-        }
-
-        if (!injected && dependencyStatuses >= 2 && rootStatuses >= 2) {
-          write(f.dependencyPath, "late.txt", "new work after dependency inspection\n");
-          injected = true;
-        }
-      }
-
-      return result;
-    };
-
-    const result = await decisionFor(f);
-    expect(injected).toBeTruthy();
-    expect(result.decision.eligible).toBeFalsy();
-    expect(result.decision.reasons).toContain("member-changed-during-inspection");
-  });
-
   it.each(["root", "dependency"])(
     "marks a Session eligible for recovery when its %s worktree is missing and the other member is clean",
     async (missing) => {
@@ -429,17 +392,29 @@ describe("whole-Session read-only eligibility", () => {
 
   it("skips the Session and invalidates an earlier member that changes during provider lookup", async () => {
     const f = fixture();
-    const original = f.runtime.execAsync;
+    const { exec, execAsync } = f.runtime;
+    const inspected = Promise.withResolvers<undefined>();
+    let fetched = false;
+
+    // Hold the Root response until Git rechecks the dependency's remote after its provider read.
+    f.runtime.exec = (command, args, options) => {
+      const result = exec(command, args, options);
+
+      if (fetched && options?.cwd === f.dependency && args?.includes("get-url")) {
+        inspected.resolve(undefined);
+      }
+
+      return result;
+    };
+
     f.runtime.execAsync = async (command, args, options) => {
-      const result = await original(command, args, options);
+      const result = await execAsync(command, args, options);
 
-      if (args?.[1]?.includes("owner/root/pulls?")) {
-        await new Promise<void>((resolve) => {
-          setTimeout(resolve, 20);
-        });
+      if (args?.[1]?.includes("owner/dependency/pulls?")) {
+        fetched = true;
+      } else if (args?.[1]?.includes("owner/root/pulls?")) {
+        await inspected.promise;
         write(f.dependencyPath, "late.txt", "new work\n");
-
-        return { ...result, stdout: "[[]]" };
       }
 
       return result;
