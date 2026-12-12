@@ -654,7 +654,7 @@ function rejectResourceValueCollisions(options: {
 
   if (collision) {
     throw new MonkeError(
-      `Resource value collision for ${collision.env}=${describeRedactedValue(collision.value)} in ${options.sourceRoot}; retained session ${collision.session} already owns that value`
+      `Resource value collision for ${collision.env}=${describeRedactedValue(collision.value)} in ${options.sourceRoot}. Recorded owner ${collision.session} already holds that value.`
     );
   }
 }

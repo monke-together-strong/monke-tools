@@ -76,7 +76,6 @@ capture_source_state() {
   captured_tracked_diff=$(git -C "$ROOT_DIR" diff --binary HEAD --) || return 1
   # Git can quote filenames in line-delimited output. Use `-z` to get literal names.
   git -C "$ROOT_DIR" ls-files --others --exclude-standard -z > "$untracked_names" || return 1
-  # Hash the NUL-delimited names separately from the ordered content checksums.
   captured_untracked_state=$(
     cd "$ROOT_DIR" &&
       cksum < "$untracked_names" &&

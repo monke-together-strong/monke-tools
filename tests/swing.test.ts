@@ -45,7 +45,7 @@ describe("Swing", () => {
 
     const worktreeRoot = getExpectedWorktreePath(home, repoRoot, "banana");
     expect(result.stdout).toBe(`${worktreeRoot}\n`);
-    expect(result.stderr).toContain(`Moved Swing target to ${worktreeRoot}`);
+    expect(result.stderr).toContain(`Recorded Swing target ${worktreeRoot}`);
     expect(result.stderr).toContain(`Switch to ${worktreeRoot}`);
   });
 
@@ -107,7 +107,7 @@ describe("Swing", () => {
     const result = runMonke({ args: ["swing", "banana"], cwd: repoRoot, monkeHome: home });
 
     expect(result.stdout).toBe(`${worktreeRoot}\n`);
-    expect(result.stderr).toContain(`Moved Swing target to ${worktreeRoot}`);
+    expect(result.stderr).toContain(`Recorded Swing target ${worktreeRoot}`);
     expect(result.stderr).toContain(`Switch to ${worktreeRoot}`);
   });
 
@@ -356,7 +356,7 @@ describe("Swing", () => {
     expect(stale.stdout).toBe("");
   });
 
-  it("toggles to the Previous Swing target scoped by Root repo with swing dash", () => {
+  it("keeps a separate Previous Swing target per Source checkout for mt swing -", () => {
     const sandbox = makeTempDir("swing-previous");
     const home = path.join(sandbox, "home");
 
@@ -510,7 +510,7 @@ previous:
     expect(byUrl.stdout).toBe(`${worktreeRoot}\n`);
     expect(byCaseFoldedNumber.stdout).toBe(`${caseFoldedWorktreeRoot}\n`);
     expect(byCodexPr.stdout).toBe(`${worktreeRoot}\n`);
-    expect(byCodexPr.stderr).toContain(`Opened Codex workspace: ${worktreeRoot}`);
+    expect(byCodexPr.stderr).toContain(`Requested Codex workspace launch: ${worktreeRoot}`);
     expect(readFileSync(openLogPath, "utf-8")).toBe(`${codexWorkspaceUrl}\n`);
   });
 
@@ -607,7 +607,7 @@ apps:
     expect(readFileSync(path.join(worktreeRoot, ".env"), "utf-8")).toBe(`API_PORT=${apiPort}\n`);
     expect(result.stderr).toContain(`Bootstrapping ${repoRoot} in ${worktreeRoot}`);
     expect(result.stderr).toContain(`Spawned or updated Session ${prBranch}`);
-    expect(result.stderr).toContain(`Moved Swing target to ${worktreeRoot}`);
+    expect(result.stderr).toContain(`Recorded Swing target ${worktreeRoot}`);
     expect(result.stderr).toContain(`Switch to ${worktreeRoot}`);
     expect(completed.repos[0]?.diffBaseRef).toBeUndefined();
     expect(() => runMonke({ args: ["spawn", prBranch], cwd: repoRoot, monkeHome: home })).toThrow(
@@ -650,14 +650,12 @@ apps:
     });
 
     const worktreeRoot = getExpectedWorktreePath(home, repoRoot, prBranch);
-    expect(result.error?.message).toContain(
-      "Session materialization failed after all runnable work settled."
-    );
+    expect(result.error?.message).toContain("Session materialization incomplete.");
     expect(result.error?.message).toContain(`Prepared Root repo Session worktree: ${worktreeRoot}`);
     expect(result.error?.message).toContain(`Retry: mt spawn '${prBranch}'`);
     expect(result.stdout).toBe("");
-    expect(result.stderr).not.toContain(`Moved Swing target to ${worktreeRoot}`);
-    expect(result.stderr).not.toContain(`Opened Codex workspace: ${worktreeRoot}`);
+    expect(result.stderr).not.toContain(`Recorded Swing target ${worktreeRoot}`);
+    expect(result.stderr).not.toContain(`Requested Codex workspace launch: ${worktreeRoot}`);
     expect(existsSync(openLogPath)).toBeFalsy();
     expect(loadSessionState(home, repoRoot, prBranch).repos[0]).toMatchObject({
       materializationStatus: "pending",
@@ -837,7 +835,7 @@ apps:
     });
 
     expect(secondSwing.stdout).toBe(`${worktreeRoot}\n`);
-    expect(secondSwing.stderr).toContain(`Moved Swing target to ${worktreeRoot}`);
+    expect(secondSwing.stderr).toContain(`Recorded Swing target ${worktreeRoot}`);
   });
 
   it("rejects swing to a missing PR Session when a local PR branch diverges", () => {
@@ -901,7 +899,7 @@ apps:
     );
 
     expect(result.stdout).toBe(`${worktreeRoot}\n`);
-    expect(result.stderr).toContain(`Opened Codex workspace: ${worktreeRoot}`);
+    expect(result.stderr).toContain(`Requested Codex workspace launch: ${worktreeRoot}`);
     expect(readFileSync(cmdLogPath, "utf-8")).toBe(
       `/c\nstart\n\n${codexWorkspaceUrl.replaceAll("%", "^%")}\n`
     );

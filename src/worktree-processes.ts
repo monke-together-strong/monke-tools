@@ -189,8 +189,8 @@ export interface StaleProcessOutcome {
 }
 
 /**
- * Stop attached process trees older than the shared one-day threshold, roots first so a supervisor
- * cannot respawn its children. Any younger tree blocks removal: it may be an agent mid-task.
+ * Stop attached trees whose oldest member is at least a day old, roots first so a supervisor cannot
+ * respawn its children. Younger trees may contain an agent mid-task and block removal.
  */
 export function stopStaleWorktreeProcesses(
   runtime: Runtime,

@@ -71,9 +71,9 @@ Historical decisions live in [docs/adr](docs/adr).
 
 **Setup**: Reconciliation of a checkout's project skill links and, where configured, its dependency paths and deterministic resource values. _Avoid_: Materialize, bootstrap
 
-**Chop**: The explicit operation that removes one **Chop target** while preserving local branches. A Session target performs **Session removal**. An Ordinary-worktree target removes that worktree and, if its directory still exists, the Compose-labeled containers created from it. _Avoid_: Cleanup, delete branch, prune
+**Chop**: Explicit **Session removal** or removal of one **Ordinary worktree**, preserving local branches. Chop attempts to remove Compose containers whose working directories still exist within the targeted worktrees. _Avoid_: Cleanup, delete branch, prune
 
-**Cleanup**: The operation that inspects retained Sessions across all Root repos and removes **Cleanup-eligible Sessions** through **Session removal**. _Avoid_: Delete session, prune repos
+**Cleanup**: The operation that removes **Cleanup-eligible Sessions** across all **Root repos** by default. Explicit targets limit the scope, and `--include-unowned` extends it to **Ordinary worktrees** and stale Git registrations. _Avoid_: Delete session, prune repos
 
 **Swing**: The operation that selects a checkout of the invoking checkout's repo and requests shell navigation to it. An explicit PR target can create its **Session worktree** after the PR head is validated.
 

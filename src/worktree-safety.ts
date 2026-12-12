@@ -38,7 +38,7 @@ export function assertWorktreeUnlocked(entry: WorktreeEntry) {
 
   const reason = entry.locked === "" ? "" : `: ${entry.locked}`;
   throw new MonkeError(
-    `Cannot remove locked worktree ${entry.path}${reason}. Unlock it with git worktree unlock first.`
+    `Cannot remove locked worktree ${entry.path}${reason}. Check why it was locked. If the lock is no longer needed, run git worktree unlock <path>.`
   );
 }
 

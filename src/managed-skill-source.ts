@@ -263,7 +263,7 @@ function existingOwner(options: AdoptionOptions, slug: string) {
   if (skill?.kind === "reference") {
     failure = `${slug}: existing registered reference owner ${owner}; keep its recipe and reconcile separately`;
   } else if (owner && !existsSync(owner)) {
-    failure = `${slug}: registered owner ${owner} is missing; restore it with mt skills update or reinstall, then rerun adoption`;
+    failure = `${slug}: registered owner ${owner} is missing. Restore any missing linked source files, run mt skills update, then retry adoption.`;
   }
 
   return {

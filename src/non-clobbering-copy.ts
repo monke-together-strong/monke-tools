@@ -17,17 +17,14 @@ export interface CopyConflict extends CopySourceEntry {
 export interface NonClobberingCopyPolicy {
   /** Called when the target exists and the source and target cannot merge as directories. */
   onConflict: (conflict: CopyConflict) => void;
-  /** Handle a source path that disappeared between listing and copying. */
   onMissingSource: (sourcePath: string) => void;
-  /** Write one regular source file to a target path that does not yet exist. */
+  /** Handle a source other than a directory or symlink when the target was absent at inspection. */
   writeFile: (entry: CopySourceEntry) => void;
 }
 
 /**
- * Copy `sourcePath` into `targetPath`, filling only what is missing.
- *
- * Directories present on both sides are merged entry by entry. Existing target content is never
- * overwritten or deleted; the policy decides whether a conflict is skipped or fatal.
+ * Merge directories entry by entry. The policy decides how to handle existing targets. To protect
+ * files created after inspection, `writeFile` must create each target exclusively.
  */
 export function copyMissingEntries(
   sourcePath: string,

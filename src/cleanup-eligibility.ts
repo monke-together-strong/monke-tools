@@ -114,7 +114,10 @@ export interface CleanupEvidence {
   repository: CleanupRepositoryEvidence | null;
   /** Sanitized provider failure; never contains command output or credentials. */
   repositoryFailure?: GitHubFailure & { repository: string };
-  /** Milliseconds since the worktree was created; null when unknown. Absent in older saved evidence. */
+  /**
+   * Age in milliseconds estimated from `.git` timestamps. Null when unknown and absent in older
+   * evidence.
+   */
   worktreeAgeMs?: number | null;
 }
 
@@ -354,7 +357,7 @@ function decideDefaultTree(
 
   return decision("eligible", "matching-default-tree", [
     localWorkDescription(snapshot),
-    `complete HEAD tree ${snapshot.defaultTree.tree} equals ${snapshot.defaultTree.witness} reachable from verified default HEAD ${repository.defaultHead}`,
+    `complete HEAD tree ${snapshot.defaultTree.tree} matches the tree of commit ${snapshot.defaultTree.witness} reachable from verified default HEAD ${repository.defaultHead}`,
     "worktree is at least one day old; member proof only, whole-Session eligibility required",
     ...(snapshot.branch ? [] : ["detached HEAD requires a durable preservation ref before removal"])
   ]);
@@ -415,7 +418,7 @@ function decideCommitPullRequests(
       : `HEAD ${head} is an ancestor of merged PR head ${pr.head.sha}`,
     mergeTree === null
       ? `merge commit ${pr.merge_commit_sha} is an ancestor of verified default HEAD ${repository.defaultHead}`
-      : `complete merge tree ${mergeTree.tree} equals ${mergeTree.witness} reachable from verified default HEAD ${repository.defaultHead}`,
+      : `complete merge tree ${mergeTree.tree} matches the tree of commit ${mergeTree.witness} reachable from verified default HEAD ${repository.defaultHead}`,
     "worktree is at least one day old",
     "member proof only; whole-Session eligibility is still required"
   ]);
@@ -1088,8 +1091,7 @@ async function inspectAncestry(
 
       return comparison.behind_by === 0 && comparison.merge_base_commit.sha === head;
     } catch (cause) {
-      // defaultHead was just resolved on GitHub, so a 404 means GitHub has never
-      // seen head. A commit absent from the remote cannot be inside its default branch.
+      // With the default HEAD resolved, treat a missing comparison as no ancestry match.
       if (cause instanceof GitHubNotFoundError) {
         return false;
       }
@@ -1156,7 +1158,7 @@ async function inspectCommitPullRequests(
       })
     );
   } catch (cause) {
-    // The repository was verified above; an unpushed commit has no associated PRs.
+    // Only a missing result counts as no PR evidence. Other failures leave the lookup unresolved.
     return cause instanceof GitHubNotFoundError ? [] : null;
   }
 }

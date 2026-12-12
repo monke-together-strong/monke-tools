@@ -395,7 +395,7 @@ describe("whole-Session read-only eligibility", () => {
   });
 
   it.each(["root", "dependency"])(
-    "recovers a Session with a verified absent %s",
+    "marks a Session eligible for recovery when its %s worktree is missing and the other member is clean",
     async (missing) => {
       const f = fixture();
       const source = missing === "root" ? f.root : f.dependency;

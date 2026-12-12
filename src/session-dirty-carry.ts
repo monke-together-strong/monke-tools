@@ -124,7 +124,7 @@ export function assertDirtyCarryBoundary(
 
   if (branchTip !== headTip) {
     throw new MonkeError(
-      `Session branch "${session}" already exists at ${branchTip.slice(0, 8)} but the content checkout HEAD is ${headTip.slice(0, 8)}; carrying dirty changes onto a diverged branch is unsafe. Re-run with --no-dirty, or align the branch with HEAD first.`
+      `Session branch "${session}" already exists at ${branchTip.slice(0, 8)} but the content checkout HEAD is ${headTip.slice(0, 8)}; carrying dirty changes onto a diverged branch is unsafe. Choose a fresh Session name to carry the changes, or stash them including untracked files before retrying with --no-dirty.`
     );
   }
 }
@@ -158,7 +158,7 @@ export async function carryDirtySnapshot(
     const { checkoutRoot } = snapshot.source;
 
     runtime.writeStderr(
-      `Warning: Session worktree for ${request.session} at ${request.sourceRoot} already exists; dirty ${checkoutRoot === request.sourceRoot ? "Source checkout" : `content checkout (${checkoutRoot})`} changes were not carried into it.\n`
+      `Warning: Session worktree for ${request.session} at ${worktree.path} already exists; dirty ${checkoutRoot === request.sourceRoot ? "Source checkout" : `content checkout (${checkoutRoot})`} changes were not carried into it.\n`
     );
   }
 }

@@ -30,7 +30,6 @@ export function executableFileProblem(filePath: string): "missing" | "not-execut
   }
 }
 
-/** Require a path to be an immediate child of a managed directory boundary. */
 export function assertDirectChildPath(candidate: string, parent: string, label: string) {
   const resolvedParent = path.resolve(parent);
 

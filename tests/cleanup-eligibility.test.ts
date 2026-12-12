@@ -294,7 +294,7 @@ describe("cleanup evidence from real Git worktrees", () => {
       expect(result).toMatchObject(expected);
       expect(
         result.evidence.includes(
-          `complete merge tree ${git(sourceRoot, ["rev-parse", "HEAD^{tree}"])} equals ${rewrittenMerge} reachable from verified default HEAD ${rewrittenMerge}`
+          `complete merge tree ${git(sourceRoot, ["rev-parse", "HEAD^{tree}"])} matches the tree of commit ${rewrittenMerge} reachable from verified default HEAD ${rewrittenMerge}`
         )
       ).toBe(kind === "identical");
     },

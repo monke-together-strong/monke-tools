@@ -148,7 +148,7 @@ writeFileSync(state, "ready");`,
   });
 
   it.each(RUNTIMES)(
-    "exits a watchOwnerPipe child immediately when the parent dies via SIGKILL ($label)",
+    "exits a watchOwnerPipe child when the parent dies via SIGKILL ($label)",
     async ({ runtime }) => {
       await using dir = await createTempDir("kit-owner-pipe");
       const childPidFile = path.join(dir.path, "child.pid");

@@ -122,7 +122,7 @@ export async function cleanupOrdinaryWorktrees(
 
       if (stopped.recent.length > 0) {
         throw new MonkeError(
-          "Ordinary worktree has running processes under a day old. Stop them or wait before retrying."
+          "Ordinary worktree has process trees under a day old. Stop them or wait before retrying."
         );
       }
 
@@ -144,13 +144,13 @@ export async function cleanupOrdinaryWorktrees(
       });
       guard();
 
-      // Re-scan after the recovery command: it must not leave a new process in the worktree.
+      // Recovery can start new processes, and older bystanders can still be running.
       if (
         scanWorktreeProcesses(runtime, [worktree.worktreePath]).treesUnder(worktree.worktreePath)
           .length > 0
       ) {
         throw new MonkeError(
-          "Ordinary worktree started new processes during recovery. Stop them and inspect the worktree before retrying."
+          "Ordinary worktree still has running processes after recovery. Stop them and inspect the worktree before retrying."
         );
       }
 

@@ -268,7 +268,7 @@ async function main() {
     process.exitCode = 1;
   } else {
     process.stdout.write(
-      "All packaged skill links, imported references, and invocation policies passed.\n"
+      "Checks passed for packaged relative paths, imported reference usage, and internal skill invocation policies.\n"
     );
   }
 }

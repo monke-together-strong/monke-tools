@@ -147,7 +147,7 @@ describe("Desktop Diff", () => {
               throw new Error("explicit Diff prompted");
             }
           })
-        ).rejects.toThrow(`Codiff 1.14.0 or newer is required; found ${version}.`);
+        ).rejects.toThrow(`Codiff 1.14.0 or newer is required. Found ${version}.`);
         expect(existsSync(log)).toBeFalsy();
         expect(git(repo, ["status", "--porcelain"])).toBe(before);
         expect(git(repo, ["branch", "--show-current"])).toBe("feature");
@@ -311,7 +311,7 @@ describe("Desktop Diff", () => {
               throw new Error("unexpected picker");
             }
           })
-        ).rejects.toThrow("does not support commit ranges");
+        ).rejects.toThrow("Could not verify commit range support");
         expect(existsSync(log)).toBeFalsy();
       }
     }

@@ -442,7 +442,7 @@ const noServiceConstructorImportsRule: Rule = {
   meta: {
     docs: {
       description:
-        "Disallow project-local make<CapabilityName> imports outside test and spec files."
+        "Disallow relative named value imports of make<CapabilityName> outside test and spec files."
     },
     messages: {
       serviceConstructorImport:

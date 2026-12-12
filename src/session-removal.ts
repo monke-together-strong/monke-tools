@@ -558,7 +558,6 @@ function runCleanupObligations(
   }
 
   for (const repo of state.repos.toReversed()) {
-    // Read the canonical record under the locks before executing this repo.
     const pending = inspectRepoCleanupObligations(store, state, repo, options);
     assertCleanupWorktree(pending);
     const { cleanupAction, cleanupCommand, cleanupCwd, record, releaseAction } = pending;
@@ -626,9 +625,10 @@ function assertCleanupWorktree(pending: ReturnType<typeof inspectRepoCleanupObli
   if (pending.recoveryRequired) {
     throw new MonkeError(
       `Cannot satisfy Cleanup obligations: Session worktree is missing: ${pending.record.owner.checkoutPath}. ` +
-        `Restore the worktree and retry. To recover without it, run mt chop <session> --cleanup-from-source ` +
-        `when the recorded commands are safe from the Source checkout, or mt cleanup <worktree> ` +
-        `--recover-with <command>. Session state is retained.`
+        `Session state is retained. Restore the worktree and retry. If the recorded commands are safe ` +
+        `from the Source checkout, run mt chop <session> --cleanup-from-source. ` +
+        `A custom recovery command replaces cleanup and resource release for the entire Session. ` +
+        `Preview it first with mt cleanup <worktree> --recover-with <command> --dry-run --json.`
     );
   }
 }

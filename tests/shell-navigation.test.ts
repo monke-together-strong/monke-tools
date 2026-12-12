@@ -146,7 +146,7 @@ describe("shell navigation", () => {
     expect(result.stdout).toBe(`${worktreeRoot}\n`);
     expect(result.stderr).toContain(`Switch to ${worktreeRoot}`);
     expect(result.stderr).toContain(
-      "Shell integration is configured but inactive. Restart your shell or run mt through the shell integration."
+      "Automatic switching was unavailable. In Bash or Zsh, restart your shell and run mt through the shell integration."
     );
   });
 
@@ -179,7 +179,9 @@ describe("shell navigation", () => {
       const worktreeRoot = getExpectedWorktreePath(monkeHome, repoRoot, "banana");
       expect(result.stdout).toBe(`${worktreeRoot}\n`);
       expect(result.stderr).toContain(`Switch to ${worktreeRoot}`);
-      expect(result.stderr).toContain("Run mt shell install to enable automatic switching.");
+      expect(result.stderr).toContain(
+        "To enable automatic switching in Bash or Zsh, run mt shell install and restart your shell."
+      );
     } finally {
       chmodSync(startupFile, 0o600);
     }
@@ -361,7 +363,9 @@ bootstrapCommand: |
 
     expect(readFileSync(startupFile, "utf-8")).toContain("monke-tools shell integration");
     expect(existsSync(path.join(shellHome, ".zshrc"))).toBeFalsy();
-    expect(result.stderr).toContain("Shell integration is configured but inactive");
+    expect(result.stderr).toContain(
+      "Automatic switching was unavailable. In Bash or Zsh, restart your shell"
+    );
   });
 
   it("leaves startup files untouched on shell install for an unsupported current shell", () => {

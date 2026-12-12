@@ -406,7 +406,7 @@ await runtime.execAsync(
     }
   });
 
-  it("exposes the Release asset download response body without buffering it", async () => {
+  it("returns a Release asset response before the first body chunk arrives", async () => {
     let body: ReadableStreamDefaultController<Uint8Array> | undefined;
 
     const stream = new ReadableStream<Uint8Array>({
@@ -424,7 +424,6 @@ await runtime.execAsync(
         "https://github.com/monke-together-strong/monke-tools/releases/download/monke-tools-v1.2.3/monke-tools-v1.2.3-linux-x64.tar.gz"
       );
 
-      // The download resolved while the body is still open, so nothing buffered it.
       body?.enqueue(new TextEncoder().encode("streamed asset"));
       body?.close();
       await expect(downloaded.text()).resolves.toBe("streamed asset");

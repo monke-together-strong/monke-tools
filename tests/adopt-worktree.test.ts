@@ -70,8 +70,10 @@ describe("adopting an Ordinary worktree", () => {
     });
 
     expect(adopted.stderr).toContain("mt chop now removes this worktree with its Session");
-    expect(adopted.stderr).toContain("default mt cleanup removes it once its work is preserved");
-    expect(adopted.stderr).toMatch(/stops process trees.*more than a day old/u);
+    expect(adopted.stderr).toContain(
+      "Default mt cleanup can remove it when the Session is eligible"
+    );
+    expect(adopted.stderr).toMatch(/stop attached process trees at least a day old/u);
     expect(adopted.stderr).toContain(
       "Later materialization failure does not undo recorded ownership."
     );

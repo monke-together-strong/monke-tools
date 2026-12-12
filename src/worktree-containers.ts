@@ -64,7 +64,7 @@ export function listComposeContainers(
     }
 
     createLogger(runtime).warning(
-      `Could not inspect Docker containers for ${contextLabel} (${errorMessage(ThrownValueSchema.parse(cause))}); any Compose containers created from it were not removed.`
+      `Could not inspect Docker containers for ${contextLabel} (${errorMessage(ThrownValueSchema.parse(cause))}). Skipped automatic Compose container removal. Check for remaining containers.`
     );
 
     return null;
@@ -76,7 +76,7 @@ export function listComposeContainers(
       : result.stderr.trim() || `exit code ${result.exitCode}`;
 
     createLogger(runtime).warning(
-      `Could not inspect Docker containers for ${contextLabel} (${detail}); any Compose containers created from it were not removed.`
+      `Could not inspect Docker containers for ${contextLabel} (${detail}). Skipped automatic Compose container removal. Check for remaining containers.`
     );
 
     return null;

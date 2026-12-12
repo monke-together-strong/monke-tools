@@ -47,7 +47,7 @@ interface ResourceCommandScenario {
 const ResourceCommandInputSchema = z.record(z.string(), z.array(z.string()));
 
 describe("resource commands", () => {
-  it("honors an existing Resource command lock during Spawn through the async production seam", async () => {
+  it("honors an existing Resource command lock during Spawn", async () => {
     const releaseMarker = "resource-lock-released";
 
     const scenario = createResourceCommandScenario({
@@ -239,7 +239,7 @@ resources:
     expect(scenario.readWorktree("banana", ".env")).toBe("API_PORT=10000\n");
   });
 
-  it("builds resource command stdin during spawn from retained command outputs only", () => {
+  it("includes retained Resource command outputs in previous and excludes Resource values", () => {
     const scenario = createResourceCommandScenario({
       module: `import { writeFileSync } from "node:fs";
 

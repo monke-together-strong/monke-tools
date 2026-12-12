@@ -1,5 +1,5 @@
-// SAFETY: When set, the parent test process copies this from its NodeJS.Platform-valued process.platform.
-const platform = process.env.MONKE_TEST_PLATFORM as NodeJS.Platform | undefined;
+// Apply the test's platform override before importing modules that read process.platform.
+const platform = process.env.MONKE_TEST_PLATFORM;
 
 if (platform !== undefined) {
   Object.defineProperty(process, "platform", { value: platform });

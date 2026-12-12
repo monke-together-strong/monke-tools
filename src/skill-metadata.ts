@@ -73,7 +73,10 @@ export function readSkillInvocationFlags(skillPath: string) {
   return { disableModelInvocation, disallowCodexImplicitInvocation };
 }
 
-/** Apply recorded overrides while preserving the skill body and other metadata. */
+/**
+ * Overrides preserve the skill body. When both Codex metadata files exist, an invocation override
+ * keeps `openai.yaml` and removes `openai.yml`.
+ */
 export function setSkillMetadata(
   skillPath: string,
   overrides: { description?: string; disableModelInvocation?: boolean }

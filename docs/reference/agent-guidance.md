@@ -74,7 +74,7 @@ Part of the [domain glossary](../../GLOSSARY.md).
 
 **Skill source folder**: The folder containing the authoritative skill files for a linked or installer-backed **Skill import**, including skills created or adopted into Monke home. _Avoid_: Canonical skill collection, Agent skill root, Skill projection
 
-**Skill import recipe**: The source, selections, and local overrides used to refresh **Imported guidance** from one **Skill import source**. Git recipes also record a commit pin.
+**Skill import recipe**: The source, selections, and local overrides used to refresh **Imported guidance** from one **Skill import source**. Restoring guidance from Git requires a commit pin.
 
 **Skill import recipe store**: A collection of **Skill import recipes** for one imported guidance collection.
 
@@ -121,9 +121,8 @@ Part of the [domain glossary](../../GLOSSARY.md).
 ## Relationships
 
 - A global **Skill registry** can include imports from the active Monke install and personal sources. A project registry contains explicitly registered sources for that clone.
-- A **Skill import** selects a source collection. **Skill install preferences** select distribution targets. An installer's agent-specific output folder does not restrict those targets.
+- The output folder of a **Skill installer command** does not restrict **Skill install targets**.
 - Authored skills from linked and installer-backed sources share editing authority with their **Skill source folder**. Their global and project **Skill projections** expose that same guidance. Source refreshes may replace instruction edits. Publisher-declared imports and aliases into a publisher's generated folders use consumer-owned copies and preserve the publisher's pins and policies.
 - A skill may be both **Model-invoked** and **User-invoked**.
-- A per-skill **Model invocation override** takes precedence over its source-wide default. Overrides survive source refreshes and selection changes, including a skill disappearing and returning. Without an override, upstream invocation metadata remains authoritative.
-- A **Skill source revision** may change without changing its **Guidance digest**. The resulting lock-only comparison is still a **Skill update review**.
+- A per-skill **Model invocation override** takes precedence over its source-wide default. A refresh can drop the override when a skill disappears from the selection. Without an override, upstream invocation metadata applies.
 - Projections and managed instruction sections belong to monke-tools. Other agent guidance remains user-owned.

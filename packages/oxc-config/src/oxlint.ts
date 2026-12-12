@@ -143,8 +143,9 @@ const generatedFileIgnorePatterns = [
 export interface CreateOxlintConfigOptions extends OxlintConfig {
   /**
    * Files receiving Playwright lint rules when a scanned manifest declares `@playwright/test`.
-   * Defaults to `e2e/**` within detected packages. Matching files are excluded from the Vitest
-   * preset and exempt from production-only test guards.
+   * Defaults to files under any `e2e` directory in detected packages. Config-relative globs replace
+   * those defaults. Matches skip Vitest rules and production-only test guards. Pass `[]` to disable
+   * the Playwright preset and its exclusions.
    */
   playwrightFiles?: readonly string[];
   /**
@@ -325,7 +326,6 @@ export function createOxlintConfig(options: CreateOxlintConfigOptions = {}): Oxl
       "promise/prefer-await-to-then": "off",
       // `.then(ok, err)` and `.then(ok).catch(err)` differ: the catch also receives failures thrown by `ok`.
       "promise/prefer-catch": "off",
-      // Bun runs the suggested flatMap and iterator-helper rewrites slower than filter().map().
       "quality/no-array-filter-map": "off",
       // Conditional optional fields are idiomatic; this rule generates too much noise.
       "quality/no-conditional-empty-object-spread": "off",

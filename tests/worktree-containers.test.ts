@@ -50,7 +50,7 @@ if (args[0] === "ps") {
     process.stderr.write(cfg.failPs.stderr + "\\n");
     process.exit(cfg.failPs.exitCode);
   }
-  // Apply -a, label filters, and the --format template, so a wrong label key or a dropped -a lists nothing.
+  // Honor the filters and format so the test catches wrong labels and skipped stopped containers.
   const all = args.includes("-a") || args.includes("--all");
   const filters = args.filter((_, index) => args[index - 1] === "--filter");
   const format = args.includes("--format") ? args[args.indexOf("--format") + 1] : "";
@@ -137,7 +137,6 @@ function createPathWithoutDocker(sandbox: string) {
   return filtered.join(path.delimiter);
 }
 
-/** Create a Root repo whose monke.yml declares one Dependency repo. */
 function createRootWithDependency(sandbox: string) {
   createRepo(path.join(sandbox, "dep"), {
     ".gitignore": ".env\n",
@@ -472,7 +471,6 @@ describe("worktree container cleanup", () => {
       expect(existsSync(depWorktree)).toBeTruthy();
       expect(readDockerLog(logFile)).toContain("stop -t 10 cid-extra");
 
-      // Clean the flushed file and retry without dirtying on stop: chop removes every member's containers and worktree.
       rmSync(path.join(adoptedPath, "flushed.txt"));
       installDockerStub(binDirectory, logFile, {
         containers: [

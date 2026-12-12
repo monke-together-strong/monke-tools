@@ -27,7 +27,7 @@ export function requestShellDirectory(runtime: Runtime, targetPath: string) {
   return requestShellDirectoryWithFallback(runtime, targetPath, false);
 }
 
-/** Relocate a shell after its current worktree has already been removed. */
+/** Request a shell switch after removal or print the destination for a manual switch. */
 export function requestShellDirectoryAfterRemoval(runtime: Runtime, targetPath: string) {
   return requestShellDirectoryWithFallback(runtime, targetPath, true);
 }
@@ -55,10 +55,12 @@ function requestShellDirectoryWithFallback(
 
   if (isShellIntegrationConfigured(runtime)) {
     logger.hint(
-      "Shell integration is configured but inactive. Restart your shell or run mt through the shell integration."
+      "Automatic switching was unavailable. In Bash or Zsh, restart your shell and run mt through the shell integration."
     );
   } else {
-    logger.hint("Run mt shell install to enable automatic switching.");
+    logger.hint(
+      "To enable automatic switching in Bash or Zsh, run mt shell install and restart your shell."
+    );
   }
 
   return false;

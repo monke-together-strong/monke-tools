@@ -102,7 +102,7 @@ mkdtempSync("not-fs");
     expect(reportedLines(productionCodes, "mts(no-raw-temp-dir)")).toHaveLength(0);
   });
 
-  it("requires disposable resources to be owned by using, a wrapper return, or a DisposableStack", () => {
+  it("reports disposable resources without a using declaration, stack registration, or wrapper return", () => {
     const leaks = [
       'const leakedAsync = await createTempDir("e");',
       'const leakedSync = createTempDirSync("f");',

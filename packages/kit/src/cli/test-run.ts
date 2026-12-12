@@ -28,15 +28,15 @@ const REAP_FLAG = "--reap";
 
 const HELP_TEXT = `Usage: mts-test-run [options] [--] <command> [args...]
 
-Run a test command with an isolated per-run TMPDIR. When the command exits,
-stop every process still tied to the run and remove the run directory. The same
-cleanup runs if mts-test-run itself is killed. When stdin is not a terminal, the
-command also runs in its own process group, and anything left in that group
-after it exits is stopped too. macOS and Linux only.
+Run tests with a temporary TMPDIR on macOS or Linux. The owner signals
+detected leftover processes and removes the directory. Nested runs share
+the outer directory by default. With nonterminal stdin, each command gets
+its own process group for cleanup. By default, a detected leak changes
+exit status 0 to 1.
 
 Options:
-  --allow-leaked-processes     Warn instead of exiting 1 when leaked processes are reaped
-  --base-dir <dir>             Override parent directory for per-run temp directories
+  --allow-leaked-processes     Warn on detected leaks and preserve the command exit status
+  --base-dir <dir>             Start a separate run under this directory, even when nested
   --graceful-timeout-ms <ms>   Wait time between SIGTERM and SIGKILL (default: 2000)
   -h, --help                   Show this help message
 `;
@@ -238,7 +238,7 @@ async function run(): Promise<number> {
 
           return;
         } catch {
-          // The group is gone; signal the child directly.
+          // If group signalling fails, try the child directly.
         }
       }
 
@@ -317,7 +317,7 @@ async function run(): Promise<number> {
         .join("\n");
 
       await writeToStderr(
-        `mts-test-run: reaped ${String(leakedProcesses.length)} leaked process(es) from ${runDir}:\n${lines}\n`
+        `mts-test-run: detected ${String(leakedProcesses.length)} leaked process(es) from ${runDir}:\n${lines}\n`
       );
 
       if (!parsed.allowLeakedProcesses && exitCode === 0) {

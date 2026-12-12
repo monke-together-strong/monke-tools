@@ -868,7 +868,9 @@ export function loadResolvedGraphForSession(
 
 export function runInstallDependencies(runtime: Runtime) {
   reconcileCodiff(runtime, minimumCodiffVersionForRuntime(runtime));
-  createLogger(runtime).success("Verified monke-tools runtime dependencies");
+  createLogger(runtime).success(
+    "Dependency setup complete. Codiff verification is skipped outside macOS arm64."
+  );
 }
 
 function minimumCodiffVersionForRuntime(runtime: Runtime) {
@@ -882,7 +884,7 @@ function minimumCodiffVersionForRuntime(runtime: Runtime) {
 }
 
 const ADOPTION_CONSEQUENCES =
-  "mt chop now removes this worktree with its Session, and default mt cleanup removes it once its work is preserved. Cleanup also stops process trees attached to it that are more than a day old. Later materialization failure does not undo recorded ownership.";
+  "mt chop now removes this worktree with its Session. Default mt cleanup can remove it when the Session is eligible and stop attached process trees at least a day old, including younger children. Later materialization failure does not undo recorded ownership.";
 
 export async function runMaterialize(runtime: Runtime) {
   const home = getMonkeHome(runtime);

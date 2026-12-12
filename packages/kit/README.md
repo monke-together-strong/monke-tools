@@ -1,6 +1,6 @@
 # `@monke-together-strong/kit`
 
-Zero-dependency, tree-shakeable ESM utilities for disposable temporary directories, managed child process trees, and per-run test cleanup. The package supports macOS and Linux only.
+Disposable directories, managed child processes, and test cleanup for macOS and Linux.
 
 ## Install
 
@@ -8,28 +8,26 @@ Zero-dependency, tree-shakeable ESM utilities for disposable temporary directori
 bun add -D @monke-together-strong/kit
 ```
 
-Add it as a regular dependency when using `@monke-together-strong/kit/temp` or `@monke-together-strong/kit/process` in production code.
+For production use, omit `-D`.
 
-> **TypeScript.** No `ES20xx` lib, including `ES2025`, declares `Disposable`. Add `"ESNext.Disposable"` to `compilerOptions.lib` so `using` and `await using` type-check, unless `lib` includes `ESNext` or your program loads `@types/node`.
+For `using` declarations, add `ESNext.Disposable` to `compilerOptions.lib` unless you include `ESNext` or load `@types/node`.
 
 ## Subpaths
 
 ### `@monke-together-strong/kit/temp`
 
-Creates disposable temporary directories that resolve symlinks by default and relax read-only permissions, such as `.git/objects`, before removal.
+Use `dir.path` to access the directory. Both helpers resolve symlinks by default. Disposal relaxes read-only permissions as needed to remove the directory, even after a test failure.
 
 ```ts
 import { createTempDir, createTempDirSync } from "@monke-together-strong/kit/temp";
 
 await using dir = await createTempDir("my-fixture");
-// dir.path is removed automatically even if the test throws.
-
 using syncDir = createTempDirSync("my-sync-fixture");
 ```
 
 ### `@monke-together-strong/kit/process`
 
-Spawns a child process in its own process group and stops the whole group on disposal, escalating from `SIGTERM` to `SIGKILL`. Stopping is asynchronous, so bind the handle with `await using`. Passing `ownerPipe: true` attaches an owner-death pipe on FD 3 and sets `MONKE_OWNER_PIPE_FD`, so `watchOwnerPipe()` reads FD 3 only when an owner attached a pipe.
+Disposal signals the child's process group with `SIGTERM`, escalating to `SIGKILL` by default. Descendants that change groups escape those signals. Disposal can finish before every process exits.
 
 ```ts
 import { spawnManagedProcess } from "@monke-together-strong/kit/process";
@@ -39,7 +37,9 @@ await using server = spawnManagedProcess("node", ["server.mjs"], {
 });
 ```
 
-Call `watchOwnerPipe()` inside a helper or daemon that must exit when its parent closes the pipe or dies from `SIGKILL`:
+`server.exited` reports the direct child's exit, even after an abort. If startup fails before the child gets a PID, the promise resolves with an `error`.
+
+With `ownerPipe: true`, call `watchOwnerPipe()` in `server.mjs` to exit when the parent closes the pipe or dies, even from `SIGKILL`.
 
 ```ts
 import { watchOwnerPipe } from "@monke-together-strong/kit/process";
@@ -47,11 +47,11 @@ import { watchOwnerPipe } from "@monke-together-strong/kit/process";
 const stopWatching = watchOwnerPipe();
 ```
 
-The watch never keeps the process alive, so the helper still exits on its own when its work is done. Without an owner pipe, `watchOwnerPipe()` does nothing. Pass `fd` to watch another descriptor, such as `{ fd: 0 }` to exit when the parent closes stdin.
+The watch uses the owner's pipe on FD 3 by default and never keeps the child alive. The first call consumes `MONKE_OWNER_PIPE_FD` even with an explicit descriptor. For another descriptor, supply a socket or FIFO, such as `{ fd: 0 }` for piped stdin. Terminals and regular files silently disable the watch.
 
 ### `@monke-together-strong/kit/testing/run-temp-dir` and `mts-test-run`
 
-Wrap test commands with `mts-test-run` so `TMPDIR` and `MONKE_TEST_RUN_DIR` point at a per-run directory before the test runner starts. Bun requires this because `Bun.spawn` without `env` ignores later changes to `process.env.TMPDIR`.
+Put `mts-test-run` in each package's test script to set `TMPDIR` and `MONKE_TEST_RUN_DIR` before startup. Turbo's strict mode drops these variables between tasks. Without an explicit `env`, `Bun.spawn` ignores later changes to `process.env.TMPDIR`.
 
 ```json
 {
@@ -61,18 +61,24 @@ Wrap test commands with `mts-test-run` so `TMPDIR` and `MONKE_TEST_RUN_DIR` poin
 }
 ```
 
-Put `mts-test-run` inside each package's task script instead of around `turbo run`. Turbo's strict environment mode drops `TMPDIR` and `MONKE_TEST_RUN_DIR` from the tasks it starts.
+Nested runners share the outer run's directory. Use `--base-dir <dir>` for a separate run.
 
-A process belongs to a run when its environment points at the run directory, or when it is left in the command's process group. When the command finishes, `mts-test-run` cleans up the run:
+With nonterminal stdin, each runner checks its command's process group for leaks. The directory owner also checks process environments. Detached Apple system binaries can escape detection on macOS if `ps` cannot read their environment.
 
-1. It stops every process that still belongs to the run, escalating from `SIGTERM` to `SIGKILL`.
-2. It deletes the run directory.
-3. It exits with status `1` if the command exited `0` but a process had to be stopped. Pass `--allow-leaked-processes` to warn instead.
+A detected leak changes a successful command's exit status to `1`. Pass `--allow-leaked-processes` to keep the warning and the command's status. The runner signals detected processes but cannot always confirm exit.
 
-The same cleanup runs when `mts-test-run` itself dies, including from `SIGKILL`. A small `sh` process started with the run holds a pipe from `mts-test-run`. When the pipe closes before `mts-test-run` reports that it cleaned up, that process waits for `mts-test-run` to exit and then cleans up in its place.
+The owner removes the directory. If the owner dies, a reaper can take over. The next new run under the same base directory checks for abandoned runs.
 
-On startup, `mts-test-run` also cleans up run directories under the same parent whose owner is no longer running. This covers a run whose `sh` process died with it, such as after a reboot.
+### Programmatic setup
 
-When stdin is not a terminal, `mts-test-run` runs the command in its own process group. This lets it stop processes whose environment `ps` cannot read, such as Apple system binaries. Interactive runs stay in the terminal's foreground group so watch modes can read keys. On macOS, `mts-test-run` still cannot see an Apple system binary, such as `sleep`, that was spawned `detached` into a process group of its own. `@monke-together-strong/oxc-config` rejects detached spawns in tests.
+```ts
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 
-For setup outside `mts-test-run`, such as Playwright `globalSetup` or a Vitest config, call `provisionRunTempDir()`. Without `baseDir`, calling it inside a run that `mts-test-run` provisioned adopts that run's directory and its `cleanup()` does nothing, so worker processes never delete the shared directory. Otherwise it creates a run this process owns. An owned run is cleaned up by `cleanup()`, by `await using`, or when the process exits for any reason.
+import { provisionRunTempDir } from "@monke-together-strong/kit/testing/run-temp-dir";
+
+await using run = provisionRunTempDir();
+await writeFile(join(run.dir, "banana.txt"), "banana");
+```
+
+Disposal or `await run.cleanup()` restores the previous environment for an owned run. Inside another run, the handle borrows the outer directory and leaves it intact. Pass `baseDir` to own a separate directory.

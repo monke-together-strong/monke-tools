@@ -111,8 +111,7 @@ describe("@monke-together-strong/kit/testing/run-temp-dir", () => {
   it("provisions an isolated run dir, adopts it in nested calls, and restores env on cleanup", async () => {
     await using base = await createTempDir("kit-run-base");
 
-    // Start with the run marker unset and TMPDIR set, so cleanup must delete the marker and restore
-    // TMPDIR.
+    // Cleanup must unset the run marker and restore the inherited TMPDIR value.
     onTestFinished(() => {
       vi.unstubAllEnvs();
     });
@@ -458,7 +457,7 @@ process.exit(0);`;
 
       const leakedPid = Number(readFileSync(pidFile, "utf-8").trim());
       expect(strictResult.status).toBe(1);
-      expect(strictResult.stderr).toContain("reaped 1 leaked process");
+      expect(strictResult.stderr).toContain("detected 1 leaked process");
       expect(strictResult.stderr).not.toContain("never-print-this");
       await expect(waitForPidExit(leakedPid, 3000)).resolves.toBeTruthy();
 
@@ -489,7 +488,7 @@ process.exit(0);`;
 
       const allowedLeakedPid = Number(readFileSync(pidFileAllowed, "utf-8").trim());
       expect(allowResult.status).toBe(0);
-      expect(allowResult.stderr).toContain("reaped 1 leaked process");
+      expect(allowResult.stderr).toContain("detected 1 leaked process");
       await expect(waitForPidExit(allowedLeakedPid, 3000)).resolves.toBeTruthy();
     }
   );
@@ -533,7 +532,7 @@ process.exit(0);`;
       });
 
       expect(result.status).toBe(1);
-      expect(result.stderr).toContain("reaped 1 leaked process");
+      expect(result.stderr).toContain("detected 1 leaked process");
       expect(result.stderr).toContain("sleep 300");
       await expect(waitForPidExit(sleepPid, 3000)).resolves.toBeTruthy();
     }

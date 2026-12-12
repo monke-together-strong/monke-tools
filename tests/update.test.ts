@@ -173,7 +173,7 @@ describe("Release update", () => {
     );
 
     expect(stderr).toContain("Release update available: 1.2.3 -> 1.2.10");
-    expect(stderr).not.toContain("Checking the stable");
+    expect(stderr).not.toContain("Checking for a stable monke-tools release");
     expect(stderr).not.toContain("\u001B[");
     expect(readlinkSync(path.join(monkeHome, "current"))).toBe(
       path.join("installs", "release-1.2.3-linux-x64")
@@ -217,7 +217,7 @@ describe("Release update", () => {
       })
     );
 
-    expect(stderr).toContain("Checking the stable monke-tools Release catalog");
+    expect(stderr).toContain("Checking for a stable monke-tools release");
     expect(stderr).toContain("\u001B[");
   });
 
@@ -575,7 +575,7 @@ describe("Release update", () => {
       );
 
       expect(stderr).toContain(
-        "Active tool install 1.2.3 already matches the selected stable Release"
+        "monke-tools 1.2.3 is installed. No newer stable release is available."
       );
       expect(readlinkSync(path.join(monkeHome, "current"))).toBe(
         path.join("installs", "release-1.2.3-linux-x64")

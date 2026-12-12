@@ -24,13 +24,11 @@ Part of the [domain glossary](../../GLOSSARY.md).
 
 **Cleanup obligation**: A retained requirement to release a Session member's checkout resources or run its recorded **Cleanup command** before finalization. _Avoid_: Cleanup eligibility, prepared state, worktree existence
 
-**Session removal**: Removal of a **Session**'s worktrees and state. **Chop** and **Cleanup** both satisfy retained teardown obligations, stop and remove Compose-labeled containers created from Session worktrees that still exist, and preserve local branches. **Cleanup** also preserves work identified for archiving or detached HEAD retention.
+**Session removal**: Removal of a **Session**'s worktrees and state after satisfying its **Cleanup obligations**, with local branches preserved.
 
 **Session finalization**: Completion of **Session removal** after its **Cleanup obligations** are satisfied and all recorded worktrees are gone.
 
 **Missing Session worktree**: A recorded **Session worktree** whose directory no longer exists. _Avoid_: Dead worktree
-
-**Merged PR**: A pull request accepted into its base branch through a recorded merge.
 
 **Cleanup-eligible Session**: A retained **Session** that satisfies **Cleanup**'s removal safety checks. Its work is already preserved or can be preserved during removal. _Avoid_: Merge-cleanable Session
 
@@ -70,9 +68,9 @@ Part of the [domain glossary](../../GLOSSARY.md).
 
 ## Relationships
 
-- Each **Session** has one participating worktree per repo. **Worktree preparation** can complete independently. **Repo materialization** depends on that repo's preparation and its dependencies' materialization.
+- **Worktree preparation** can complete independently. **Repo materialization** depends on that repo's preparation and its dependencies' materialization.
 - An incomplete **Materialization generation** retains completed work for resumption. A completed generation may be followed by another.
 - A **Prepared worktree** alone creates no **Cleanup obligation**. Repos incur Cleanup obligations during materialization.
 - **Spawn** places new Session worktrees under **Monke home**. **Worktree adoption** can record a Session worktree outside Monke home.
-- A **Missing Session worktree** can still have a **Cleanup obligation**. Missing directories do not imply finalization.
-- The **Shell adapter** applies a navigation request in the parent shell.
+- A **Missing Session worktree** can still have a **Cleanup obligation**.
+- During **Session removal**, **Chop** and **Cleanup** attempt to remove Compose containers whose working directories still exist within the worktrees. **Cleanup** also preserves work identified for archiving or detached HEAD retention.

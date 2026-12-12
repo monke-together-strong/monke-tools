@@ -212,7 +212,7 @@ describe("dependency installation", () => {
 
       await expect(
         runCliAsync(["install-dependencies"], dependencyRuntime({ binDirectory }))
-      ).rejects.toThrow(/not owned by Homebrew/u);
+      ).rejects.toThrow(/Could not verify that Homebrew manages Codiff/u);
 
       expect(readFileSync(brewLog, "utf-8")).toBe("list --cask nkzw-tech/tap/codiff\n");
       expect(readFileSync(versionFile, "utf-8")).toBe(versionOutput);
@@ -248,7 +248,7 @@ describe("dependency installation", () => {
           platform: "darwin"
         })
       )
-    ).rejects.toThrow(/not owned by Homebrew/u);
+    ).rejects.toThrow(/Could not verify that Homebrew manages Codiff/u);
 
     expect(readFileSync(brewLog, "utf-8")).toBe("list --cask nkzw-tech/tap/codiff\n--prefix\n");
     expect(readFileSync(shadowVersionFile, "utf-8")).toBe("codiff v1.8.9\n");

@@ -15,8 +15,7 @@ installation, custom targets, and recovery, see the [installation guide](skills/
 
 ## Start a Session
 
-In a repo with `monke.yml`, create a Session and review your changes. Spawn
-prepares the repo's worktrees, environment, and dependencies.
+Start in a repo with [`monke.yml`](#configure-a-repo).
 
 ```bash
 mt spawn banana
@@ -26,58 +25,46 @@ mt swing banana          # Return to the Session
 ```
 
 When finished, run `mt chop banana`. Chop preserves local branches and deletes
-ignored files with the worktrees. To find Sessions eligible for removal across
-repos, run `mt cleanup --dry-run` before `mt cleanup`. The [Session guide](skills/internal/monke-worktrees/SKILL.md)
-covers branch selection, worktree adoption, PR navigation, and cleanup recovery.
+ignored files with the worktrees. If a worktree directory is missing, Git may
+still hold staged changes. Recover them before using `mt chop --force`.
+
+Preview removal across repos with `mt cleanup --dry-run`. See the
+[Session guide](skills/internal/monke-worktrees/SKILL.md) for adoption,
+PR navigation, and recovery.
 
 ### Diff delivery
 
-`mt diff` opens desktop Codiff by default. Run `mt diff configure` to save a
-different adapter. With Monke See installed and configured, `mt diff --adapter ms`
-prints a browser review link for that invocation.
-
-`mt diff` can use a Session's remembered base or infer one from `main` or `master`
-history. On either branch, `mt diff` shows local changes. Run
-`mt diff --pick` to choose a base or review local changes only. See
-`mt diff --help` for explicit comparisons and the [Diff guide](skills/internal/monke-diff/SKILL.md)
+`mt diff` opens Codiff by default. Use `mt diff --pick` to choose a base or
+review local changes. With Monke See configured, `mt diff --adapter ms`
+prints a browser review link. See the [Diff guide](skills/internal/monke-diff/SKILL.md)
 for time-based comparisons.
 
 ## Use checkout resources
 
-With resources configured in `monke.yml`, run these commands in a
-[Source checkout or Session worktree](GLOSSARY.md#session-topology).
+Follow the [resource commands](skills/references/internal/RESOURCES.md) to
+acquire allocations, run a command with their values, and release them.
+Legacy release hooks can stop infrastructure.
+
+## Track PRs for post-merge
+
+Use [`mt prs create`](skills/internal/pr/SKILL.md#publish-and-verify) to create
+and track a GitHub PR, or register an existing PR with its T3 thread and checkout.
 
 ```bash
-mt setup
-# Start any infrastructure required by the repo's resource modules.
-mt resources acquire
-mt resources exec -- <command>
-mt resources release
+mt prs track "$pr_url" --thread "$thread_id" --checkout "$checkout"
 ```
 
-Release keeps the checkout and its infrastructure. See [resource commands](skills/references/internal/RESOURCES.md)
-for reuse and recovery.
-
-## Run post-merge after external merges
-
-In T3 Code, create and track a PR in one command.
-
-```bash
-mt prs create --thread <thread-id> --checkout <checkout> -- \
-  --base main --head <branch> --title <title> --body-file <body-file>
-```
-
-Use `mt prs track` for an existing PR. When a tracked PR merges outside its
-owning thread, `mt prs poll` asks the thread to run post-merge. If delivery
-fails, the poller tries to start a new thread for the PR on the first
-[`post-merge` model](#model-roles). Run `mt prs untrack <url>` before merging
-a PR yourself. The [post-merge skill](skills/internal/post-merge/SKILL.md) describes
-cleanup and when verification needs a separate thread.
+When a tracked PR merges, `mt prs poll` asks the owning thread to run
+[post-merge](skills/internal/post-merge/SKILL.md). If delivery fails, it tries
+to start a thread with the first [post-merge model](#model-roles) and its T3
+provider. If you plan to handle post-merge yourself, run
+`mt prs untrack "$pr_url"` before merging to avoid a second handoff.
 
 ## Configure a repo
 
-Add `monke.yml` at the repo root. This example maps an assigned Session port into
-`PORT` in `apps/api/.env`.
+Set `PORT=3000` in `apps/api/.env` in the Source checkout. With this
+`monke.yml` at the repo root, Monke replaces that value with the assigned
+port in each Session worktree.
 
 ```yaml
 apps:
@@ -89,84 +76,50 @@ apps:
 ```
 
 See the [configuration reference](skills/internal/monke-config/references/monke-yml.md)
-for dependencies, env files, seed paths, and resources. For `PR.md` and
-`POST_MERGE.md`, see the [repo configuration guide](skills/internal/monke-config/SKILL.md).
+for dependencies and resources, and the [repo guide](skills/internal/monke-config/SKILL.md)
+for `PR.md` and `POST_MERGE.md`.
 
 ## Agent skills
 
-Run `mt skills configure` to select agents or change the saved targets. Select
-**All built-in agents, including future ones** to cover every built-in agent
-across releases. Codex, Claude, and Antigravity also receive Global agent
-instructions in a Managed instruction section.
-
-To use skills from a local checkout in one project, run `mt skills add` inside the Consumer repo:
+Run `mt skills configure` to choose which agents receive skills.
+To link a local skill source to one project, run this in the Consumer repo.
 
 ```bash
 mt skills add ../banana-workflows --project
 ```
 
-See the [skills guide](skills/internal/monke-skills/SKILL.md) to create or adopt a
-global skill, import personal skills, or sync project installs to other worktrees.
-
-Imported guidance is generated from the commit pins in `monke.yml`. See [maintain imported guidance](docs/skill-imports.md) for restoration, complete update review, and review-cache cleanup.
+See the [skills guide](skills/internal/monke-skills/SKILL.md) for global and
+project installs. For imports pinned in `monke.yml`, see
+[maintain imported guidance](docs/skill-imports.md).
 
 ### Model roles
 
-Choose a preset once per machine. `default` is active on a fresh install.
-Use `work` where Astra and Fable are unavailable.
+Monke presets configure [model roles](docs/reference/agent-guidance.md) on
+this machine. Your harness selects the main thread's model. A fresh install
+uses `default`. Try `work` if Astra or Fable is unavailable.
 
 ```bash
 mt models preset              # Show the active preset
-mt models preset work         # Switch to work
-mt models get council         # Show the regular council
-mt models get council-smart   # Show the smart council
-mt models preset default      # Switch back
+mt models preset work
+mt models get reviewer        # Reviewer and fallbacks
+mt models get council         # Parallel members
 ```
 
-| Role            | Default                                     | Work                                      |
-| --------------- | ------------------------------------------- | ----------------------------------------- |
-| `council`       | Opus 5.5 XHigh, Astra 6.3 High, Neon XHigh  | Opus 5.5 XHigh, Sol 6.2 High, Neon XHigh  |
-| `council-smart` | Fable 5.2 High, Astra 6.3 XHigh, Neon XHigh | Opus 5.5 XHigh, Sol 6.2 XHigh, Neon XHigh |
-| `reviewer`      | Opus 5.5 High, fallback Neon High           | Sol 6.2 High, fallback Neon High          |
-
-Both councils run every listed member in parallel. Both presets use Neon High
-with Opus 5.5 High as fallback for `writer` and Opus 5.5 High for `post-merge`.
-
-We prefer cross-model review so a different model family can challenge
-assumptions the implementer made. The default preset pairs Astra implementation
-with Opus review. Work pairs Opus implementation with Sol review. If you change
-your usual implementation model, choose a reviewer from another family.
-
-To customize one role in the active preset, pass its full list in order.
-Switching presets preserves each preset's overrides.
+To replace a role's full list, pass at most one `provider:model:effort` per model
+family. Switching presets preserves each preset's overrides.
 
 ```bash
 mt models set council claudeAgent:claude-opus-5-5:xhigh codex:gpt-6.2-sol:high
-mt models get council
 mt models reset council       # Restore this preset's council
+mt models preset default      # Switch back
 ```
-
-Each entry is `provider:model:effort`. Run `mt models set --help` for supported
-providers and efforts. Use canonical model IDs and at most one model per
-family (the part before the first hyphen, such as `claude` or `gpt`).
-Skills can use any provider serving the requested model. When `mt prs poll`
-starts a post-merge thread, it uses only the first entry and its T3 provider.
-
-`$(mt home)/config.yml` stores the selection in `modelPreset` and role overrides
-in `models` for the default preset or `workModels` for work. These settings
-apply to Monke roles. The main thread still uses the model selected in your
-agent harness.
 
 ## Update
 
-```bash
-mt update --check         # Check without changing the install
-mt update                # Activate the latest stable release
-```
-
-Updating a Local tool install switches to a Release install and preserves the Source
-checkout. Changes to installed release guidance block updates. See the
-[update recovery guide](skills/internal/monke-install/SKILL.md#update-and-recovery).
+Check with `mt update --check` and install with `mt update`. Updating a Local
+tool install activates a Release install and preserves the Source checkout.
+See [update recovery](skills/internal/monke-install/SKILL.md#update-and-recovery)
+if local edits block the update.
 
 ## Development
 

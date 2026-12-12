@@ -55,7 +55,7 @@ export async function launchMs(runtime: Runtime, executable: string, plan: Compa
   try {
     response = JSON.parse(result.stdout);
   } catch {
-    throw new MonkeError("ms review create returned invalid JSON; no review URL was returned.");
+    throw new MonkeError("ms review create returned invalid JSON.");
   }
 
   const failure = ReviewFailureSchema.safeParse(response);
@@ -68,9 +68,7 @@ export async function launchMs(runtime: Runtime, executable: string, plan: Compa
   const parsed = ReviewResponseSchema.safeParse(response);
 
   if (result.exitCode !== 0 || !parsed.success) {
-    throw new MonkeError(
-      "ms review create failed or returned an invalid response; no review URL was returned."
-    );
+    throw new MonkeError("ms review create failed or returned an invalid response.");
   }
 
   runtime.writeStdout(`${parsed.data.data.url}\n`);

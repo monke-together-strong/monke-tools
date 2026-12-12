@@ -38,9 +38,9 @@ const PortNameSchema = z
   .string({ error: "must be an uppercase env name ending in _PORT" })
   .regex(PORT_RE, { error: "must be an uppercase env name ending in _PORT" });
 
-const LabelSchema = z
-  .string({ error: "must be a string" })
-  .regex(LABEL_RE, { error: "must be lowercase alphanumeric plus hyphen" });
+const LabelSchema = z.string({ error: "must be a string" }).regex(LABEL_RE, {
+  error: "use groups of lowercase letters or digits separated by single hyphens"
+});
 
 const LocalMappingSchema = z.strictObject({
   env: EnvNameSchema,

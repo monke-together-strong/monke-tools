@@ -16,8 +16,6 @@
 
 ## Refresh each host
 
-Run `mt --version` on the host to identify the install kind.
-
 - **Local tool install.** When `mt --version` starts with `local+`, change to the
   host's Installed source checkout from `sourceCheckout` in
   `$(mt home)/current/install-manifest.json`. Run `git pull --ff-only origin main`,
@@ -35,16 +33,17 @@ Run `mt --version` on the host to identify the install kind.
 
 ## Verify each host
 
-Each item is a check. A host that fails one fails post-merge verification.
-
 1. On a Local tool install, the merge commit is an ancestor of the install's
    `sourceCommit` from `$(mt home)/current/install-manifest.json`:
    `git -C <sourceCheckout> merge-base --is-ancestor <mergeCommit> <sourceCommit>`.
    On a Release install that updated, `mt --version` prints the release the gate
    published or a later one.
-2. Every relative link in Markdown that `mt` installed resolves from its installed
-   path whenever it resolves from its source. On a Release install without `bun`,
-   report this check as pending.
+2. Each relative Markdown link that resolves at its source must also resolve
+   after installation. This check covers simple paths in built-in roots from
+   Monke home or the Installed source checkout. Check custom roots and external
+   sources separately. Use a Markdown parser for complex paths such as those
+   with spaces or percent encoding. Report incomplete coverage as pending,
+   including on hosts without Bun.
 
    ```sh
    bun -e '

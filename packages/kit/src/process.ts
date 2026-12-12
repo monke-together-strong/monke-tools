@@ -50,6 +50,7 @@ export interface ManagedProcessExit {
 
 export interface ManagedProcess extends AsyncDisposable {
   readonly child: ChildProcess;
+  /** Resolves on direct child exit, or with `error` if startup fails before a PID is assigned. */
   readonly exited: Promise<ManagedProcessExit>;
   readonly pid: number | undefined;
   readonly [Symbol.asyncDispose]: () => Promise<void>;
@@ -75,9 +76,8 @@ export interface WatchOwnerPipeOptions {
   /** Exit code used when this process does not lead its process group. Defaults to `1`. */
   readonly exitCode?: number;
   /**
-   * File descriptor to watch, such as `0` to exit when the parent closes stdin. Defaults to the
-   * owner pipe from `spawnManagedProcess({ ownerPipe: true })`. Without an owner pipe, the default
-   * watches nothing.
+   * Socket or FIFO to watch, such as `0` for piped stdin. Defaults to the owner pipe from
+   * `spawnManagedProcess({ ownerPipe: true })`.
    */
   readonly fd?: number;
   /** Cleanup hook run before termination when the owner pipe closes. */
@@ -164,7 +164,7 @@ function buildStdioWithOwnerPipe(stdio: StdioOptions | undefined): StdioOptions 
 function attachOwnerPipe(stream: Readable | Writable | null | undefined): () => void {
   if (!stream) {
     return () => {
-      // No owner pipe stream attached.
+      // A failed spawn can leave the owner without a pipe to close.
     };
   }
 
@@ -217,9 +217,9 @@ function getProcessGroupId(pid: number): number | undefined {
 }
 
 /**
- * Spawn a child process in its own process group. Bind the returned handle with `await using` so
- * the child and everything still in its group are stopped even on errors. A descendant that moved
- * to a group of its own is not stopped.
+ * Spawn a child in its own process group. Bind the handle with `await using` to signal the group
+ * even on errors. Descendants that leave the group escape those signals. Disposal can finish before
+ * every group member exits.
  */
 export function spawnManagedProcess(
   command: string,
@@ -254,7 +254,7 @@ export function spawnManagedProcess(
   const closeOwnerStream = ownerPipe
     ? attachOwnerPipe(child.stdio[OWNER_PIPE_FD])
     : () => {
-        // Owner pipe disabled.
+        // Without an owner pipe, the caller owns any stream on FD 3.
       };
 
   const { pid } = child;
@@ -349,7 +349,7 @@ export function spawnManagedProcess(
 }
 
 function noop(): void {
-  // Nothing to stop.
+  // Watchers can always call the returned stop function, even without a pipe.
 }
 
 /**
@@ -399,9 +399,9 @@ function readUntilClosed(fd: number, onClosed: () => void): () => void {
 
 /**
  * Terminate this process, along with its process group when it leads one, when its owner closes the
- * owner pipe or dies. Watches the pipe from `spawnManagedProcess({ ownerPipe: true })`, or
- * `options.fd`. Without an owner pipe, this returns a no-op stop function. The watch never keeps
- * the process alive.
+ * owner pipe or dies. The first call consumes the owner pipe marker even if you pass `options.fd`.
+ * Without a usable descriptor, this returns a no-op stop function. The watch never keeps the
+ * process alive.
  */
 export function watchOwnerPipe(options: WatchOwnerPipeOptions = {}): () => void {
   const {

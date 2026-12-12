@@ -133,7 +133,7 @@ export function runCheckoutSetup(runtime: Runtime) {
         ]
       );
       createLogger(runtime).success(
-        `Updated checkout root .env for ${path.basename(owner.sourceRoot)}`
+        `Checkout setup complete for ${path.basename(owner.sourceRoot)}`
       );
     } finally {
       unlock();
@@ -141,7 +141,7 @@ export function runCheckoutSetup(runtime: Runtime) {
   });
 }
 
-/** Acquire or release current-checkout resources, without tearing down its infrastructure. */
+/** A legacy release hook may also stop infrastructure. */
 export async function runResources(runtime: Runtime, operation: "acquire" | "release") {
   await withGlobalLockAsync(getMonkeHome(runtime), async () => {
     const { home, loadConfig, owner, pendingInfrastructureCleanup, store } =
@@ -294,7 +294,7 @@ export function resourceCommandsForRelease(record: CheckoutResources) {
     .filter((command) => !record.legacyCleanupCommand || command.legacy === false);
 }
 
-/** Called with the global and checkout locks held; saved modules survive configuration changes. */
+/** Hold the global and checkout locks. Keep recorded module paths available until release succeeds. */
 export function releaseCheckoutResources(
   runtime: Runtime,
   store: CheckoutResourceStore,
