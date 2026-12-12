@@ -13,12 +13,14 @@
     "directory": "packages/kit"
   },
   "bin": {
+    "mts-check-test-scripts": "./dist/cli/check-test-scripts.mjs",
     "mts-test-run": "./dist/cli/test-run.mjs"
   },
   "files": [
     "dist",
     "LICENSE",
-    "README.md"
+    "README.md",
+    "THIRD_PARTY_LICENSES.md"
   ],
   "os": [
     "darwin",
@@ -49,6 +51,12 @@
   },
   "scripts": {
     "prepack": "vp pack"
+  },
+  "devDependencies": {
+    "shell-quote": "1.12.0",
+    "tinyglobby": "0.2.17",
+    "yaml": "^2.8.3",
+    "zod": "^4.5.4"
   },
   "engines": {
     "node": ">=20.19.0"

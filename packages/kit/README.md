@@ -82,3 +82,21 @@ await writeFile(join(run.dir, "banana.txt"), "banana");
 ```
 
 Disposal or `await run.cleanup()` restores the previous environment for an owned run. Inside another run, the handle borrows the outer directory and leaves it intact. Pass `baseDir` to own a separate directory.
+
+### `mts-check-test-scripts`
+
+Run `mts-check-test-scripts` from the workspace root alongside lint. It checks the root `package.json` and packages matched by `workspaces` or by `packages` in `pnpm-workspace.yaml`.
+
+```json
+{
+  "scripts": {
+    "lint": "vp check && mts-check-test-scripts",
+    "test": "mts-test-run -- bun test --coverage",
+    "ci": "bun run lint && bun run test"
+  }
+}
+```
+
+It reports unwrapped calls to `bun test`, `node --test`, `vitest`, `vp test`, and `playwright test`. Wrap each call in a chain separately. Delegated calls such as `bun run test` pass without a wrapper because `mts-check-test-scripts` checks each workspace `package.json` directly.
+
+The check is static and does not execute scripts. It cannot resolve dynamic commands, and it does not inspect shell scripts or CI workflow files. Exit status `1` means a wrapper is missing. Exit status `2` means the check could not complete.

@@ -36,6 +36,9 @@ jobs:
       - name: Restore locked guidance
         run: bun run src/index.ts skills restore --repo
 
+      - name: Check test scripts
+        run: vpr check:test-scripts
+
       - name: Check packaged skill links
         run: vpr skills:check-links
 
