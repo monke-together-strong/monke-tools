@@ -9,13 +9,15 @@ import * as z from "zod/mini";
 
 import { isString } from "../internal.ts";
 
-const patterns = z.array(z.string());
-const workspace = z.object({ packages: z.optional(patterns) });
+const patternSchema = z.array(z.string());
+const workspace = z.object({ packages: z.optional(patternSchema) });
 
 const manifestSchema = z.object({
   scripts: z.optional(z.record(z.string(), z.string())),
-  workspaces: z.optional(z.union([patterns, workspace]))
+  workspaces: z.optional(z.union([patternSchema, workspace]))
 });
+
+type Manifest = z.infer<typeof manifestSchema>;
 
 function readManifest(file: string) {
   try {
@@ -25,7 +27,7 @@ function readManifest(file: string) {
   }
 }
 
-function pnpmDirectories() {
+function pnpmPatterns() {
   const pnpm = "pnpm-workspace.yaml";
 
   if (!existsSync(pnpm)) {
@@ -39,14 +41,14 @@ function pnpmDirectories() {
   }
 }
 
-function workspaceFiles({ workspaces }: z.infer<typeof manifestSchema>) {
-  const directories = [
+function workspaceFiles({ workspaces }: Manifest) {
+  const patterns = [
     ...(Array.isArray(workspaces) ? workspaces : (workspaces?.packages ?? [])),
-    ...pnpmDirectories()
+    ...pnpmPatterns()
   ];
 
   return globSync(
-    directories.map((dir) => path.join(dir, "package.json")),
+    patterns.map((pattern) => path.join(pattern, "package.json")),
     {
       expandDirectories: false,
       followSymbolicLinks: false,
@@ -133,7 +135,7 @@ function directRunner(words: string[]) {
   return undefined;
 }
 
-function checkManifest(file: string, manifest: z.infer<typeof manifestSchema>) {
+function checkManifest(file: string, manifest: Manifest) {
   for (const [name, script] of Object.entries(manifest.scripts ?? {})) {
     let position = 0;
 

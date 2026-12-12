@@ -28,7 +28,7 @@ jobs:
         run: vp check
 
       - name: Check test scripts
-        run: bun packages/kit/src/cli/check-test-scripts.ts
+        run: vpr check:test-scripts
 
       - name: Check packaged skill links
         run: vpr skills:check-links
