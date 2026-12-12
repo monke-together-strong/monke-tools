@@ -1,34 +1,126 @@
-import { loadGlobalMonkeConfig } from "./global-config.ts";
-import type { ModelPreferences, ModelRole } from "./global-config.ts";
+import { MonkeError } from "./errors.ts";
+import {
+  loadGlobalMonkeConfig,
+  ModelPreferencesSchema,
+  saveGlobalMonkeConfig
+} from "./global-config.ts";
+import type {
+  GlobalMonkeConfig,
+  ModelPreference,
+  ModelPreferences,
+  ModelPreset,
+  ModelRole
+} from "./global-config.ts";
 import { getMonkeHome } from "./runtime.ts";
 import type { Runtime } from "./types.ts";
+import { unwrapBoundaryResult } from "./validation.ts";
 
-const DEFAULT_MODEL_PREFERENCES: Record<ModelRole, ModelPreferences> = {
-  "post-merge": [{ effort: "high", model: "gpt-6.2-sol", provider: "codex" }],
-  reviewer: [
-    { effort: "high", model: "gpt-6.2-sol", provider: "codex" },
-    { effort: "high", model: "claude-opus-5-5", provider: "claudeAgent" }
+const OPUS: ModelPreference = { effort: "high", model: "claude-opus-5-5", provider: "claudeAgent" };
+const NEON: ModelPreference = { effort: "high", model: "gemini-4-neon", provider: "antigravity" };
+const ASTRA: ModelPreference = { effort: "high", model: "gpt-6.3-astra", provider: "codex" };
+const SOL: ModelPreference = { effort: "high", model: "gpt-6.2-sol", provider: "codex" };
+
+const OPUS_XHIGH: ModelPreference = { ...OPUS, effort: "xhigh" };
+const NEON_XHIGH: ModelPreference = { ...NEON, effort: "xhigh" };
+
+const DEFAULT_MODELS: Record<ModelRole, ModelPreferences> = {
+  council: [OPUS_XHIGH, ASTRA, NEON_XHIGH],
+  "council-smart": [
+    { effort: "high", model: "claude-fable-5-2", provider: "claudeAgent" },
+    { ...ASTRA, effort: "xhigh" },
+    NEON_XHIGH
   ],
-  writer: [
-    { effort: "high", model: "gemini-4-neon", provider: "antigravity" },
-    { effort: "high", model: "claude-opus-5-5", provider: "claudeAgent" }
-  ]
+  "post-merge": [OPUS],
+  reviewer: [OPUS, NEON],
+  writer: [NEON, OPUS]
+};
+
+const WORK_MODELS: Record<ModelRole, ModelPreferences> = {
+  ...DEFAULT_MODELS,
+  council: [OPUS_XHIGH, SOL, NEON_XHIGH],
+  "council-smart": [OPUS_XHIGH, { ...SOL, effort: "xhigh" }, NEON_XHIGH],
+  reviewer: [SOL, NEON]
 };
 
 const FALLBACK_LABELS = ["", "fallback ", "then "];
 
-/** A Model role's models in fallback order, from Global monke config or the defaults. */
-export function modelPreferences(runtime: Runtime, role: ModelRole) {
-  return (
-    loadGlobalMonkeConfig(getMonkeHome(runtime)).models?.[role] ?? DEFAULT_MODEL_PREFERENCES[role]
-  );
+function activePreset(config: GlobalMonkeConfig) {
+  return config.modelPreset === "work"
+    ? ({ defaults: WORK_MODELS, key: "workModels" } as const)
+    : ({ defaults: DEFAULT_MODELS, key: "models" } as const);
 }
 
-/** Print the role's models as `first high, fallback second high, then third high`. */
+export function modelPreferences(runtime: Runtime, role: ModelRole) {
+  const config = loadGlobalMonkeConfig(getMonkeHome(runtime));
+  const { defaults, key } = activePreset(config);
+
+  return config[key]?.[role] ?? defaults[role];
+}
+
+export function runModelsPreset(runtime: Runtime, preset?: ModelPreset) {
+  const home = getMonkeHome(runtime);
+  const config = loadGlobalMonkeConfig(home);
+  const current = config.modelPreset ?? "default";
+
+  if (preset && preset !== current) {
+    saveGlobalMonkeConfig(home, { ...config, modelPreset: preset });
+  }
+
+  runtime.writeStdout(`${preset ?? current}\n`);
+}
+
 export function runModelsGet(runtime: Runtime, role: ModelRole) {
+  const council = role === "council" || role === "council-smart";
+
   const line = modelPreferences(runtime, role)
-    .map(({ effort, model }, index) => `${FALLBACK_LABELS[Math.min(index, 2)]}${model} ${effort}`)
+    .map(({ effort, model }, index) => {
+      const label = council ? "" : FALLBACK_LABELS[Math.min(index, 2)];
+
+      return `${label}${model} ${effort}`;
+    })
     .join(", ");
 
   runtime.writeStdout(`${line}\n`);
+}
+
+export function runModelsSet(runtime: Runtime, role: ModelRole, entries: string[]) {
+  const preferences = entries.map((entry) => {
+    const match = /^(?<provider>[^:]+):(?<model>.+):(?<effort>[^:]+)$/u.exec(entry);
+
+    if (!match?.groups) {
+      throw new MonkeError(`Expected provider:model:effort, received "${entry}".`);
+    }
+
+    return match.groups;
+  });
+
+  const models = unwrapBoundaryResult(
+    ModelPreferencesSchema.safeParse(preferences),
+    `models.${role}`
+  );
+
+  const home = getMonkeHome(runtime);
+  const config = loadGlobalMonkeConfig(home);
+  const { key } = activePreset(config);
+
+  saveGlobalMonkeConfig(home, { ...config, [key]: { ...config[key], [role]: models } });
+  runModelsGet(runtime, role);
+}
+
+export function runModelsReset(runtime: Runtime, role: ModelRole) {
+  const home = getMonkeHome(runtime);
+  const config = loadGlobalMonkeConfig(home);
+  const { key } = activePreset(config);
+  const overrides = config[key];
+
+  if (overrides?.[role]) {
+    const { [role]: _removed, ...remaining } = overrides;
+
+    saveGlobalMonkeConfig(home, {
+      ...config,
+      [key]: Object.keys(remaining).length > 0 ? remaining : undefined
+    });
+  }
+
+  runModelsGet(runtime, role);
 }

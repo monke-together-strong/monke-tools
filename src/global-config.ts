@@ -71,7 +71,7 @@ const ModelPreferenceSchema = z.strictObject({
 
 const modelFamily = (model: string) => model.split("-")[0];
 
-const ModelPreferencesSchema = z
+export const ModelPreferencesSchema = z
   .tuple([ModelPreferenceSchema], ModelPreferenceSchema)
   .superRefine((preferences, context) => {
     const families = preferences.map(({ model }) => modelFamily(model));
@@ -88,6 +88,8 @@ const ModelPreferencesSchema = z
   });
 
 const ModelRolesSchema = z.strictObject({
+  council: ModelPreferencesSchema.optional(),
+  "council-smart": ModelPreferencesSchema.optional(),
   "post-merge": ModelPreferencesSchema.optional(),
   reviewer: ModelPreferencesSchema.optional(),
   writer: ModelPreferencesSchema.optional()
@@ -95,11 +97,18 @@ const ModelRolesSchema = z.strictObject({
 
 export const MODEL_ROLES = ModelRolesSchema.keyof().options;
 
+const ModelPresetSchema = z.enum(["default", "work"]);
+export const MODEL_PRESETS = ModelPresetSchema.options;
+
+export type ModelPreset = z.output<typeof ModelPresetSchema>;
+
 const GlobalMonkeConfigSchema = z.strictObject({
   diffAdapter: z.enum(["codiff", "ms"]).optional(),
+  modelPreset: ModelPresetSchema.optional(),
   models: ModelRolesSchema.optional(),
   skillInstallPreference: SkillInstallPreferenceSchema.optional(),
-  version: z.literal(1, { error: "must be 1" })
+  version: z.literal(1, { error: "must be 1" }),
+  workModels: ModelRolesSchema.optional()
 });
 
 export type ModelRole = (typeof MODEL_ROLES)[number];

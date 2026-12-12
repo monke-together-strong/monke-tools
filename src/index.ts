@@ -8,7 +8,7 @@ import { configureCliParser, reportCliFailure } from "./cli-errors.ts";
 import { createWaitForGateCommand } from "./deployment-gate.ts";
 import { runDiffConfigure, runDiffInteractive } from "./diff.ts";
 import { MonkeError, ThrownValueSchema } from "./errors.ts";
-import { MODEL_ROLES } from "./global-config.ts";
+import { MODEL_PRESETS, MODEL_ROLES } from "./global-config.ts";
 import { runLocalInstallSkills, runSkillsConfigure } from "./guidance-installation.ts";
 import { addInstallGuidance } from "./install-guidance.ts";
 import {
@@ -16,7 +16,7 @@ import {
   runActivateLocalInstall,
   runActivateReleaseInstall
 } from "./installation.ts";
-import { runModelsGet } from "./model-roles.ts";
+import { runModelsGet, runModelsPreset, runModelsReset, runModelsSet } from "./model-roles.ts";
 import { runSpawn, runInstallDependencies, runMaterialize, runSetup } from "./monke.ts";
 import type { SpawnOptions } from "./monke.ts";
 import { runPrsCreate, runPrsList, runPrsPoll, runPrsTrack, runPrsUntrack } from "./pr-tracking.ts";
@@ -133,14 +133,47 @@ function createProgram(runtime: Runtime) {
     .option("--adapter <adapter>", "Noninteractive selection (codiff or ms)")
     .action((options) => runDiffConfigure(runtime, options));
 
-  program
+  const models = program
     .command("models")
-    .description("Show the models agents use for each Model role")
+    .description("Show or configure the models agents use on this machine");
+
+  models
+    .command("preset")
+    .description(
+      "Show or select this machine's model preset. Work uses Sol and Opus in place of Astra and Fable"
+    )
+    .addArgument(new Argument("[name]", "Model preset").choices(MODEL_PRESETS))
+    .action((name) => {
+      runModelsPreset(runtime, name);
+    });
+
+  models
     .command("get")
-    .description("Print a Model role's models in fallback order")
+    .description("Print council members or a role's models in fallback order")
     .addArgument(new Argument("<role>", "Model role").choices(MODEL_ROLES))
     .action((role) => {
       runModelsGet(runtime, role);
+    });
+
+  models
+    .command("set")
+    .description("Replace one role's models in the active preset")
+    .addArgument(new Argument("<role>", "Model role").choices(MODEL_ROLES))
+    .argument("<models...>", "One provider:model:effort per family, e.g. codex:gpt-6.2-sol:high")
+    .addHelpText(
+      "after",
+      "\nProviders  antigravity, claudeAgent, codex\nEfforts    low, medium, high, xhigh, max"
+    )
+    .action((role, entries) => {
+      runModelsSet(runtime, role, entries);
+    });
+
+  models
+    .command("reset")
+    .description("Restore one role's built-in models in the active preset")
+    .addArgument(new Argument("<role>", "Model role").choices(MODEL_ROLES))
+    .action((role) => {
+      runModelsReset(runtime, role);
     });
 
   program

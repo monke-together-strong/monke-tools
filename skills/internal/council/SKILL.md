@@ -8,17 +8,9 @@ disable-model-invocation: true
 
 Bring in delegates for opinions on the user's request, usually on its
 direction and approach. If the user's instructions name council members, use
-those. If they ask for smart mode, such as "smart council", convene:
-
-- Claude Fable 5.2 (`claude-fable-5-2`, `high`)
-- Codex GPT-6.2 Astra (`gpt-6.2-astra`, `xhigh`)
-- Gemini 4 Neon (`gemini-4-neon`, `xhigh`)
-
-Otherwise convene:
-
-- Claude Opus 5.5 (`claude-opus-5-5`, `xhigh`)
-- Codex GPT-6.2 Sol (`gpt-6.2-sol`, `xhigh`)
-- Gemini 4 Neon (`gemini-4-neon`, `xhigh`)
+those. Otherwise read the lineup on this machine with `mt models get council`,
+or `mt models get council-smart` for smart mode (such as "smart council").
+Each comma-separated entry names a member and its effort. Convene all of them.
 
 In T3 Code, use `orchestrator_capabilities` to resolve the models, then
 `delegate_task` to start one delegate per model in parallel. Elsewhere, use

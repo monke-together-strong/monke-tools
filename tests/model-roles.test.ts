@@ -1,14 +1,15 @@
 import { describe, expect, it } from "vite-plus/test";
 
+import { loadGlobalMonkeConfig } from "../src/global-config.ts";
 import { runCliAsync } from "../src/index.ts";
 import { makeTempDir, write } from "./helpers.ts";
 import { createTestRuntime } from "./runtime-fixture.ts";
 
-async function modelsGet(monkeHome: string, role: string) {
+async function models(monkeHome: string, ...args: string[]) {
   let stdout = "";
 
   await runCliAsync(
-    ["models", "get", role],
+    ["models", ...args],
     createTestRuntime({
       env: { MONKE_HOME: monkeHome },
       onStdout(text) {
@@ -20,11 +21,86 @@ async function modelsGet(monkeHome: string, role: string) {
   return stdout;
 }
 
-describe("mt models get", () => {
-  it("prints the default models in fallback order", async () => {
-    await expect(modelsGet(makeTempDir("models-default"), "writer")).resolves.toBe(
-      "gemini-4-neon high, fallback claude-opus-5-5 high\n"
+describe("mt models", () => {
+  it.each([
+    ["council", "claude-opus-5-5 xhigh, gpt-6.3-astra high, gemini-4-neon xhigh"],
+    ["council-smart", "claude-fable-5-2 high, gpt-6.3-astra xhigh, gemini-4-neon xhigh"],
+    ["reviewer", "claude-opus-5-5 high, fallback gemini-4-neon high"],
+    ["writer", "gemini-4-neon high, fallback claude-opus-5-5 high"]
+  ])("prints the default %s lineup", async (role, expected) => {
+    await expect(models(makeTempDir("models-default"), "get", role)).resolves.toBe(`${expected}\n`);
+  });
+
+  it("keeps each preset's overrides separate and resets to the active preset", async () => {
+    const home = makeTempDir("models-presets");
+    await expect(models(home, "preset")).resolves.toBe("default\n");
+    await models(home, "set", "council", "codex:gpt-6.3-astra:max");
+    await models(home, "preset", "work");
+    await expect(models(home, "preset")).resolves.toBe("work\n");
+    await expect(models(home, "get", "reviewer")).resolves.toBe(
+      "gpt-6.2-sol high, fallback gemini-4-neon high\n"
     );
+    await expect(models(home, "get", "council")).resolves.toBe(
+      "claude-opus-5-5 xhigh, gpt-6.2-sol high, gemini-4-neon xhigh\n"
+    );
+    await expect(models(home, "get", "council-smart")).resolves.toBe(
+      "claude-opus-5-5 xhigh, gpt-6.2-sol xhigh, gemini-4-neon xhigh\n"
+    );
+    await models(home, "set", "council", "codex:gpt-6.2-sol:medium");
+    await models(home, "preset", "default");
+    await expect(models(home, "get", "council")).resolves.toBe("gpt-6.3-astra max\n");
+    await models(home, "preset", "work");
+    await expect(models(home, "get", "council")).resolves.toBe("gpt-6.2-sol medium\n");
+    await models(home, "reset", "council");
+    await expect(models(home, "get", "council")).resolves.toBe(
+      "claude-opus-5-5 xhigh, gpt-6.2-sol high, gemini-4-neon xhigh\n"
+    );
+  });
+
+  it("saves councils independently and resets only the selected role", async () => {
+    const home = makeTempDir("models-work");
+    write(home, "config.yml", "version: 1\ndiffAdapter: ms\n");
+
+    await models(
+      home,
+      "set",
+      "council",
+      "claudeAgent:claude-opus-5-5:high",
+      "codex:gpt-6.2-sol:high"
+    );
+    await models(
+      home,
+      "set",
+      "council-smart",
+      "codex:gpt-6.2-sol:xhigh",
+      "antigravity:gemini-4-neon:xhigh"
+    );
+    await expect(models(home, "get", "council")).resolves.toBe(
+      "claude-opus-5-5 high, gpt-6.2-sol high\n"
+    );
+
+    await models(home, "reset", "council");
+    await expect(models(home, "get", "council")).resolves.toBe(
+      "claude-opus-5-5 xhigh, gpt-6.3-astra high, gemini-4-neon xhigh\n"
+    );
+    await expect(models(home, "get", "council-smart")).resolves.toBe(
+      "gpt-6.2-sol xhigh, gemini-4-neon xhigh\n"
+    );
+    expect(loadGlobalMonkeConfig(home).diffAdapter).toBe("ms");
+  });
+
+  it.each([
+    ["codex:gpt-6.2-sol", /provider:model:effort/u],
+    ["unknown:gpt-6.2-sol:high", /provider/u],
+    ["codex:gpt-6.2-sol:unknown", /effort/u],
+    ["antigravity:claude-opus-5-5:high", /repeats the claude model family/u]
+  ] as const)("rejects %s without changing a saved lineup", async (entry, error) => {
+    const home = makeTempDir("models-invalid");
+    await models(home, "set", "council", "codex:gpt-6.2-sol:high");
+    await expect(
+      models(home, "set", "council", "claudeAgent:claude-fable-5-2:high", entry)
+    ).rejects.toThrow(error);
+    await expect(models(home, "get", "council")).resolves.toBe("gpt-6.2-sol high\n");
   });
 
   it("prints a configured override with later fallbacks after then", async () => {
@@ -41,7 +117,7 @@ models:
 `
     );
 
-    await expect(modelsGet(monkeHome, "reviewer")).resolves.toBe(
+    await expect(models(monkeHome, "get", "reviewer")).resolves.toBe(
       "gpt-review-override xhigh, fallback claude-review-override medium, then gemini-4-neon medium\n"
     );
   });
@@ -59,7 +135,7 @@ models:
 `
     );
 
-    await expect(modelsGet(monkeHome, "writer")).rejects.toThrow(
+    await expect(models(monkeHome, "get", "writer")).rejects.toThrow(
       /models\.writer\[1\]\.model.*repeats the gemini model family/su
     );
   });

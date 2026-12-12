@@ -611,9 +611,9 @@ printf '${prUrl(661)}\\n'`
     const { positionals, values } = parseThreadStart(calls[1]);
 
     expect(values).toStrictEqual({
-      model: "gpt-6.2-sol",
-      option: ["reasoningEffort=high"],
-      provider: "codex",
+      model: "claude-opus-5-5",
+      option: ["effort=high"],
+      provider: "claudeAgent",
       title: "Verify #3"
     });
     expect(positionals).toStrictEqual([
@@ -625,37 +625,40 @@ printf '${prUrl(661)}\\n'`
     await expect(mt(sandbox, ["prs", "list"])).resolves.toBe("");
   });
 
-  it("attempts the post-merge thread only on the role's first model and keeps a failed PR tracked", async () => {
-    const sandbox = createSandbox();
-    write(
-      sandbox.monkeHome,
-      "config.yml",
-      `version: 1
-models:
-  post-merge:
-    - { provider: antigravity, model: gemini-4-neon, effort: xhigh }
-    - { provider: codex, model: gpt-6.2-sol, effort: high }
-`
-    );
-    installFakeGh(sandbox, { 3: "MERGED" });
-    const t3Calls = installRecordingCommand(sandbox, "t3", "exit 1");
-    await track(sandbox, 3);
+  it.each([
+    ["antigravity", "gemini-4-neon", "thought_level=xhigh"],
+    ["codex", "gpt-6.2-sol", "reasoningEffort=xhigh"]
+  ])(
+    "attempts only the configured %s model and keeps a failed PR tracked",
+    async (provider, model, option) => {
+      const sandbox = createSandbox();
+      await mt(sandbox, [
+        "models",
+        "set",
+        "post-merge",
+        `${provider}:${model}:xhigh`,
+        "claudeAgent:claude-opus-5-5:high"
+      ]);
+      installFakeGh(sandbox, { 3: "MERGED" });
+      const t3Calls = installRecordingCommand(sandbox, "t3", "exit 1");
+      await track(sandbox, 3);
 
-    await expect(mt(sandbox, ["prs", "poll"])).rejects.toThrow(`Could not hand off ${prUrl(3)}`);
+      await expect(mt(sandbox, ["prs", "poll"])).rejects.toThrow(`Could not hand off ${prUrl(3)}`);
 
-    const calls = t3Calls();
-    expect(calls.map((call) => call.slice(0, 2))).toStrictEqual([
-      ["thread", "send"],
-      ["thread", "start"]
-    ]);
-    expect(parseThreadStart(calls[1]).values).toStrictEqual({
-      model: "gemini-4-neon",
-      option: ["thought_level=xhigh"],
-      provider: "antigravity",
-      title: "Verify #3"
-    });
-    await expect(mt(sandbox, ["prs", "list"])).resolves.toContain(prUrl(3));
-  });
+      const calls = t3Calls();
+      expect(calls.map((call) => call.slice(0, 2))).toStrictEqual([
+        ["thread", "send"],
+        ["thread", "start"]
+      ]);
+      expect(parseThreadStart(calls[1]).values).toStrictEqual({
+        model,
+        option: [option],
+        provider,
+        title: "Verify #3"
+      });
+      await expect(mt(sandbox, ["prs", "list"])).resolves.toContain(prUrl(3));
+    }
+  );
 
   it("keeps a merged PR tracked when a new thread needs an invalid Global monke config", async () => {
     const sandbox = createSandbox();

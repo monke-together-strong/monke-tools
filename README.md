@@ -112,23 +112,50 @@ Imported guidance is generated from the commit pins in `monke.yml`. See [maintai
 
 ### Model roles
 
-Skills and post-merge hand-offs choose models by Model role: `writer`,
-`reviewer`, or `post-merge`. `mt models get <role>` prints a role's models in
-fallback order, without providers, so a skill may run a model through any
-provider that serves it. To override a role, list its models under `models` in
-`$(mt home)/config.yml`, at most one per model family. The family is the model
-id's leading name, such as `claude` or `gemini`, so use canonical model ids.
+Choose a preset once per machine. `default` is active on a fresh install.
+Use `work` where Astra and Fable are unavailable.
 
-```yaml
-version: 1
-models:
-  writer:
-    - { provider: antigravity, model: gemini-4-neon, effort: high }
-    - { provider: claudeAgent, model: claude-opus-5-5, effort: high }
+```bash
+mt models preset              # Show the active preset
+mt models preset work         # Switch to work
+mt models get council         # Show the regular council
+mt models get council-smart   # Show the smart council
+mt models preset default      # Switch back
 ```
 
-`provider` is the T3 Code provider instance that `mt prs poll` uses to start a
-post-merge thread: `antigravity`, `claudeAgent`, or `codex`.
+| Role            | Default                                     | Work                                      |
+| --------------- | ------------------------------------------- | ----------------------------------------- |
+| `council`       | Opus 5.5 XHigh, Astra 6.3 High, Neon XHigh  | Opus 5.5 XHigh, Sol 6.2 High, Neon XHigh  |
+| `council-smart` | Fable 5.2 High, Astra 6.3 XHigh, Neon XHigh | Opus 5.5 XHigh, Sol 6.2 XHigh, Neon XHigh |
+| `reviewer`      | Opus 5.5 High, fallback Neon High           | Sol 6.2 High, fallback Neon High          |
+
+Both councils run every listed member in parallel. Both presets use Neon High
+with Opus 5.5 High as fallback for `writer` and Opus 5.5 High for `post-merge`.
+
+We prefer cross-model review so a different model family can challenge
+assumptions the implementer made. The default preset pairs Astra implementation
+with Opus review. Work pairs Opus implementation with Sol review. If you change
+your usual implementation model, choose a reviewer from another family.
+
+To customize one role in the active preset, pass its full list in order.
+Switching presets preserves each preset's overrides.
+
+```bash
+mt models set council claudeAgent:claude-opus-5-5:xhigh codex:gpt-6.2-sol:high
+mt models get council
+mt models reset council       # Restore this preset's council
+```
+
+Each entry is `provider:model:effort`. Run `mt models set --help` for supported
+providers and efforts. Use canonical model IDs and at most one model per
+family (the part before the first hyphen, such as `claude` or `gpt`).
+Skills can use any provider serving the requested model. When `mt prs poll`
+starts a post-merge thread, it uses only the first entry and its T3 provider.
+
+`$(mt home)/config.yml` stores the selection in `modelPreset` and role overrides
+in `models` for the default preset or `workModels` for work. These settings
+apply to Monke roles. The main thread still uses the model selected in your
+agent harness.
 
 ## Update
 
