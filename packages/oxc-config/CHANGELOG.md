@@ -1,3 +1,9 @@
+## @monke-together-strong/oxc-config@0.10.1
+
+### Correct lint guidance for disposable test resources
+
+The diagnostics distinguish synchronous and asynchronous disposal. The examples show how to scope project helpers, configure Playwright paths, and choose the right disposable stack.
+
 ## @monke-together-strong/oxc-config@0.10.0
 
 ### Load anti-slop rules from `@nkzw/oxlint-config`
