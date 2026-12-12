@@ -31,7 +31,7 @@ export async function verifyCodiffRangeSupport(runtime: Runtime, executable: str
     !help.stdout.includes("desktop-source-v1")
   ) {
     throw new MonkeError(
-      `Codiff at ${executable} does not support commit ranges. Use a Codiff release with range support or rerun with --adapter ms.`
+      `Could not verify commit range support for Codiff at ${executable}. Use a Codiff release with range support or rerun with --adapter ms.`
     );
   }
 
@@ -50,7 +50,7 @@ export async function verifyCodiffRangeSupport(runtime: Runtime, executable: str
 
   if (result.exitCode !== 0 || !parsed.success || !parsed.data.sources.includes("range")) {
     throw new MonkeError(
-      `Codiff at ${executable} does not support commit ranges. Use a Codiff release with range support or rerun with --adapter ms.`
+      `Could not verify commit range support for Codiff at ${executable}. Use a Codiff release with range support or rerun with --adapter ms.`
     );
   }
 }
@@ -89,7 +89,7 @@ export function reconcileCodiff(
 
     if (ownership.exitCode !== 0) {
       throw new MonkeError(
-        `Codiff at ${executable} is below ${minimumVersionText} or has an invalid version, and is not owned by Homebrew. Upgrade it manually, then retry with: mt install-dependencies`
+        `Could not verify that Homebrew manages Codiff at ${executable}. Install Codiff ${minimumVersionText} or newer manually, then rerun mt install-dependencies.`
       );
     }
 
@@ -102,7 +102,7 @@ export function reconcileCodiff(
       !sameExecutable(executable, homebrewCodiff)
     ) {
       throw new MonkeError(
-        `Codiff at ${executable} is below ${minimumVersionText} or has an invalid version, and is not owned by Homebrew. Upgrade it manually, then retry with: mt install-dependencies`
+        `Could not verify that Homebrew manages Codiff at ${executable}. Install Codiff ${minimumVersionText} or newer manually, then rerun mt install-dependencies.`
       );
     }
 
@@ -201,7 +201,7 @@ function validateCodiffVersion(runtime: Runtime, result: ExecResult) {
     throw addInstallGuidance(
       runtime,
       new MonkeError(
-        `Codiff ${MINIMUM_CODIFF_VERSION_TEXT} or newer is required; found ${version.join(".")}. Upgrade it with: brew upgrade --cask ${CODIFF_CASK}`
+        `Codiff ${MINIMUM_CODIFF_VERSION_TEXT} or newer is required. Found ${version.join(".")}. On Apple silicon Macs with the Homebrew cask, run brew upgrade --cask ${CODIFF_CASK}`
       )
     );
   }
@@ -241,7 +241,7 @@ function throwCodiffInstallError(runtime: Runtime): never {
   throw addInstallGuidance(
     runtime,
     new MonkeError(
-      `Codiff ${MINIMUM_CODIFF_VERSION_TEXT} or newer is required. Install it with: ${INSTALL_CODIFF}`
+      `Codiff ${MINIMUM_CODIFF_VERSION_TEXT} or newer is required. On an Apple silicon Mac with Homebrew, run ${INSTALL_CODIFF}`
     )
   );
 }

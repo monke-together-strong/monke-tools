@@ -102,7 +102,7 @@ export function rewriteManagedEnvFiles(
 
     if (!existsSync(envPath)) {
       throw new MonkeError(
-        `Expected Managed env file to exist at ${envPath}. Create it in the Source checkout or update apps.*.envFile in monke.yml.`
+        `Expected Managed env file to exist at ${envPath}. Check apps.*.envFile in monke.yml and supply the file in the Source checkout. For untracked files outside .env and .env.*, add the repo-relative path to seedPaths.`
       );
     }
 

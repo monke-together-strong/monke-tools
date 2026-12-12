@@ -728,7 +728,6 @@ function createGitSkillPreparer(options: {
   }
 
   return async (recipe: SkillImportRecipe, index: number) => {
-    // Local Git sources prepare after earlier installer commands, which may change them.
     if (!prepared.has(recipe.source)) {
       for (const candidate of recipes.slice(index)) {
         if (candidate.localSource) {
@@ -1037,7 +1036,9 @@ async function promptForSlugReplacement(request: SlugReplacementRequest) {
   });
 
   if (isCancel(accepted)) {
-    throw new MonkeError("Skill update cancelled");
+    throw new MonkeError(
+      "Slug replacement cancelled for this source. Other sources can still update."
+    );
   }
 
   return accepted;

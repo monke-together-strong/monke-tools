@@ -25,7 +25,7 @@ export function openCodexWorkspace(runtime: Runtime, targetPath: string) {
     return;
   }
 
-  logger.success(`Opened Codex workspace: ${targetPath}`);
+  logger.success(`Requested Codex workspace launch: ${targetPath}`);
 }
 
 function formatCodexWorkspaceUrl(targetPath: string) {

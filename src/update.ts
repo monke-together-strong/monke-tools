@@ -46,7 +46,7 @@ export async function runUpdate(runtime: Runtime, options: { check: boolean }) {
   const platform = releasePlatform(runtime);
 
   if (options.check) {
-    createLogger(runtime).progress("Checking the stable monke-tools Release catalog...");
+    createLogger(runtime).progress("Checking for a stable monke-tools release...");
     const selected = await selectLatestStableRelease(runtime);
     assertSelectedReleaseContract(selected, platform);
     reportAvailability(runtime, active.manifest, selected.version);
@@ -63,7 +63,7 @@ export async function runUpdate(runtime: Runtime, options: { check: boolean }) {
 
     assertReleaseInstallNotCustomized(lockedActive);
     cleanupStaleStagingDirectories(monkeHome);
-    createLogger(runtime).progress("Checking the stable monke-tools Release catalog...");
+    createLogger(runtime).progress("Checking for a stable monke-tools release...");
     const selected = await selectLatestStableRelease(runtime);
     const contract = assertSelectedReleaseContract(selected, platform);
 
@@ -115,7 +115,7 @@ function assertReleaseInstallNotCustomized(
 
   if (changedPaths.length > 0) {
     throw new MonkeError(
-      `Customized release install cannot be updated. Changed guidance paths:\n${changedPaths.map((filePath) => `- ${filePath}`).join("\n")}\nNo files were changed. mt update does not back up, migrate, reset, or discard customized guidance. Preserve the listed edits, restore those paths from the release bundle named by releaseTag in install-manifest.json, then rerun mt update.`
+      `Customized release install cannot be updated. Changed guidance paths:\n${changedPaths.map((filePath) => `- ${filePath}`).join("\n")}\nYour installed guidance was preserved. Back up the listed edits. Restore those paths from the release bundle named by releaseTag in install-manifest.json. Then rerun mt update.`
     );
   }
 }
@@ -291,7 +291,7 @@ function reportAvailability(
     logger.info(`Release update available: ${activeToolBuildIdentity} -> ${selectedVersion}`);
   } else {
     logger.success(
-      `Active tool install ${activeToolBuildIdentity} already matches the selected stable Release`
+      `monke-tools ${activeToolBuildIdentity} is installed. No newer stable release is available.`
     );
   }
 }

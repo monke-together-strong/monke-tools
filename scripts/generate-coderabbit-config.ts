@@ -151,7 +151,7 @@ function renderCodeRabbitConfig(options: output<typeof RenderOptionsSchema>) {
 
   if (instructions.length > MAX_INSTRUCTION_CHARACTERS) {
     throw new MonkeError(
-      "Generated reviews.path_instructions instructions exceed CodeRabbit's 20,000-character limit. Shorten the included guidance and render the config again."
+      "Generated text for reviews.path_instructions exceeds 20,000 characters. Shorten the included guidance and render the config again."
     );
   }
 
@@ -346,10 +346,13 @@ function isTraversableMarkdownLink(url: string) {
 async function runCodeRabbitConfigGenerator() {
   const program = new Command()
     .name("generate-coderabbit-config")
-    .description("Render and publish-gate the organization CodeRabbit configuration");
+    .description(
+      "Generate the organization CodeRabbit configuration or check whether it needs an update"
+    );
 
   program
     .command("render")
+    .description("Write the YAML configuration and print its source paths")
     .requiredOption("--output <path>", "Generated YAML destination")
     .requiredOption("--source-commit <sha>", "monke-tools source commit")
     .option("--repo-root <path>", "monke-tools checkout", process.cwd())
@@ -366,6 +369,7 @@ async function runCodeRabbitConfigGenerator() {
 
   program
     .command("relevant")
+    .description("Print true if the push affects CodeRabbit configuration, otherwise false")
     .requiredOption("--before <sha>", "commit before the push")
     .requiredOption("--after <sha>", "commit after the push")
     .option("--repo-root <path>", "monke-tools checkout", process.cwd())

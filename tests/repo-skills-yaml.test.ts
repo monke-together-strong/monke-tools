@@ -210,7 +210,7 @@ done
     });
     const pin = git(upstream, ["rev-parse", "HEAD"]);
     expect(listing.trimEnd().split("\n").toSorted()).toStrictEqual(
-      [`${upstream}\t${pin}\t1 skills`, `${copy}\t${pin}\t1 skills`].toSorted()
+      [`${upstream}\t${pin}\t1 selected`, `${copy}\t${pin}\t1 selected`].toSorted()
     );
     expect(read(repo, "monke.yml")).toBe(original);
     expect(read(repo, "skills/imported/example/SKILL.md")).toContain("Example.");

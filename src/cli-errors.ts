@@ -52,7 +52,7 @@ function formatCliFailure(error: Error | string) {
     return error.message;
   }
 
-  // Anything else is a bug in mt, so keep the stack for whoever debugs it.
+  // Keep the stack to help diagnose unexpected errors.
   if (error instanceof Error) {
     return error.stack ?? `${error.name}: ${error.message}`;
   }

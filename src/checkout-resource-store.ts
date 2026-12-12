@@ -97,7 +97,7 @@ export class CheckoutResourceStore {
       !samePath(record.owner.checkoutPath, owner.checkoutPath)
     ) {
       throw new MonkeError(
-        `Resource ownership mismatch at ${file}. Inspect or remove the invalid record before retrying.`
+        `Resource ownership mismatch at ${file}. Back up the record, verify the owner, and recover outstanding allocations before changing it.`
       );
     }
 
@@ -201,7 +201,7 @@ export class CheckoutResourceStore {
 
         if (path.basename(this.file(record.owner)) !== name) {
           throw new MonkeError(
-            `Resource record storage key mismatch at ${path.join(directory, name)}. Inspect or remove the misplaced record before retrying.`
+            `Resource record storage key mismatch at ${path.join(directory, name)}. Back up the record, verify the owner, and recover outstanding allocations before changing it.`
           );
         }
 

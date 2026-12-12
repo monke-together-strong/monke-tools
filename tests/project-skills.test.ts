@@ -203,7 +203,7 @@ describe("project skill installation", () => {
     expect(read(f.repo, ".codex/AGENTS.md")).toBe("Project instructions.\n");
     expect(git(f.repo, ["status", "--porcelain"])).toBe("");
     await runCliAsync(["skills", "list", "--project"], f.runtime);
-    expect(f.stdout()).toContain("ms\tlink\t1 skills");
+    expect(f.stdout()).toContain("ms\tlink\t1 selected");
   });
 
   it("preserves project skills on collision and leaves the registration unpublished", async () => {
@@ -388,7 +388,7 @@ describe("project skill installation", () => {
     }
 
     await runCliAsync(["skills", "list", "--project"], worktreeRuntime);
-    expect(f.stdout()).toContain("ms\tlink\t2 skills");
+    expect(f.stdout()).toContain("ms\tlink\t2 selected");
   });
 
   it.each([false, true])(

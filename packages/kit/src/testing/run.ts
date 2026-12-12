@@ -88,7 +88,7 @@ export interface Run {
   readonly baseDir: string;
   readonly dir: string;
   readonly env: RunEnv;
-  /** Reap leftover processes and remove the run directory. Returns the processes it had to stop. */
+  /** Signal detected leftover processes, remove the directory, and return the detected processes. */
   readonly finish: () => Promise<DiscoveredProcess[]>;
   /** Name the process group the run's command leads, so cleanup also reaps what is left in it. */
   readonly setProcessGroup: (pgid: number) => void;
@@ -634,9 +634,9 @@ export function isRunDirPath(dirPath: string): boolean {
 }
 
 /**
- * Stop every process still tied to a run and remove its directory. A process is tied to the run
- * when it is left in the command's process group or its environment points at the run directory.
- * Safe to run more than once, and from more than one process, for the same run.
+ * Signal processes found in the command's group or by their run environment, then remove the
+ * directory. The result lists detected processes even if their exit could not be confirmed.
+ * Multiple processes can safely clean up the same run.
  */
 export async function cleanupRun(
   runDir: string,
@@ -662,10 +662,7 @@ export async function cleanupRun(
   return [...leaksByPid.values()];
 }
 
-/**
- * Clean up run directories whose owner is gone. The reaper normally does this the moment an owner
- * dies, so this only finds runs whose reaper died too, such as after a reboot.
- */
+/** Recover abandoned run directories when the reaper could not finish, such as after a reboot. */
 export async function sweepAbandonedRuns(
   baseDir: string,
   gracefulTimeoutMs: number
@@ -722,8 +719,8 @@ function readEnvOutsideAnyRun(): NodeJS.ProcessEnv {
 }
 
 /**
- * Start the reaper for a run this process owns. It outlives this process, so the run is cleaned up
- * even when this process is killed. It never keeps this process alive.
+ * Start a separate reaper so cleanup can continue if the owner dies. The reaper and its pipe must
+ * let the owner exit on its own.
  */
 function startReaper(
   runDir: string,

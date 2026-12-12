@@ -142,10 +142,8 @@ interface BundledImport {
 }
 
 /**
- * Follow the publisher's Import kinds and, for an unnarrowed selection, its added guidance. Bundled
- * bytes match a retained recipe only at the same pin. At another pin, only skills that became
- * references follow, converted from the retained bytes. Items that keep their kind keep their
- * overrides.
+ * [ADR 0013](../docs/adr/0013-keep-personal-skill-imports-in-a-machine-local-registry.md) requires
+ * matching pins before the registry can reuse bundled files for a retained recipe.
  */
 function followBundledRecipe(
   recipe: SkillImportRecipe,

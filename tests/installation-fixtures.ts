@@ -143,7 +143,7 @@ export async function activateLocal(options: {
         options.onMutationOutput?.();
       },
       onStdout() {
-        // Intentionally ignore command output.
+        // Only stderr triggers the fixture's mutation callback.
       },
       platform: "linux",
       toolBuildIdentity: options.dirty ? "local+0123456-dirty" : "local+0123456"
@@ -166,10 +166,10 @@ export function activateRelease(options: {
     createTestRuntime({
       architecture: "x64",
       onStderr() {
-        // Intentionally ignore command output.
+        // Keep activation logs out of the test runner unless the caller captures them.
       },
       onStdout() {
-        // Intentionally ignore command output.
+        // Keep command output out of the test runner unless the caller captures it.
       },
       platform: "linux",
       toolBuildIdentity: "1.2.3",

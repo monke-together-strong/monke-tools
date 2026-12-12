@@ -103,7 +103,7 @@ describe("mt models", () => {
     await expect(models(home, "get", "council")).resolves.toBe("gpt-6.2-sol high\n");
   });
 
-  it("prints a configured override with later fallbacks after then", async () => {
+  it("prints a reviewer override with two ordered fallbacks", async () => {
     const monkeHome = makeTempDir("models-override");
     write(
       monkeHome,

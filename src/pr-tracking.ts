@@ -65,7 +65,7 @@ const PullRequestStateSchema = z.object({ state: z.enum(["CLOSED", "MERGED", "OP
 
 type TrackedPr = z.infer<typeof TrackedPrSchema>;
 
-/** Publish through gh, then persist tracking and schedule the post-merge poll before success. */
+/** A PR can be published even if tracking or poll setup fails. */
 export async function runPrsCreate(
   runtime: Runtime,
   args: string[],
@@ -124,7 +124,6 @@ export async function runPrsCreate(
   }
 }
 
-/** Detect whether gh pr create will read the PR body from standard input. */
 function readsBodyFromStdin(args: string[]) {
   let stdin = false;
 
@@ -225,8 +224,8 @@ export function runPrsList(runtime: Runtime) {
 }
 
 /**
- * Hand each externally merged PR to its thread, then drop handed-off and closed PRs. A PR whose
- * read or hand-off fails stays tracked for the next poll.
+ * Hand tracked merges to their threads and drop closed PRs. Keep failed reads and handoffs for the
+ * next poll.
  */
 export async function runPrsPoll(runtime: Runtime) {
   const tracked = readTrackedPrs(trackedPrsPath(runtime)).filter(
@@ -306,7 +305,7 @@ async function handOffPostMerge(
     return `Could not hand off ${pr.url}: post-merge is not installed at ${skill}. Reinstall or activate monke-tools skills, then rerun mt prs poll.`;
   }
 
-  const message = `${pr.url} was merged outside this thread. Follow ${skill} for it. Its checkout was ${pr.checkout}.`;
+  const message = `${pr.url} merged while tracked. Follow ${skill} for it. Its checkout was ${pr.checkout}.`;
 
   const sent = await runT3HandoffCommand(runtime, t3, ["thread", "send", pr.thread, message]);
 

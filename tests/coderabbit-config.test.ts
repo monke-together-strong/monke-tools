@@ -376,7 +376,7 @@ reviews:
     expect(instructions()).toHaveLength(20_000);
     write(repoRoot, document, `${padding}a`);
     expect(render).toThrow(
-      "Generated reviews.path_instructions instructions exceed CodeRabbit's 20,000-character limit"
+      "Generated text for reviews.path_instructions exceeds 20,000 characters"
     );
   });
 

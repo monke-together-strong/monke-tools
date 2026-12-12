@@ -2,7 +2,7 @@ import { createColors } from "picocolors";
 
 import type { Runtime } from "./types.ts";
 
-/** Intent-level CLI logger that keeps status output on stderr. */
+/** CLI status goes to stderr. */
 export interface Logger {
   error: (message: string) => void;
   hint: (message: string) => void;

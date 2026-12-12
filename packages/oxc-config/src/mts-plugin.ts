@@ -1,7 +1,4 @@
 /**
- * First-party Oxlint JavaScript plugin that enforces test cleanup, test guardrails, and suppression
- * reasons.
- *
  * Oxlint loads this file directly. Keep it free of runtime dependencies and of TypeScript syntax
  * that Node's type stripping cannot erase.
  */
@@ -330,7 +327,6 @@ const SPAWN_FUNCTIONS = new Set(["execFile", "fork", "spawn"]);
 const BUN_SPAWN_FUNCTIONS = new Set(["spawn", "spawnSync"]);
 const DISPOSABLE_STACK_METHODS = new Set(["adopt", "use"]);
 
-/** Kit functions whose results own cleanup and must be bound with `using` or `await using`. */
 const KIT_DISPOSABLE_FUNCTIONS = new Set([
   "createTempDir",
   "createTempDirSync",
@@ -667,7 +663,7 @@ const noRawTempDir: Rule = {
         if (isMemberExpression(callee) && memberPropertyName(callee) === "makeTempDirectory") {
           context.report({
             message:
-              "Use Effect's scoped `makeTempDirectoryScoped` so the directory is removed when the scope closes.",
+              "Tie the directory to a cleanup scope. For Effect, use `makeTempDirectoryScoped`.",
             node
           });
 
@@ -678,7 +674,7 @@ const noRawTempDir: Rule = {
 
         if (name !== undefined && RAW_TEMP_DIR_FUNCTIONS.has(name)) {
           context.report({
-            message: `Raw \`${name}\` leaks its directory when a test fails. Use \`createTempDir\` or \`createTempDirSync\` from \`@monke-together-strong/kit/temp\`, or \`fs.mkdtempDisposable*\`, bound with \`await using\` or \`using\`.`,
+            message: `Raw \`${name}\` can leave a directory behind if a test fails. Use \`await using dir = await createTempDir()\` or \`using dir = createTempDirSync()\` from \`@monke-together-strong/kit/temp\`.`,
             node
           });
         }
@@ -801,7 +797,7 @@ const requireDisposableUsing: Rule = {
         }
 
         context.report({
-          message: `Bind \`${name}(...)\` with \`using\` or \`await using\`, return it from a helper, or pass it to \`DisposableStack.use\` so cleanup runs when the test throws.`,
+          message: `Return \`${name}(...)\` from a helper or take ownership of its result. Await any promise first. For async disposal, use \`await using\` or \`AsyncDisposableStack.use\`. For sync disposal, use \`using\` or \`DisposableStack.use\`.`,
           node
         });
       },
@@ -819,7 +815,7 @@ const requireDisposableUsing: Rule = {
   },
   meta: {
     docs: {
-      description: "Require disposable test resources to be bound with `using` or `await using`."
+      description: "Require an owner for each disposable test resource."
     },
     schema: [
       {
@@ -903,7 +899,7 @@ const noRawDetachedSpawn: Rule = {
           // Report the call, not the property, so a suppression above a multi-line call applies.
           context.report({
             message:
-              "Detached children escape test teardown and outlive the run. Use `spawnManagedProcess` from `@monke-together-strong/kit/process` bound with `await using`.",
+              "Detached children can escape test teardown. Use `spawnManagedProcess` from `@monke-together-strong/kit/process` bound with `await using`.",
             node
           });
         }

@@ -137,7 +137,7 @@ export function findInitialDefaultBranchBase(runtime: Runtime, context: RepoCont
   return selected.ref;
 }
 
-/** Default branches and unambiguous default tips have only local changes to review. */
+/** Automatic Diff shows only local changes on a default branch or an unambiguous default tip. */
 export function isDefaultBranchCheckout(runtime: Runtime, context: RepoContext) {
   if (isDefaultBranchRef(`refs/heads/${context.currentBranch}`)) {
     return true;

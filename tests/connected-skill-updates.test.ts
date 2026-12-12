@@ -255,7 +255,7 @@ describe("updates through connected local repositories", () => {
         ["skills", "add", f.upstream, "--repo", "--skill", "base", "extra"],
         publisher
       );
-      // Any global Skill command creates the registry from the bundled declarations.
+      // Seed the global registry with the original recipes before changing the publisher.
       await runCliAsync(["skills", "list"], f.runtime);
       const document = parseDocument(read(f.checkout, "monke.yml"));
       document.setIn(["skills", 0, "skills", 0], { kind: "reference", slug: "base" });

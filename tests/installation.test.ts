@@ -107,7 +107,7 @@ describe("versioned installation lifecycle", () => {
       })
     );
 
-    expect(stdout).toContain("https://example.invalid/legacy.git\tgit\t1 skills");
+    expect(stdout).toContain("https://example.invalid/legacy.git\tgit\t1 selected");
     expect(readFileSync(path.join(candidate.bundleRoot, "skills.lock.json"), "utf-8")).toBe(
       legacyLock
     );
@@ -158,7 +158,7 @@ describe("versioned installation lifecycle", () => {
 
     await runCliAsync(["update", "--check"], runtime);
     expect(stderr).toContain(
-      "Active tool install 1.2.3 already matches the selected stable Release"
+      "monke-tools 1.2.3 is installed. No newer stable release is available."
     );
     expect(readFileSync(path.join(installRoot, "skills.lock.json"), "utf-8")).toBe(legacyLock);
 
@@ -877,7 +877,7 @@ describe("versioned installation lifecycle", () => {
     );
   });
 
-  it("does not acquire or wait for the installation lock in ordinary CLI commands", async () => {
+  it("prints Monke home with mt home while the Installation mutation lock is held", async () => {
     const sandbox = makeTempDir("ordinary-command-installation-lock");
     const monkeHome = path.join(sandbox, "monke-home");
     const lockPath = path.join(monkeHome, "locks", "installation.lock");
@@ -1449,7 +1449,7 @@ skillInstallPreference:
         sourceCheckout,
         targetKinds: ["claude"]
       });
-      // Any global Skill command creates the registry, as a personal import does.
+      // Seed the global registry with the original recipes before changing the publisher.
       await runCliAsync(
         ["skills", "list"],
         createTestRuntime({

@@ -179,7 +179,7 @@ async function runRepoSkillsRegistry(
         if (request.action === "list") {
           for (const recipe of store.recipes) {
             runtime.writeStdout(
-              `${recipe.source}\t${recipe.commit ?? "unpinned"}\t${recipe.skills.length} skills\n`
+              `${recipe.source}\t${recipe.commit ?? "unpinned"}\t${recipe.skills.length} selected\n`
             );
           }
         } else if (request.action === "restore") {
@@ -234,7 +234,7 @@ async function runSkillsRegistryLocked(
   if (request.action === "list") {
     for (const recipe of store.recipes) {
       runtime.writeStdout(
-        `${recipe.name ?? recipe.source}\t${recipe.localSource?.kind ?? "git"}\t${recipe.skills.length} skills\n`
+        `${recipe.name ?? recipe.source}\t${recipe.localSource?.kind ?? "git"}\t${recipe.skills.length} selected\n`
       );
     }
 
@@ -585,7 +585,6 @@ function gitSourceRecipe(
   };
 }
 
-/** `*` in either list selects everything. */
 function extendSelection(current: string[], requested?: string[]) {
   if (!requested) {
     return current;

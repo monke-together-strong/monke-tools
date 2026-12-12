@@ -17,7 +17,7 @@ interface PollJob {
   unload: () => void;
 }
 
-/** Schedule `mt prs poll` every five minutes unless it is already scheduled. */
+/** Install the poll job on supported platforms if its marker is absent. */
 export function schedulePoll(runtime: Runtime) {
   const mt = findExecutable("mt", runtime.env);
 
@@ -167,7 +167,7 @@ function systemdJob(runtime: Runtime, mt: string, environment: Record<string, st
   return {
     files: {
       [path.join(units, `${SYSTEMD_UNIT}.service`)]: `[Unit]
-Description=Hand externally merged PRs back to their T3 Code threads
+Description=Request post-merge for tracked PRs that have merged
 
 [Service]
 Type=oneshot

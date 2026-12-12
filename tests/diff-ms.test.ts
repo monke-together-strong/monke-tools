@@ -58,8 +58,7 @@ describe("Monke See Diff", () => {
     { exitCode: 0, expectedError: null },
     {
       exitCode: 1,
-      expectedError:
-        "ms review create failed or returned an invalid response; no review URL was returned."
+      expectedError: "ms review create failed or returned an invalid response."
     }
   ])(
     "remembers a picked Monke See base only after successful delivery (exit $exitCode)",

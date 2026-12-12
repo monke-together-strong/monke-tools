@@ -120,10 +120,10 @@ describe("mt prs wait-for-gate on a Railway service", () => {
   it.each<{ expected: Expected; name: string; responses: unknown[] }>([
     {
       expected: {
-        detail: `${context}: Railway reported success without deploying. Check the deployment and required checks: ${deployUrl("d1")}`,
+        detail: `${context}: Railway reported success without a matching pending status. Check the deployment and required checks. ${deployUrl("d1")}`,
         status: "failed"
       },
-      name: "fails when Railway reports success for a deploy it never started",
+      name: "fails when Railway reports success without a pending status",
       responses: [[status("success", "Success - crypto-trading-demo.up.railway.app")]]
     },
     {
@@ -146,7 +146,7 @@ describe("mt prs wait-for-gate on a Railway service", () => {
         detail: `${context}: Success - crypto-trading-demo.up.railway.app: ${deployUrl("d2")}`,
         status: "passed"
       },
-      name: "passes when a redeploy succeeds after a skipped deploy",
+      name: "passes when only the latest success has a matching pending status",
       responses: [
         [
           status("success", "Success - crypto-trading-demo.up.railway.app", "d2"),
@@ -157,10 +157,10 @@ describe("mt prs wait-for-gate on a Railway service", () => {
     },
     {
       expected: {
-        detail: `${context}: Railway reported success without deploying. Check the deployment and required checks: ${deployUrl("d2")}`,
+        detail: `${context}: Railway reported success without a matching pending status. Check the deployment and required checks. ${deployUrl("d2")}`,
         status: "failed"
       },
-      name: "fails when Railway skips a redeploy of a commit it deployed before",
+      name: "rejects a pending status for a different deployment URL",
       responses: [
         [
           status("success", "Success - crypto-trading-demo.up.railway.app", "d2"),
@@ -171,7 +171,7 @@ describe("mt prs wait-for-gate on a Railway service", () => {
     },
     {
       expected: {
-        detail: `${context}: Railway reported success without deploying. Check the deployment and required checks: ${deployUrl("d1")}`,
+        detail: `${context}: Railway reported success without a matching pending status. Check the deployment and required checks. ${deployUrl("d1")}`,
         status: "failed"
       },
       name: "rejects pending evidence from another context with the same deployment URL",
@@ -283,7 +283,7 @@ describe("mt prs wait-for-gate on a deploy job within a pipeline", () => {
     },
     {
       expected: {
-        detail: `Deploy skipped; upstream failed: Test, Build: ${url}`,
+        detail: `Deploy skipped. Other failed jobs: Test, Build: ${url}`,
         status: "failed"
       },
       jobs: [
@@ -294,7 +294,7 @@ describe("mt prs wait-for-gate on a deploy job within a pipeline", () => {
           ["Lint", "in_progress", null]
         )
       ],
-      name: "fails as soon as an upstream failure skips the deploy job",
+      name: "fails a skipped deploy job when other jobs fail before the run ends",
       runs: [run("in_progress")]
     },
     {
@@ -315,16 +315,16 @@ describe("mt prs wait-for-gate on a deploy job within a pipeline", () => {
     {
       expected: { detail: `Deploy skipped: ${url}`, status: "skipped" },
       jobs: [jobs(["Test", "completed", "success"], ["Deploy", "completed", "skipped"])],
-      name: "skips when the deploy job's condition is false",
+      name: "reports a skip when the run finishes without failed jobs",
       runs: [run("completed", "success")]
     },
     {
-      expected: { detail: `Deploy skipped; upstream failed: Test: ${url}`, status: "failed" },
+      expected: { detail: `Deploy skipped. Other failed jobs: Test: ${url}`, status: "failed" },
       jobs: [
         jobs(["Test", "in_progress", null], ["Deploy", "completed", "skipped"]),
         jobs(["Test", "completed", "failure"], ["Deploy", "completed", "skipped"])
       ],
-      name: "waits for the run before reporting a skipped deploy job",
+      name: "rechecks a skipped deploy job until another job fails",
       runs: [run("in_progress")]
     },
     {

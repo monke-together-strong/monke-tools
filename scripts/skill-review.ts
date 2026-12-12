@@ -409,7 +409,7 @@ export async function openSkillComparison(
     });
   } catch (cause) {
     throw new MonkeError(
-      `The skill review was saved, but the diff viewer did not open. To reopen it, run:\n${reopen}\n${cause instanceof Error ? cause.message : String(cause)}`
+      `The skill comparison was saved. To retry viewing it, run:\n${reopen}\n${cause instanceof Error ? cause.message : String(cause)}`
     );
   }
 }

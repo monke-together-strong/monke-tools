@@ -155,7 +155,6 @@ const PLAIN_VALUE_TYPES = new Set([
 
 const TRY_METHODS = new Set(["try", "tryPromise"]);
 
-/** `errors.ts` or `<module>.errors.ts`: the one file that lists a module's expected failures. */
 const ERRORS_FILE = /(?:^|\/)(?:[^/]+\.)?errors\.[cm]?[jt]sx?$/u;
 
 /** Tests declare the throwaway error classes they exercise. */
@@ -430,11 +429,11 @@ const noTaggedErrorOutsideErrorsFileRule: Rule = {
   meta: {
     docs: {
       description:
-        "Require TaggedError classes to be declared in errors.ts or a *.errors.ts file, or in a test file."
+        "Require classes extending a named TaggedError import from better-result to live in errors or test files."
     },
     messages: {
       outsideErrorsFile:
-        "Declare this TaggedError class in errors.ts or a <module>.errors.ts file. A module's expected failures are listed in one file."
+        "Declare this TaggedError class in an errors file such as errors.ts or network.errors.ts. Use your module's JavaScript or TypeScript extension."
     },
     type: "problem"
   }

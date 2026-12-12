@@ -160,7 +160,7 @@ async function pollWorkflow(
 
   const otherFailedJobs = failedJobs.filter((name) => name !== gate.job);
 
-  // A skip is only final once the run ends, since a later failure turns it into an upstream failure.
+  // A skip can still count as a failure if another job fails before the run ends.
   const skipSettled =
     job?.conclusion !== "skipped" || otherFailedJobs.length > 0 || run.status === "completed";
 
@@ -201,7 +201,7 @@ function conclude(
   if (conclusion === "skipped") {
     return failedJobs.length > 0
       ? {
-          detail: `${label} skipped; upstream failed: ${failedJobs.join(", ")}: ${url}`,
+          detail: `${label} skipped. Other failed jobs: ${failedJobs.join(", ")}: ${url}`,
           status: "failed"
         }
       : { detail: `${label} skipped: ${url}`, status: "skipped" };
@@ -218,8 +218,8 @@ function failedSuffix(failedJobs: readonly string[]): string {
 }
 
 /**
- * Railway posts `pending` before a deployment starts. Require that evidence before accepting
- * `success`. Railway explicitly reports `No deployment needed` for a path-based skip.
+ * Require a matching pending status before accepting success. Treat an explicit `No deployment
+ * needed` status as a skip.
  */
 async function pollRailway(
   gate: Extract<Gate, { kind: "railway" }>,
@@ -260,7 +260,6 @@ async function pollRailway(
         return { detail, status: "skipped" };
       }
 
-      // Railway links each status to its deployment, so only the latest deployment's statuses count.
       const started = all.some(
         (candidate) =>
           candidate.context === gate.context &&
@@ -271,7 +270,7 @@ async function pollRailway(
       return started
         ? { detail, status: "passed" }
         : {
-            detail: `${gate.context}: Railway reported success without deploying. Check the deployment and required checks: ${latest.target_url}`,
+            detail: `${gate.context}: Railway reported success without a matching pending status. Check the deployment and required checks.${latest.target_url ? ` ${latest.target_url}` : ""}`,
             status: "failed"
           };
     }

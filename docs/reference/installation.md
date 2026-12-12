@@ -52,8 +52,5 @@ Part of the [domain glossary](../../GLOSSARY.md).
 
 ## Relationships
 
-- **Consumer repos** using the same **Monke home** share an **Active tool install**.
 - Each install has its own **Install manifest**. **Global monke config** belongs to its **Monke home**.
-- A **Local tool install** has an **Installed source checkout**. A **Release install** has a **Release bundle** as its origin.
-- **Distributed skills**, **Distributed references**, and **Global agent instructions** belong to the installed version. **Codiff** has an independent release lifecycle.
-- **Skill authoring mode** keeps guidance changes in the source checkout. A **Customized release install** carries changes in installed release content.
+- The installed version owns the guidance bundled with the tool. The global **Skill registry** can retain different import pins. **Codiff** has an independent release lifecycle.

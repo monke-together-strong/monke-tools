@@ -344,7 +344,7 @@ export function formatFailureReceipt(
   state: SessionState,
   options: { retryCommand: string; rootSourceRoot: string }
 ) {
-  const lines = ["Session materialization failed after all runnable work settled.", "Receipt:"];
+  const lines = ["Session materialization incomplete.", "Receipt:"];
 
   for (const repo of state.repos) {
     lines.push(`  ${repo.sourceRoot}: ${formatRepoOutcome(repo)}`);

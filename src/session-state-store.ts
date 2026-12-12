@@ -217,8 +217,9 @@ export class SessionStateStore {
 }
 
 /**
- * Targeted ownership checks reject invalid state that claims a requested path or whose ownership
- * cannot be determined. Global Cleanup also reports unrelated invalid state.
+ * Targeted checks reject invalid records with a matching worktree path. If the repo list cannot be
+ * read, any matching scalar value counts. Global Cleanup also blocks removal when it cannot
+ * determine the scope of an invalid record.
  */
 export function listSessionStatesRelevantToWorktrees(home: string, worktreePaths: string[]) {
   const states: SessionState[] = [];
@@ -271,7 +272,7 @@ function parseSessionStateFile(home: string, filePath: string) {
 
   if (path.normalize(expectedFilePath) !== path.normalize(filePath)) {
     throw new MonkeError(
-      `Session state identity does not match its storage key: ${filePath}. Inspect or remove the misplaced state file before retrying.`
+      `Session state identity does not match its storage key: ${filePath}. Back up the file and verify which Session owns it before restoring the correct state. Resource commands require valid Session state.`
     );
   }
 
@@ -287,7 +288,7 @@ function parseSupportedSessionState(filePath: string) {
 
     if (version !== 3) {
       throw new MonkeError(
-        `Unsupported Session state version ${version} in ${filePath}; mt cannot migrate it. Move the file out of the sessions directory to treat its worktrees as Ordinary worktrees; its Cleanup commands and resource releases will not run.`
+        `Unsupported Session state version ${version} in ${filePath}. mt cannot migrate it. Back up the file and use the mt version that wrote it to check for outstanding work and resources.`
       );
     }
 

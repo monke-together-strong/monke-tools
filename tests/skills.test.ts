@@ -920,7 +920,6 @@ describe("skills", () => {
       version: 1
     });
 
-    // User adds an unrelated note and replaces the references symlink with their own target.
     write(namespacePath, "user-note.txt", "keep me\n");
     rmSync(path.join(namespacePath, "references"));
     symlinkSync(userRefs, path.join(namespacePath, "references"), "dir");
@@ -953,7 +952,7 @@ describe("skills", () => {
     expect(readFileSync(path.join(namespacePath, "user-note.txt"), "utf-8")).toBe("keep me\n");
     expect(readlinkSync(path.join(namespacePath, "references"))).toBe(userRefs);
 
-    // Corrupt namespace manifest blocks both reconciliation and deselection before mutation.
+    // An invalid Cursor manifest prevents removal of Cursor's managed link.
     const cursorNamespace = path.join(home, ".cursor", "skills", "monke-tools");
     write(
       cursorNamespace,
@@ -1002,7 +1001,6 @@ describe("skills", () => {
       "dir"
     );
 
-    // Codex upgrades seamlessly and gains a manifest; Cursor is deselected and cleaned up.
     reconcileSkillNamespaces({
       cwd: sandbox,
       guidanceSourceRoot: sourceCheckout,

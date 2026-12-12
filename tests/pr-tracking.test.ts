@@ -468,7 +468,7 @@ printf '${prUrl(661)}\\n'`
     expect(ghCalls()).toStrictEqual([["pr", "create", ...args]]);
   });
 
-  it("rejects publishing when GitHub created the PR but poll scheduling fails", async () => {
+  it("keeps the created PR registered for retry when poll scheduling fails", async () => {
     const sandbox = createSandbox();
     const ghCalls = installRecordingCommand(sandbox, "gh", `printf '${prUrl(661)}\\n'`);
     installRecordingCommand(sandbox, "launchctl", '[ "$1" = "bootstrap" ] && exit 1\nexit 0');
@@ -585,7 +585,7 @@ printf '${prUrl(661)}\\n'`
     await expect(mt(sandbox, ["prs", "list"])).resolves.toBe("");
   });
 
-  it("sends externally merged PRs to their thread and drops closed ones", async () => {
+  it("sends tracked merges to their thread and drops closed PRs", async () => {
     const sandbox = createSandbox();
     installFakeGh(sandbox, { 1: "OPEN", 2: "CLOSED", 3: "MERGED" });
     const t3Calls = installRecordingCommand(sandbox, "t3");
@@ -599,7 +599,7 @@ printf '${prUrl(661)}\\n'`
         "thread",
         "send",
         "thread-3",
-        `${prUrl(3)} was merged outside this thread. Follow ${sandbox.skill} for it. Its checkout was ${sandbox.worktree}.`
+        `${prUrl(3)} merged while tracked. Follow ${sandbox.skill} for it. Its checkout was ${sandbox.worktree}.`
       ]
     ]);
     await expect(mt(sandbox, ["prs", "list"])).resolves.toBe(

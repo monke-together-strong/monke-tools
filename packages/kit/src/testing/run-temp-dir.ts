@@ -24,14 +24,14 @@ export interface ProvisionRunTempDirOptions {
 }
 
 export interface RunTempDirCleanupResult {
-  /** Processes that were still tied to the run and had to be stopped. */
+  /** Leftover processes detected during cleanup, even if their exit could not be confirmed. */
   readonly leakedProcesses: readonly DiscoveredProcess[];
   /** Whether the run directory was removed. */
   readonly removed: boolean;
 }
 
 export interface RunTempDir extends AsyncDisposable {
-  /** Stop leftover processes and remove the run directory. Does nothing unless `owned`. */
+  /** Signal detected leftover processes and remove the run directory. Does nothing unless `owned`. */
   readonly cleanup: () => Promise<RunTempDirCleanupResult>;
   readonly dir: string;
   /** Whether this handle created and owns the run directory. */
@@ -74,9 +74,9 @@ function restoreEnv(previous: PreviousEnv): void {
  *
  * Unless `baseDir` is set, calling this inside a run provisioned by an outer runner such as
  * `mts-test-run` adopts that run's directory and owns nothing. Otherwise it creates a run directory
- * this process owns. An owned run is cleaned up by `cleanup()`, by `await using`, or when this
- * process exits for any reason, including `SIGKILL`. Cleanup stops leftover processes whose
- * environment points at the directory and removes the directory.
+ * this process owns. Use `await using` or await `cleanup()` to clean up an owned run and restore
+ * the previous environment. A separate reaper can clean up if the owner dies. A later
+ * `mts-test-run` under the same base directory can recover abandoned runs.
  */
 export function provisionRunTempDir(options: ProvisionRunTempDirOptions = {}): RunTempDir {
   const inheritedDir = options.baseDir === undefined ? readInheritedRunDir() : undefined;

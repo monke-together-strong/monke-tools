@@ -71,7 +71,7 @@ describe("single-repo sessions", () => {
     const worktreeRoot = path.join(home, "worktrees", "root", "banana");
     expect(result.stdout).toBe(`${worktreeRoot}\n`);
     expect(result.stderr).toBe(
-      `Spawned or updated Session banana\nSwitch to ${worktreeRoot}\nRun mt shell install to enable automatic switching.\n`
+      `Spawned or updated Session banana\nSwitch to ${worktreeRoot}\nTo enable automatic switching in Bash or Zsh, run mt shell install and restart your shell.\n`
     );
     expect(read(worktreeRoot, ".env.shared")).toBe("ROOT_ONLY=true\n");
     expect(read(worktreeRoot, "apps/api/.env.local")).toBe(
@@ -89,7 +89,7 @@ describe("single-repo sessions", () => {
     expect(existsSync(path.join(sandbox, ".monke-worktrees"))).toBeFalsy();
   });
 
-  it("opens the Root repo's Session worktree as a Codex workspace for spawn --codex", () => {
+  it("requests a Codex workspace for the Root repo's Session worktree with spawn --codex", () => {
     const sandbox = makeTempDir("single-repo-codex");
     const binDirectory = path.join(sandbox, "bin");
     const home = path.join(sandbox, "home");
@@ -113,7 +113,7 @@ describe("single-repo sessions", () => {
     expect(result.stdout).toBe(`${worktreeRoot}\n`);
     expect(result.stderr).toContain(`Spawned or updated Session banana`);
     expect(result.stderr).toContain(`Switch to ${worktreeRoot}`);
-    expect(result.stderr).toContain(`Opened Codex workspace: ${worktreeRoot}`);
+    expect(result.stderr).toContain(`Requested Codex workspace launch: ${worktreeRoot}`);
     expect(readFileSync(openLogPath, "utf-8")).toBe(`${codexWorkspaceUrl}\n`);
   });
 
@@ -176,9 +176,7 @@ describe("single-repo sessions", () => {
     expect(result.stderr).toContain(
       `Warning: no monke.yml found for ${repoRoot}; prepared the Session worktree without materializing it.`
     );
-    expect(result.error?.message).toContain(
-      "Session materialization failed after all runnable work settled."
-    );
+    expect(result.error?.message).toContain("Session materialization incomplete.");
     expect(result.error?.message).toContain(`Prepared Root repo Session worktree: ${worktreeRoot}`);
     expect(result.error?.message).toContain("Retry: mt spawn 'banana'");
     expect(result.stderr).not.toContain("Spawned or updated Session banana");
@@ -200,7 +198,7 @@ describe("single-repo sessions", () => {
     ]);
   });
 
-  it("does not navigate or launch Codex for spawn --codex without monke.yml", () => {
+  it("skips navigation and the Codex launch request for spawn --codex without monke.yml", () => {
     const sandbox = makeTempDir("single-repo-no-config-codex");
     const binDirectory = path.join(sandbox, "bin");
     const home = path.join(sandbox, "home");
@@ -221,7 +219,7 @@ describe("single-repo sessions", () => {
     const worktreeRoot = getExpectedWorktreePath(home, repoRoot, "banana");
     expect(result.stdout).toBe("");
     expect(result.stderr).not.toContain(`Switch to ${worktreeRoot}`);
-    expect(result.stderr).not.toContain(`Opened Codex workspace: ${worktreeRoot}`);
+    expect(result.stderr).not.toContain(`Requested Codex workspace launch: ${worktreeRoot}`);
     expect(existsSync(openLogPath)).toBeFalsy();
     expect(loadSessionState(home, repoRoot, "banana").repos[0]).toMatchObject({
       materializationStatus: "pending",
@@ -491,7 +489,7 @@ describe("single-repo sessions", () => {
         monkeHome: home
       })
     ).toThrow(
-      /Session branch "banana" already exists.*carrying dirty changes onto a diverged branch is unsafe.*--no-dirty.*align the branch/su
+      /Session branch "banana" already exists.*carrying dirty changes onto a diverged branch is unsafe.*fresh Session name.*stash.*untracked files.*--no-dirty/su
     );
 
     expect(existsSync(getExpectedWorktreePath(home, repoRoot, "banana"))).toBeFalsy();
@@ -615,7 +613,7 @@ describe("single-repo sessions", () => {
 
     expect(read(getExpectedWorktreePath(home, repoRoot, "existing"), "README.md")).toBe("clean\n");
     expect(result.stderr).toContain(
-      `Warning: Session worktree for existing at ${repoRoot} already exists; dirty Source checkout changes were not carried into it.`
+      `Warning: Session worktree for existing at ${getExpectedWorktreePath(home, repoRoot, "existing")} already exists; dirty Source checkout changes were not carried into it.`
     );
   });
 
@@ -1495,7 +1493,7 @@ apps: {}
     expect(loadSessionState(home, repoRoot, "pinned-graph").repos[0]?.pinnedRef).toBe(pinnedRef);
   });
 
-  it("fails spawn -m when session state already exists", () => {
+  it("rejects spawn -m for a completed Session created from the current HEAD", () => {
     const sandbox = makeTempDir("single-repo-main-existing-state");
     const binDirectory = path.join(sandbox, "bin");
     const home = path.join(sandbox, "home");
@@ -1855,7 +1853,7 @@ apps:
     });
 
     expect(message).toContain("Resource value collision for DISCORD_CHANNEL=<redacted length=6>");
-    expect(message).toContain(`in ${repoRoot}; retained session first already owns that value`);
+    expect(message).toContain(`in ${repoRoot}. Recorded owner first already holds that value.`);
     expect(message).not.toContain("DISCORD_CHANNEL=shared");
     expect(message).not.toContain("shared");
   });

@@ -269,7 +269,7 @@ describe("checkout resources", () => {
           'process.on("SIGTERM", () => {}); await Bun.write("started", String(process.pid)); await new Promise(() => {});'
       });
 
-      // oxlint-disable-next-line mts/no-raw-detached-spawn -- The test signals the whole group itself and kills survivors in finally.
+      // oxlint-disable-next-line mts/no-raw-detached-spawn -- A separate group lets us signal the wrapper or its group without signalling the test runner.
       const child = Bun.spawn(
         [
           process.execPath,

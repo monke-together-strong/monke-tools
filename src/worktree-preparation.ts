@@ -339,7 +339,7 @@ async function ensureSessionWorktree(
 
   if (existsSync(expectedPath) && !pathMatch) {
     throw new MonkeError(
-      `Expected worktree path ${expectedPath} already exists and is not registered. Remove or move that directory (a previous spawn may have left it behind), then re-run mt spawn.`
+      `Expected worktree path ${expectedPath} already exists and is not registered. Inspect the directory and move it aside before retrying mt spawn.`
     );
   }
 

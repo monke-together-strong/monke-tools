@@ -14,7 +14,7 @@ for (const viewer of ["codiff", "ms"]) {
   const executable = path.join(guardDirectory, viewer);
   writeFileSync(
     executable,
-    `#!/bin/sh\necho "test reached the real ${viewer}: its fake is missing from PATH" >&2\nexit 97\n`
+    `#!/bin/sh\necho "The test viewer guard blocked ${viewer}. Put the fixture executable first on PATH." >&2\nexit 97\n`
   );
   chmodSync(executable, 0o755);
 }

@@ -73,10 +73,7 @@ function isProjectSkillTarget(kind: SkillInstallTargetKind) {
   return kind !== "custom" && kind !== "antigravity";
 }
 
-/**
- * Initialize the clone's project Skill registry on first use with supported project targets (Codex,
- * Claude, Cursor).
- */
+/** The clone keeps its initial target selection even if the subsequent publication fails. */
 export function initializeProjectSkillRegistry(
   runtime: Runtime,
   context: ProjectSkillRegistry

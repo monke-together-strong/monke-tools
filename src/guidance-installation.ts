@@ -24,7 +24,7 @@ import {
 import type { ExplicitSkillTargetSelection } from "./skills.ts";
 import type { Runtime } from "./types.ts";
 
-/** Prompt for a Skill install preference, save it, and reconcile selected Agent skill roots. */
+/** A failed reconciliation can change links while retaining the previous Skill install preference. */
 export function runSkillsConfigure(runtime: Runtime) {
   const monkeHome = getMonkeHome(runtime);
 

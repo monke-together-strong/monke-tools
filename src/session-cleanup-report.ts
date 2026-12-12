@@ -48,28 +48,28 @@ const messages: Record<SessionCleanupReason, string> = {
     "The current commit matches a merged PR head; its merge commit or complete merge tree is in verified default history.",
   "missing-worktree": "The worktree path is missing; ownership must be verified.",
   "no-merged-pr":
-    "No qualifying merged pull request proves this work is complete, and the branch has commits outside the default branch.",
+    "Neither a qualifying merged pull request nor the default branch's history confirms that the worktree HEAD was merged.",
   "open-pr": "A pull request for this branch is still open.",
   "operation-lock-present":
     "A Monke operation lock is present; wait for the running mt command to finish before retrying Cleanup.",
   "owned-worktree-gone":
-    "The owned Session worktree is already removed; its Source checkout and registrations were verified.",
-  "owned-worktrees-gone": "All owned worktrees are already removed; Session finalization remains.",
+    "The Session worktree directory is missing. Its Source checkout and Git registrations were verified.",
+  "owned-worktrees-gone":
+    "All Session worktree directories are missing. Stale registrations may remain.",
   "ownership-conflict":
     "Session ownership conflicts with another record or an overlapping Git worktree. Inspect the paths in the report before retrying Cleanup.",
-  "recent-worktree":
-    "Ancestry or matching merged work provides completion evidence, but the worktree must have a verified age of at least one day.",
+  "recent-worktree": "Cleanup must be able to verify that the worktree is at least a day old.",
   "repository-changed-during-inspection": "The repository remote changed during inspection.",
   "repository-unavailable": "The repository or its default branch could not be verified.",
   "resource-recovery-required":
-    "A Session worktree with a Cleanup obligation is missing; restore it or select an audited --recover-with command.",
+    "Restore the missing Session worktree to satisfy its Cleanup obligation. A custom recovery command replaces cleanup and resource release for the entire Session. Preview the same targets and --recover-with command with --dry-run --json first.",
   "resource-state-unverified":
     "Retained Checkout resource records could not be read. Inspect the records under Monke home's resources directory before retrying Cleanup.",
   "source-checkout": "Source checkouts cannot be removed.",
   "source-missing":
     "A member's Source checkout is missing. Restore it at its recorded path before retrying Cleanup.",
   "state-changed-during-inspection": "Session state changed during inspection; inspect again.",
-  "unchanged-branch": "The branch has no commits outside the verified default branch."
+  "unchanged-branch": "The worktree HEAD is in the verified default branch's history."
 };
 
 type CheckStatus = "passed" | "blocked" | "unknown" | "not-checked" | "not-needed";
@@ -81,7 +81,6 @@ export interface CleanupCheckReport {
   status: CheckStatus;
 }
 
-/** Supplied by the executor only after an actual attempt. Reporting performs no effects. */
 export type SessionCleanupExecution = (
   | { outcome: "not-attempted" }
   | { outcome: "cleaned" }
@@ -172,7 +171,7 @@ function memberReport(
     local = check("passed", "owned-worktree-gone");
     committedWork = {
       code: null,
-      message: "Not needed for a verified, already removed worktree.",
+      message: "Not needed because the worktree directory is missing.",
       status: "not-needed"
     };
   } else if (member.evidence) {

@@ -138,7 +138,7 @@ async function navigateToSwingTarget(
   });
 
   if (moved) {
-    createLogger(runtime).info(`Moved Swing target to ${targetPath}`);
+    createLogger(runtime).info(`Recorded Swing target ${targetPath}`);
   }
 
   requestShellDirectory(runtime, targetPath);

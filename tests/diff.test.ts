@@ -25,7 +25,7 @@ import {
 
 describe("Diff", () => {
   const installError =
-    "Codiff 1.14.0 or newer is required. Install it with: brew install --cask --require-sha nkzw-tech/tap/codiff";
+    "Codiff 1.14.0 or newer is required. On an Apple silicon Mac with Homebrew, run brew install --cask --require-sha nkzw-tech/tap/codiff";
 
   it.each([
     {
@@ -35,7 +35,7 @@ describe("Diff", () => {
     },
     {
       expected:
-        "Codiff 1.14.0 or newer is required; found 1.8.9. Upgrade it with: brew upgrade --cask nkzw-tech/tap/codiff",
+        "Codiff 1.14.0 or newer is required. Found 1.8.9. On Apple silicon Macs with the Homebrew cask, run brew upgrade --cask nkzw-tech/tap/codiff",
       name: "an old Codiff version",
       version: "codiff v1.8.9"
     },
@@ -105,7 +105,7 @@ touch "${discoveryReached}"`
       monkeHome: home
     });
 
-    expect(result.stdout).toBe("No changes.\n");
+    expect(result.stdout).toBe("No local changes.\n");
     expect(existsSync(codiffStarted)).toBeTruthy();
     expect(existsSync(discoveryReached)).toBeTruthy();
   });
@@ -337,7 +337,7 @@ touch "${discoveryReached}"`
       };
 
       const clean = await runMonkeAsync({ ...options, args: ["diff"] });
-      expect(clean.stdout).toBe("No changes.\n");
+      expect(clean.stdout).toBe("No local changes.\n");
       expect(prompt).toBeUndefined();
       expect(existsSync(codiffLog)).toBeFalsy();
 
@@ -712,9 +712,9 @@ touch "${discoveryReached}"`
       });
 
       expect(prompt?.options).toStrictEqual([
-        { label: "refs/heads/main (default branch base)", value: "ref:refs/heads/main" },
+        { label: "refs/heads/main", value: "ref:refs/heads/main" },
         {
-          label: "refs/remotes/origin/main (default branch base)",
+          label: "refs/remotes/origin/main",
           value: "ref:refs/remotes/origin/main"
         },
         { label: "Local changes only", value: "local" }
@@ -747,7 +747,7 @@ touch "${discoveryReached}"`
     });
 
     expect(prompt?.options).toStrictEqual([{ label: "Local changes only", value: "local" }]);
-    expect(result.stdout).toBe("No changes.\n");
+    expect(result.stdout).toBe("No local changes.\n");
   });
 
   it("refreshes the picker without persisting a default ref deleted during selection", async () => {
@@ -779,7 +779,7 @@ touch "${discoveryReached}"`
       "local"
     ]);
     expect(result.stderr).toContain(
-      "Selected Diff base refs/remotes/origin/main (default branch base) is no longer valid"
+      "Selected Diff base refs/remotes/origin/main is no longer valid"
     );
     expect(existsSync(codiffLog)).toBeFalsy();
     expect(loadSessionState(home, repoRoot, "session").repos[0]?.diffBaseRef).toBe(
@@ -817,9 +817,9 @@ touch "${discoveryReached}"`
 
     expect(prompt?.message).toBe("Diff base");
     expect(prompt?.options.map((option) => option.label)).toStrictEqual([
-      "refs/heads/main (default branch base)",
-      "ordinary-newer (committed branch base)",
-      "managed-older (committed branch base)",
+      "refs/heads/main",
+      "ordinary-newer (committed base)",
+      "managed-older (committed base)",
       "Local changes only"
     ]);
     expect(readFileSync(codiffLog, "utf-8")).toBe(
@@ -859,8 +859,8 @@ touch "${discoveryReached}"`
 
     expect(prompt?.options.map((option) => option.label)).toStrictEqual([
       "refs/heads/main (current Diff base)",
-      "ordinary-newer (committed branch base)",
-      "base-session (committed branch base)",
+      "ordinary-newer (committed base)",
+      "base-session (committed base)",
       "Local changes only"
     ]);
     expect(readFileSync(codiffLog, "utf-8")).toBe(
@@ -1019,7 +1019,7 @@ touch "${discoveryReached}"`
     });
 
     expect(result.stderr).toContain(
-      "Warning: main has local changes; Diff uses its committed branch state only."
+      "Warning: main has local changes. Diff ignores them when using this base."
     );
 
     const forced = await runMonkeAsync({
@@ -1031,7 +1031,7 @@ touch "${discoveryReached}"`
     });
 
     expect(forced.stderr).toContain(
-      "Warning: main has local changes; Diff uses its committed branch state only."
+      "Warning: main has local changes. Diff ignores them when using this base."
     );
     expect(readFileSync(codiffLog, "utf-8")).toBe(
       `--branch\nrefs/heads/main\n${sessionWorktree}\n`.repeat(2)
@@ -1179,7 +1179,7 @@ touch "${discoveryReached}"`
 
     expect(prompts).toHaveLength(2);
     expect(result.stderr).toContain(
-      "Selected Diff base racy (committed branch base) is no longer valid; choose another Diff base."
+      "Selected Diff base racy (committed base) is no longer valid; choose another Diff base."
     );
   });
 
@@ -1221,7 +1221,7 @@ touch "${discoveryReached}"`
     expect(prompts).toHaveLength(2);
     expect(existsSync(codiffLog)).toBeFalsy();
     expect(result.stderr).toContain(
-      "Selected Diff base racy (committed branch base) is no longer valid; choose another Diff base."
+      "Selected Diff base racy (committed base) is no longer valid; choose another Diff base."
     );
   });
 
@@ -1286,9 +1286,7 @@ touch "${discoveryReached}"`
       selectValues: [`worktree:${detachedWorktree}`]
     });
 
-    expect(result.stderr).toContain(
-      "has local changes; Diff uses its committed branch state only."
-    );
+    expect(result.stderr).toContain("has local changes. Diff ignores them when using this base.");
     expect(readFileSync(codiffLog, "utf-8")).toBe(
       `--branch\n${detachedCommit}\n${sessionWorktree}\n`
     );

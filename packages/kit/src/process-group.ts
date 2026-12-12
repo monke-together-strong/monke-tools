@@ -159,8 +159,8 @@ export function isProcessGroupRunning(pgid: number): boolean {
 }
 
 /**
- * Terminate whatever is still running in process group `pgid`, `SIGTERM` first and `SIGKILL` after
- * `gracefulTimeoutMs`, and return the members found. Unlike the environment scan, this finds
+ * Signal remaining members of `pgid` with `SIGTERM`, then `SIGKILL` after `gracefulTimeoutMs` if
+ * needed. Return detected members or an unknown entry if the group cannot be listed. This can find
  * processes whose environment `ps` cannot read, such as Apple's system binaries.
  */
 export async function reapProcessGroup(

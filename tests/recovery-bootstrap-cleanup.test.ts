@@ -286,7 +286,7 @@ apps:
     expect(readSingleYamlFile(reservations, RepoReservationSchema)).toStrictEqual(reserved);
   });
 
-  it("requires explicit source recovery for missing worktree cleanup", () => {
+  it("runs a missing worktree's pending Cleanup command from the Source checkout with --cleanup-from-source", () => {
     const sandbox = makeTempDir("cleanup-command");
     const binDirectory = path.join(sandbox, "bin");
     const shLogPath = installShShim(binDirectory);

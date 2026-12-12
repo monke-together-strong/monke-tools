@@ -458,7 +458,7 @@ function buildDiffChoices(runtime: Runtime, remembered: RememberedDiff) {
   for (const baseRef of listDefaultBranchRefs(runtime, remembered.context)) {
     if (!refs.has(baseRef)) {
       refs.add(baseRef);
-      choices.push({ baseRef, label: `${baseRef} (default branch base)`, value: `ref:${baseRef}` });
+      choices.push({ baseRef, label: baseRef, value: `ref:${baseRef}` });
     }
   }
 
@@ -492,7 +492,7 @@ function buildDiffChoices(runtime: Runtime, remembered: RememberedDiff) {
 function formatDiffTargetLabel(target: LocalWorktreeTarget) {
   const label = target.kind === "source" ? `Source checkout: ${target.label}` : target.label;
 
-  return `${label} (committed branch base)`;
+  return `${label} (committed base)`;
 }
 
 function persistDiffBase(runtime: Runtime, remembered: RememberedDiff, baseRef: string) {
@@ -520,7 +520,7 @@ function persistDiffBase(runtime: Runtime, remembered: RememberedDiff, baseRef: 
 function warnDirtyBase(runtime: Runtime, target: LocalWorktreeTarget) {
   if (hasWorkingTreeChanges(runtime, target.path)) {
     runtime.writeStderr(
-      `Warning: ${target.label} has local changes; Diff uses its committed branch state only.\n`
+      `Warning: ${target.label} has local changes. Diff ignores them when using this base.\n`
     );
   }
 }
@@ -572,7 +572,7 @@ function warnDirtyRememberedBase(runtime: Runtime, remembered: RememberedDiff, b
 
 async function launchLocalChanges(runtime: Runtime, present: DiffPresenter, context: RepoContext) {
   if (!hasWorkingTreeChanges(runtime, context.worktreeRoot)) {
-    runtime.writeStdout("No changes.\n");
+    runtime.writeStdout("No local changes.\n");
 
     return;
   }

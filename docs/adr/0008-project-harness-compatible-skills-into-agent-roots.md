@@ -15,9 +15,10 @@ preserves the user's target selection.
 ## Skill projections
 
 Source folders determine harness scope. Codex, Cursor, and custom targets
-get a `monke-tools` directory with links to `internal`, `imported`, and
-`references`. Only Codex gets the additional `codex` folder. Links keep edits
-in a local source checkout visible to the harness.
+get a `monke-tools` directory with links to the `internal`, `imported`, and
+`references` folders that exist in the source tree. Monke links the `codex`
+folder only for Codex. Edits to linked sources reach the harness directly.
+Refresh imported copies to pick up source changes.
 
 Claude and Antigravity need a flat layout because they do not discover
 nested skills. Each shared skill gets a link directly in the Agent skill root.

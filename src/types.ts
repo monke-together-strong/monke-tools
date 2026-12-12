@@ -133,7 +133,10 @@ export interface ResourceCommandConfig {
   name: string;
   /** Uppercase environment variable names the module's `acquire` function must return. */
   outputs: string[];
-  /** Repo-relative JS/TS module path run from the owning checkout. */
+  /**
+   * Repo-relative JS/TS module path. Release normally runs in the owning checkout. See
+   * inspectRepoCleanupObligations for recovery.
+   */
   run: string;
   /** Positive timeout in seconds for the Resource command. */
   timeoutSeconds: number;
@@ -143,8 +146,8 @@ export interface RepoConfig {
   appsInOrder: AppConfig[];
   bootstrapCommand?: string;
   /**
-   * Repo-owned shell command that satisfies the repo's Cleanup obligation; runs from the Session
-   * worktree before worktree removal.
+   * Repo-owned teardown command. Normally runs in the Session worktree before removal. See
+   * inspectRepoCleanupObligations for recovery from the Source checkout.
    */
   cleanupCommand?: string;
   configPath: string;

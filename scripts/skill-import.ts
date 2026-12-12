@@ -113,7 +113,6 @@ export function readJsonSecurityRiskAssessments(output: string) {
   return assessments;
 }
 
-/** Combines selected assessments into one report, or returns an empty string when none exist. */
 function renderSecurityRiskAssessments(assessments: readonly SecurityRiskAssessment[]) {
   if (assessments.length === 0) {
     return "";

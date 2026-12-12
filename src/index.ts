@@ -77,7 +77,7 @@ function createProgram(runtime: Runtime) {
     .command("spawn")
     .description("Create or complete a Session and its participating worktrees")
     .argument("<session>")
-    .option("--no-dirty", "Require clean checkouts instead of carrying their edits")
+    .option("--no-dirty", "Require clean checkouts when starting from the current HEAD")
     .option("-m, --main", "Start from default branches without carrying edits")
     .option("--master", "Alias for --main")
     .addOption(
@@ -135,12 +135,12 @@ function createProgram(runtime: Runtime) {
 
   const models = program
     .command("models")
-    .description("Show or configure the models agents use on this machine");
+    .description("Show or configure models for Monke roles on this machine");
 
   models
     .command("preset")
     .description(
-      "Show or select this machine's model preset. Work uses Sol and Opus in place of Astra and Fable"
+      "Show or select the active preset. Switching preserves each preset's role overrides"
     )
     .addArgument(new Argument("[name]", "Model preset").choices(MODEL_PRESETS))
     .action((name) => {
@@ -149,7 +149,9 @@ function createProgram(runtime: Runtime) {
 
   models
     .command("get")
-    .description("Print council members or a role's models in fallback order")
+    .description(
+      "Print council members or a role's models in fallback order. mt prs poll starts threads with only the first post-merge model"
+    )
     .addArgument(new Argument("<role>", "Model role").choices(MODEL_ROLES))
     .action((role) => {
       runModelsGet(runtime, role);
@@ -179,7 +181,7 @@ function createProgram(runtime: Runtime) {
   program
     .command("materialize")
     .description(
-      "Materialize the current Session worktree and its Dependency repos. Inside an Ordinary worktree, first adopt it into the Session for its branch. After adoption, mt chop removes that worktree with its Session, default mt cleanup removes it once its work is preserved, and Cleanup stops process trees attached to it that are more than a day old. Later materialization failure does not undo recorded ownership."
+      "Materialize the current Session worktree and its Dependency repos. An Ordinary worktree joins the Session for its branch even if later materialization fails. mt chop removes it with that Session. Cleanup can stop attached process trees and remove eligible Sessions. Preview eligibility with mt cleanup --dry-run."
     )
     .action(() => runMaterialize(runtime));
 
@@ -225,7 +227,7 @@ function createProgram(runtime: Runtime) {
 
   prs
     .command("track")
-    .description("Track an open PR with the T3 thread and checkout that own it")
+    .description("Register a GitHub PR URL with its T3 thread and checkout")
     .argument("<url>")
     .requiredOption("--thread <id>", "T3 thread that owns the PR")
     .requiredOption("--checkout <path>", "Checkout the PR was built in")
@@ -246,7 +248,7 @@ function createProgram(runtime: Runtime) {
 
   prs
     .command("poll")
-    .description("Hand externally merged PRs to their threads for post-merge")
+    .description("Request post-merge for tracked PRs that have merged")
     .action(() => runPrsPoll(runtime));
 
   program
@@ -256,7 +258,7 @@ function createProgram(runtime: Runtime) {
     .argument("[target]")
     .option(
       "--force",
-      "Discard staged, modified, and untracked files; ignored files are always deleted"
+      "Discard staged, modified, and untracked files, including staged work saved for missing worktrees. Even without --force, ignored files are always deleted"
     )
     .option(
       "--cleanup-from-source",
@@ -271,7 +273,10 @@ function createProgram(runtime: Runtime) {
 
   program
     .command("cleanup")
-    .argument("[targets...]", "Limit Cleanup to the Sessions or worktrees at these paths")
+    .argument(
+      "[targets...]",
+      "A Session state file or member path selects the whole Session. Use --include-unowned for Ordinary worktree paths"
+    )
     .description(
       "Remove eligible Sessions across known Source checkouts and preserve local branches"
     )
@@ -289,7 +294,7 @@ function createProgram(runtime: Runtime) {
     .option("--eligible", "Hide skipped Sessions in human output")
     .option(
       "--include-unowned",
-      "Inspect Ordinary worktrees and stale registrations; live removal requires --recover-with"
+      "Remove eligible stale registrations and inspect Ordinary worktrees. Removing a present Ordinary worktree also requires --recover-with"
     )
     .option(
       "--archive-untracked",
@@ -297,7 +302,7 @@ function createProgram(runtime: Runtime) {
     )
     .option(
       "--recover-with <command>",
-      "Run a recovery command from the Source checkout. Requires explicit worktree targets"
+      "Run <command> from each affected Source checkout for explicit targets. For Sessions, replace cleanup and resource release for every member that needs them. Success clears saved resource outputs. Preview with --dry-run --json"
     )
     .action((targets, options) =>
       runCleanup(runtime, {
@@ -321,7 +326,7 @@ function createProgram(runtime: Runtime) {
 
   program
     .command("install-dependencies")
-    .description("Install or verify runtime dependencies used by mt")
+    .description("Install or verify Codiff on macOS arm64")
     .action(() => {
       runInstallDependencies(runtime);
     });
@@ -391,7 +396,9 @@ function createProgram(runtime: Runtime) {
 
   shell
     .command("install")
-    .description("Configure your current shell to load the Shell adapter")
+    .description(
+      "Configure the Bash or Zsh startup file selected by $SHELL to load the Shell adapter"
+    )
     .option("--binary <path>", "Explicit path to the mt binary")
     .action((options) => {
       runShellInstall(runtime, options);
@@ -550,8 +557,8 @@ function createProgram(runtime: Runtime) {
 
   skills
     .command("restore")
-    .description("Restore this repo's imports at their pinned commits")
-    .option("--repo", "Restore the imports declared in monke.yml")
+    .description("Restore this repo's imports at their pinned commits. Requires --repo")
+    .option("--repo", "Use the imports declared in monke.yml")
     .action((options) => runSkillsRegistry(runtime, { action: "restore" }, false, options.repo));
 
   skills
