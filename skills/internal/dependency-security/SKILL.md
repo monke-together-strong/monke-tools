@@ -34,7 +34,7 @@ Release-age exclusions, trust bypasses, ignored advisories, and reduced severity
 are policy changes. Keep final policy unchanged unless the user explicitly
 approves an exception. If policy blocks a patch, present the tradeoff between
 waiting, a narrow exception, and a documented parent-scoped override. Restore
-temporary policy edits before the final diff.
+temporary policy edits and check the final diff for unapproved bypasses.
 
 ## 4. Verify and report
 

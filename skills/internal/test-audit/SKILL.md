@@ -13,7 +13,7 @@ disable-model-invocation: true
 
 ## 1. Baseline
 
-Pin a commit. Count test lines and shared support lines separately, counting shared files once. Record a pass or fail result for every in-scope test file. Reproduce and report each baseline failure separately and keep its test.
+Pin a commit. Count test and support lines separately. Count shared support once. Record a pass or fail result for every in-scope test file. List baseline failures separately, reproduce and report each one, and keep its test.
 
 ## 2. Ledger
 
@@ -24,7 +24,7 @@ Before marking, read:
 - CI routing, git history, and root and scoped repo instructions.
 - For dependency-backed claims, the dependency's source and types.
 
-Judge each test by its assertions, not its name. Record each declaration's exact name, location, detectable failure, and mark in a **ledger**. Mark `it.each` rows separately only when their marks differ.
+Judge each test by its assertions, not its name. Record each declaration's exact name, location, detectable failure, and one mark in a **ledger**. Treat `it.each` as one declaration unless its rows need different marks. In that case, mark each row.
 
 - `R`: retain, naming the contract and the bug it catches. A test that only moves to a better-named file stays `R` with the move noted.
 - `F`: retain the contract but repair the assertion, such as a vacuous negative that passes when only one of several items is missing.
@@ -73,6 +73,6 @@ Run:
 - The repo's dead-code checks when it has them, since removed tests can orphan support files and exports.
 - `git diff --numstat`, for the LOC report.
 
-Save the full ledger and evidence outside the diff and link the file. In chat, summarize `R` rows and give full evidence for `F`, `C`, and `D`. Include causes, removed categories and seams, retained false positives, proof, cost, production versus test and support LOC, and follow-ups.
+Save the full ledger with every row's evidence outside the diff and link the file. In chat, summarize `R` rows and give full evidence for `F`, `C`, and `D`. Include causes, removed categories and seams, retained false positives, proof, cost, production versus test and support LOC, and follow-ups.
 
 Commit, push, or open a PR only with task authority. Open PRs with `$pr`.

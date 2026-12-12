@@ -21,10 +21,12 @@ the invoking directory.
 separately because they still block Cleanup. Restore archived files from the
 reported archive's `files/` directory.
 
+A missing directory can still have staged changes, other work, or resources to recover.
+
 ### Missing Session worktree
 
-A missing directory can still have staged work or resources to recover.
-For a missing member with Cleanup obligations, choose one of these options.
+**One member path selects the whole Session.** For a missing member with
+Cleanup obligations, choose one of these options.
 
 - Restore the worktree and retry.
 - Run `mt chop <session> --cleanup-from-source` only after verifying that each
@@ -32,12 +34,10 @@ For a missing member with Cleanup obligations, choose one of these options.
   configuration to run the recorded cleanup and release safely.
 - Run `mt cleanup <worktree> --recover-with '<command>'` with a command safe
   to retry for every affected member.
-
-**One member path selects the whole Session.** `--recover-with` replaces
-cleanup and resource release for every member with Cleanup obligations or
-retained resources, even those still on disk. The command runs from each
-affected Source checkout with its saved resource context. Success clears that
-member's saved resource outputs.
+  `--recover-with` replaces cleanup and resource release for every member with Cleanup
+  obligations or retained resources, even those still on disk. The command
+  runs from each affected Source checkout with its saved resource context.
+  Success clears that member's saved resource outputs.
 
 ### Ordinary worktree
 

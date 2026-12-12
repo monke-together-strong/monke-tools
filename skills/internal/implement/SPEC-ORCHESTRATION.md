@@ -6,8 +6,9 @@ implementation, code review, and fixes.
 
 ## Process
 
-1. Identify blockers from the Spec and its tickets. A ticket is ready when
-   it has no blockers or all its blockers have been integrated.
+1. Use the Spec and its tickets to map dependencies.
+   Tickets without blockers are ready immediately. Others are ready once
+   all blockers are complete and integrated.
 2. (Optional) Use an exploration subagent for codebase or documentation research
    shared by the tickets. Save its notes outside the repo, accessible to future
    implementers, and pass a pointer to them.
@@ -16,7 +17,8 @@ implementation, code review, and fixes.
    SHA with `git rev-parse <review base>^{commit}`. Stop to ask if none can be
    identified.
 4. Launch a fresh implementer subagent for each ready ticket with the
-   [delegation prompt](#delegation-prompt), in the background where possible.
+   [delegation prompt](#delegation-prompt). Run them concurrently in the
+   background where possible.
    One worker may use the current checkout and branch. Give each additional
    concurrent worker its own worktree and branch from an integration commit
    containing its dependencies. Only the assigned worker may change its
@@ -29,9 +31,10 @@ implementation, code review, and fixes.
    worker escalation (the
    [shared round cap](../../references/internal/REVIEW_FIXES.md#shared-round-cap),
    proposed requirement changes, or `disputed` ledger entries) to the human
-   user without self-approving. Wait for any worker using the integration
-   checkout to finish. Merge completed branches into it one at a time.
-   Verify the combined changes before treating a ticket as integrated.
+   user without self-approving.
+   Merge completed branches one at a time while no worker uses the integration
+   checkout. Work already on the integration branch needs no merge.
+   Verify the combined changes before treating any ticket as integrated.
    After verified integration, run `mt chop <session>` or `mt chop <path>` from
    the Source checkout to remove each separate worker Session or Ordinary
    worktree.
