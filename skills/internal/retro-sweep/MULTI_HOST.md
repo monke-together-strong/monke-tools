@@ -3,7 +3,7 @@
 ## Linked machines
 
 1. Run `t3_environment_links` to list reachable machines and their `environmentId` values.
-2. Inventory each reachable host by passing its `environmentId` to `t3_thread_list` and `t3_project_list`, and run the read-only sidechat lookup on each reachable host. Record unreachable hosts or unreadable sidechat stores as coverage gaps.
+2. Inventory local T3 and each reachable host by passing its `environmentId` to `t3_thread_list` and `t3_project_list`, and run the read-only sidechat lookup on each reachable host. Record unreachable hosts or unreadable stores as coverage gaps. Discover [Hermes stores](HERMES.md) independently of T3 availability.
 3. Pass every reachable host into [the current-state check](../../references/internal/RETRO_CURRENT_STATE.md) so Global and harness checks cover all linked machines.
 
 ## SQLite fallback coordinates

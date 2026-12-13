@@ -1,22 +1,39 @@
-# Hermes conversation inventory
+# Hermes run inventory
 
-## Discover stores
+## Discover every store
 
-Open every store strictly read-only (`sqlite3 -readonly` or `?mode=ro`) and leave sibling `.env`, `auth.json`, and `config.yaml` files unread. Check both host-native profiles and running containers on each target host:
+Build the expected profile list from these sources before checking files.
 
-- **Host-native profiles:** `~/.hermes/state.db` and `~/.hermes/profiles/*/state.db` (skip hidden directories).
-- **Containerized instances:** Resolve each container's `HERMES_HOME` `state.db` and `profiles/*/state.db` to its backing host file path before deduplicating (so sidecars sharing one store are counted once without omitting separate stores under a shared mount), and query read-only via `docker exec` with the container's UID when host permissions block direct reads.
-- Exclude unrelated accounts or tenants unless requested, and note exclusions in Coverage.
+- Fleet or deployment bindings, including native services running as another account. Run the fleet projection on the machine that owns the deployment. For fleets exposing the following CLI, select only host and profile bindings.
 
-## Filter user conversations
+  ```sh
+  bun cli.ts fleet projection | jq -r '
+    .installations[] | (.remote.host // "local") as $host |
+    .profiles[] | select(.runtime == "hermes") |
+    [$host, .consumer, .home, .runtimeHome] | @tsv'
+  ```
 
-Inspect the installed store's schema and distinct session sources before querying (column names, timestamp units, and channel names evolve across Hermes versions):
+  Resolve local paths on that machine. Follow remote bindings even when the login account has no Hermes home. Use the installation's documented runtime user and read-only access route.
+- Native service homes, `~/.hermes` and its `profiles/*` homes. Read only the home binding from service metadata.
+- Container homes and their profiles. Map each runtime path to its backing host file, using `docker exec` with the container UID if needed. Deduplicate by host and backing file across access routes, keeping all profile aliases.
 
-- Automated runs (scheduled jobs, oneshot runs, subagents, evals) still record their prompt as a user-role message. Filter to interactive human sources with in-window active user turns rather than relying on message role alone.
-- Attach child subagent sessions to their parent unit, matching how T3 bundles subagent threads.
-- Add each eligible parent session (with its attached child subagents) to the batch inventory alongside T3 units, grouped by owning repository or host under the same batch caps, and pass each unit's host, store path, and session ID in the worker brief.
+Stay within authorized accounts and tenants. Record exclusions. Leave credentials, environment dumps and sibling configuration files unread.
 
-## Citations and current-state checks
+## Inventory the window
 
-- Cite native Hermes evidence as `<host>/<store>:<session_id> @msg:<id>` and verify quoted messages directly against `state.db` before handback ([verify-report-citations.ts](scripts/verify-report-citations.ts) validates `t3-thread://v2/...` citations only).
-- Apply the same rubric and [current-state check](../../references/internal/RETRO_CURRENT_STATE.md) to the owning repository, installed skill store, or live service scripts.
+Run [hermes-inventory.ts](scripts/hermes-inventory.ts) once per host and access route, passing every expected home, including missing ones. Keep the output private. The script also runs from stdin on a remote host via `bun -`.
+
+```sh
+bun <skill-dir>/scripts/hermes-inventory.ts <start-UTC> <end-UTC> <home> [<home> ...]
+```
+
+Each JSON line gives a store and its records or an error. Exit 1 means partial coverage. Check the schema, timestamp units and retention on each store. If Bun is unavailable or the schema differs, adapt the queries using read-only SQLite with the same selection.
+
+- From `state.db`, include every session started, active, ended or with **any** message in the window. Keep all sources, including one-shots, cron, evals, probes, children and unfamiliar sources. A session can have zero messages. An unset end time alone does not prove it is running.
+- From `cron/executions.db`, include every execution claimed, started or finished in the window. Reconcile scheduler records with sessions using run IDs or verified job and timing evidence. Attach matching records to the same unit. Keep unmatched records, including script-only runs, missed starts and suppressions. Inspect retained job outputs and runner receipts when transcripts are absent. Check for history that rotated inside the window.
+
+Give workers the host, access route, store, source, record IDs, message counts and related job IDs. Account for each profile and store, including zero counts. Missing, unreadable or truncated history needs a coverage gap with the affected interval and available fallback evidence.
+
+## Verify evidence
+
+Cite `<host>/<store>:<session_id> @msg:<id>`, the session ID alone for a session without messages, or `<host>/<store> @execution:<id>`. Reopen each cited record directly before handback. [verify-report-citations.ts](scripts/verify-report-citations.ts) checks T3 only.
