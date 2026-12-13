@@ -118,8 +118,8 @@ describe("@monke-together-strong/kit/testing/run-temp-dir", () => {
       await using outer = provisionRunTempDir({ baseDir: base.path });
       provisionedDir = outer.dir;
 
-      expect(outer.owned).toBeTruthy();
-      expect(existsSync(outer.dir)).toBeTruthy();
+      expect(outer.owned).toBe(true);
+      expect(existsSync(outer.dir)).toBe(true);
       expect(process.env.TMPDIR).toBe(outer.dir);
       expect(process.env[MONKE_TEST_RUN_DIR_ENV]).toBe(outer.dir);
 
@@ -130,17 +130,17 @@ describe("@monke-together-strong/kit/testing/run-temp-dir", () => {
 
       // A nested call without an explicit baseDir adopts the outer run and owns nothing.
       await using nested = provisionRunTempDir();
-      expect(nested.owned).toBeFalsy();
+      expect(nested.owned).toBe(false);
       expect(nested.dir).toBe(outer.dir);
 
       await expect(nested.cleanup()).resolves.toStrictEqual({
         leakedProcesses: [],
         removed: false
       });
-      expect(existsSync(outer.dir)).toBeTruthy();
+      expect(existsSync(outer.dir)).toBe(true);
     }
 
-    expect(existsSync(provisionedDir)).toBeFalsy();
+    expect(existsSync(provisionedDir)).toBe(false);
     expect(process.env.TMPDIR).toBe(originalTmpdir);
     expect(process.env[MONKE_TEST_RUN_DIR_ENV]).toBeUndefined();
   });
@@ -176,7 +176,7 @@ describe("@monke-together-strong/kit/testing/run-temp-dir", () => {
 
     const result = await run.cleanup();
 
-    expect(result.removed).toBeTruthy();
+    expect(result.removed).toBe(true);
     expect(result.leakedProcesses.map((proc) => proc.pid)).toStrictEqual([leakedPid]);
 
     // Reported commands never carry the process environment, where secrets live.
@@ -184,8 +184,8 @@ describe("@monke-together-strong/kit/testing/run-temp-dir", () => {
     expect(result.leakedProcesses[0]?.command).not.toContain("SUPER_SECRET_API_KEY");
     expect(result.leakedProcesses[0]?.command).not.toContain("do-not-leak-this-secret");
 
-    await expect(waitForPidExit(leakedPid, 3000)).resolves.toBeTruthy();
-    expect(existsSync(run.dir)).toBeFalsy();
+    await expect(waitForPidExit(leakedPid, 3000)).resolves.toBe(true);
+    expect(existsSync(run.dir)).toBe(false);
   });
 
   it("does not count another run's reaper among its leftover processes", async () => {
@@ -202,7 +202,7 @@ describe("@monke-together-strong/kit/testing/run-temp-dir", () => {
     await using second = provisionRunTempDir({ baseDir: base.path, gracefulTimeoutMs: 300 });
 
     await expect(first.cleanup()).resolves.toStrictEqual({ leakedProcesses: [], removed: true });
-    expect(existsSync(second.dir)).toBeTruthy();
+    expect(existsSync(second.dir)).toBe(true);
   });
 
   it.each(CLI_RUNTIMES)(
@@ -240,11 +240,11 @@ ${IDLE_SCRIPT}
         }
       });
 
-      expect(existsSync(report.dir)).toBeTruthy();
+      expect(existsSync(report.dir)).toBe(true);
       process.kill(owner.pid ?? 0, "SIGKILL");
 
-      await expect(waitForPidExit(report.survivorPid, 8000)).resolves.toBeTruthy();
-      await expect(waitForRemoval(report.dir)).resolves.toBeTruthy();
+      await expect(waitForPidExit(report.survivorPid, 8000)).resolves.toBe(true);
+      await expect(waitForRemoval(report.dir)).resolves.toBe(true);
     },
     REAPER_TEST_TIMEOUT_MS
   );
@@ -265,8 +265,8 @@ process.stdout.write(provisionRunTempDir({ baseDir: ${JSON.stringify(base.path)}
       );
 
       expect(result.status).toBe(0);
-      expect(result.stdout.startsWith(base.path)).toBeTruthy();
-      await expect(waitForRemoval(result.stdout)).resolves.toBeTruthy();
+      expect(result.stdout.startsWith(base.path)).toBe(true);
+      await expect(waitForRemoval(result.stdout)).resolves.toBe(true);
     },
     REAPER_TEST_TIMEOUT_MS
   );
@@ -325,10 +325,10 @@ process.stdout.write(provisionRunTempDir({ baseDir: ${JSON.stringify(base.path)}
     // The orphan belongs to the abandoned run, so it is not a leak of this one.
     expect(result.status).toBe(0);
     expect(result.stderr).toBe("");
-    await expect(waitForPidExit(survivorPid, 3000)).resolves.toBeTruthy();
-    expect(existsSync(abandonedDir)).toBeFalsy();
-    expect(existsSync(liveDir)).toBeTruthy();
-    expect(existsSync(unrelatedDir)).toBeTruthy();
+    await expect(waitForPidExit(survivorPid, 3000)).resolves.toBe(true);
+    expect(existsSync(abandonedDir)).toBe(false);
+    expect(existsSync(liveDir)).toBe(true);
+    expect(existsSync(unrelatedDir)).toBe(true);
   });
 
   it.skipIf(process.platform !== "darwin")(
@@ -363,8 +363,8 @@ process.stdout.write(JSON.stringify({ dir: run.dir }));`
       const parsed = sunLenResultSchema.parse(JSON.parse(result.stdout));
       expect(Buffer.byteLength(parsed.dir, "utf-8")).toBeLessThanOrEqual(63);
       expect(parsed.dir).toMatch(/^\/private\/tmp\/mts-tr-/u);
-      expect(existsSync(parsed.dir)).toBeFalsy();
-      expect(existsSync(path.join(longCacheHome, "mts-tr"))).toBeFalsy();
+      expect(existsSync(parsed.dir)).toBe(false);
+      expect(existsSync(path.join(longCacheHome, "mts-tr"))).toBe(false);
     }
   );
 
@@ -401,10 +401,10 @@ writeFileSync(${JSON.stringify(markerFile)}, JSON.stringify({
     expect(result.status).toBe(0);
     const observed = bunSpawnObservedSchema.parse(JSON.parse(readFileSync(markerFile, "utf-8")));
 
-    expect(observed.runDir.startsWith(base.path)).toBeTruthy();
+    expect(observed.runDir.startsWith(base.path)).toBe(true);
     expect(observed.tmpdir).toBe(observed.runDir);
     expect(observed.bunSpawnTmpdir).toBe(observed.runDir);
-    expect(existsSync(observed.runDir)).toBeFalsy();
+    expect(existsSync(observed.runDir)).toBe(false);
     expect(
       readdirSync(base.path).filter(
         (entry) => entry !== ".metadata_never_index" && entry !== "observed.json"
@@ -461,14 +461,14 @@ process.stdout.write(JSON.stringify([detached.pid, unmarked.pid]));`;
       expect(strict.result.stderr).toContain("detected 2 leaked process");
       expect(strict.result.stderr).toContain("sleep 300");
       expect(strict.result.stderr).not.toContain("never-print-this");
-      await expect(waitForPidExit(strict.pids[0], 3000)).resolves.toBeTruthy();
-      await expect(waitForPidExit(strict.pids[1], 3000)).resolves.toBeTruthy();
+      await expect(waitForPidExit(strict.pids[0], 3000)).resolves.toBe(true);
+      await expect(waitForPidExit(strict.pids[1], 3000)).resolves.toBe(true);
 
       const allowed = run(["--allow-leaked-processes"]);
       expect(allowed.result.status).toBe(0);
       expect(allowed.result.stderr).toContain("detected 2 leaked process");
-      await expect(waitForPidExit(allowed.pids[0], 3000)).resolves.toBeTruthy();
-      await expect(waitForPidExit(allowed.pids[1], 3000)).resolves.toBeTruthy();
+      await expect(waitForPidExit(allowed.pids[0], 3000)).resolves.toBe(true);
+      await expect(waitForPidExit(allowed.pids[1], 3000)).resolves.toBe(true);
     }
   );
 
@@ -481,7 +481,7 @@ process.stdout.write(JSON.stringify([detached.pid, unmarked.pid]));`;
       // the group holds only a zombie. `env -i` keeps the helper itself out of the run's environment scan.
       const helper = String.raw`my $pid = fork(); exit 0 if $pid == 0; POSIX::setpgid(0, 0); sleep 2;`;
 
-      expect(existsSync("/usr/bin/perl")).toBeTruthy();
+      expect(existsSync("/usr/bin/perl")).toBe(true);
 
       const result = spawnSync(
         runtime,
@@ -553,7 +553,7 @@ process.stdout.write(JSON.stringify([detached.pid, unmarked.pid]));`;
       process.kill(pid.parse(wrapper.pid), "SIGTERM");
       await wrapper.exited;
 
-      await expect(waitForPidExit(sleepPid, 3000)).resolves.toBeTruthy();
+      await expect(waitForPidExit(sleepPid, 3000)).resolves.toBe(true);
       expect(
         readdirSync(base.path).filter(
           (entry) => entry !== ".metadata_never_index" && entry !== "sleep.pid"
@@ -594,12 +594,12 @@ process.stdout.write(JSON.stringify([detached.pid, unmarked.pid]));`;
         }
       });
 
-      expect(existsSync(runDir ?? "")).toBeTruthy();
+      expect(existsSync(runDir ?? "")).toBe(true);
       process.kill(wrapper.pid ?? 0, "SIGKILL");
 
-      await expect(waitForPidExit(Number(commandPid), 8000)).resolves.toBeTruthy();
-      await expect(waitForPidExit(Number(sleepPid), 8000)).resolves.toBeTruthy();
-      await expect(waitForRemoval(runDir ?? "")).resolves.toBeTruthy();
+      await expect(waitForPidExit(Number(commandPid), 8000)).resolves.toBe(true);
+      await expect(waitForPidExit(Number(sleepPid), 8000)).resolves.toBe(true);
+      await expect(waitForRemoval(runDir ?? "")).resolves.toBe(true);
     },
     REAPER_TEST_TIMEOUT_MS
   );

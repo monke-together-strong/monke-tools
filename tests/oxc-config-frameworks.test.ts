@@ -541,8 +541,8 @@ export type Status = (typeof Status)[keyof typeof Status];
 
     expect(manifest.files).toContain("effect.json");
     expect(manifest.exports["./effect.json"]).toBe("./effect.json");
-    expect(resolved.compilerOptions.strict).toBeTruthy();
-    expect(resolved.compilerOptions.noUncheckedIndexedAccess).toBeTruthy();
+    expect(resolved.compilerOptions.strict).toBe(true);
+    expect(resolved.compilerOptions.noUncheckedIndexedAccess).toBe(true);
   });
 
   it.each([
@@ -799,10 +799,10 @@ export type Status = (typeof Status)[keyof typeof Status];
 
     expect(manifest.files).toContain("dist");
     expect(manifest.files).toContain("THIRD_PARTY_LICENSES.md");
-    expect(existsSync(path.join(packageDir, "THIRD_PARTY_LICENSES.md"))).toBeTruthy();
+    expect(existsSync(path.join(packageDir, "THIRD_PARTY_LICENSES.md"))).toBe(true);
 
     const packedPluginPath = path.join(packageDir, "dist/anti-slop-effect-plugin.mjs");
-    expect(existsSync(packedPluginPath)).toBeTruthy();
+    expect(existsSync(packedPluginPath)).toBe(true);
 
     const root = makeTempDir("oxc-anti-slop-effect-packed");
     writeEffectManifest(root, ".");
@@ -839,7 +839,7 @@ export default config;
     }
 
     const packedBetterResultPath = path.join(packageDir, "dist/better-result-plugin.mjs");
-    expect(existsSync(packedBetterResultPath)).toBeTruthy();
+    expect(existsSync(packedBetterResultPath)).toBe(true);
 
     const resultRoot = makeTempDir("oxc-better-result-packed");
     writeBetterResultManifest(resultRoot, ".");

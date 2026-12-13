@@ -124,14 +124,14 @@ bootstrapCommand: |
       }
 
       const first = install(oldBinary);
-      expect(first.startsWith(before)).toBeTruthy();
+      expect(first.startsWith(before)).toBe(true);
       write(shellHome, startupFile, first + after);
       const refreshed = install(stableBinary);
       expect(refreshed).not.toBe(first + after);
-      expect(refreshed.startsWith(before)).toBeTruthy();
-      expect(refreshed.endsWith(after)).toBeTruthy();
+      expect(refreshed.startsWith(before)).toBe(true);
+      expect(refreshed.endsWith(after)).toBe(true);
       expect(install(stableBinary)).toBe(refreshed);
-      expect(existsSync(path.join(shellHome, otherStartupFile))).toBeFalsy();
+      expect(existsSync(path.join(shellHome, otherStartupFile))).toBe(false);
 
       if (!isShellAvailable(shell)) {
         return;
@@ -218,7 +218,7 @@ printf '%s %s\\n' "$?" "$PWD"`,
     });
 
     expect(readFileSync(startupFile, "utf-8")).toContain("monke-tools shell integration");
-    expect(existsSync(path.join(shellHome, ".zshrc"))).toBeFalsy();
+    expect(existsSync(path.join(shellHome, ".zshrc"))).toBe(false);
     const worktreeRoot = getExpectedWorktreePath(monkeHome, repoRoot, "banana");
     expect(result.stdout).toBe(`${worktreeRoot}\n`);
     expect(result.stderr).toContain(`Switch to ${worktreeRoot}`);
@@ -241,8 +241,8 @@ printf '%s %s\\n' "$?" "$PWD"`,
       monkeHome: path.join(sandbox, "monke-home")
     });
 
-    expect(existsSync(path.join(shellHome, ".bashrc"))).toBeFalsy();
-    expect(existsSync(path.join(shellHome, ".zshrc"))).toBeFalsy();
+    expect(existsSync(path.join(shellHome, ".bashrc"))).toBe(false);
+    expect(existsSync(path.join(shellHome, ".zshrc"))).toBe(false);
     expect(result.stderr).toContain("Shell integration is not available for /usr/local/bin/fish");
     expect(result.stderr).toContain("No startup file was changed");
   });

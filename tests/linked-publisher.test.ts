@@ -133,7 +133,7 @@ describe("linked publisher collections", () => {
         await expect(
           runCliAsync(["skills", "add", publisher, "--link", "--project"], runtime)
         ).rejects.toThrow(/Project skill exclusions are not writable/u);
-        expect(projected).toBeTruthy();
+        expect(projected).toBe(true);
         expect(lstatSync(references, { throwIfNoEntry: false })).toBeUndefined();
         expect(lstatSync(path.join(skillRoot, "own"), { throwIfNoEntry: false })).toBeUndefined();
 
@@ -221,13 +221,13 @@ describe("linked publisher collections", () => {
       runtime
     );
     expect(read(installed, "references/imported/base/MAIN.md")).toBe("Base instructions.\n");
-    expect(existsSync(path.join(installed, "imported/base"))).toBeFalsy();
+    expect(existsSync(path.join(installed, "imported/base"))).toBe(false);
     write(publisher, "monke.yml", "# No declared imports.\n");
     git(publisher, ["add", "."]);
     git(publisher, ["commit", "-m", "Remove YAML declarations"]);
     await runCliAsync(["skills", "update", "--project", "--adapter", "codiff"], runtime);
-    expect(existsSync(path.join(installed, "references/imported/base"))).toBeFalsy();
-    expect(existsSync(path.join(installed, "imported/base"))).toBeFalsy();
+    expect(existsSync(path.join(installed, "references/imported/base"))).toBe(false);
+    expect(existsSync(path.join(installed, "imported/base"))).toBe(false);
     expect(read(installed, "imported/own/SKILL.md")).toContain("Own instructions.");
   });
 
@@ -265,15 +265,15 @@ describe("linked publisher collections", () => {
     const { installed, publisher, runtime } = fixture();
     await runCliAsync(["skills", "add", publisher, "--link", "--project", ...args], runtime);
     expect(read(installed, "references/imported/base/MAIN.md")).toBe("Base instructions.\n");
-    expect(existsSync(path.join(installed, "imported/base/SKILL.md"))).toBeFalsy();
+    expect(existsSync(path.join(installed, "imported/base/SKILL.md"))).toBe(false);
     const own = path.join(installed, "imported/own");
     const ownTarget = lstatSync(own, { throwIfNoEntry: false }) && realpathSync(own);
     expect(ownTarget).toBe(
       includesOwn ? realpathSync(path.join(publisher, "skills/own")) : undefined
     );
-    expect(
-      lstatSync(path.join(publisher, "skills/references/imported/base")).isDirectory()
-    ).toBeTruthy();
+    expect(lstatSync(path.join(publisher, "skills/references/imported/base")).isDirectory()).toBe(
+      true
+    );
     expect(git(publisher, ["check-ignore", "skills/references/imported/base/MAIN.md"])).toBe(
       "skills/references/imported/base/MAIN.md"
     );
@@ -321,10 +321,10 @@ describe("linked publisher collections", () => {
 
     write(publisher, "monke.yml", "skills: []\n");
     await runCliAsync(["skills", "restore", "--repo"], runtimeAt(publisher));
-    expect(existsSync(path.join(publisher, "skills/imported/base"))).toBeFalsy();
+    expect(existsSync(path.join(publisher, "skills/imported/base"))).toBe(false);
     expect(read(installed, "imported/base/SKILL.md")).toBe(consumerSkill);
     await runCliAsync(["skills", "update", "--project", "--adapter", "codiff"], runtime);
-    expect(existsSync(path.join(installed, "imported/base"))).toBeFalsy();
+    expect(existsSync(path.join(installed, "imported/base"))).toBe(false);
     expect(realpathSync(path.join(installed, "imported/own"))).toBe(
       realpathSync(path.join(publisher, "skills/own"))
     );
@@ -376,7 +376,7 @@ describe("linked publisher collections", () => {
         runtime
       );
       expect(read(installed, entry)).toContain("Base instructions.");
-      expect(existsSync(path.join(installed, "imported/own"))).toBeFalsy();
+      expect(existsSync(path.join(installed, "imported/own"))).toBe(false);
 
       if (kind === "skill") {
         await runCliAsync(
@@ -483,7 +483,7 @@ describe("linked publisher collections", () => {
 
       await runCliAsync(["skills", "update", "--project", "--adapter", "codiff"], runtime);
       expect(read(installed, `imported/${slug}/SKILL.md`)).toContain("Exact own instructions.");
-      expect(existsSync(path.join(installed, "imported", otherSlug))).toBeFalsy();
+      expect(existsSync(path.join(installed, "imported", otherSlug))).toBe(false);
     }
   );
 
@@ -493,8 +493,8 @@ describe("linked publisher collections", () => {
     await expect(
       runCliAsync(["skills", "add", publisher, "--link", "--project"], runtime)
     ).rejects.toThrow(/own.*collides/u);
-    expect(existsSync(path.join(installed, "imported/own"))).toBeFalsy();
-    expect(existsSync(path.join(publisher, "skills/references/imported/own"))).toBeFalsy();
+    expect(existsSync(path.join(installed, "imported/own"))).toBe(false);
+    expect(existsSync(path.join(publisher, "skills/references/imported/own"))).toBe(false);
     expect(
       JSON.parse(read(consumer, ".git/monke-tools/skill-registry/skills.lock.json"))
     ).toMatchObject({ recipes: [] });
@@ -510,7 +510,7 @@ describe("linked publisher collections", () => {
     await runCliAsync(["skills", "update", "--project", "--adapter", "codiff"], runtime);
     expect(read(installed, "imported/base/SKILL.md")).toContain("description: Publisher trigger.");
     expect(read(installed, "imported/base/SKILL.md")).toContain("disable-model-invocation: true");
-    expect(existsSync(path.join(installed, "references/imported/base"))).toBeFalsy();
+    expect(existsSync(path.join(installed, "references/imported/base"))).toBe(false);
     await runCliAsync(
       [
         "skills",
@@ -557,7 +557,7 @@ describe("linked publisher collections", () => {
       expect(realpathSync(path.join(installed, "imported/base"))).toBe(
         realpathSync(path.join(publisher, "skills/base"))
       );
-      expect(existsSync(path.join(publisher, "skills/imported/base"))).toBeFalsy();
+      expect(existsSync(path.join(publisher, "skills/imported/base"))).toBe(false);
 
       rmSync(path.join(publisher, "skills/base"), { recursive: true });
       declare("skill");
@@ -574,8 +574,8 @@ describe("linked publisher collections", () => {
       }
 
       await runCliAsync(action === "readd" ? add : ["skills", "update", "--project"], runtime);
-      expect(existsSync(path.join(installed, "imported/base"))).toBeFalsy();
-      expect(existsSync(path.join(publisher, "skills/imported/base"))).toBeFalsy();
+      expect(existsSync(path.join(installed, "imported/base"))).toBe(false);
+      expect(existsSync(path.join(publisher, "skills/imported/base"))).toBe(false);
     }
   );
 
@@ -587,6 +587,6 @@ describe("linked publisher collections", () => {
     await runCliAsync(["skills", "add", publisher, "--link", "--project"], runtime);
     expect(read(installed, "imported/base/SKILL.md")).toBe(legacy);
     expect(read(publisher, "skills/imported/base/SKILL.md")).toBe(legacy);
-    expect(existsSync(path.join(publisher, "skills/.monke-restored.json"))).toBeFalsy();
+    expect(existsSync(path.join(publisher, "skills/.monke-restored.json"))).toBe(false);
   });
 });

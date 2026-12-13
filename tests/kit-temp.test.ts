@@ -25,7 +25,7 @@ describe("@monke-together-strong/kit/temp", () => {
       chmodSync(lockedSubdir, 0o555);
     }
 
-    expect(existsSync(asyncDirPath)).toBeFalsy();
+    expect(existsSync(asyncDirPath)).toBe(false);
 
     let syncDirPath: string;
     {
@@ -40,8 +40,8 @@ describe("@monke-together-strong/kit/temp", () => {
       chmodSync(lockedSubdir, 0o555);
     }
 
-    expect(existsSync(syncDirPath)).toBeFalsy();
-    expect(existsSync(externalFile)).toBeTruthy();
+    expect(existsSync(syncDirPath)).toBe(false);
+    expect(existsSync(externalFile)).toBe(true);
     expect(lstatSync(externalFile).mode % 0o1000).toBe(0o444);
   });
 
@@ -52,7 +52,7 @@ describe("@monke-together-strong/kit/temp", () => {
       await using dir = await createTempDir({ parentDir: parent.path, prefix: "kit-idempotent_" });
       expect(path.basename(dir.path)).toMatch(/^kit-idempotent_[^_-]/u);
       await dir[release]();
-      expect(existsSync(dir.path)).toBeFalsy();
+      expect(existsSync(dir.path)).toBe(false);
 
       mkdirSync(dir.path);
       const replacementFile = path.join(dir.path, "replacement.txt");
@@ -61,7 +61,7 @@ describe("@monke-together-strong/kit/temp", () => {
       await expect(dir.remove()).resolves.toBeUndefined();
       dir.removeSync();
 
-      expect(existsSync(replacementFile)).toBeTruthy();
+      expect(existsSync(replacementFile)).toBe(true);
     }
   );
 });

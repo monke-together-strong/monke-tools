@@ -141,7 +141,7 @@ describe("project skill installation", () => {
     for (const destination of f.installedAt(f.repo, "ms-view")) {
       expect(read(destination, "SKILL.md")).toContain("description: Use to view local files.");
       expect(read(destination, "SKILL.md")).toContain("Updated instructions.");
-      expect(existsSync(path.join(destination, "agents/openai.yaml"))).toBeFalsy();
+      expect(existsSync(path.join(destination, "agents/openai.yaml"))).toBe(false);
     }
 
     expect(readImportRecipeStore(f.registry).recipes[0]?.skills).toContainEqual({
@@ -150,7 +150,7 @@ describe("project skill installation", () => {
       selector: "ms-view",
       slug: "ms-view"
     });
-    expect(existsSync(path.join(f.monkeHome, "skill-registry"))).toBeFalsy();
+    expect(existsSync(path.join(f.monkeHome, "skill-registry"))).toBe(false);
   });
 
   it("links local sources by default, including supporting files, without global installation", async () => {
@@ -162,9 +162,7 @@ describe("project skill installation", () => {
       ["skills", "add", path.join(f.source, ".."), "--project", "--skill", "ms-view"],
       f.runtimeAt(path.join(f.repo, "nested"))
     );
-    expect(
-      lstatSync(path.join(f.registry, "skills/imported/ms-view")).isSymbolicLink()
-    ).toBeTruthy();
+    expect(lstatSync(path.join(f.registry, "skills/imported/ms-view")).isSymbolicLink()).toBe(true);
 
     for (const destination of f.installedAt(f.repo, "ms-view")) {
       expect(realpathSync(destination)).toBe(path.join(f.source, "ms-view"));
@@ -179,9 +177,9 @@ describe("project skill installation", () => {
       expect(read(destination, "references/usage.md")).toBe("Second reference.\n");
     }
 
-    expect(f.installedAt(f.repo, "ms-share").some(existsSync)).toBeFalsy();
-    expect(existsSync(path.join(f.monkeHome, "skill-registry"))).toBeFalsy();
-    expect(existsSync(f.home)).toBeFalsy();
+    expect(f.installedAt(f.repo, "ms-share").some(existsSync)).toBe(false);
+    expect(existsSync(path.join(f.monkeHome, "skill-registry"))).toBe(false);
+    expect(existsSync(f.home)).toBe(false);
     expect(read(f.repo, ".claude/CLAUDE.md")).toBe("Project instructions.\n");
     expect(read(f.repo, ".codex/AGENTS.md")).toBe("Project instructions.\n");
     expect(git(f.repo, ["status", "--porcelain"])).toBe("");
@@ -197,7 +195,7 @@ describe("project skill installation", () => {
     );
     expect(read(f.repo, ".claude/skills/ms-view/SKILL.md")).toContain("User-owned instructions.");
     expect(readImportRecipeStore(f.registry).recipes).toStrictEqual([]);
-    expect(existsSync(path.join(f.repo, ".agents/skills/monke-tools"))).toBeFalsy();
+    expect(existsSync(path.join(f.repo, ".agents/skills/monke-tools"))).toBe(false);
     expect(read(f.source, "ms-view/SKILL.md")).toContain("First version.");
   });
 
@@ -209,9 +207,9 @@ describe("project skill installation", () => {
     await expect(runCliAsync(["skills", "add", f.source, "--project"], f.runtime)).rejects.toThrow(
       /outside this checkout/u
     );
-    expect(existsSync(path.join(external, "ms-view"))).toBeFalsy();
+    expect(existsSync(path.join(external, "ms-view"))).toBe(false);
     expect(readImportRecipeStore(f.registry).recipes).toStrictEqual([]);
-    expect(existsSync(path.join(f.repo, ".agents/skills/monke-tools"))).toBeFalsy();
+    expect(existsSync(path.join(f.repo, ".agents/skills/monke-tools"))).toBe(false);
   });
 
   it("rejects project targets whose Agent skill roots alias each other before publishing", async () => {
@@ -224,8 +222,8 @@ describe("project skill installation", () => {
     );
     expect(readImportRecipeStore(f.registry).recipes).toStrictEqual([]);
     expect(loadGlobalMonkeConfig(f.registry).skillInstallPreference).toBeUndefined();
-    expect(existsSync(path.join(agentsSkills, "monke-tools"))).toBeFalsy();
-    expect(existsSync(path.join(agentsSkills, "ms-view"))).toBeFalsy();
+    expect(existsSync(path.join(agentsSkills, "monke-tools"))).toBe(false);
+    expect(existsSync(path.join(agentsSkills, "ms-view"))).toBe(false);
   });
 
   it.each(["directory", "read-only"] as const)(
@@ -246,7 +244,7 @@ describe("project skill installation", () => {
           runCliAsync(["skills", "add", f.source, "--project"], f.runtime)
         ).rejects.toThrow(/Project skill exclusions/u);
         expect(readImportRecipeStore(f.registry).recipes).toStrictEqual([]);
-        expect(existsSync(path.join(f.repo, ".agents/skills/monke-tools"))).toBeFalsy();
+        expect(existsSync(path.join(f.repo, ".agents/skills/monke-tools"))).toBe(false);
       } finally {
         if (kind === "read-only") {
           chmodSync(exclude, 0o644);
@@ -293,7 +291,7 @@ describe("project skill installation", () => {
       expect(realpathSync(destination)).toBe(path.join(f.source, "ms-ops"));
     }
 
-    expect(f.installedAt(f.repo, "ms-share").some(existsSync)).toBeFalsy();
+    expect(f.installedAt(f.repo, "ms-share").some(existsSync)).toBe(false);
     expect(git(f.repo, ["status", "--porcelain"])).toBe("");
   });
 
@@ -357,7 +355,7 @@ describe("project skill installation", () => {
         expect(realpathSync(destination)).toBe(path.join(f.source, "ms-view"));
       }
 
-      expect(existsSync(path.join(checkout, ".env"))).toBeFalsy();
+      expect(existsSync(path.join(checkout, ".env"))).toBe(false);
     }
   );
 
@@ -378,7 +376,7 @@ describe("project skill installation", () => {
       expect(realpathSync(destination)).toBe(path.join(f.source, "ms-share"));
     }
 
-    expect(f.installedAt(other, "ms-view").some(existsSync)).toBeFalsy();
+    expect(f.installedAt(other, "ms-view").some(existsSync)).toBe(false);
     expect(git(other, ["status", "--porcelain"])).toBe("");
   });
 
@@ -396,7 +394,7 @@ describe("project skill installation", () => {
       expect(realpathSync(destination)).toBe(path.join(f.source, "ms-view"));
     }
 
-    expect(existsSync(path.join(f.repo, ".gemini"))).toBeFalsy();
+    expect(existsSync(path.join(f.repo, ".gemini"))).toBe(false);
     expect(loadGlobalMonkeConfig(f.registry).skillInstallPreference).toStrictEqual({
       targets: [{ kind: "codex" }, { kind: "claude" }, { kind: "cursor" }]
     });

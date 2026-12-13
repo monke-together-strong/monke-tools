@@ -198,9 +198,9 @@ await runtime.execAsync("sh", ["-c", ${JSON.stringify(`touch "${unexpectedComman
         worker.kill(signal);
         writeFileSync(signalSentMarker, "");
         await worker.exited;
-        await expect.poll(() => processStopped(childPid)).toBeTruthy();
-        await expect.poll(() => processStopped(descendantPid)).toBeTruthy();
-        expect(existsSync(unexpectedCommandMarker)).toBeFalsy();
+        await expect.poll(() => processStopped(childPid)).toBe(true);
+        await expect.poll(() => processStopped(descendantPid)).toBe(true);
+        expect(existsSync(unexpectedCommandMarker)).toBe(false);
       } finally {
         worker.kill("SIGKILL");
         killRetainedDescendant(childPid, descendantPid);
@@ -239,7 +239,7 @@ await runtime.execAsync("sh", ["-c", ${JSON.stringify(`touch "${unexpectedComman
         stdout: "started",
         timedOut: true
       });
-      await expect.poll(() => processStopped(descendantPid)).toBeTruthy();
+      await expect.poll(() => processStopped(descendantPid)).toBe(true);
     } finally {
       killRetainedDescendant(childPid, descendantPid);
     }
@@ -287,7 +287,7 @@ await runtime.execAsync(
       await waitFor(() => childPid !== undefined && !isProcessRunning(childPid));
       worker.kill("SIGTERM");
       await worker.exited;
-      await expect.poll(() => processStopped(descendantPid)).toBeTruthy();
+      await expect.poll(() => processStopped(descendantPid)).toBe(true);
     } finally {
       worker.kill("SIGKILL");
       killRetainedDescendant(childPid, descendantPid);
@@ -327,7 +327,7 @@ await runtime.execAsync(
     await waitFor(() => existsSync(childPidPath) && existsSync(timeoutStartedMarker));
     const childPid = Number(readFileSync(childPidPath, "utf-8"));
     await waitFor(() => !isProcessRunning(childPid));
-    expect(timedResultSettled).toBeFalsy();
+    expect(timedResultSettled).toBe(false);
     await runtime.execAsync("sh", ["-c", ":"]);
     await observedTimedResult;
 
@@ -396,13 +396,13 @@ await runtime.execAsync(
     });
 
     try {
-      expect(withGlobalLock(home, () => existsSync(reclaimPath))).toBeFalsy();
+      expect(withGlobalLock(home, () => existsSync(reclaimPath))).toBe(false);
     } finally {
       wait.mockRestore();
     }
 
-    expect(existsSync(lockPath)).toBeFalsy();
-    expect(existsSync(reclaimPath)).toBeFalsy();
+    expect(existsSync(lockPath)).toBe(false);
+    expect(existsSync(reclaimPath)).toBe(false);
   });
 
   it("falls back to the file timestamp in withGlobalLock for invalid lock metadata", () => {
@@ -416,7 +416,7 @@ await runtime.execAsync(
     utimesSync(lockPath, staleTime, staleTime);
 
     expect(withGlobalLock(home, () => "acquired")).toBe("acquired");
-    expect(existsSync(lockPath)).toBeFalsy();
+    expect(existsSync(lockPath)).toBe(false);
   });
 
   it("does not evict stale locks held by a live process in withGlobalLock", () => {

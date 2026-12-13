@@ -99,8 +99,8 @@ export default function ({ previous }) {
       worktreePath: sourceRoot
     });
 
-    expect(persistenceSawLock).toBeTruthy();
-    expect(existsSync(lockPath)).toBeFalsy();
+    expect(persistenceSawLock).toBe(true);
+    expect(existsSync(lockPath)).toBe(false);
     expect(resolved.commands).toMatchObject([
       {
         name: "e2e-symbols",

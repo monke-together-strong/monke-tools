@@ -215,7 +215,7 @@ describe("public Release bootstrap", () => {
         readFileSync(fixture.bundlePathLog, "utf-8")
           .trim()
           .startsWith(path.join(monkeHome, "install-staging", "public-bootstrap-"))
-      ).toBeTruthy();
+      ).toBe(true);
       expect(readdirSync(path.join(monkeHome, "install-staging"))).toStrictEqual([]);
     }
   );
@@ -243,9 +243,9 @@ describe("public Release bootstrap", () => {
 
     expect(result.exitCode).not.toBe(0);
     expect(result.stderr.toString()).toContain("macOS arm64, Linux x64");
-    expect(existsSync(fixture.curlLog)).toBeFalsy();
-    expect(existsSync(path.join(fixture.sandbox, "monke-home"))).toBeFalsy();
-    expect(existsSync(fixture.installLog)).toBeFalsy();
+    expect(existsSync(fixture.curlLog)).toBe(false);
+    expect(existsSync(path.join(fixture.sandbox, "monke-home"))).toBe(false);
+    expect(existsSync(fixture.installLog)).toBe(false);
   });
 
   it.each([
@@ -276,7 +276,7 @@ describe("public Release bootstrap", () => {
 
     expect(result.exitCode).not.toBe(0);
     expect(result.stderr.toString()).toContain(expected);
-    expect(existsSync(fixture.installLog)).toBeFalsy();
+    expect(existsSync(fixture.installLog)).toBe(false);
     expect(readdirSync(path.join(monkeHome, "install-staging"))).toStrictEqual([]);
   });
 });

@@ -183,8 +183,8 @@ describe("whole-Session read-only eligibility", () => {
     expect(result.decision).toMatchObject({ eligible: true, kind: "live" });
     expect(result.decision.reasons).toStrictEqual(["unchanged-branch", "exact-merged-pr"]);
     expect(readFileSync(statePath, "utf-8")).toBe(before);
-    expect(existsSync(f.rootPath)).toBeTruthy();
-    expect(existsSync(path.join(f.home, "lock"))).toBeFalsy();
+    expect(existsSync(f.rootPath)).toBe(true);
+    expect(existsSync(path.join(f.home, "lock"))).toBe(false);
   });
 
   it.each([
@@ -212,8 +212,8 @@ describe("whole-Session read-only eligibility", () => {
     const f = fixture();
     git(f.dependencyPath, ["checkout", "--detach"]);
     const initial = await decisionFor(f);
-    expect(initial.decision.eligible).toBeTruthy();
-    expect(existsSync(f.dependencyPath)).toBeTruthy();
+    expect(initial.decision.eligible).toBe(true);
+    expect(existsSync(f.dependencyPath)).toBe(true);
 
     const { execAsync } = f.runtime;
 
@@ -262,7 +262,7 @@ describe("whole-Session read-only eligibility", () => {
     expect(report.sessions).toHaveLength(2);
 
     for (const row of report.sessions) {
-      expect(row.decision.eligible).toBeFalsy();
+      expect(row.decision.eligible).toBe(false);
       expect(row.decision.reasons).toContain("ownership-conflict");
     }
 
@@ -410,7 +410,7 @@ describe("whole-Session read-only eligibility", () => {
       const remaining = missing === "root" ? f.dependencyPath : f.rootPath;
       write(remaining, "untracked.txt", "unfinished work\n");
       const dirty = await decisionFor(f);
-      expect(dirty.decision.eligible).toBeFalsy();
+      expect(dirty.decision.eligible).toBe(false);
     }
   );
 
@@ -422,7 +422,7 @@ describe("whole-Session read-only eligibility", () => {
     expect(gone.decision).toMatchObject({ eligible: true, kind: "finalization" });
     git(f.root, ["worktree", "add", path.join(f.sandbox, "elsewhere"), f.state.session]);
     const result = await decisionFor(f);
-    expect(result.decision.eligible).toBeFalsy();
+    expect(result.decision.eligible).toBe(false);
   });
 
   it("skips the Session and invalidates an earlier member that changes during provider lookup", async () => {
@@ -456,7 +456,7 @@ describe("whole-Session read-only eligibility", () => {
     };
 
     const result = await decisionFor(f);
-    expect(result.decision.eligible).toBeFalsy();
+    expect(result.decision.eligible).toBe(false);
     expect(result.decision.reasons).toContain("member-changed-during-inspection");
     const report = createSessionCleanupReport(result);
     expect(report.members[0]?.checks.local.status).toBe("unknown");
@@ -479,7 +479,7 @@ describe("whole-Session read-only eligibility", () => {
     };
 
     const result = await decisionFor(f);
-    expect(result.decision.eligible).toBeFalsy();
+    expect(result.decision.eligible).toBe(false);
     expect(result.decision.reasons).toContain("member-changed-during-inspection");
   });
 
@@ -519,7 +519,7 @@ describe("whole-Session read-only eligibility", () => {
     const f = fixture();
     nestedChild(f, f.dependency);
     const unowned = await decisionFor(f);
-    expect(unowned.decision.eligible).toBeFalsy();
+    expect(unowned.decision.eligible).toBe(false);
     expect(unowned.decision.reasons).toContain("ownership-conflict");
   });
 

@@ -33,10 +33,10 @@ describe("environment rewriting", () => {
     expect(read(worktreeRoot, ".claude/settings.local.json")).toBe("{}\n");
     expect(read(worktreeRoot, "PR.md")).toBe("pr\n");
     expect(read(worktreeRoot, "monke.yml")).toBe("apps: {}\n");
-    expect(existsSync(path.join(worktreeRoot, ".git/.env"))).toBeFalsy();
-    expect(existsSync(path.join(worktreeRoot, ".monke/.env.generated"))).toBeFalsy();
-    expect(existsSync(path.join(worktreeRoot, "node_modules/example/.env"))).toBeFalsy();
-    expect(existsSync(path.join(worktreeRoot, "linked-apps/api/.env.local"))).toBeFalsy();
+    expect(existsSync(path.join(worktreeRoot, ".git/.env"))).toBe(false);
+    expect(existsSync(path.join(worktreeRoot, ".monke/.env.generated"))).toBe(false);
+    expect(existsSync(path.join(worktreeRoot, "node_modules/example/.env"))).toBe(false);
+    expect(existsSync(path.join(worktreeRoot, "linked-apps/api/.env.local"))).toBe(false);
   });
 
   it("updates numeric values, urls, dsns, and duplicate active assignments with rewriteManagedEnvFiles", () => {

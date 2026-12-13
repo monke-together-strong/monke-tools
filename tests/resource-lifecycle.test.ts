@@ -25,7 +25,7 @@ describe("checkout resources", () => {
       runMonke({ args, cwd: checkout, monkeHome: home });
     }
 
-    expect(existsSync(path.join(root, "new-app"))).toBeFalsy();
+    expect(existsSync(path.join(root, "new-app"))).toBe(false);
     rmSync(path.join(checkout, "new-app"), { recursive: true });
 
     for (const args of operations) {
@@ -57,7 +57,7 @@ describe("checkout resources", () => {
 
     write(cwd, ".env", "SLOT=stale\nCONFIG=normal\n");
     expect(() => run("resources", "exec", "--", "bun", "consume.ts")).toThrow(/acquire/u);
-    expect(existsSync(path.join(cwd, "observed"))).toBeFalsy();
+    expect(existsSync(path.join(cwd, "observed"))).toBe(false);
     run("resources", "acquire");
     run("resources", "acquire");
     expect(read(cwd, "count")).toBe("1");
@@ -84,7 +84,7 @@ describe("checkout resources", () => {
     run("setup");
     const staticEnv = read(cwd, ".env");
     expect(staticEnv).toMatch(/COMPOSE_PROJECT_NAME=project-[a-f0-9]{32}/u);
-    expect(existsSync(path.join(cwd, "acquired"))).toBeFalsy();
+    expect(existsSync(path.join(cwd, "acquired"))).toBe(false);
     expect(() => run("resources", "exec", "--", "true")).toThrow(/acquire/u);
     run("resources", "acquire");
     expect(read(cwd, ".env")).toBe(staticEnv);
@@ -115,7 +115,7 @@ describe("checkout resources", () => {
     expect(read(root, "order")).toBe("release:2\n");
     invoke(checkout, "resources", "acquire");
     invoke(root, "chop", "feature");
-    expect(existsSync(checkout)).toBeFalsy();
+    expect(existsSync(checkout)).toBe(false);
     expect(read(root, "order")).toBe("release:2\nrelease:2\ninfra\n");
     expect(invoke(root, "resources", "exec", "--", "sh", "-c", 'printf %s "$SLOT"').stdout).toBe(
       "1"
@@ -356,7 +356,7 @@ describe("checkout resources", () => {
       await expect.poll(() => existsSync(path.join(cwd, "started"))).toBe(true);
       expect(() => invoke(cwd, "resources", "release")).toThrow(/in use/u);
       expect(() => invoke(root, "chop", "feature", "--force")).toThrow(/in use/u);
-      expect(existsSync(path.join(cwd, "released"))).toBeFalsy();
+      expect(existsSync(path.join(cwd, "released"))).toBe(false);
       expect(invoke(root, "resources", "exec", "--", "sh", "-c", 'printf %s "$SLOT"').stdout).toBe(
         "one"
       );

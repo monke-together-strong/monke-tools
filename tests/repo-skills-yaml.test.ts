@@ -115,7 +115,7 @@ describe("repo skill edits preserve unrelated YAML bytes", () => {
       expect(read(repo, "monke.yml")).toBe(config);
       expect(read(repo, "skills/.monke-restored.json")).toBe(marker);
       expect(read(repo, acceptedPath)).toBe(accepted);
-      expect(existsSync(path.join(repo, rejectedPath))).toBeFalsy();
+      expect(existsSync(path.join(repo, rejectedPath))).toBe(false);
     }
   );
 
@@ -183,7 +183,7 @@ done
       expect(read(repo, ".gitignore")).toBe(ignore);
       expect(read(repo, "skills/.monke-restored.json")).toBe(marker);
       expect(read(repo, "skills/imported/example/SKILL.md")).toBe(accepted);
-      expect(existsSync(path.join(repo, "skills/references/imported/example"))).toBeFalsy();
+      expect(existsSync(path.join(repo, "skills/references/imported/example"))).toBe(false);
     }
   );
 
@@ -219,8 +219,8 @@ done
     installFakeCodexSummary(bin);
     await runCliAsync(["skills", "update", "--repo", "--adapter", "codiff"], runtime);
     const updated = read(repo, "monke.yml");
-    expect(updated.startsWith(original.slice(0, original.indexOf("skills:")))).toBeTruthy();
-    expect(updated.endsWith("# Keep the tail.\n")).toBeTruthy();
+    expect(updated.startsWith(original.slice(0, original.indexOf("skills:")))).toBe(true);
+    expect(updated.endsWith("# Keep the tail.\n")).toBe(true);
     expect(parseDocument(updated).toJS()).toMatchObject({
       skills: [
         { commit: git(upstream, ["rev-parse", "HEAD"]) },
@@ -303,7 +303,7 @@ done
     write(repo, "monke.yml", original);
     await runCliAsync(["skills", "add", upstream, "--repo", "--skill", "example"], runtime);
     const updated = read(repo, "monke.yml");
-    expect(updated.startsWith(`${original}\n`)).toBeTruthy();
+    expect(updated.startsWith(`${original}\n`)).toBe(true);
     expect(parseDocument(updated).errors).toStrictEqual([]);
     expect(parseDocument(updated).getIn(["skills", 0, "source"])).toBe(upstream);
   });
@@ -323,8 +323,8 @@ done
     expect(parseDocument(read(repo, "monke.yml")).toJS()).toMatchObject({
       skills: [{ skills: ["example", { kind: "reference", slug: "guide" }] }]
     });
-    expect(existsSync(path.join(repo, "skills/imported/example/SKILL.md"))).toBeTruthy();
-    expect(existsSync(path.join(repo, "skills/references/imported/guide/MAIN.md"))).toBeTruthy();
+    expect(existsSync(path.join(repo, "skills/imported/example/SKILL.md"))).toBe(true);
+    expect(existsSync(path.join(repo, "skills/references/imported/guide/MAIN.md"))).toBe(true);
   });
 
   it.each(["block", "flow", "flow root"])(
@@ -352,8 +352,8 @@ done
         runtime
       );
       const updated = read(repo, "monke.yml");
-      expect(updated.startsWith(prefix)).toBeTruthy();
-      expect(updated.endsWith(suffix)).toBeTruthy();
+      expect(updated.startsWith(prefix)).toBe(true);
+      expect(updated.endsWith(suffix)).toBe(true);
       expect(parseDocument(updated).getIn(["skills", 0, "skills", 0, "description"])).toBe(
         "Updated trigger."
       );
@@ -371,8 +371,8 @@ done
     const insertion = original.lastIndexOf("}");
     await runCliAsync(["skills", "add", upstream, "--repo", "--skill", "example"], runtime);
     const updated = read(repo, "monke.yml");
-    expect(updated.startsWith(original.slice(0, insertion))).toBeTruthy();
-    expect(updated.endsWith(original.slice(insertion))).toBeTruthy();
+    expect(updated.startsWith(original.slice(0, insertion))).toBe(true);
+    expect(updated.endsWith(original.slice(insertion))).toBe(true);
     expect(parseDocument(updated).getIn(["skills", 0, "source"])).toBe(upstream);
   });
 
@@ -384,7 +384,7 @@ done
       await runCliAsync(["skills", "add", upstream, "--repo", "--skill", "example"], runtime);
       const updated = read(repo, "monke.yml");
       const beforeEndMarker = original.replace(/\.\.\.\n$/u, "");
-      expect(updated.startsWith(beforeEndMarker)).toBeTruthy();
+      expect(updated.startsWith(beforeEndMarker)).toBe(true);
       expect(updated.endsWith("...\n")).toBe(original.endsWith("...\n"));
       expect(parseDocument(updated).getIn(["skills", 0, "source"])).toBe(upstream);
     }
@@ -420,7 +420,7 @@ describe("repo skill imports stay ignored", () => {
 
     expect(git(repo, ["check-ignore", "--", ...targets]).split("\n")).toStrictEqual(targets);
     const repaired = read(repo, ".gitignore");
-    expect(repaired.startsWith(original)).toBeTruthy();
+    expect(repaired.startsWith(original)).toBe(true);
     await runCliAsync(["skills", "restore", "--repo"], runtime);
     expect(read(repo, ".gitignore")).toBe(repaired);
   });

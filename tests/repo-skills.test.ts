@@ -186,7 +186,7 @@ cp -R "$4/skills/Fancy Folder" .agents/skills/fancy-folder
     expect(read(repo, "monke.yml")).toBe(config);
     expect(read(repo, "skills/.monke-restored.json")).toBe(marker);
     expect(read(repo, "skills/imported/first/SKILL.md")).toBe(first);
-    expect(existsSync(path.join(repo, "skills/imported/fancy-folder"))).toBeFalsy();
+    expect(existsSync(path.join(repo, "skills/imported/fancy-folder"))).toBe(false);
   });
 
   it("ignores a removed mixed recipe's description metadata during root Skill removal", async () => {
@@ -195,8 +195,8 @@ cp -R "$4/skills/Fancy Folder" .agents/skills/fancy-folder
     await runCliAsync(["skills", "remove", upstream, "--repo"], runtime);
 
     expect(readRepoImportRecipeStore(repo).recipes).toStrictEqual([]);
-    expect(existsSync(path.join(repo, "skills/imported/second"))).toBeFalsy();
-    expect(existsSync(path.join(repo, "skills/references/imported/first"))).toBeFalsy();
+    expect(existsSync(path.join(repo, "skills/imported/second"))).toBe(false);
+    expect(existsSync(path.join(repo, "skills/references/imported/first"))).toBe(false);
     expect(read(repo, "SKILL.md")).toBe(rootSkill);
   });
 
@@ -229,7 +229,7 @@ cp -R "$4/skills/Fancy Folder" .agents/skills/fancy-folder
       runtime
     );
 
-    expect(existsSync(path.join(repo, "skills/references/imported/first"))).toBeFalsy();
+    expect(existsSync(path.join(repo, "skills/references/imported/first"))).toBe(false);
     expect(read(repo, "skills/imported/second/SKILL.md")).toContain(
       "description: Self-contained description."
     );
@@ -352,7 +352,7 @@ cp -R "$4/skills/Fancy Folder" .agents/skills/fancy-folder
     expect(
       JSON.parse(read(repo, ".git/monke-tools/skill-registry/skills.lock.json"))
     ).toMatchObject({ recipes: [] });
-    expect(existsSync(path.join(repo, ".agents/skills/monke-tools/imported/first"))).toBeFalsy();
+    expect(existsSync(path.join(repo, ".agents/skills/monke-tools/imported/first"))).toBe(false);
   });
 
   it.each([
@@ -388,7 +388,7 @@ cp -R "$4/skills/Fancy Folder" .agents/skills/fancy-folder
       expect(
         JSON.parse(read(repo, ".git/monke-tools/skill-registry/skills.lock.json"))
       ).toMatchObject({ recipes: [] });
-      expect(existsSync(path.join(repo, ".agents/skills/monke-tools/imported/first"))).toBeFalsy();
+      expect(existsSync(path.join(repo, ".agents/skills/monke-tools/imported/first"))).toBe(false);
     }
   );
 
@@ -461,7 +461,7 @@ cp -R "$4/skills/authors" .agents/skills/fancy-author
         expect(read(repo, "monke.yml")).toBe(config);
         expect(read(repo, "skills/imported/first/SKILL.md")).toBe(first);
         expect(read(repo, "skills/.monke-restored.json")).toBe(marker);
-        expect(existsSync(path.join(repo, "skills/imported/second"))).toBeFalsy();
+        expect(existsSync(path.join(repo, "skills/imported/second"))).toBe(false);
       } finally {
         chmodSync(path.join(repo, "skills"), 0o755);
       }
@@ -498,7 +498,7 @@ cp -R "$4/skills/authors" .agents/skills/fancy-author
         ]);
         expect(read(repo, "skills/imported/other/SKILL.md")).toBe(acceptedOther);
         expect(read(repo, "skills/.monke-restored.json")).toBe(marker);
-        expect(existsSync(path.join(repo, "skills/imported/first"))).toBeFalsy();
+        expect(existsSync(path.join(repo, "skills/imported/first"))).toBe(false);
       } finally {
         chmodSync(path.join(repo, "skills"), 0o755);
       }
@@ -557,7 +557,7 @@ cp -R "$4/skills/authors" .agents/skills/fancy-author
       expect(read(repo, "monke.yml")).toBe(config);
       expect(read(repo, "skills/imported/first/SKILL.md")).toBe(first);
       expect(read(repo, "skills/imported/other/SKILL.md")).toBe(acceptedOther);
-      expect(existsSync(path.join(repo, "skills/imported/second"))).toBeFalsy();
+      expect(existsSync(path.join(repo, "skills/imported/second"))).toBe(false);
       expect(read(marker, "obstruction")).toBe("Marker obstruction must survive.\n");
     }
   );
@@ -741,7 +741,7 @@ cp -R "$4/skills/authors" .agents/skills/fancy-author
 
       write(repo, "skills/author/SKILL.md", repairedAuthor);
       await runCliAsync(["skills", "restore", "--repo"], runtime);
-      expect(existsSync(path.join(repo, "skills/references/imported/first"))).toBeFalsy();
+      expect(existsSync(path.join(repo, "skills/references/imported/first"))).toBe(false);
       expect(read(repo, "skills/author/SKILL.md")).toBe(repairedAuthor);
       expect(readlinkSync(path.join(repo, "shortcut"))).toBe(shortcut);
     }
@@ -798,7 +798,7 @@ cp -R "$4/skills/authors" .agents/skills/fancy-author
       }
 
       await runCliAsync(["skills", "restore", "--repo"], runtime);
-      expect(existsSync(path.join(repo, "skills/references/imported/first"))).toBeFalsy();
+      expect(existsSync(path.join(repo, "skills/references/imported/first"))).toBe(false);
       expect(read(repo, "skills/references/outside.md")).toBe("Retained outside guidance.\n");
     }
   );
@@ -817,7 +817,7 @@ cp -R "$4/skills/authors" .agents/skills/fancy-author
 
     await runCliAsync(["skills", "restore", "--repo"], runtime);
 
-    expect(existsSync(path.join(repo, "skills/references/imported/first"))).toBeFalsy();
+    expect(existsSync(path.join(repo, "skills/references/imported/first"))).toBe(false);
     expect(read(repo, "skills/author/SKILL.md")).toBe(author);
     expect(read(sandbox, "outside.md")).toBe("Unrelated outside guidance.\n");
     expect(readlinkSync(path.join(repo, "skills/author/cycle"))).toBe(".");
@@ -863,12 +863,12 @@ cp -R "$4/skills/authors" .agents/skills/fancy-author
 
     await runCliAsync(["skills", "restore", "--repo"], runtime);
 
-    expect(existsSync(path.join(repo, "skills/imported/dependent"))).toBeFalsy();
-    expect(existsSync(path.join(repo, "skills/references/imported/first"))).toBeFalsy();
+    expect(existsSync(path.join(repo, "skills/imported/dependent"))).toBe(false);
+    expect(existsSync(path.join(repo, "skills/references/imported/first"))).toBe(false);
     expect(readlinkSync(path.join(repo, ".codex/skills"))).toBe("..");
-    expect(
-      readdirSync(repo).some((name) => name.startsWith(".monke-guidance-backup-"))
-    ).toBeFalsy();
+    expect(readdirSync(repo).some((name) => name.startsWith(".monke-guidance-backup-"))).toBe(
+      false
+    );
   });
 
   it("ignores exact active restore staging directories during root Skill scanning", async () => {
@@ -898,7 +898,7 @@ cp -R "$4/skills/authors" .agents/skills/fancy-author
     expect(read(repo, "skills/imported/replacement/SKILL.md")).toContain(
       "Self-contained replacement."
     );
-    expect(existsSync(path.join(repo, "skills/references/imported/first"))).toBeFalsy();
+    expect(existsSync(path.join(repo, "skills/references/imported/first"))).toBe(false);
     expect(read(repo, "SKILL.md")).toBe(rootSkill);
     expect(readdirSync(path.join(repo, "tmp"))).toStrictEqual([]);
   });
@@ -947,7 +947,7 @@ cp -R "$4/skills/authors" .agents/skills/fancy-author
         runtime
       );
 
-      expect(existsSync(path.join(repo, "skills/references/imported/first"))).toBeFalsy();
+      expect(existsSync(path.join(repo, "skills/references/imported/first"))).toBe(false);
       expect(read(repo, "skills/imported/consumer/SKILL.md")).not.toContain(
         "references/imported/first"
       );
@@ -1141,7 +1141,7 @@ cp -R "$4/skills/authors" .agents/skills/fancy-author
     await runCliAsync(["skills", "update", "--repo", "--adapter", "codiff"], runtime);
 
     expect(parseDocument(read(repo, "monke.yml")).toJS()).toStrictEqual({ skills: [] });
-    expect(existsSync(path.join(repo, "skills/imported/first"))).toBeFalsy();
+    expect(existsSync(path.join(repo, "skills/imported/first"))).toBe(false);
     expect(read(marker, "obstruction")).toBe("Marker obstruction must survive.\n");
   });
 
@@ -1182,7 +1182,7 @@ cp -R "$4/skills/authors" .agents/skills/fancy-author
       expect(existsSync(imported) ? read(repo, path.relative(repo, imported)) : undefined).toBe(
         accepted
       );
-      expect(existsSync(path.join(repo, "skills/imported", missing))).toBeFalsy();
+      expect(existsSync(path.join(repo, "skills/imported", missing))).toBe(false);
     }
   );
 
@@ -1288,7 +1288,7 @@ cp -R "$4/skills/authors" .agents/skills/fancy-author
       skills: [{ commit: git(publisher, ["rev-parse", "HEAD"]), skills: ["own-b"], source }]
     });
     expect(read(repo, "skills/imported/own-b/SKILL.md")).toContain("B first revision.");
-    expect(existsSync(path.join(repo, "skills/imported/first"))).toBeFalsy();
+    expect(existsSync(path.join(repo, "skills/imported/first"))).toBe(false);
     git(repo, ["add", "."]);
     git(repo, ["commit", "-m", "Publish B own guidance"]);
     const before = git(repo, ["rev-parse", "HEAD"]);
@@ -1362,11 +1362,11 @@ cp -R "$4/skills/authors" .agents/skills/fancy-author
       expect(read(projected, "own-a/SKILL.md")).toContain("A guidance.");
       expect(read(projected, "own-b/SKILL.md")).toContain("B second revision.");
       expect(read(projected, "own-b/SKILL.md")).toContain("description: A trigger.");
-      expect(existsSync(path.join(projected, "first"))).toBeFalsy();
+      expect(existsSync(path.join(projected, "first"))).toBe(false);
     }
 
     await runCliAsync(["skills", "remove", source, "--repo"], runtime);
-    expect(existsSync(path.join(repo, "skills/imported/own-b"))).toBeFalsy();
+    expect(existsSync(path.join(repo, "skills/imported/own-b"))).toBe(false);
     expect(read(repo, "skills/own-a/SKILL.md")).toContain("A guidance.");
   });
 
@@ -1423,7 +1423,7 @@ cp -R "$4/skills/authors" .agents/skills/fancy-author
       await expect(runCliAsync(args, runtime)).rejects.toThrow(/first/u);
       expect(read(repo, "monke.yml")).toBe(config);
       expect(read(repo, "skills/imported/own/SKILL.md")).toBe(accepted);
-      expect(existsSync(path.join(repo, "skills/imported/first"))).toBeFalsy();
+      expect(existsSync(path.join(repo, "skills/imported/first"))).toBe(false);
     }
   );
 
@@ -1462,7 +1462,7 @@ cp -R "$4/skills/authors" .agents/skills/fancy-author
       runCliAsync(["skills", "update", "--repo", "--adapter", "codiff"], runtime)
     ).rejects.toThrow("1 recipe");
     expect(read(repo, "skills/imported/first/SKILL.md")).toBe(accepted);
-    expect(existsSync(path.join(repo, "skills/imported/unpublished"))).toBeFalsy();
+    expect(existsSync(path.join(repo, "skills/imported/unpublished"))).toBe(false);
     expect(read(repo, "skills/imported/other/SKILL.md")).toContain("Other second revision.");
     expect(parseDocument(read(repo, "monke.yml")).toJS()).toStrictEqual({
       skills: [
@@ -1478,7 +1478,7 @@ cp -R "$4/skills/authors" .agents/skills/fancy-author
       })
     );
     await runCliAsync(["skills", "update", "--repo", "--adapter", "codiff"], runtime);
-    expect(existsSync(path.join(repo, "skills/imported/first"))).toBeFalsy();
+    expect(existsSync(path.join(repo, "skills/imported/first"))).toBe(false);
   });
 
   it.each([false, true])(
@@ -1781,8 +1781,8 @@ else console.log(table);
       await expect(runCliAsync(add, freshRuntime)).rejects.toThrow(
         "Ambiguous Skill import selector internal"
       );
-      expect(existsSync(path.join(fresh, "monke.yml"))).toBeFalsy();
-      expect(existsSync(path.join(fresh, "skills/imported"))).toBeFalsy();
+      expect(existsSync(path.join(fresh, "monke.yml"))).toBe(false);
+      expect(existsSync(path.join(fresh, "skills/imported"))).toBe(false);
     }
   );
 
@@ -1836,11 +1836,11 @@ else console.log(table);
     await runCliAsync(["skills", "restore", "--repo"], freshRuntime);
     expect(read(fresh, "skills/imported/public/SKILL.md")).toBe(publicGuidance);
     expect(read(fresh, "skills/imported/public/scripts/tool.sh")).toBe("Pinned support asset.\n");
-    expect(existsSync(path.join(fresh, "skills/imported/extra"))).toBeFalsy();
+    expect(existsSync(path.join(fresh, "skills/imported/extra"))).toBe(false);
     await runCliAsync(["skills", "update", "--repo", "--adapter", "codiff"], runtime);
     expect(read(repo, "skills/imported/public/SKILL.md")).toContain("Updated public.");
-    expect(existsSync(path.join(repo, "skills/imported/extra"))).toBeFalsy();
-    expect(existsSync(path.join(repo, "skills/imported/must-not-follow"))).toBeFalsy();
+    expect(existsSync(path.join(repo, "skills/imported/extra"))).toBe(false);
+    expect(existsSync(path.join(repo, "skills/imported/must-not-follow"))).toBe(false);
   });
 
   it.each([
@@ -1887,7 +1887,7 @@ else console.log(table);
       );
       expect(read(projected, "public/SKILL.md")).toBe(acceptedPublic);
       expect(read(projected, "first/SKILL.md")).toContain("Pinned first.");
-      expect(existsSync(path.join(projected, "internal"))).toBeFalsy();
+      expect(existsSync(path.join(projected, "internal"))).toBe(false);
 
       const accepted: unknown = JSON.parse(
         read(repo, ".git/monke-tools/skill-registry/skills.lock.json")
@@ -1930,7 +1930,7 @@ else console.log(table);
       );
 
       expect(accepted).toStrictEqual({ recipes: [], version: 4 });
-      expect(existsSync(path.join(repo, ".agents/skills/monke-tools/imported/first"))).toBeFalsy();
+      expect(existsSync(path.join(repo, ".agents/skills/monke-tools/imported/first"))).toBe(false);
     }
   );
 
@@ -1966,7 +1966,7 @@ else console.log(table);
       expect(read(sandbox, "external-ignore")).toBe("External ignores must survive.\n");
       expect(read(repo, "monke.yml")).toBe(acceptedConfig);
       expect(read(repo, "skills/imported/first/SKILL.md")).toBe(acceptedSkill);
-      expect(existsSync(path.join(repo, "skills/imported/second"))).toBeFalsy();
+      expect(existsSync(path.join(repo, "skills/imported/second"))).toBe(false);
     }
   );
 
@@ -2010,7 +2010,7 @@ else console.log(table);
     expect(read(repo, "skills/imported/second/SKILL.md")).toContain(
       "disable-model-invocation: true"
     );
-    expect(existsSync(path.join(repo, "skills/imported/first"))).toBeFalsy();
+    expect(existsSync(path.join(repo, "skills/imported/first"))).toBe(false);
     write(upstream, "skills/second/guide.md", "New accepted guide.\n");
     git(upstream, ["add", "."]);
     git(upstream, ["commit", "-m", "Advance YAML-selected guidance"]);
@@ -2030,10 +2030,10 @@ else console.log(table);
     expect(reviewedStore).not.toContain("first");
     write(repo, "monke.yml", "# No repo imports remain.\n");
     await runCliAsync(["skills", "restore", "--repo"], runtime);
-    expect(existsSync(path.join(repo, "skills/imported/second"))).toBeFalsy();
+    expect(existsSync(path.join(repo, "skills/imported/second"))).toBe(false);
     await runCliAsync(["skills", "update", "--repo", "--adapter", "codiff"], runtime);
     expect(read(repo, "monke.yml")).toBe("# No repo imports remain.\n");
-    expect(existsSync(path.join(repo, "skills/imported/first"))).toBeFalsy();
+    expect(existsSync(path.join(repo, "skills/imported/first"))).toBe(false);
   });
 
   it.each([
@@ -2087,7 +2087,7 @@ else console.log(table);
     write(repo, "monke.yml", original);
     await runCliAsync(["skills", "add", upstream, "--repo", "--skill", "first"], runtime);
     const config = read(repo, "monke.yml");
-    expect(config.startsWith(original)).toBeTruthy();
+    expect(config.startsWith(original)).toBe(true);
     expect(
       z.object({ skills: z.array(z.unknown()) }).parse(parseDocument(config).toJS()).skills
     ).toStrictEqual([
@@ -2097,7 +2097,7 @@ else console.log(table);
     expect(git(repo, ["check-ignore", "skills/imported/first/SKILL.md"]).trim()).toBe(
       "skills/imported/first/SKILL.md"
     );
-    expect(existsSync(path.join(repo, "skills.lock.json"))).toBeFalsy();
+    expect(existsSync(path.join(repo, "skills.lock.json"))).toBe(false);
     await runCliAsync(["skills", "restore", "--repo"], runtime);
     expect(read(repo, ".gitignore").split("/skills/imported/")).toHaveLength(2);
   });
@@ -2145,7 +2145,7 @@ else console.log(table);
     const config = stringify({ skills: [{ commit, skills: ["second"], source: upstream }] });
     write(repo, "monke.yml", config);
     await runCliAsync(["skills", "restore", "--repo"], runtime);
-    expect(existsSync(path.join(repo, "skills/imported/first"))).toBeFalsy();
+    expect(existsSync(path.join(repo, "skills/imported/first"))).toBe(false);
     write(repo, "skills/imported/second/SKILL.md", "Edited locally.\n");
     await runCliAsync(["skills", "restore", "--repo"], runtime);
     expect(read(repo, "skills/imported/second/SKILL.md")).toContain("Pinned second.");
@@ -2249,7 +2249,7 @@ else console.log(table);
 
     expect(read(repo, "monke.yml")).toBe(config);
     expect(read(repo, "skills/imported/first/SKILL.md")).toBe(originalFirst);
-    expect(existsSync(path.join(repo, "skills/imported/unpublished"))).toBeFalsy();
+    expect(existsSync(path.join(repo, "skills/imported/unpublished"))).toBe(false);
   });
 
   it("updates the repo declaration for reference imports and policy and remove commands", async () => {
@@ -2274,7 +2274,7 @@ else console.log(table);
     expect(read(repo, "skills/imported/second/SKILL.md")).toContain("description: New trigger.");
     expect(read(repo, "monke.yml")).toContain("modelInvocation: deny");
     await runCliAsync(["skills", "remove", upstream, "--repo"], runtime);
-    expect(existsSync(path.join(repo, "skills/imported/second"))).toBeFalsy();
+    expect(existsSync(path.join(repo, "skills/imported/second"))).toBe(false);
     expect(parseDocument(read(repo, "monke.yml")).toJS()).toStrictEqual({ skills: [] });
   });
 
@@ -2376,7 +2376,7 @@ else console.log(table);
         existsSync(
           path.resolve(repo, consumerFolder, "consumer", "../../references/imported/first/MAIN.md")
         )
-      ).toBeTruthy();
+      ).toBe(true);
     }
   );
 
@@ -2404,8 +2404,8 @@ else console.log(table);
         ["skills", "add", upstream, "--repo", "--skill", "first", "second", "third"],
         runtime
       );
-      expect(existsSync(path.join(repo, "skills/imported/second/SKILL.md"))).toBeTruthy();
-      expect(existsSync(path.join(repo, "skills/references/imported/third/MAIN.md"))).toBeTruthy();
+      expect(existsSync(path.join(repo, "skills/imported/second/SKILL.md"))).toBe(true);
+      expect(existsSync(path.join(repo, "skills/references/imported/third/MAIN.md"))).toBe(true);
       installFakeCodiff(bin);
       installFakeCodexSummary(bin);
 
@@ -2417,9 +2417,9 @@ else console.log(table);
         ["skills", action, ...(action === "remove" ? [upstream] : []), "--repo"],
         runtime
       );
-      expect(existsSync(path.join(repo, "skills/imported/second"))).toBeFalsy();
-      expect(existsSync(path.join(repo, "skills/references/imported/first"))).toBeFalsy();
-      expect(existsSync(path.join(repo, "skills/references/imported/third"))).toBeFalsy();
+      expect(existsSync(path.join(repo, "skills/imported/second"))).toBe(false);
+      expect(existsSync(path.join(repo, "skills/references/imported/first"))).toBe(false);
+      expect(existsSync(path.join(repo, "skills/references/imported/third"))).toBe(false);
     }
   );
 
@@ -2450,7 +2450,7 @@ else console.log(table);
     installFakeCodexSummary(bin);
     await runCliAsync(["skills", "update", "--repo", "--adapter", "codiff"], runtime);
     expect(read(repo, "skills/references/imported/own/MAIN.md")).toBe("Own instructions.\n");
-    expect(existsSync(path.join(repo, "skills/imported/own"))).toBeFalsy();
+    expect(existsSync(path.join(repo, "skills/imported/own"))).toBe(false);
     await expect(
       runCliAsync(["skills", "add", `${publisher}#HEAD`, "--ref"], runtime)
     ).rejects.toThrow("--ref requires --repo");
@@ -2509,13 +2509,13 @@ else console.log(table);
     installFakeCodexSummary(bin);
 
     await runCliAsync(["skills", "update", "--repo"], runtime);
-    expect(existsSync(log)).toBeFalsy();
+    expect(existsSync(log)).toBe(false);
     expect(messages.join("")).toContain("No skill changes.");
 
     write(repo, "skills/imported/first/SKILL.md", "Drifted.\n");
     await runCliAsync(["skills", "update", "--repo", "--adapter", "codiff"], runtime);
     expect(read(repo, "skills/imported/first/SKILL.md")).toContain("Pinned first.");
-    expect(existsSync(log)).toBeTruthy();
+    expect(existsSync(log)).toBe(true);
   });
 
   it("prepares Git sources concurrently during update and prunes guidance removed by hand", async () => {
@@ -2559,7 +2559,7 @@ else console.log(table);
     }
 
     expect(entered.size).toBe(sources.length);
-    expect(existsSync(path.join(repo, "skills/imported/first"))).toBeFalsy();
+    expect(existsSync(path.join(repo, "skills/imported/first"))).toBe(false);
 
     for (const {
       skills: [slug]
@@ -2607,7 +2607,7 @@ else console.log(table);
     expect(read(repo, "skills/imported/obsolete/SKILL.md")).toBe(
       "Retain until every source succeeds.\n"
     );
-    expect(existsSync(path.join(repo, "skills/references/imported/base"))).toBeFalsy();
+    expect(existsSync(path.join(repo, "skills/references/imported/base"))).toBe(false);
     expect(readdirSync(path.join(repo, "tmp"))).toStrictEqual([]);
   });
 

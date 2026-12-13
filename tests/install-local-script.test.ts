@@ -153,7 +153,7 @@ esac
       "source-commit": "0123456789abcdef0123456789abcdef01234567",
       targets: "codex"
     });
-    expect(existsSync(path.join(monkeHome, "locks", "installation.lock"))).toBeFalsy();
+    expect(existsSync(path.join(monkeHome, "locks", "installation.lock"))).toBe(false);
   });
 
   it("recovers a dead installation lock and gives repeated builds distinct install identities", () => {
@@ -187,8 +187,8 @@ esac
       });
 
       expect(result.status).toBe(0);
-      expect(existsSync(lockPath)).toBeFalsy();
-      expect(existsSync(`${lockPath}.reclaim`)).toBeFalsy();
+      expect(existsSync(lockPath)).toBe(false);
+      expect(existsSync(`${lockPath}.reclaim`)).toBe(false);
     }
 
     const installIdentities = readFileSync(monkeToolsLog, "utf-8")
@@ -240,8 +240,8 @@ esac
     expect(result.stderr).toContain(
       "Source checkout changed while the Local tool install was running"
     );
-    expect(existsSync(monkeToolsLog)).toBeFalsy();
-    expect(existsSync(path.join(monkeHome, "current"))).toBeFalsy();
+    expect(existsSync(monkeToolsLog)).toBe(false);
+    expect(existsSync(path.join(monkeHome, "current"))).toBe(false);
   });
 
   it("aborts the install when an untracked file cannot be checksummed", () => {
@@ -270,7 +270,7 @@ esac
 
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("a-broken-link");
-    expect(existsSync(bunLog)).toBeFalsy();
+    expect(existsSync(bunLog)).toBe(false);
   });
 
   it("activates the compiled executable through the stable symlink in the real Local refresh", () => {

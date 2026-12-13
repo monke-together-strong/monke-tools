@@ -92,7 +92,7 @@ describe("dependency installation", () => {
     const command = "install --cask --require-sha nkzw-tech/tap/codiff\n";
     installBrew({ binDirectory, commandExit: 23, logPath: brewLog, versionFile });
     await expect(install()).rejects.toThrow(/Homebrew Codiff reconciliation failed/u);
-    expect(existsSync(path.join(binDirectory, "codiff"))).toBeFalsy();
+    expect(existsSync(path.join(binDirectory, "codiff"))).toBe(false);
     expect(readFileSync(brewLog, "utf-8")).toBe(command);
 
     installBrew({ binDirectory, logPath: brewLog, versionFile });
@@ -130,7 +130,7 @@ describe("dependency installation", () => {
       "could not verify Codiff 1.14.0 or newer"
     );
     await installWithVersion("1.14.0");
-    expect(existsSync(path.join(binDirectory, "codiff"))).toBeFalsy();
+    expect(existsSync(path.join(binDirectory, "codiff"))).toBe(false);
   });
 
   it("upgrades outdated Codiff only after Homebrew ownership is established", async () => {
@@ -275,7 +275,7 @@ describe("dependency installation", () => {
       dependencyRuntime({ architecture, binDirectory, platform })
     );
 
-    expect(existsSync(brewLog)).toBeFalsy();
-    expect(existsSync(path.join(binDirectory, "codiff"))).toBeFalsy();
+    expect(existsSync(brewLog)).toBe(false);
+    expect(existsSync(path.join(binDirectory, "codiff"))).toBe(false);
   });
 });

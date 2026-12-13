@@ -93,7 +93,7 @@ describe("Release update", () => {
         new RegExp(`Release archive verification failed: .*${failure}`, "u")
       );
       expect(readlinkSync(path.join(monkeHome, "current"))).toBe(previousCurrent);
-      expect(existsSync(installRoot)).toBeTruthy();
+      expect(existsSync(installRoot)).toBe(true);
     }
   );
 
@@ -130,7 +130,7 @@ describe("Release update", () => {
       )
     ).rejects.toThrow(/Managed installs root is not a real directory/u);
 
-    expect(existsSync(path.join(externalRoot, "release-1.2.3-linux-x64"))).toBeTruthy();
+    expect(existsSync(path.join(externalRoot, "release-1.2.3-linux-x64"))).toBe(true);
   });
 
   it("reports the highest compatible stable Release during check without changing installation", async () => {
@@ -178,7 +178,7 @@ describe("Release update", () => {
     expect(readlinkSync(path.join(monkeHome, "current"))).toBe(
       path.join("installs", "release-1.2.3-linux-x64")
     );
-    expect(existsSync(path.join(monkeHome, "install-staging"))).toBeFalsy();
+    expect(existsSync(path.join(monkeHome, "install-staging"))).toBe(false);
   });
 
   it("verifies and atomically activates a complete Release through a symlinked Monke home while retaining its predecessor", async () => {
@@ -275,8 +275,8 @@ describe("Release update", () => {
     expect(
       JSON.parse(readFileSync(path.join(activeRoot, "install-manifest.json"), "utf-8"))
     ).toStrictEqual(candidate.manifest);
-    expect(existsSync(predecessor)).toBeTruthy();
-    expect(existsSync(olderInstall)).toBeFalsy();
+    expect(existsSync(predecessor)).toBe(true);
+    expect(existsSync(olderInstall)).toBe(false);
     expect(readdirSync(path.join(monkeHome, "install-staging")).toSorted()).toStrictEqual([
       "manual-not-managed",
       "public-bootstrap-live",
@@ -324,8 +324,8 @@ describe("Release update", () => {
     await expect(update).rejects.toThrow(
       /Customized release install[\s\S]*skills\/internal\/added\.md[\s\S]*skills\/internal\/example\/SKILL\.md[\s\S]*skills\/references\/internal\/example\.md/u
     );
-    expect(catalogCalled).toBeFalsy();
-    expect(existsSync(path.join(monkeHome, "install-staging"))).toBeFalsy();
+    expect(catalogCalled).toBe(false);
+    expect(existsSync(path.join(monkeHome, "install-staging"))).toBe(false);
   });
 
   it("stops update before activation when guidance is customized during download", async () => {
@@ -367,7 +367,7 @@ describe("Release update", () => {
     expect(readlinkSync(path.join(monkeHome, "current"))).toBe(
       path.join("installs", "release-1.2.3-linux-x64")
     );
-    expect(existsSync(path.join(monkeHome, "installs", "release-1.2.4-linux-x64"))).toBeFalsy();
+    expect(existsSync(path.join(monkeHome, "installs", "release-1.2.4-linux-x64"))).toBe(false);
     expect(readdirSync(path.join(monkeHome, "install-staging"))).toStrictEqual([]);
   });
 
@@ -530,7 +530,7 @@ describe("Release update", () => {
       expect(existsSync(path.join(monkeHome, "install-backups"))).toBe(check);
       expect(existsSync(predecessor)).toBe(predecessorPresent);
       expect(existsSync(oldestInstall)).toBe(check);
-      expect(existsSync(path.join(monkeHome, "install-staging"))).toBeFalsy();
+      expect(existsSync(path.join(monkeHome, "install-staging"))).toBe(false);
     }
   );
 
@@ -569,8 +569,8 @@ describe("Release update", () => {
     expect(readlinkSync(path.join(monkeHome, "current"))).toBe(
       path.join("installs", "release-1.2.3-linux-x64")
     );
-    expect(existsSync(predecessor)).toBeTruthy();
-    expect(existsSync(olderInstall)).toBeTruthy();
+    expect(existsSync(predecessor)).toBe(true);
+    expect(existsSync(olderInstall)).toBe(true);
     expect(readdirSync(stagingRoot)).toStrictEqual([]);
     expect(readFileSync(path.join(monkeHome, "install-backups", ".DS_Store"), "utf-8")).toBe(
       "metadata\n"
@@ -677,9 +677,9 @@ describe("Release update", () => {
     );
 
     await expect(check).rejects.toThrow(/macOS arm64, Linux x64/u);
-    expect(catalogCalled).toBeFalsy();
-    expect(existsSync(path.join(monkeHome, "install-staging"))).toBeFalsy();
-    expect(existsSync(path.join(monkeHome, "locks"))).toBeFalsy();
+    expect(catalogCalled).toBe(false);
+    expect(existsSync(path.join(monkeHome, "install-staging"))).toBe(false);
+    expect(existsSync(path.join(monkeHome, "locks"))).toBe(false);
   });
 
   it.each([
@@ -769,9 +769,9 @@ describe("Release update", () => {
       expect(readlinkSync(path.join(monkeHome, "current"))).toBe(
         path.join("installs", "release-1.2.3-linux-x64")
       );
-      expect(existsSync(predecessor)).toBeTruthy();
-      expect(existsSync(olderInstall)).toBeTruthy();
-      expect(existsSync(path.join(monkeHome, "installs", "release-1.2.4-linux-x64"))).toBeFalsy();
+      expect(existsSync(predecessor)).toBe(true);
+      expect(existsSync(olderInstall)).toBe(true);
+      expect(existsSync(path.join(monkeHome, "installs", "release-1.2.4-linux-x64"))).toBe(false);
       const stagingRoot = path.join(monkeHome, "install-staging");
       expect(existsSync(stagingRoot) ? readdirSync(stagingRoot) : []).toStrictEqual([]);
     }
@@ -841,12 +841,12 @@ describe("Release update", () => {
       expect(readlinkSync(path.join(monkeHome, "current"))).toBe(
         path.join("installs", "release-1.2.3-linux-x64")
       );
-      expect(existsSync(predecessor)).toBeTruthy();
-      expect(existsSync(olderInstall)).toBeTruthy();
+      expect(existsSync(predecessor)).toBe(true);
+      expect(existsSync(olderInstall)).toBe(true);
       expect(
         readFileSync(path.join(sameReleasePredecessor, "instructions/GLOBAL.md"), "utf-8")
       ).toBe("Retained backup guidance.\n");
-      expect(existsSync(path.join(monkeHome, "install-backups"))).toBeFalsy();
+      expect(existsSync(path.join(monkeHome, "install-backups"))).toBe(false);
       expect(
         readdirSync(monkeHome, { withFileTypes: true })
           .filter((entry) => entry.isSymbolicLink())
@@ -889,7 +889,7 @@ describe("Release update", () => {
     await expect(command).rejects.toThrow(
       feature === "exact versions" ? /too many arguments/u : `unknown option '${arguments_[1]}'`
     );
-    expect(catalogCalled).toBeFalsy();
+    expect(catalogCalled).toBe(false);
   });
 
   it.each([
@@ -951,8 +951,8 @@ describe("Release update", () => {
       );
 
       await expect(check).rejects.toThrow(expected);
-      expect(existsSync(path.join(monkeHome, "install-staging"))).toBeFalsy();
-      expect(existsSync(path.join(monkeHome, "locks"))).toBeFalsy();
+      expect(existsSync(path.join(monkeHome, "install-staging"))).toBe(false);
+      expect(existsSync(path.join(monkeHome, "locks"))).toBe(false);
     }
   );
 });

@@ -133,7 +133,7 @@ describe("Monke See Diff", () => {
         `${repo}\n--json\nreview\ncreate\n${repo}\n--source\nworking-tree\n`
       );
       expect(result.stdout).toBe("");
-      expect(existsSync(desktopLog)).toBeFalsy();
+      expect(existsSync(desktopLog)).toBe(false);
     }
   );
 
@@ -170,7 +170,7 @@ exit ${exitCode}
       expect(result.stderr).toContain("gh could not resolve the Diff review URL");
       expect(result.stderr).toContain(stderr);
       expect(result.stdout).toBe("");
-      expect(existsSync(log)).toBeFalsy();
+      expect(existsSync(log)).toBe(false);
     }
   );
 
@@ -210,7 +210,7 @@ exit ${exitCode}
 
       expect(result.error?.message).toContain(`${command} could not resolve the Diff review URL`);
       expect(result.stdout).toBe("");
-      expect(existsSync(log)).toBeFalsy();
+      expect(existsSync(log)).toBe(false);
     }
   );
 
@@ -227,7 +227,7 @@ exit ${exitCode}
         monkeHome: home
       })
     ).rejects.toThrow("Monke See is unavailable");
-    expect(existsSync(desktopLog)).toBeFalsy();
+    expect(existsSync(desktopLog)).toBe(false);
   });
 
   it("saves Monke See without launching, retains other preferences, and supports a one-off Codiff override", async () => {
@@ -251,7 +251,7 @@ exit ${exitCode}
     });
 
     expect(configured.stdout).toBe("Diff adapter: ms\n");
-    expect(existsSync(log)).toBeFalsy();
+    expect(existsSync(log)).toBe(false);
     const saved = readFileSync(configPath, "utf-8");
     expect(parse(saved)).toMatchObject({
       diffAdapter: "ms",

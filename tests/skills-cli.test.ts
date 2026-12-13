@@ -77,10 +77,10 @@ describe("skills CLI", () => {
       runtime
     );
     const codexSkill = path.join(osHome, ".codex", "skills", "monke-tools/imported/typography");
-    expect(existsSync(codexSkill)).toBeTruthy();
+    expect(existsSync(codexSkill)).toBe(true);
     await runCliAsync(["skills", "configure"], runtime);
 
-    expect(existsSync(codexSkill)).toBeFalsy();
+    expect(existsSync(codexSkill)).toBe(false);
     const claudeSkill = path.join(osHome, ".claude", "skills", "typography");
     expect(realpathSync(claudeSkill)).toBe(path.join(source, "typography"));
     const installed = readFileSync(path.join(claudeSkill, "SKILL.md"), "utf-8");
@@ -119,7 +119,7 @@ describe("skills CLI", () => {
         })
       )
     ).rejects.toThrow("requires an Active Local tool install");
-    expect(existsSync(path.join(osHome, ".codex", "skills", "monke-tools"))).toBeFalsy();
+    expect(existsSync(path.join(osHome, ".codex", "skills", "monke-tools"))).toBe(false);
   });
 
   it("rejects a checkout other than the Active Local checkout during mt skills local-install", async () => {
@@ -170,7 +170,7 @@ describe("skills CLI", () => {
       )
     ).rejects.toThrow("Failed to reconcile 1 Skill install target");
     const namespace = path.join(osHome, ".codex", "skills", "monke-tools");
-    expect(lstatSync(namespace).isDirectory()).toBeTruthy();
+    expect(lstatSync(namespace).isDirectory()).toBe(true);
     expect(readFileSync(path.join(namespace, "internal/monke-tools-core/SKILL.md"), "utf-8")).toBe(
       "---\nname: monke-tools-core\n---\n"
     );
@@ -201,7 +201,7 @@ describe("skills CLI", () => {
     expect(loadGlobalMonkeConfig(monkeHome).skillInstallPreference).toStrictEqual({
       targets: [{ kind: "codex" }]
     });
-    expect(existsSync(flatManifest)).toBeFalsy();
+    expect(existsSync(flatManifest)).toBe(false);
   });
 
   it("leaves instructions untouched for a Custom-only selection during mt skills configure", async () => {
@@ -260,7 +260,7 @@ describe("skills CLI", () => {
     });
 
     await runCliAsync(["skills", "local-install", sourceCheckout, "--targets", "cursor"], runtime);
-    expect(existsSync(path.join(osHome, ".cursor", "skills", "monke-tools"))).toBeTruthy();
+    expect(existsSync(path.join(osHome, ".cursor", "skills", "monke-tools"))).toBe(true);
 
     expect(readFileSync(path.join(osHome, ".codex", "AGENTS.md"), "utf-8")).toBe(
       "Personal Codex guidance.\n"
@@ -277,7 +277,7 @@ describe("skills CLI", () => {
     expect(loadGlobalMonkeConfig(monkeHome).skillInstallPreference).toStrictEqual({
       targets: [{ kind: "codex" }, { kind: "claude" }]
     });
-    expect(existsSync(path.join(osHome, ".cursor", "skills", "monke-tools"))).toBeFalsy();
+    expect(existsSync(path.join(osHome, ".cursor", "skills", "monke-tools"))).toBe(false);
   });
 
   it("preserves user guidance while mt skills local-install refreshes its Managed instruction section", async () => {
@@ -423,7 +423,7 @@ describe("skills CLI", () => {
     const instructions = path.join(osHome, ".claude", "CLAUDE.md");
     await runCliAsync(["skills", "local-install", sourceCheckout, "--targets", "claude"], runtime);
     expect(readFileSync(instructions, "utf-8")).toBe(personal + managedInstructions(personal));
-    expect(existsSync(path.join(osHome, ".codex", "AGENTS.md"))).toBeFalsy();
+    expect(existsSync(path.join(osHome, ".codex", "AGENTS.md"))).toBe(false);
     await runCliAsync(["skills", "local-install", sourceCheckout, "--targets", "cursor"], runtime);
     expect(readFileSync(instructions, "utf-8")).toBe(personal);
   });
@@ -515,7 +515,7 @@ describe("skills CLI", () => {
       })
     );
 
-    expect(lstatSync(path.join(codexHome, "AGENTS.md")).isSymbolicLink()).toBeTruthy();
+    expect(lstatSync(path.join(codexHome, "AGENTS.md")).isSymbolicLink()).toBe(true);
     expect(readFileSync(dotfileTarget, "utf-8")).toContain(
       "Personal Codex guidance.\n<!-- monke-rules:start -->"
     );
@@ -523,9 +523,9 @@ describe("skills CLI", () => {
     expect(readFileSync(path.join(osHome, ".gemini", "GEMINI.md"), "utf-8")).toBe(
       managedInstructions("Team baseline.\n")
     );
-    expect(existsSync(path.join(privateGeminiHome, "GEMINI.md"))).toBeFalsy();
-    expect(existsSync(path.join(osHome, ".codex", "AGENTS.md"))).toBeFalsy();
-    expect(existsSync(path.join(osHome, ".claude", "CLAUDE.md"))).toBeFalsy();
+    expect(existsSync(path.join(privateGeminiHome, "GEMINI.md"))).toBe(false);
+    expect(existsSync(path.join(osHome, ".codex", "AGENTS.md"))).toBe(false);
+    expect(existsSync(path.join(osHome, ".claude", "CLAUDE.md"))).toBe(false);
   });
 
   it.each([
@@ -582,7 +582,7 @@ describe("skills CLI", () => {
     expect(readFileSync(dotfileTarget, "utf-8")).toBe(managedInstructions("Team baseline.\n"));
     await runCliAsync(["skills", "local-install", sourceCheckout, "--targets", "cursor"], runtime);
 
-    expect(lstatSync(destinationPath).isSymbolicLink()).toBeTruthy();
+    expect(lstatSync(destinationPath).isSymbolicLink()).toBe(true);
     expect(readFileSync(dotfileTarget, "utf-8")).toBe("");
   });
 
@@ -623,7 +623,7 @@ describe("skills CLI", () => {
       ).rejects.toThrow(
         `Refusing to modify Global agent instructions at ${destinationPath}: destination symlink must resolve to a regular file`
       );
-      expect(lstatSync(destinationPath).isSymbolicLink()).toBeTruthy();
+      expect(lstatSync(destinationPath).isSymbolicLink()).toBe(true);
       expect(readFileSync(path.join(osHome, ".claude", "CLAUDE.md"), "utf-8")).toContain(
         "Team baseline."
       );
@@ -719,14 +719,14 @@ describe("skills CLI", () => {
     expect(loadGlobalMonkeConfig(monkeHome).skillInstallPreference).toStrictEqual({
       targets: [{ kind: "codex" }, { kind: "custom", path: path.join(osHome, "team-skills") }]
     });
-    expect(
-      lstatSync(path.join(osHome, ".codex", "skills", "monke-tools")).isDirectory()
-    ).toBeTruthy();
-    expect(lstatSync(path.join(osHome, "team-skills", "monke-tools")).isDirectory()).toBeTruthy();
+    expect(lstatSync(path.join(osHome, ".codex", "skills", "monke-tools")).isDirectory()).toBe(
+      true
+    );
+    expect(lstatSync(path.join(osHome, "team-skills", "monke-tools")).isDirectory()).toBe(true);
     expect(stdout).not.toContain("comma-separated");
     expect(stderr).toContain("Configured monke-tools skills");
-    expect(installationLockObserved).toBeTruthy();
-    expect(existsSync(path.join(monkeHome, "locks", "installation.lock"))).toBeFalsy();
+    expect(installationLockObserved).toBe(true);
+    expect(existsSync(path.join(monkeHome, "locks", "installation.lock"))).toBe(false);
   });
 
   it("saves all instead of the built-in targets it covers and publishes to every agent", async () => {
@@ -755,13 +755,13 @@ describe("skills CLI", () => {
     expect(loadGlobalMonkeConfig(monkeHome).skillInstallPreference).toStrictEqual({
       targets: [{ kind: "all" }]
     });
-    expect(lstatSync(path.join(osHome, ".codex/skills/monke-tools")).isDirectory()).toBeTruthy();
-    expect(lstatSync(path.join(osHome, ".cursor/skills/monke-tools")).isDirectory()).toBeTruthy();
+    expect(lstatSync(path.join(osHome, ".codex/skills/monke-tools")).isDirectory()).toBe(true);
+    expect(lstatSync(path.join(osHome, ".cursor/skills/monke-tools")).isDirectory()).toBe(true);
 
     for (const flatRoot of [".claude/skills", ".gemini/config/skills"]) {
-      expect(
-        lstatSync(path.join(osHome, flatRoot, "monke-tools-core")).isSymbolicLink()
-      ).toBeTruthy();
+      expect(lstatSync(path.join(osHome, flatRoot, "monke-tools-core")).isSymbolicLink()).toBe(
+        true
+      );
     }
 
     await runCliAsync(["skills", "configure"], runtimeSelecting(["all"]));
@@ -837,16 +837,16 @@ describe("skills CLI", () => {
     });
     expect(
       lstatSync(path.join(osHome, ".claude", "skills", "monke-tools-core")).isSymbolicLink()
-    ).toBeTruthy();
+    ).toBe(true);
     expect(readlinkSync(path.join(osHome, ".claude", "skills", "monke-tools-core"))).toBe(
       path.join(sourceCheckout, "skills", "internal", "monke-tools-core")
     );
-    expect(existsSync(path.join(osHome, ".claude", "skills", "monke-tools"))).toBeFalsy();
-    expect(
-      lstatSync(path.join(osHome, ".codex", "skills", "monke-tools")).isDirectory()
-    ).toBeTruthy();
-    expect(existsSync(path.join(osHome, ".cursor", "skills", "monke-tools"))).toBeFalsy();
-    expect(existsSync(path.join(customRoot, "monke-tools"))).toBeFalsy();
+    expect(existsSync(path.join(osHome, ".claude", "skills", "monke-tools"))).toBe(false);
+    expect(lstatSync(path.join(osHome, ".codex", "skills", "monke-tools")).isDirectory()).toBe(
+      true
+    );
+    expect(existsSync(path.join(osHome, ".cursor", "skills", "monke-tools"))).toBe(false);
+    expect(existsSync(path.join(customRoot, "monke-tools"))).toBe(false);
   });
 
   it("configures skills during mt skills local-install without duplicating Active install identity", async () => {
@@ -874,9 +874,9 @@ describe("skills CLI", () => {
       },
       version: 1
     });
-    expect(
-      lstatSync(path.join(osHome, ".codex", "skills", "monke-tools")).isDirectory()
-    ).toBeTruthy();
+    expect(lstatSync(path.join(osHome, ".codex", "skills", "monke-tools")).isDirectory()).toBe(
+      true
+    );
   });
 
   it("accepts built-in targets during mt skills local-install without prompting", async () => {
@@ -922,18 +922,18 @@ describe("skills CLI", () => {
     });
     expect(
       lstatSync(path.join(osHome, ".claude", "skills", "monke-tools-core")).isSymbolicLink()
-    ).toBeTruthy();
-    expect(
-      lstatSync(path.join(osHome, ".cursor", "skills", "monke-tools")).isDirectory()
-    ).toBeTruthy();
-    expect(
-      lstatSync(path.join(osHome, ".codex", "skills", "monke-tools")).isDirectory()
-    ).toBeTruthy();
+    ).toBe(true);
+    expect(lstatSync(path.join(osHome, ".cursor", "skills", "monke-tools")).isDirectory()).toBe(
+      true
+    );
+    expect(lstatSync(path.join(osHome, ".codex", "skills", "monke-tools")).isDirectory()).toBe(
+      true
+    );
     const expected = managedInstructions("Team baseline.\n");
     expect(readFileSync(path.join(osHome, ".codex", "AGENTS.md"), "utf-8")).toBe(expected);
     expect(readFileSync(path.join(osHome, ".claude", "CLAUDE.md"), "utf-8")).toBe(expected);
     expect(readFileSync(path.join(osHome, ".gemini", "GEMINI.md"), "utf-8")).toBe(expected);
-    expect(existsSync(path.join(osHome, ".cursor", "AGENTS.md"))).toBeFalsy();
+    expect(existsSync(path.join(osHome, ".cursor", "AGENTS.md"))).toBe(false);
   });
 
   it("reuses an existing preference during mt skills local-install and relinks after a checkout move", async () => {
@@ -969,7 +969,7 @@ describe("skills CLI", () => {
       skillInstallPreference: { targets: [{ kind: "codex" }] },
       version: 1
     });
-    expect(lstatSync(namespacePath).isDirectory()).toBeTruthy();
+    expect(lstatSync(namespacePath).isDirectory()).toBe(true);
     expect(readlinkSync(path.join(namespacePath, "internal"))).toBe(
       path.join(newCheckout, "skills", "internal")
     );
@@ -997,7 +997,7 @@ describe("skills CLI", () => {
       )
     ).rejects.toThrow(/Custom Agent skill root .* overlaps Antigravity/u);
     expect(loadGlobalMonkeConfig(monkeHome).skillInstallPreference).toBeUndefined();
-    expect(existsSync(path.join(osHome, ".gemini", "config", "skills"))).toBeFalsy();
+    expect(existsSync(path.join(osHome, ".gemini", "config", "skills"))).toBe(false);
 
     await expect(
       runCliAsync(
@@ -1019,7 +1019,7 @@ describe("skills CLI", () => {
       )
     ).rejects.toThrow(/Custom Agent skill root .* overlaps Antigravity/u);
     expect(loadGlobalMonkeConfig(monkeHome).skillInstallPreference).toBeUndefined();
-    expect(existsSync(path.join(osHome, ".gemini", "config", "skills"))).toBeFalsy();
+    expect(existsSync(path.join(osHome, ".gemini", "config", "skills"))).toBe(false);
   });
 
   it("rejects a Custom destination inside the Skill source tree without saving or writing into it", async () => {
@@ -1045,7 +1045,7 @@ describe("skills CLI", () => {
       )
     ).rejects.toThrow(/Custom Agent skill root .* overlaps the Skill source tree/u);
     expect(loadGlobalMonkeConfig(monkeHome).skillInstallPreference).toBeUndefined();
-    expect(existsSync(path.join(customRoot, "monke-tools"))).toBeFalsy();
+    expect(existsSync(path.join(customRoot, "monke-tools"))).toBe(false);
   });
 
   it("fails clearly during mt skills configure when the guidance source root is missing", async () => {

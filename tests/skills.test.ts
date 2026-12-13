@@ -37,7 +37,7 @@ describe("skills", () => {
         { builtInTargetKinds: [] }
       );
     }).toThrow(/explicit Skill install target selection[\s\S]*non-empty array/u);
-    expect(existsSync(homeDirectory)).toBeFalsy();
+    expect(existsSync(homeDirectory)).toBe(false);
   });
 
   it("resolves built-in skill install targets against OS home and normalizes custom skill roots", () => {
@@ -110,11 +110,11 @@ describe("skills", () => {
     ];
 
     for (const projection of projections) {
-      expect(lstatSync(projection.path).isDirectory()).toBeTruthy();
+      expect(lstatSync(projection.path).isDirectory()).toBe(true);
 
       for (const sourceFolder of ["imported", "internal", "references"]) {
         const installedPath = path.join(projection.path, sourceFolder);
-        expect(lstatSync(installedPath).isSymbolicLink()).toBeTruthy();
+        expect(lstatSync(installedPath).isSymbolicLink()).toBe(true);
         expect(readlinkSync(installedPath)).toBe(path.join(sourceCheckout, "skills", sourceFolder));
       }
 
@@ -187,14 +187,14 @@ describe("skills", () => {
           }
         ]
       });
-      expect(lstatSync(coreLink).isSymbolicLink()).toBeTruthy();
+      expect(lstatSync(coreLink).isSymbolicLink()).toBe(true);
       expect(readlinkSync(coreLink)).toBe(
         path.join(sourceCheckout, "skills", "internal", "monke-tools-core")
       );
-      expect(lstatSync(tddLink).isSymbolicLink()).toBeTruthy();
+      expect(lstatSync(tddLink).isSymbolicLink()).toBe(true);
       expect(readlinkSync(tddLink)).toBe(path.join(sourceCheckout, "skills", "imported", "tdd"));
-      expect(existsSync(path.join(agentSkillRoot, "example"))).toBeFalsy();
-      expect(existsSync(path.join(agentSkillRoot, "monke-tools"))).toBeFalsy();
+      expect(existsSync(path.join(agentSkillRoot, "example"))).toBe(false);
+      expect(existsSync(path.join(agentSkillRoot, "monke-tools"))).toBe(false);
 
       const userEntry = path.join(agentSkillRoot, "monke-tools");
       const linkedEntry = kind === "claude" ? userEntry : path.join(userEntry, "references");
@@ -218,18 +218,18 @@ describe("skills", () => {
         writeMessage() {}
       });
 
-      expect(existsSync(coreLink)).toBeFalsy();
-      expect(existsSync(tddLink)).toBeFalsy();
-      expect(existsSync(manifestPath)).toBeFalsy();
-      expect(existsSync(path.resolve(agentSkillRoot, "..", "imported"))).toBeFalsy();
-      expect(existsSync(path.resolve(agentSkillRoot, "..", "internal"))).toBeFalsy();
+      expect(existsSync(coreLink)).toBe(false);
+      expect(existsSync(tddLink)).toBe(false);
+      expect(existsSync(manifestPath)).toBe(false);
+      expect(existsSync(path.resolve(agentSkillRoot, "..", "imported"))).toBe(false);
+      expect(existsSync(path.resolve(agentSkillRoot, "..", "internal"))).toBe(false);
       expect(lstatSync(userEntry).isSymbolicLink()).toBe(kind === "claude");
       expect(readlinkSync(linkedEntry)).toBe(personal);
       expect(readFileSync(path.join(linkedEntry, "NOTE.md"), "utf-8")).toBe("user reference\n");
       expect(readFileSync(path.join(userEntry, "SKILL.md"), "utf-8")).toContain("User skill.");
       const codexNamespace = path.join(sandbox, ".codex", "skills", "monke-tools");
-      expect(lstatSync(codexNamespace).isDirectory()).toBeTruthy();
-      expect(lstatSync(path.join(codexNamespace, "codex")).isSymbolicLink()).toBeTruthy();
+      expect(lstatSync(codexNamespace).isDirectory()).toBe(true);
+      expect(lstatSync(path.join(codexNamespace, "codex")).isSymbolicLink()).toBe(true);
     }
   );
 
@@ -342,7 +342,7 @@ describe("skills", () => {
     });
 
     for (const folder of ["imported", "internal", "references"]) {
-      expect(existsSync(path.join(sandbox, ".claude", "skills", folder))).toBeFalsy();
+      expect(existsSync(path.join(sandbox, ".claude", "skills", folder))).toBe(false);
     }
 
     reconcileSkillNamespaces({
@@ -359,7 +359,7 @@ describe("skills", () => {
     });
 
     for (const folder of ["imported", "internal", "references"]) {
-      expect(existsSync(path.join(sandbox, ".claude", folder))).toBeFalsy();
+      expect(existsSync(path.join(sandbox, ".claude", folder))).toBe(false);
     }
   });
 
@@ -487,8 +487,8 @@ describe("skills", () => {
     }).toThrow(/Failed to reconcile 1 Skill install target/u);
 
     const codexNamespace = path.join(sandbox, ".codex", "skills", "monke-tools");
-    expect(lstatSync(codexNamespace).isDirectory()).toBeTruthy();
-    expect(lstatSync(path.join(blockedSkillRoot, "monke-tools")).isDirectory()).toBeTruthy();
+    expect(lstatSync(codexNamespace).isDirectory()).toBe(true);
+    expect(lstatSync(path.join(blockedSkillRoot, "monke-tools")).isDirectory()).toBe(true);
   });
 
   it.each([
@@ -645,13 +645,13 @@ describe("skills", () => {
       });
     }).toThrow(error);
 
-    expect(
-      existsSync(path.join(sourceCheckout, "skills", "internal", "test", "monke-tools"))
-    ).toBeFalsy();
-    expect(existsSync(path.join(sourceCheckout, "skills", "references", "nested"))).toBeFalsy();
+    expect(existsSync(path.join(sourceCheckout, "skills", "internal", "test", "monke-tools"))).toBe(
+      false
+    );
+    expect(existsSync(path.join(sourceCheckout, "skills", "references", "nested"))).toBe(false);
     expect(
       existsSync(path.join(home, ".gemini", "config", "skills", ".monke-tools-flat-skills.json"))
-    ).toBeFalsy();
+    ).toBe(false);
   });
 
   it("allows a sibling Custom root next to built-in roots and lets reconfiguration leave an overlapping saved preference", () => {
@@ -679,9 +679,9 @@ describe("skills", () => {
       writeMessage() {}
     });
 
-    expect(lstatSync(path.join(home, ".claude", "skills", "test")).isSymbolicLink()).toBeTruthy();
-    expect(lstatSync(path.join(antigravityRoot, "test")).isSymbolicLink()).toBeTruthy();
-    expect(lstatSync(path.join(siblingCustomRoot, "monke-tools")).isDirectory()).toBeTruthy();
+    expect(lstatSync(path.join(home, ".claude", "skills", "test")).isSymbolicLink()).toBe(true);
+    expect(lstatSync(path.join(antigravityRoot, "test")).isSymbolicLink()).toBe(true);
+    expect(lstatSync(path.join(siblingCustomRoot, "monke-tools")).isDirectory()).toBe(true);
 
     // Recover from a previously saved overlapping configuration by deselecting the Custom target.
     const staleNamespace = path.join(antigravityRoot, "monke-tools");
@@ -709,8 +709,8 @@ describe("skills", () => {
       writeMessage() {}
     });
 
-    expect(existsSync(staleNamespace)).toBeFalsy();
-    expect(lstatSync(path.join(antigravityRoot, "test")).isSymbolicLink()).toBeTruthy();
+    expect(existsSync(staleNamespace)).toBe(false);
+    expect(lstatSync(path.join(antigravityRoot, "test")).isSymbolicLink()).toBe(true);
   });
 
   it.each([
@@ -722,7 +722,7 @@ describe("skills", () => {
         symlinkSync(userTarget, namespacePath, "dir");
       },
       verifyIntact(namespacePath: string, userTarget: string) {
-        expect(lstatSync(namespacePath).isSymbolicLink()).toBeTruthy();
+        expect(lstatSync(namespacePath).isSymbolicLink()).toBe(true);
         expect(readlinkSync(namespacePath)).toBe(userTarget);
       }
     },
@@ -861,8 +861,8 @@ describe("skills", () => {
       writeMessage() {}
     });
 
-    expect(existsSync(path.join(namespacePath, "internal"))).toBeFalsy();
-    expect(existsSync(manifestPath)).toBeFalsy();
+    expect(existsSync(path.join(namespacePath, "internal"))).toBe(false);
+    expect(existsSync(manifestPath)).toBe(false);
     expect(readFileSync(path.join(namespacePath, "user-note.txt"), "utf-8")).toBe("keep me\n");
     expect(readlinkSync(path.join(namespacePath, "references"))).toBe(userRefs);
 
@@ -885,7 +885,7 @@ describe("skills", () => {
         writeMessage() {}
       });
     }).toThrow(/Invalid monke-tools Skill namespace manifest/u);
-    expect(lstatSync(path.join(cursorNamespace, "internal")).isSymbolicLink()).toBeTruthy();
+    expect(lstatSync(path.join(cursorNamespace, "internal")).isSymbolicLink()).toBe(true);
   });
 
   it("upgrades and removes pre-manifest managed namespaces whose links point into Monke home", () => {
@@ -933,6 +933,6 @@ describe("skills", () => {
     ).toMatchObject({
       links: [{ name: "internal", sourcePath: path.join(sourceCheckout, "skills/internal") }]
     });
-    expect(existsSync(cursorNamespace)).toBeFalsy();
+    expect(existsSync(cursorNamespace)).toBe(false);
   });
 });
