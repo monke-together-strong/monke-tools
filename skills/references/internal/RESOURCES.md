@@ -14,7 +14,8 @@ Run these commands from a Source checkout or a Session worktree.
 When adding an allocation, define its module in
 [resource configuration](../../internal/monke-config/references/monke-yml.md#resources).
 
-If acquisition or release fails partway, fix the cause and rerun the command.
+After a partial acquisition or any release failure, fix the cause and rerun
+the same command.
 Keep recorded release modules available until release succeeds.
 
 Release legacy allocations with the old scripts present before migrating to

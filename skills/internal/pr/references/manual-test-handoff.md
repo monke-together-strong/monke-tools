@@ -7,8 +7,9 @@ still governs required proof.
 
 Exercise each step and confirm its expected result before sharing. In the
 final reply, give the fewest reproducible steps that cover the change. State
-each action and its expected result. Use direct UI links or copyable API
-requests. Include any fixture or access setup and the backing path for file edits.
+each action and its expected result. Give direct links for UI steps and
+copyable requests for API steps. Include any fixture or access setup and
+the backing path for file edits.
 
 ```markdown
 ## Manual Testing

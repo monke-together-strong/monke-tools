@@ -32,12 +32,13 @@ Cleanup obligations, choose one of these options.
 - Run `mt chop <session> --cleanup-from-source` only after verifying that each
   missing member's Source checkout has the code, credentials, and infrastructure
   configuration to run the recorded cleanup and release safely.
-- Run `mt cleanup <worktree> --recover-with '<command>'` with a command safe
-  to retry for every affected member.
-  `--recover-with` replaces cleanup and resource release for every member with Cleanup
-  obligations or retained resources, even those still on disk. The command
-  runs from each affected Source checkout with its saved resource context.
-  Success clears that member's saved resource outputs.
+- Preview `mt cleanup <worktree> --recover-with '<command>' --dry-run --json`.
+  Check `plannedActions` before rerunning without `--dry-run --json`. The
+  command replaces cleanup and resource release for each member with a Cleanup
+  obligation, saved Resource command outputs, or a recorded legacy cleanup
+  command, even if its worktree still exists. It must be safe to retry from
+  each member's Source checkout with that member's saved values and outputs.
+  Success clears that member's saved Resource command outputs.
 
 ### Ordinary worktree
 

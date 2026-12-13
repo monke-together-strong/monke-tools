@@ -21,9 +21,11 @@ In T3 Code, use `orchestrator_capabilities` to resolve the models, then
 the harness's subagent tools. If a member is unavailable, report it instead of
 substituting.
 
-Give each delegate the same neutral, read-only brief. Include the request,
-its requirements, relevant context, and options. Withhold your preference.
-Keep the direction on the source's requirements. Allow any approach that meets all requirements.
+Give each delegate the same neutral brief. Include the original ticket, Spec,
+or user message (or an accessible link), its requirements, relevant context,
+and options. Keep their work read-only and withhold your preference.
+Keep the direction focused on the source's requirements. Allow any approach
+that meets them all.
 
 Collect their responses. When you agree with their recommendations, revise the
 direction and ask them again until all delegates are satisfied or only
