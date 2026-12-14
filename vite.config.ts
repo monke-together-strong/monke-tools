@@ -17,15 +17,6 @@ const mtsLint = createOxlintConfig({
   ],
   overrides: [
     {
-      files: ["tests/**/*.test.ts"],
-      plugins: ["vitest"],
-      rules: {
-        "vitest/prefer-strict-boolean-matchers": "error",
-        "vitest/prefer-to-be-falsy": "off",
-        "vitest/prefer-to-be-truthy": "off"
-      }
-    },
-    {
       files: ["tests/**"],
       rules: {
         // Tests import the kit from source rather than the package name, so name its factories.

@@ -885,6 +885,7 @@ test("loads dashboard", async ({ page }) => {
   await page.waitForLoadState("networkidle");
   await page.getByRole("button").click({ force: true });
   expect(await page.getByRole("heading").getAttribute("data-ready")).toBe("true");
+  expect(page.url()).toBeTruthy();
 });
 `
     );
@@ -905,8 +906,12 @@ export async function waitAfterLogin(page: Page) {
       "tests/unit/math.spec.ts",
       `import { expect, it } from "vitest";
 
-it.only("adds numbers", () => {
-  expect(1 + 1).toBe(2);
+it.only("checks membership", () => {
+  const items = new Set(["A"]);
+  expect(items.has("A")).toBe(true);
+  expect(items.has("B")).toBe(false);
+  expect(items.has("A")).toBeTruthy();
+  expect(items.has("B")).toBeFalsy();
 });
 `
     );
@@ -964,6 +969,14 @@ test("uses expect", () => {
 
     // Unit `*.spec.ts` files outside `e2e/**` stay in the Vitest preset by default.
     expect(unitCodes).toContain("vitest(no-focused-tests)");
+    expect(
+      lint.lines("tests/unit/math.spec.ts", "vitest(prefer-strict-boolean-matchers)")
+    ).toStrictEqual([
+      'expect(items.has("A")).toBeTruthy();',
+      'expect(items.has("B")).toBeFalsy();'
+    ]);
+    expect(unitCodes).not.toContain("vitest(prefer-to-be-truthy)");
+    expect(unitCodes).not.toContain("vitest(prefer-to-be-falsy)");
     expect([...unitCodes].filter((code) => code.startsWith("playwright("))).toHaveLength(0);
     expect([...srcCodes].filter((code) => code.startsWith("playwright("))).toHaveLength(0);
 

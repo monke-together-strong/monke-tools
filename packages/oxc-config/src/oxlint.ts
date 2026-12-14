@@ -468,7 +468,10 @@ function buildVitestConfig(
       rules: {
         ...override.rules,
         ...(effectCoversRoot ? { "vitest/consistent-test-it": effectVitestRule } : {}),
-        "vitest/max-expects": "off"
+        "vitest/max-expects": "off",
+        "vitest/prefer-strict-boolean-matchers": "error",
+        "vitest/prefer-to-be-falsy": "off",
+        "vitest/prefer-to-be-truthy": "off"
       }
     };
 
