@@ -210,7 +210,7 @@ apps:
     });
 
     expect(spawn.error).not.toBeNull();
-    expect(loadSessionState(home, root, "prepared-only").repos[0]?.cleanupObligated).toBeFalsy();
+    expect(loadSessionState(home, root, "prepared-only").repos[0]?.cleanupObligated).toBe(false);
 
     runMonke({
       args: ["chop", "prepared-only", "--force"],
@@ -218,8 +218,8 @@ apps:
       monkeHome: home
     });
 
-    expect(existsSync(cleanupMarker)).toBeFalsy();
-    expect(existsSync(getExpectedWorktreePath(home, root, "prepared-only"))).toBeFalsy();
+    expect(existsSync(cleanupMarker)).toBe(false);
+    expect(existsSync(getExpectedWorktreePath(home, root, "prepared-only"))).toBe(false);
   });
 
   it("runs the Cleanup command of a repo that fails after its external-effect checkpoint", () => {
@@ -241,9 +241,9 @@ apps: {}
     });
 
     expect(spawn.error?.message).toContain(`Bootstrap command failed for ${root}: exit 9`);
-    expect(
-      loadSessionState(home, root, "failed-materialization").repos[0]?.cleanupObligated
-    ).toBeTruthy();
+    expect(loadSessionState(home, root, "failed-materialization").repos[0]?.cleanupObligated).toBe(
+      true
+    );
 
     runMonke({
       args: ["chop", "failed-materialization", "--force"],
@@ -251,7 +251,7 @@ apps: {}
       monkeHome: home
     });
 
-    expect(existsSync(cleanupMarker)).toBeTruthy();
+    expect(existsSync(cleanupMarker)).toBe(true);
   });
 
   it("removes the current single-repo Session and preserves its branch", () => {
@@ -274,8 +274,8 @@ apps: {}
       monkeHome: home
     });
 
-    expect(existsSync(worktree)).toBeFalsy();
-    expect(existsSync(getSessionStateFilePath(home, root, "banana"))).toBeFalsy();
+    expect(existsSync(worktree)).toBe(false);
+    expect(existsSync(getSessionStateFilePath(home, root, "banana"))).toBe(false);
     expect(git(root, ["rev-parse", "--verify", "refs/heads/banana"])).not.toBe("");
     expect(result.stdout).toBe(`${root}\n`);
     expect(result.stderr).toContain("Chopped Session banana");
@@ -301,16 +301,16 @@ apps: {}
       });
     }).toThrow(/dirty worktree/u);
 
-    expect(existsSync(worktree)).toBeTruthy();
-    expect(existsSync(getSessionStateFilePath(home, root, "banana"))).toBeTruthy();
+    expect(existsSync(worktree)).toBe(true);
+    expect(existsSync(getSessionStateFilePath(home, root, "banana"))).toBe(true);
     runMonke({
       args: ["chop", "--force"],
       cwd: worktree,
       monkeHome: home
     });
 
-    expect(existsSync(worktree)).toBeFalsy();
-    expect(existsSync(getSessionStateFilePath(home, root, "banana"))).toBeFalsy();
+    expect(existsSync(worktree)).toBe(false);
+    expect(existsSync(getSessionStateFilePath(home, root, "banana"))).toBe(false);
     expect(git(root, ["rev-parse", "--verify", "refs/heads/banana"])).not.toBe("");
   });
 
@@ -334,9 +334,9 @@ apps: {}
       monkeHome: home
     });
 
-    expect(existsSync(sessionWorktree)).toBeTruthy();
-    expect(existsSync(ordinaryWorktree)).toBeFalsy();
-    expect(existsSync(getSessionStateFilePath(home, root, "alpha"))).toBeTruthy();
+    expect(existsSync(sessionWorktree)).toBe(true);
+    expect(existsSync(ordinaryWorktree)).toBe(false);
+    expect(existsSync(getSessionStateFilePath(home, root, "alpha"))).toBe(true);
     expect(git(root, ["rev-parse", "--verify", "refs/heads/ordinary"])).not.toBe("");
   });
 
@@ -361,8 +361,8 @@ apps: {}
       });
     }).toThrow(/Cannot remove Session banana.*registered at unexpected path/su);
 
-    expect(existsSync(unexpected)).toBeTruthy();
-    expect(existsSync(getSessionStateFilePath(home, root, "banana"))).toBeTruthy();
+    expect(existsSync(unexpected)).toBe(true);
+    expect(existsSync(getSessionStateFilePath(home, root, "banana"))).toBe(true);
   });
 
   it("removes the invoker last and finalizes Root first for dependency-invoked Session Chop", () => {
@@ -381,9 +381,9 @@ apps: {}
       monkeHome: fixture.home
     });
 
-    expect(existsSync(fixture.rootWorktree)).toBeFalsy();
-    expect(existsSync(fixture.depWorktree)).toBeFalsy();
-    expect(existsSync(fixture.statePath)).toBeFalsy();
+    expect(existsSync(fixture.rootWorktree)).toBe(false);
+    expect(existsSync(fixture.depWorktree)).toBe(false);
+    expect(existsSync(fixture.statePath)).toBe(false);
     expect(readFileSync(directivePath, "utf-8")).toBe(fixture.depRoot);
     expect(readFileSync(fixture.cleanupLog, "utf-8")).toBe(
       `root|${fixture.rootWorktree}|root-${fixture.session}|dynamic-${fixture.session}|${fixture.session}\n` +
@@ -405,9 +405,9 @@ apps: {}
       monkeHome: fixture.home
     });
 
-    expect(existsSync(fixture.depWorktree)).toBeFalsy();
-    expect(existsSync(fixture.rootWorktree)).toBeFalsy();
-    expect(existsSync(fixture.statePath)).toBeFalsy();
+    expect(existsSync(fixture.depWorktree)).toBe(false);
+    expect(existsSync(fixture.rootWorktree)).toBe(false);
+    expect(existsSync(fixture.statePath)).toBe(false);
     expect(
       git(fixture.depRoot, ["rev-parse", "--verify", `refs/heads/${fixture.session}`])
     ).not.toBe("");
@@ -441,8 +441,8 @@ apps: {}
       });
     }).toThrow(/outside the current Root repo scope/u);
 
-    expect(existsSync(firstWorktree)).toBeTruthy();
-    expect(existsSync(secondWorktree)).toBeTruthy();
+    expect(existsSync(firstWorktree)).toBe(true);
+    expect(existsSync(secondWorktree)).toBe(true);
   });
 
   it("reports every participating-repo failure in Session preflight without mutation", () => {
@@ -480,10 +480,10 @@ apps: {}
     expect(thrown.message).toContain("dependency in use");
     expect(thrown.message).toContain(fixture.rootWorktree);
     expect(thrown.message).toContain("dirty worktree");
-    expect(existsSync(fixture.depWorktree)).toBeTruthy();
-    expect(existsSync(fixture.rootWorktree)).toBeTruthy();
-    expect(existsSync(fixture.statePath)).toBeTruthy();
-    expect(existsSync(fixture.cleanupLog)).toBeFalsy();
+    expect(existsSync(fixture.depWorktree)).toBe(true);
+    expect(existsSync(fixture.rootWorktree)).toBe(true);
+    expect(existsSync(fixture.statePath)).toBe(true);
+    expect(existsSync(fixture.cleanupLog)).toBe(false);
     expect(readFileSync(gitLog, "utf-8")).not.toContain("worktree remove");
 
     expect(() => {
@@ -495,9 +495,9 @@ apps: {}
       });
     }).toThrow(/locked.*dependency in use/u);
 
-    expect(existsSync(fixture.depWorktree)).toBeTruthy();
-    expect(existsSync(fixture.rootWorktree)).toBeTruthy();
-    expect(existsSync(fixture.statePath)).toBeTruthy();
+    expect(existsSync(fixture.depWorktree)).toBe(true);
+    expect(existsSync(fixture.rootWorktree)).toBe(true);
+    expect(existsSync(fixture.statePath)).toBe(true);
     expect(readFileSync(gitLog, "utf-8")).not.toContain("worktree remove");
   });
 
@@ -513,9 +513,9 @@ apps: {}
       monkeHome: fixture.home
     });
 
-    expect(existsSync(fixture.depWorktree)).toBeFalsy();
-    expect(existsSync(fixture.rootWorktree)).toBeFalsy();
-    expect(existsSync(fixture.statePath)).toBeFalsy();
+    expect(existsSync(fixture.depWorktree)).toBe(false);
+    expect(existsSync(fixture.rootWorktree)).toBe(false);
+    expect(existsSync(fixture.statePath)).toBe(false);
     expect(
       git(fixture.depRoot, ["rev-parse", "--verify", `refs/heads/${fixture.session}`])
     ).not.toBe("");
@@ -539,9 +539,9 @@ apps: {}
     }).toThrow(/staged changes/u);
 
     expect(git(fixture.depRoot, [`--git-dir=${admin}`, "show", ":README.md"])).toBe("staged");
-    expect(existsSync(fixture.cleanupLog)).toBeFalsy();
-    expect(existsSync(fixture.rootWorktree)).toBeTruthy();
-    expect(existsSync(fixture.statePath)).toBeTruthy();
+    expect(existsSync(fixture.cleanupLog)).toBe(false);
+    expect(existsSync(fixture.rootWorktree)).toBe(true);
+    expect(existsSync(fixture.statePath)).toBe(true);
   });
 
   it("rejects a locked stale Session registration even with --force", () => {
@@ -566,7 +566,7 @@ apps: {}
     }).toThrow(/locked.*still reserved/u);
 
     expect(git(root, ["worktree", "list", "--porcelain"])).toContain(worktree);
-    expect(existsSync(getSessionStateFilePath(home, root, "banana"))).toBeTruthy();
+    expect(existsSync(getSessionStateFilePath(home, root, "banana"))).toBe(true);
 
     git(root, ["worktree", "unlock", worktree]);
     runMonke({
@@ -576,7 +576,7 @@ apps: {}
     });
 
     expect(git(root, ["worktree", "list", "--porcelain"])).not.toContain(worktree);
-    expect(existsSync(getSessionStateFilePath(home, root, "banana"))).toBeFalsy();
+    expect(existsSync(getSessionStateFilePath(home, root, "banana"))).toBe(false);
     expect(git(root, ["rev-parse", "--verify", "refs/heads/banana"])).not.toBe("");
   });
 
@@ -603,8 +603,8 @@ apps: {}
       });
     }).toThrow(/Session worktree reappeared after preflight/u);
 
-    expect(existsSync(worktree)).toBeTruthy();
-    expect(existsSync(getSessionStateFilePath(home, root, "banana"))).toBeTruthy();
+    expect(existsSync(worktree)).toBe(true);
+    expect(existsSync(getSessionStateFilePath(home, root, "banana"))).toBe(true);
   });
 
   it.each(["reappeared", "branch"] as const)(
@@ -641,10 +641,10 @@ apps: {}
           : /Session worktree HEAD changed/u
       );
 
-      expect(existsSync(fixture.cleanupLog)).toBeFalsy();
-      expect(existsSync(fixture.depWorktree)).toBeTruthy();
-      expect(existsSync(fixture.rootWorktree)).toBeTruthy();
-      expect(existsSync(fixture.statePath)).toBeTruthy();
+      expect(existsSync(fixture.cleanupLog)).toBe(false);
+      expect(existsSync(fixture.depWorktree)).toBe(true);
+      expect(existsSync(fixture.rootWorktree)).toBe(true);
+      expect(existsSync(fixture.statePath)).toBe(true);
     }
   );
 
@@ -669,10 +669,10 @@ apps: {}
       });
     }).toThrow(/dirty worktree/u);
 
-    expect(existsSync(fixture.depWorktree)).toBeTruthy();
-    expect(existsSync(fixture.rootWorktree)).toBeTruthy();
-    expect(existsSync(fixture.statePath)).toBeTruthy();
-    expect(existsSync(fixture.cleanupLog)).toBeFalsy();
+    expect(existsSync(fixture.depWorktree)).toBe(true);
+    expect(existsSync(fixture.rootWorktree)).toBe(true);
+    expect(existsSync(fixture.statePath)).toBe(true);
+    expect(existsSync(fixture.cleanupLog)).toBe(false);
     const removals = readWorktreeRemovals(gitLog);
     expect(removals).toStrictEqual([]);
   });
@@ -715,10 +715,10 @@ apps: {}
         });
       }).toThrow(expectedFailures[raceKind]);
 
-      expect(existsSync(fixture.statePath)).toBeTruthy();
+      expect(existsSync(fixture.statePath)).toBe(true);
       const removals = readWorktreeRemovals(gitLog);
-      expect(existsSync(fixture.depWorktree)).toBeTruthy();
-      expect(existsSync(fixture.cleanupLog)).toBeFalsy();
+      expect(existsSync(fixture.depWorktree)).toBe(true);
+      expect(existsSync(fixture.cleanupLog)).toBe(false);
       expect(removals).toStrictEqual([]);
     }
   );
@@ -742,10 +742,10 @@ apps: {}
       });
     }).toThrow(/injected removal failure/u);
 
-    expect(existsSync(fixture.depWorktree)).toBeFalsy();
-    expect(existsSync(fixture.rootWorktree)).toBeTruthy();
-    expect(existsSync(fixture.statePath)).toBeTruthy();
-    expect(existsSync(fixture.cleanupLog)).toBeTruthy();
+    expect(existsSync(fixture.depWorktree)).toBe(false);
+    expect(existsSync(fixture.rootWorktree)).toBe(true);
+    expect(existsSync(fixture.statePath)).toBe(true);
+    expect(existsSync(fixture.cleanupLog)).toBe(true);
     const removals = readWorktreeRemovals(gitLog);
     expect(removals).toStrictEqual([
       `worktree remove ${fixture.depWorktree}`,
@@ -757,8 +757,8 @@ apps: {}
       cwd: fixture.root,
       monkeHome: fixture.home
     });
-    expect(existsSync(fixture.rootWorktree)).toBeFalsy();
-    expect(existsSync(fixture.statePath)).toBeFalsy();
+    expect(existsSync(fixture.rootWorktree)).toBe(false);
+    expect(existsSync(fixture.statePath)).toBe(false);
   });
 
   it.each(["detached", "branch mismatch"] as const)(
@@ -785,9 +785,9 @@ apps: {}
           ? `Session banana worktree ${fixture.rootWorktree} is detached; removing it anyway`
           : `Session banana worktree ${fixture.rootWorktree} is on branch unexpected instead of banana; removing it anyway`
       );
-      expect(existsSync(fixture.depWorktree)).toBeFalsy();
-      expect(existsSync(fixture.rootWorktree)).toBeFalsy();
-      expect(existsSync(fixture.statePath)).toBeFalsy();
+      expect(existsSync(fixture.depWorktree)).toBe(false);
+      expect(existsSync(fixture.rootWorktree)).toBe(false);
+      expect(existsSync(fixture.statePath)).toBe(false);
     }
   );
 
@@ -813,8 +813,8 @@ apps: {}
       `Session banana worktree ${worktree} is on branch unexpected instead of banana; removing it anyway`
     );
     expect(result.stdout).toBe(`${root}\n`);
-    expect(existsSync(worktree)).toBeFalsy();
-    expect(existsSync(getSessionStateFilePath(home, root, "banana"))).toBeFalsy();
+    expect(existsSync(worktree)).toBe(false);
+    expect(existsSync(getSessionStateFilePath(home, root, "banana"))).toBe(false);
     expect(git(root, ["rev-parse", "--verify", "refs/heads/unexpected"])).not.toBe("");
   });
 
@@ -887,10 +887,10 @@ external:
       monkeHome: home
     });
 
-    expect(existsSync(worktree)).toBeFalsy();
-    expect(existsSync(getExpectedWorktreePath(home, unrecordedRoot, "partial"))).toBeFalsy();
-    expect(existsSync(cleanupLog)).toBeFalsy();
-    expect(existsSync(getSessionStateFilePath(home, root, "partial"))).toBeFalsy();
+    expect(existsSync(worktree)).toBe(false);
+    expect(existsSync(getExpectedWorktreePath(home, unrecordedRoot, "partial"))).toBe(false);
+    expect(existsSync(cleanupLog)).toBe(false);
+    expect(existsSync(getSessionStateFilePath(home, root, "partial"))).toBe(false);
   });
 
   it("retains worktrees and state after failed Session cleanup for an isolated explicit retry", () => {
@@ -956,10 +956,10 @@ external:
         monkeHome: home
       });
     }).toThrow(/Cleanup command failed/u);
-    expect(existsSync(worktree)).toBeTruthy();
-    expect(existsSync(getSessionStateFilePath(home, root, "retry"))).toBeTruthy();
-    expect(existsSync(otherStatePath)).toBeTruthy();
-    expect(existsSync(otherCleanup)).toBeFalsy();
+    expect(existsSync(worktree)).toBe(true);
+    expect(existsSync(getSessionStateFilePath(home, root, "retry"))).toBe(true);
+    expect(existsSync(otherStatePath)).toBe(true);
+    expect(existsSync(otherCleanup)).toBe(false);
 
     writeFileSync(allow, "", "utf-8");
     runMonke({
@@ -969,9 +969,9 @@ external:
     });
 
     expect(readFileSync(attempts, "utf-8")).toBe("retry\nretry\n");
-    expect(existsSync(getSessionStateFilePath(home, root, "retry"))).toBeFalsy();
-    expect(existsSync(otherStatePath)).toBeTruthy();
-    expect(existsSync(otherCleanup)).toBeFalsy();
+    expect(existsSync(getSessionStateFilePath(home, root, "retry"))).toBe(false);
+    expect(existsSync(otherStatePath)).toBe(true);
+    expect(existsSync(otherCleanup)).toBe(false);
     expect(() => {
       runMonke({
         args: ["chop", "retry"],
@@ -1006,9 +1006,9 @@ external:
       });
     }).toThrow(/Resource release failed/u);
     expect(readFileSync(attempts, "utf-8")).toBe("root\n");
-    expect(existsSync(fixture.depWorktree)).toBeTruthy();
-    expect(existsSync(fixture.rootWorktree)).toBeTruthy();
-    expect(existsSync(fixture.statePath)).toBeTruthy();
+    expect(existsSync(fixture.depWorktree)).toBe(true);
+    expect(existsSync(fixture.rootWorktree)).toBe(true);
+    expect(existsSync(fixture.statePath)).toBe(true);
 
     writeFileSync(allow, "", "utf-8");
     runMonke({
@@ -1018,7 +1018,7 @@ external:
     });
 
     expect(readFileSync(attempts, "utf-8")).toBe("root\nroot\ndep\n");
-    expect(existsSync(fixture.statePath)).toBeFalsy();
+    expect(existsSync(fixture.statePath)).toBe(false);
   });
 
   it("retries retained Session finalization from a dependency Source checkout", () => {
@@ -1045,9 +1045,9 @@ external:
       });
     }).toThrow(/Resource release failed/u);
 
-    expect(existsSync(fixture.depWorktree)).toBeTruthy();
-    expect(existsSync(fixture.rootWorktree)).toBeTruthy();
-    expect(existsSync(fixture.statePath)).toBeTruthy();
+    expect(existsSync(fixture.depWorktree)).toBe(true);
+    expect(existsSync(fixture.rootWorktree)).toBe(true);
+    expect(existsSync(fixture.statePath)).toBe(true);
     expect(readFileSync(attempts, "utf-8")).toBe("root\n");
 
     git(fixture.depRoot, ["worktree", "remove", fixture.depWorktree]);
@@ -1060,7 +1060,7 @@ external:
     });
 
     expect(readFileSync(attempts, "utf-8")).toBe("root\nroot\ndep\n");
-    expect(existsSync(fixture.statePath)).toBeFalsy();
+    expect(existsSync(fixture.statePath)).toBe(false);
   });
 
   it("leaves the invoking worktree and shell location intact after Cleanup failure", () => {
@@ -1079,8 +1079,8 @@ external:
       });
     }).toThrow(/Cleanup command failed/u);
 
-    expect(existsSync(fixture.worktree)).toBeTruthy();
-    expect(existsSync(fixture.statePath)).toBeTruthy();
+    expect(existsSync(fixture.worktree)).toBe(true);
+    expect(existsSync(fixture.statePath)).toBe(true);
     expect(readFileSync(directivePath, "utf-8")).toBe("");
   });
 
@@ -1096,7 +1096,7 @@ external:
     expect(result.error?.message).toContain("Cleanup command failed");
     expect(result.stdout).toBe("");
     expect(result.stderr).not.toContain("removed worktree");
-    expect(existsSync(fixture.statePath)).toBeTruthy();
+    expect(existsSync(fixture.statePath)).toBe(true);
   });
 
   it("rejects ownership recorded by another Session for explicit Session Chop", () => {
@@ -1150,8 +1150,8 @@ external:
         monkeHome: home
       });
     }).toThrow(/recorded by Session conflicting/u);
-    expect(existsSync(worktree)).toBeTruthy();
-    expect(existsSync(getSessionStateFilePath(home, root, "selected"))).toBeTruthy();
+    expect(existsSync(worktree)).toBe(true);
+    expect(existsSync(getSessionStateFilePath(home, root, "selected"))).toBe(true);
   });
 
   it("ignores unrelated corrupt Session state for explicit Session Chop", () => {
@@ -1165,10 +1165,10 @@ external:
       monkeHome: fixture.home
     });
 
-    expect(existsSync(fixture.depWorktree)).toBeFalsy();
-    expect(existsSync(fixture.rootWorktree)).toBeFalsy();
-    expect(existsSync(fixture.statePath)).toBeFalsy();
-    expect(existsSync(corruptStatePath)).toBeTruthy();
+    expect(existsSync(fixture.depWorktree)).toBe(false);
+    expect(existsSync(fixture.rootWorktree)).toBe(false);
+    expect(existsSync(fixture.statePath)).toBe(false);
+    expect(existsSync(corruptStatePath)).toBe(true);
   });
 
   it("rejects explicit Session Chop when corrupt state references its worktree", () => {
@@ -1194,9 +1194,9 @@ repos:
       });
     }).toThrow(/relevant-corrupt\.yml/u);
 
-    expect(existsSync(fixture.depWorktree)).toBeTruthy();
-    expect(existsSync(fixture.rootWorktree)).toBeTruthy();
-    expect(existsSync(fixture.statePath)).toBeTruthy();
+    expect(existsSync(fixture.depWorktree)).toBe(true);
+    expect(existsSync(fixture.rootWorktree)).toBe(true);
+    expect(existsSync(fixture.statePath)).toBe(true);
   });
 
   it("validates the selected worktree state for explicit Session Chop from another Session", () => {
@@ -1233,16 +1233,16 @@ repos:
       });
     }).toThrow(/relevant-selected-corrupt\.yml/u);
 
-    expect(existsSync(invokingWorktree)).toBeTruthy();
-    expect(existsSync(selectedWorktree)).toBeTruthy();
-    expect(existsSync(selectedStatePath)).toBeTruthy();
+    expect(existsSync(invokingWorktree)).toBe(true);
+    expect(existsSync(selectedWorktree)).toBe(true);
+    expect(existsSync(selectedStatePath)).toBe(true);
 
     rmSync(path.join(home, "sessions/relevant-selected-corrupt.yml"));
     runMonke({ args: ["chop", "selected"], cwd: invokingWorktree, monkeHome: home });
-    expect(existsSync(invokingWorktree)).toBeTruthy();
-    expect(existsSync(getSessionStateFilePath(home, root, "invoking"))).toBeTruthy();
-    expect(existsSync(selectedWorktree)).toBeFalsy();
-    expect(existsSync(selectedStatePath)).toBeFalsy();
+    expect(existsSync(invokingWorktree)).toBe(true);
+    expect(existsSync(getSessionStateFilePath(home, root, "invoking"))).toBe(true);
+    expect(existsSync(selectedWorktree)).toBe(false);
+    expect(existsSync(selectedStatePath)).toBe(false);
   });
 
   it("validates corrupt state against every member of the current multi-repo Session", () => {
@@ -1268,9 +1268,9 @@ repos:
       });
     }).toThrow(/relevant-dependency-corrupt\.yml/u);
 
-    expect(existsSync(fixture.depWorktree)).toBeTruthy();
-    expect(existsSync(fixture.rootWorktree)).toBeTruthy();
-    expect(existsSync(fixture.statePath)).toBeTruthy();
+    expect(existsSync(fixture.depWorktree)).toBe(true);
+    expect(existsSync(fixture.rootWorktree)).toBe(true);
+    expect(existsSync(fixture.statePath)).toBe(true);
   });
 
   it("reuses saved-state-only Root-first cleanup for explicit source recovery", () => {
@@ -1330,7 +1330,7 @@ apps: {}
     });
 
     expect(readFileSync(cleanupLog, "utf-8")).toBe("saved-root\nsaved-dep\n");
-    expect(existsSync(getSessionStateFilePath(home, root, "dead"))).toBeFalsy();
+    expect(existsSync(getSessionStateFilePath(home, root, "dead"))).toBe(false);
   });
 
   it("removes the current clean Ordinary worktree and preserves its branch", () => {
@@ -1342,7 +1342,7 @@ apps: {}
       monkeHome: fixture.home
     });
 
-    expect(existsSync(fixture.worktreePath)).toBeFalsy();
+    expect(existsSync(fixture.worktreePath)).toBe(false);
     expect(git(fixture.sourceRoot, ["rev-parse", "--verify", "refs/heads/feature"])).not.toBe("");
     expect(result.stdout).toBe(`${fixture.sourceRoot}\n`);
     expect(result.stderr).toContain(`Chopped Ordinary worktree ${fixture.worktreePath}`);
@@ -1362,7 +1362,7 @@ apps: {}
       monkeHome: fixture.home
     });
 
-    expect(existsSync(fixture.worktreePath)).toBeFalsy();
+    expect(existsSync(fixture.worktreePath)).toBe(false);
     expect(git(fixture.sourceRoot, ["rev-parse", "--verify", "refs/heads/feature"])).not.toBe("");
   });
 
@@ -1391,8 +1391,8 @@ apps: {}
         });
       }).toThrow(/matches multiple registered worktrees/u);
 
-      expect(existsSync(fixture.worktreePath)).toBeTruthy();
-      expect(existsSync(duplicatePath)).toBeTruthy();
+      expect(existsSync(fixture.worktreePath)).toBe(true);
+      expect(existsSync(duplicatePath)).toBe(true);
     }
   );
 
@@ -1408,8 +1408,8 @@ apps: {}
       monkeHome: fixture.home
     });
 
-    expect(existsSync(nestedPath)).toBeFalsy();
-    expect(existsSync(fixture.worktreePath)).toBeTruthy();
+    expect(existsSync(nestedPath)).toBe(false);
+    expect(existsSync(fixture.worktreePath)).toBe(true);
     expect(git(fixture.sourceRoot, ["rev-parse", "--verify", "refs/heads/orphan"])).not.toBe("");
   });
 
@@ -1429,7 +1429,7 @@ apps: {}
       });
     }).toThrow(/locked.*still in use/u);
 
-    expect(existsSync(fixture.worktreePath)).toBeTruthy();
+    expect(existsSync(fixture.worktreePath)).toBe(true);
     expect(readFileSync(gitLogPath, "utf-8")).not.toContain("worktree remove");
   });
 
@@ -1487,7 +1487,7 @@ apps: {}
     expect(registrations).not.toContain(fixture.worktreePath);
     expect(registrations).toContain(otherWorktree);
     expect(registrations).toContain(unrelatedStale);
-    expect(existsSync(otherWorktree)).toBeTruthy();
+    expect(existsSync(otherWorktree)).toBe(true);
     expect(git(fixture.sourceRoot, ["rev-parse", "--verify", "refs/heads/feature"])).not.toBe("");
   });
 
@@ -1528,7 +1528,7 @@ apps: {}
       });
     }).toThrow(/dirty worktree/u);
 
-    expect(existsSync(fixture.worktreePath)).toBeTruthy();
+    expect(existsSync(fixture.worktreePath)).toBe(true);
     expect(readFileSync(gitLog, "utf-8")).not.toContain("worktree remove");
   });
 
@@ -1554,7 +1554,7 @@ apps: {}
       });
     }).toThrow(/HEAD changed from feature to raced/u);
 
-    expect(existsSync(fixture.worktreePath)).toBeTruthy();
+    expect(existsSync(fixture.worktreePath)).toBe(true);
     expect(readFileSync(gitLog, "utf-8")).not.toContain("worktree remove");
   });
 
@@ -1571,7 +1571,7 @@ apps: {}
           monkeHome: fixture.home
         });
       }).toThrow(/dirty worktree/u);
-      expect(existsSync(fixture.worktreePath)).toBeTruthy();
+      expect(existsSync(fixture.worktreePath)).toBe(true);
 
       runMonke({
         args: ["chop", "feature", "--force"],
@@ -1579,7 +1579,7 @@ apps: {}
         monkeHome: fixture.home
       });
 
-      expect(existsSync(fixture.worktreePath)).toBeFalsy();
+      expect(existsSync(fixture.worktreePath)).toBe(false);
       expect(git(fixture.sourceRoot, ["rev-parse", "--verify", "refs/heads/feature"])).not.toBe("");
     }
   );
@@ -1637,7 +1637,7 @@ apps: {}
         monkeHome: home
       });
 
-      expect(existsSync(worktreePath)).toBeFalsy();
+      expect(existsSync(worktreePath)).toBe(false);
       expect(git(sourceRoot, ["rev-parse", "--verify", "refs/heads/feature"])).not.toBe("");
     }
   );
@@ -1673,7 +1673,7 @@ apps: {}
         });
       }).toThrow(/dirty worktree/u);
 
-      expect(existsSync(worktreePath)).toBeTruthy();
+      expect(existsSync(worktreePath)).toBe(true);
       expect(readFileSync(path.join(worktreePath, "vendor/submodule/README.md"), "utf-8")).toBe(
         "dirty submodule\n"
       );
@@ -1718,7 +1718,7 @@ apps: {}
       });
     }).toThrow(/dirty worktree/u);
 
-    expect(existsSync(worktreePath)).toBeTruthy();
+    expect(existsSync(worktreePath)).toBe(true);
     expect(readFileSync(gitLog, "utf-8")).not.toContain("worktree remove");
   });
 
@@ -1759,8 +1759,8 @@ apps: {}
       });
     }).toThrow(/dirty worktree/u);
 
-    expect(existsSync(worktreePath)).toBeTruthy();
-    expect(existsSync(getSessionStateFilePath(home, sourceRoot, "banana"))).toBeTruthy();
+    expect(existsSync(worktreePath)).toBe(true);
+    expect(existsSync(getSessionStateFilePath(home, sourceRoot, "banana"))).toBe(true);
     expect(readFileSync(gitLog, "utf-8")).not.toContain("worktree remove");
   });
 
@@ -1779,9 +1779,9 @@ apps: {}
       monkeHome: fixture.home
     });
 
-    expect(existsSync(fixture.depWorktree)).toBeFalsy();
-    expect(existsSync(fixture.rootWorktree)).toBeFalsy();
-    expect(existsSync(fixture.statePath)).toBeFalsy();
+    expect(existsSync(fixture.depWorktree)).toBe(false);
+    expect(existsSync(fixture.rootWorktree)).toBe(false);
+    expect(existsSync(fixture.statePath)).toBe(false);
     expect(
       git(fixture.depRoot, ["rev-parse", "--verify", `refs/heads/${fixture.session}`])
     ).not.toBe("");
@@ -1809,7 +1809,7 @@ apps: {}
     expect(() => {
       runMonke({ args: ["chop", "branch-only"], cwd: sourceRoot, monkeHome: home });
     }).toThrow(/has no registered worktree to Chop/u);
-    expect(existsSync(sourceRoot)).toBeTruthy();
+    expect(existsSync(sourceRoot)).toBe(true);
   });
 
   it("does not treat a worktree in Monke's managed area as Ordinary", () => {
@@ -1824,7 +1824,7 @@ apps: {}
         monkeHome: fixture.home
       });
     }).toThrow(/Ordinary worktree because it is inside Monke home/u);
-    expect(existsSync(fixture.worktreePath)).toBeTruthy();
+    expect(existsSync(fixture.worktreePath)).toBe(true);
     write(fixture.home, "sessions/corrupt.yml", "version: nope\n");
 
     expect(() => {
@@ -1835,7 +1835,7 @@ apps: {}
       });
     }).toThrow(/corrupt\.yml/u);
 
-    expect(existsSync(fixture.worktreePath)).toBeTruthy();
+    expect(existsSync(fixture.worktreePath)).toBe(true);
   });
 
   it.each(["current", "registered path"] as const)(
@@ -1857,7 +1857,7 @@ apps: {}
         monkeHome: home
       });
 
-      expect(existsSync(worktreePath)).toBeFalsy();
+      expect(existsSync(worktreePath)).toBe(false);
     }
   );
 
@@ -1884,7 +1884,7 @@ apps: {}
         monkeHome: home
       });
     }).toThrow(/No registered worktree in/u);
-    expect(existsSync(otherWorktree)).toBeTruthy();
+    expect(existsSync(otherWorktree)).toBe(true);
   });
 
   it("writes the Source checkout to the Shell directory directive on self-removal", () => {
@@ -1926,10 +1926,10 @@ apps: {}
       monkeHome: fixture.home
     });
 
-    expect(existsSync(fixture.worktreePath)).toBeFalsy();
-    expect(existsSync(fixture.sourceRoot)).toBeTruthy();
+    expect(existsSync(fixture.worktreePath)).toBe(false);
+    expect(existsSync(fixture.sourceRoot)).toBe(true);
     expect(git(fixture.sourceRoot, ["rev-parse", "--verify", "refs/heads/feature"])).not.toBe("");
     expect(readFileSync(statePath, "utf-8")).toBe("untouched\n");
-    expect(existsSync(path.join(fixture.sandbox, "cleanup-ran"))).toBeFalsy();
+    expect(existsSync(path.join(fixture.sandbox, "cleanup-ran"))).toBe(false);
   });
 });

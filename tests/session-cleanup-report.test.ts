@@ -127,7 +127,7 @@ describe("Session cleanup explanations", () => {
         status: "ineligible"
       };
       const report = reportFor(snapshot);
-      expect(report.eligibility.eligible).toBeFalsy();
+      expect(report.eligibility.eligible).toBe(false);
       expect(report.members[1]?.checks.committedWork).toMatchObject({
         code,
         status: "passed"

@@ -50,7 +50,7 @@ describe("Swing", () => {
       selectValues: ["banana"]
     });
 
-    expect(result.stdout.endsWith(`${worktreeRoot}\n`)).toBeTruthy();
+    expect(result.stdout.endsWith(`${worktreeRoot}\n`)).toBe(true);
     expect(result.stderr).toContain(
       `Session banana worktree ${worktreeRoot} is on branch unexpected instead of banana; swinging to it anyway`
     );
@@ -142,7 +142,7 @@ describe("Swing", () => {
     });
 
     expect(prompt?.options.map((option) => option.value)).toStrictEqual(["z-newer", "a-older"]);
-    expect(prompt?.options.every((option) => option.hint === undefined)).toBeTruthy();
+    expect(prompt?.options.every((option) => option.hint === undefined)).toBe(true);
   });
 
   it("omits the current target from the swing picker", async () => {
@@ -569,7 +569,7 @@ apps:
     expect(result.stdout).toBe("");
     expect(result.stderr).not.toContain(`Recorded Swing target ${worktreeRoot}`);
     expect(result.stderr).not.toContain(`Requested Codex workspace launch: ${worktreeRoot}`);
-    expect(existsSync(openLogPath)).toBeFalsy();
+    expect(existsSync(openLogPath)).toBe(false);
     expect(loadSessionState(home, repoRoot, prBranch).repos[0]).toMatchObject({
       materializationStatus: "pending",
       preparationStatus: "prepared"
@@ -612,8 +612,8 @@ apps:
       /completed Session.*pinned default branch.*use a new Session/u
     );
     expect(result.stdout).toBe("");
-    expect(existsSync(worktreeRoot)).toBeFalsy();
-    expect(localBranchExists(repoRoot, prBranch)).toBeFalsy();
+    expect(existsSync(worktreeRoot)).toBe(false);
+    expect(localBranchExists(repoRoot, prBranch)).toBe(false);
     expect(loadSessionState(home, repoRoot, prBranch)).toStrictEqual(before);
   });
 
@@ -651,7 +651,7 @@ apps:
         monkeHome: home
       })
     ).toThrow(/not a git repository/u);
-    expect(localBranchExists(repoRoot, prBranch)).toBeFalsy();
+    expect(localBranchExists(repoRoot, prBranch)).toBe(false);
   });
 
   it("rejects swing to an existing PR Session whose branch diverged from the PR head", () => {
@@ -752,7 +752,7 @@ apps:
         monkeHome: home
       })
     ).toThrow(`Local branch "${prBranch}" differs from PR #83 head`);
-    expect(existsSync(getExpectedWorktreePath(home, repoRoot, prBranch))).toBeFalsy();
+    expect(existsSync(getExpectedWorktreePath(home, repoRoot, prBranch))).toBe(false);
   });
 
   it("escapes percent-encoded URLs for the Windows launcher in swing --codex", () => {

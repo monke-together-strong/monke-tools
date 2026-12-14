@@ -82,7 +82,7 @@ describe("historical skill review CLI", () => {
     expect(result.exitCode).toBe(1);
     expect(result.stderr).toContain("missing-ref");
     expect(readdirSync(path.join(fixture.repo, "tmp"))).toStrictEqual([]);
-    expect(existsSync(path.join(fixture.monkeHome, "skill-reviews"))).toBeFalsy();
+    expect(existsSync(path.join(fixture.monkeHome, "skill-reviews"))).toBe(false);
   });
 
   it("preserves committed guidance before recipes and before pinned locks", async () => {
@@ -225,8 +225,8 @@ cp -R "$4/skills/"* .agents/skills/
     const result = await fixture.run("HEAD");
     expect(result.exitCode).toBe(1);
     expect(result.stderr).toContain("mt skills update --repo");
-    expect(
-      existsSync(path.join(fixture.monkeHome, "skill-reviews", "comparisons.json"))
-    ).toBeFalsy();
+    expect(existsSync(path.join(fixture.monkeHome, "skill-reviews", "comparisons.json"))).toBe(
+      false
+    );
   });
 });

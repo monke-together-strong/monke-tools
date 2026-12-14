@@ -165,7 +165,7 @@ describe("spawn from worktrees", () => {
       expect(() =>
         runMonke({ args: ["spawn", "dirty-donor", "--no-dirty"], cwd: donor, monkeHome: home })
       ).toThrow(`Content checkout is dirty: ${donor}`);
-      expect(existsSync(getExpectedWorktreePath(home, root, "dirty-donor"))).toBeFalsy();
+      expect(existsSync(getExpectedWorktreePath(home, root, "dirty-donor"))).toBe(false);
     }
   );
 
@@ -179,8 +179,8 @@ describe("spawn from worktrees", () => {
       const target = getExpectedWorktreePath(home, root, "fresh-main");
       expect(git(target, ["rev-parse", "HEAD"])).toBe(git(root, ["rev-parse", "HEAD"]));
       expect(read(target, "tracked.txt")).toBe("base\n");
-      expect(existsSync(path.join(target, "committed.txt"))).toBeFalsy();
-      expect(existsSync(path.join(target, "notes.txt"))).toBeFalsy();
+      expect(existsSync(path.join(target, "committed.txt"))).toBe(false);
+      expect(existsSync(path.join(target, "notes.txt"))).toBe(false);
       expect(read(donor, "tracked.txt")).toBe("dirty donor\n");
     }
   );
@@ -200,7 +200,7 @@ describe("spawn from worktrees", () => {
     expect(() => runMonke({ args: ["spawn", "existing"], cwd: donor, monkeHome: home })).toThrow(
       /carrying dirty changes onto a diverged branch is unsafe/u
     );
-    expect(existsSync(target)).toBeFalsy();
+    expect(existsSync(target)).toBe(false);
     git(root, ["branch", "-f", "existing", "donor"]);
     runMonke({ args: ["spawn", "existing"], cwd: donor, monkeHome: home });
     expect(read(target, "tracked.txt")).toBe("donor edits\n");

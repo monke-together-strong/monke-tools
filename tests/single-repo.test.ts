@@ -84,7 +84,7 @@ describe("single-repo sessions", () => {
     expect(sessionState.repos).toHaveLength(1);
     expect(sessionState.repos[0]?.sourceRoot).toBe(repoRoot);
     expect(sessionState.repos[0]?.worktreePath).toBe(worktreeRoot);
-    expect(existsSync(path.join(sandbox, ".monke-worktrees"))).toBeFalsy();
+    expect(existsSync(path.join(sandbox, ".monke-worktrees"))).toBe(false);
   });
 
   it("requests a Codex workspace for the Root repo's Session worktree with spawn --codex", () => {
@@ -191,7 +191,7 @@ describe("single-repo sessions", () => {
     expect(result.stderr).not.toContain(`Switch to ${worktreeRoot}`);
     expect(result.stdout).toBe("");
     expect(result.stderr).not.toContain(`Requested Codex workspace launch: ${worktreeRoot}`);
-    expect(existsSync(openLogPath)).toBeFalsy();
+    expect(existsSync(openLogPath)).toBe(false);
 
     const sessionState = readSingleYamlFile(path.join(home, "sessions"), SessionStateSchema);
     expect(sessionState.graphSource).toBeUndefined();
@@ -398,9 +398,9 @@ describe("single-repo sessions", () => {
     const target = getExpectedWorktreePath(home, repoRoot, "dirty");
     expect(read(target, "README.md")).toBe("unstaged\n");
     expect(read(target, "binary.dat")).toBe("\0after");
-    expect(existsSync(path.join(target, "deleted.txt"))).toBeFalsy();
+    expect(existsSync(path.join(target, "deleted.txt"))).toBe(false);
     expect(read(target, "notes/nested.txt")).toBe("carry me\n");
-    expect(existsSync(path.join(target, "ignored.txt"))).toBeFalsy();
+    expect(existsSync(path.join(target, "ignored.txt"))).toBe(false);
 
     expect(readlinkSync(path.join(target, "secret-link"))).toBe(outsideFile);
     expect(read(target, "secret-link")).toBe("do not copy\n");
@@ -462,8 +462,8 @@ describe("single-repo sessions", () => {
         monkeHome: home
       })
     ).toThrow(`recorded by Session banana at ${firstRepo}`);
-    expect(existsSync(getSessionStateFilePath(home, secondRepo, "banana"))).toBeFalsy();
-    expect(existsSync(getExpectedWorktreePath(home, secondRepo, "banana"))).toBeFalsy();
+    expect(existsSync(getSessionStateFilePath(home, secondRepo, "banana"))).toBe(false);
+    expect(existsSync(getExpectedWorktreePath(home, secondRepo, "banana"))).toBe(false);
   });
 
   it("creates an unmaterialized default-branch worktree for spawn -m without monke.yml", () => {
@@ -575,7 +575,7 @@ describe("single-repo sessions", () => {
       "PORT=10001\nAPI_URL=http://localhost:10001\nDEFAULT_ONLY=1\n"
     );
     expect(read(worktreeRoot, "apps/api/.env.demo")).toBe("API_DEMO=true\n");
-    expect(existsSync(path.join(worktreeRoot, ".envrc"))).toBeFalsy();
+    expect(existsSync(path.join(worktreeRoot, ".envrc"))).toBe(false);
     expect(read(worktreeRoot, ".env")).toBe("API_PORT=10001\n");
     expect(read(repoRoot, "apps/api/.env.local")).toBe(
       "PORT=10000\nAPI_URL=https://staging.example.com\nLOCAL_ONLY=1\n"
@@ -733,7 +733,7 @@ describe("single-repo sessions", () => {
     expect(() =>
       runMonke({ args: ["spawn", "missing", "--from", "nope"], cwd: repoRoot, monkeHome: home })
     ).toThrow(/Could not resolve --from ref "nope"/u);
-    expect(existsSync(getExpectedWorktreePath(home, repoRoot, "missing"))).toBeFalsy();
+    expect(existsSync(getExpectedWorktreePath(home, repoRoot, "missing"))).toBe(false);
 
     runMonke({ args: ["spawn", "stacked", "--from", "base"], cwd: repoRoot, monkeHome: home });
 
@@ -841,8 +841,8 @@ describe("single-repo sessions", () => {
     ).toThrow(/Expected Managed env file to exist/u);
 
     const worktreeRoot = getExpectedWorktreePath(home, repoRoot, "retryable");
-    expect(existsSync(worktreeRoot)).toBeTruthy();
-    expect(existsSync(getSessionStateFilePath(home, repoRoot, "retryable"))).toBeTruthy();
+    expect(existsSync(worktreeRoot)).toBe(true);
+    expect(existsSync(getSessionStateFilePath(home, repoRoot, "retryable"))).toBe(true);
     expect(git(repoRoot, ["show-ref", "--verify", "refs/heads/retryable"])).not.toBe("");
     const failedState = readSingleYamlFile(path.join(home, "sessions"), SessionStateSchema);
     expect(failedState.generation.status).toBe("incomplete");
@@ -891,7 +891,7 @@ apps: {}
 
     expect(retried.error?.message).toContain(`Expected worktree to exist at ${worktreeRoot}`);
     expect(retried.stdout).toBe("");
-    expect(existsSync(worktreeRoot)).toBeFalsy();
+    expect(existsSync(worktreeRoot)).toBe(false);
     expect(loadSessionState(home, repoRoot, "interrupted").repos[0]).toMatchObject({
       failure: { phase: "worktree-preparation" },
       materializationStatus: "materialized",
@@ -1021,7 +1021,7 @@ apps: {}
     });
 
     expect(result.error?.message).toMatch(/graphSource|graph source/u);
-    expect(existsSync(path.join(worktreeRoot, "live-source-config-ran"))).toBeFalsy();
+    expect(existsSync(path.join(worktreeRoot, "live-source-config-ran"))).toBe(false);
   });
 
   it("preserves a retained default-branch source policy on plain spawn retry", () => {
@@ -1085,7 +1085,7 @@ apps: {}
     expect(() =>
       runMonke({ args: ["spawn", "reject-dirty", "--no-dirty"], cwd: repoRoot, monkeHome: home })
     ).toThrow(`Source checkout is dirty: ${repoRoot}`);
-    expect(existsSync(getExpectedWorktreePath(home, repoRoot, "reject-dirty"))).toBeFalsy();
+    expect(existsSync(getExpectedWorktreePath(home, repoRoot, "reject-dirty"))).toBe(false);
 
     const result = runMonke({ args: ["spawn", "same-session"], cwd: repoRoot, monkeHome: home });
     const target = getExpectedWorktreePath(home, repoRoot, "same-session");
@@ -1221,7 +1221,7 @@ apps: {}
             monkeHome: home
           })
         ).toThrow(/Session branch "fresh" already exists/u);
-        expect(existsSync(getSessionStateFilePath(home, repoRoot, "fresh"))).toBeFalsy();
+        expect(existsSync(getSessionStateFilePath(home, repoRoot, "fresh"))).toBe(false);
       }
     }
   );
@@ -1518,9 +1518,9 @@ apps:
     expect(read(worktreeRoot, "seed-data/original.txt")).toBe("Session-local original\n");
     expect(read(worktreeRoot, "seed-data/new.txt")).toBe("new source material\n");
     expect(read(worktreeRoot, "seed-data/edited")).toBe("Session-local edit\n");
-    expect(lstatSync(targetPath).isSymbolicLink()).toBeTruthy();
+    expect(lstatSync(targetPath).isSymbolicLink()).toBe(true);
     expect(readlinkSync(targetPath)).toBe(outsidePath);
-    expect(existsSync(outsidePath)).toBeFalsy();
+    expect(existsSync(outsidePath)).toBe(false);
     runMonke({ args: ["spawn", "banana"], cwd: repoRoot, monkeHome: home });
     expect(read(worktreeRoot, "seed-data/edited")).toBe("Session-local edit\n");
   });
@@ -1644,7 +1644,7 @@ external:
     expect(read(cwd, ".env")).toContain(
       `DEP_DIR=${path.relative(cwd, getExpectedWorktreePath(home, path.join(sandbox, "dep"), "banana"))}`
     );
-    expect(existsSync(path.join(root, ".env"))).toBeFalsy();
+    expect(existsSync(path.join(root, ".env"))).toBe(false);
 
     runMonke({ args: ["setup"], cwd: root, monkeHome: home });
     expect(read(root, ".env")).toBe("DEP_DIR=../dep\n");
@@ -1823,7 +1823,7 @@ function interruptDirtyCarryAfterTrackedPatch(name: string) {
 
   expect(interrupted.error).not.toBeNull();
   expect(read(worktreeRoot, "README.md")).toBe("dirty\n");
-  expect(existsSync(path.join(worktreeRoot, "notes.txt"))).toBeFalsy();
+  expect(existsSync(path.join(worktreeRoot, "notes.txt"))).toBe(false);
   expect(loadSessionState(home, repoRoot, "interrupted-carry").repos[0]).toMatchObject({
     dirtyCarryStatus: "pending",
     preparationStatus: "pending"
@@ -1863,7 +1863,7 @@ function interruptDirtyCarryAfterPartialUntrackedCopy(name: string) {
 
   expect(interrupted.error).not.toBeNull();
   expect(read(worktreeRoot, "a-first.txt")).toBe("first\n");
-  expect(existsSync(path.join(worktreeRoot, "z-last.txt"))).toBeFalsy();
+  expect(existsSync(path.join(worktreeRoot, "z-last.txt"))).toBe(false);
   write(repoRoot, "z-last.txt", "last\n");
 
   return { home, repoRoot, worktreeRoot };

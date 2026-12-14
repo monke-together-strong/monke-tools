@@ -89,11 +89,11 @@ describe("cleanup preservation proofs", () => {
       const link = path.join(f.root, "link");
       rmSync(link);
       symlinkSync("renamed.txt", link);
-      expect(f.proof()).toBeFalsy();
+      expect(f.proof()).toBe(false);
       rmSync(link);
       symlinkSync("a.txt", link);
       chmodSync(path.join(f.root, "run.sh"), 0o644);
-      expect(f.proof()).toBeFalsy();
+      expect(f.proof()).toBe(false);
     });
 
     it("treats witness paths literally, including names that look like exclusion pathspecs", () => {
@@ -102,7 +102,7 @@ describe("cleanup preservation proofs", () => {
       rmSync(path.join(f.root, name));
       write(f.source, "a.txt", "advance default\n");
       f.commit();
-      expect(f.proof()).toBeFalsy();
+      expect(f.proof()).toBe(false);
       rmSync(path.join(f.source, name));
       const witness = f.commit();
       expect(f.proof()).toMatchObject({ kind: "forward-bundle", witness });
@@ -117,13 +117,13 @@ describe("cleanup preservation proofs", () => {
       f.commit();
       write(f.root, "a.txt", "new a\n");
       write(f.root, "b.txt", "new b\n");
-      expect(f.proof()).toBeFalsy();
+      expect(f.proof()).toBe(false);
       git(f.root, ["reset", "--hard", "main"]);
       write(f.root, "a.txt", "new a\n");
       const head = git(f.root, ["rev-parse", "HEAD"]);
       const pending = inspectPendingWork(f.runtime, f.root, head);
       ok(pending);
-      expect(provePendingWork(f.runtime, f.source, f.root, head, head, pending)).toBeFalsy();
+      expect(provePendingWork(f.runtime, f.source, f.root, head, head, pending)).toBe(false);
     });
 
     it("rejects staged content distinct from both HEAD and disk, intent-to-add, and hidden index entries", () => {
@@ -228,7 +228,7 @@ describe("cleanup preservation proofs", () => {
         manifest
       ]
     ])("rejects reverse, application, version, importer, and document changes", (a, b, pin) => {
-      expect(isPnpmBootstrapDeletion(a, b, pin)).toBeFalsy();
+      expect(isPnpmBootstrapDeletion(a, b, pin)).toBe(false);
     });
   });
 
@@ -242,7 +242,7 @@ describe("cleanup preservation proofs", () => {
     expect(git(f.source, ["rev-parse", `${head}^{tree}`])).toBe(
       git(f.source, ["rev-parse", `${f.head}^{tree}`])
     );
-    expect(inspectDefaultTree(f.runtime, f.source, head, f.head)).toBeFalsy();
+    expect(inspectDefaultTree(f.runtime, f.source, head, f.head)).toBe(false);
   });
 
   it("includes path and mode in whole tree equality and records the historical witness", () => {
@@ -260,6 +260,6 @@ describe("cleanup preservation proofs", () => {
     git(f.root, ["commit", "-m", "unique mode"]);
     expect(
       inspectDefaultTree(f.runtime, f.source, git(f.root, ["rev-parse", "HEAD"]), latest)
-    ).toBeFalsy();
+    ).toBe(false);
   });
 });

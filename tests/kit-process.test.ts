@@ -78,10 +78,10 @@ describe("@monke-together-strong/kit/process", () => {
       grandchildPid = Number(await waitForFileContent(pidFile));
       const directExit = await proc.exited;
       expect(directExit.code).toBe(0);
-      expect(isPidAlive(grandchildPid)).toBeTruthy();
+      expect(isPidAlive(grandchildPid)).toBe(true);
     }
 
-    await expect(waitForPidExit(grandchildPid, 3000)).resolves.toBeTruthy();
+    await expect(waitForPidExit(grandchildPid, 3000)).resolves.toBe(true);
   });
 
   it.skipIf(process.platform !== "darwin")(
@@ -125,13 +125,13 @@ describe("@monke-together-strong/kit/process", () => {
 
         childPid = proc.pid ?? 0;
         await waitForFileContent(readyFile);
-        expect(isPidAlive(childPid)).toBeTruthy();
+        expect(isPidAlive(childPid)).toBe(true);
         throw new Error("test aborted");
       })()
     ).rejects.toThrow("test aborted");
 
     expect(childPid).toBeGreaterThan(0);
-    await expect(waitForPidExit(childPid, 3000)).resolves.toBeTruthy();
+    await expect(waitForPidExit(childPid, 3000)).resolves.toBe(true);
   });
 
   it("handles failed startup cleanly without unhandled error events", async () => {
@@ -211,7 +211,7 @@ setInterval(() => {
 
       await using parent = spawnManagedProcess(runtime, [parentScriptPath], { stdio: "ignore" });
       const childPid = Number(await waitForFileContent(childPidFile));
-      expect(isPidAlive(childPid)).toBeTruthy();
+      expect(isPidAlive(childPid)).toBe(true);
 
       // Simulate hard SIGKILL of the parent process (bypasses exit handlers and JS disposal).
       if (parent.pid !== undefined) {
@@ -219,7 +219,7 @@ setInterval(() => {
       }
 
       await parent.exited;
-      await expect(waitForPidExit(childPid, 3000)).resolves.toBeTruthy();
+      await expect(waitForPidExit(childPid, 3000)).resolves.toBe(true);
     }
   );
 

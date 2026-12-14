@@ -207,7 +207,7 @@ describe("worktree container cleanup", () => {
       monkeHome: home
     });
 
-    expect(existsSync(ordinaryPath)).toBeFalsy();
+    expect(existsSync(ordinaryPath)).toBe(false);
     expect(result.stderr).toContain("no longer exists (cid-subdir (exp-proj))");
     expect(result.stderr).toContain("leaving it for explicit manual removal");
     expect(result.stderr).not.toContain("Compose project exp-proj also has containers outside");
@@ -218,10 +218,10 @@ describe("worktree container cleanup", () => {
     expect(calls).toContain("rm cid-own");
     expect(calls).toContain("stop -t 10 cid-nested");
     expect(calls).toContain("rm cid-nested");
-    expect(calls.some((line) => line.includes("cid-subdir"))).toBeFalsy();
-    expect(calls.some((line) => line.includes("cid-source"))).toBeFalsy();
-    expect(calls.some((line) => line.startsWith("network "))).toBeFalsy();
-    expect(calls.some((line) => line.startsWith("compose "))).toBeFalsy();
+    expect(calls.some((line) => line.includes("cid-subdir"))).toBe(false);
+    expect(calls.some((line) => line.includes("cid-source"))).toBe(false);
+    expect(calls.some((line) => line.startsWith("network "))).toBe(false);
+    expect(calls.some((line) => line.startsWith("compose "))).toBe(false);
   });
 
   it("warns without deleting containers when pruning a stale Ordinary worktree registration", () => {
@@ -249,7 +249,7 @@ describe("worktree container cleanup", () => {
     expect(result.stderr).toContain("cid-stale (stale-proj)");
 
     const calls = readDockerLog(logFile);
-    expect(calls.some((line) => line.startsWith("stop ") || line.startsWith("rm "))).toBeFalsy();
+    expect(calls.some((line) => line.startsWith("stop ") || line.startsWith("rm "))).toBe(false);
   });
 
   it("is a silent no-op when the docker binary is missing from PATH", () => {
@@ -268,7 +268,7 @@ describe("worktree container cleanup", () => {
       monkeHome: home
     });
 
-    expect(existsSync(ordinaryPath)).toBeFalsy();
+    expect(existsSync(ordinaryPath)).toBe(false);
     expect(result.stderr.trim()).toBe(`Chopped Ordinary worktree ${ordinaryPath}`);
   });
 
@@ -293,7 +293,7 @@ describe("worktree container cleanup", () => {
       monkeHome: home
     });
 
-    expect(existsSync(ordinaryPath)).toBeFalsy();
+    expect(existsSync(ordinaryPath)).toBe(false);
     expect(result.stderr).toContain("Could not inspect Docker containers");
   });
 
@@ -328,7 +328,7 @@ describe("worktree container cleanup", () => {
     });
 
     expect(failed.error?.message).toContain("Failed to remove Docker container cid-locked");
-    expect(existsSync(ordinaryPath)).toBeTruthy();
+    expect(existsSync(ordinaryPath)).toBe(true);
 
     // Once only No such container remains, chop succeeds.
     installDockerStub(binDirectory, logFile, {
@@ -354,7 +354,7 @@ describe("worktree container cleanup", () => {
       monkeHome: home
     });
 
-    expect(existsSync(ordinaryPath)).toBeFalsy();
+    expect(existsSync(ordinaryPath)).toBe(false);
   });
 
   it("rechecks Ordinary worktree cleanliness after docker stop with initialized submodules", () => {
@@ -387,7 +387,7 @@ describe("worktree container cleanup", () => {
     });
 
     expect(dirtied.error?.message).toContain("Cannot remove dirty worktree");
-    expect(existsSync(flushedPath)).toBeTruthy();
+    expect(existsSync(flushedPath)).toBe(true);
     expect(readFileSync(flushedPath, "utf-8")).toBe("flushed on shutdown\n");
 
     rmSync(flushedPath);
@@ -402,7 +402,7 @@ describe("worktree container cleanup", () => {
       monkeHome: home
     });
 
-    expect(existsSync(ordinaryPath)).toBeFalsy();
+    expect(existsSync(ordinaryPath)).toBe(false);
   });
 
   it(
@@ -439,8 +439,8 @@ describe("worktree container cleanup", () => {
       });
 
       expect(dirtied.error?.message).toContain("Cannot remove dirty worktree");
-      expect(existsSync(adoptedPath)).toBeTruthy();
-      expect(existsSync(depWorktree)).toBeTruthy();
+      expect(existsSync(adoptedPath)).toBe(true);
+      expect(existsSync(depWorktree)).toBe(true);
       expect(readDockerLog(logFile)).toContain("stop -t 10 cid-extra");
 
       rmSync(path.join(adoptedPath, "flushed.txt"));
@@ -458,8 +458,8 @@ describe("worktree container cleanup", () => {
         monkeHome: home
       });
 
-      expect(existsSync(adoptedPath)).toBeFalsy();
-      expect(existsSync(depWorktree)).toBeFalsy();
+      expect(existsSync(adoptedPath)).toBe(false);
+      expect(existsSync(depWorktree)).toBe(false);
       expect(readDockerLog(logFile)).toContain("rm cid-extra");
       expect(readDockerLog(logFile)).toContain("rm cid-dep");
     }
@@ -544,7 +544,7 @@ process.stdout.write(JSON.stringify(value));
     });
 
     expect(staleResult.stderr).toContain("cid-cleanup-stale (cleanup-stale-proj)");
-    expect(readDockerLog(logFile).some((line) => line.includes("cid-cleanup-stale"))).toBeFalsy();
+    expect(readDockerLog(logFile).some((line) => line.includes("cid-cleanup-stale"))).toBe(false);
 
     const liveResult = runMonke({
       args: ["cleanup", "--include-unowned", "--recover-with", "true", ordinaryPath],
@@ -553,7 +553,7 @@ process.stdout.write(JSON.stringify(value));
       monkeHome: home
     });
 
-    expect(existsSync(ordinaryPath)).toBeFalsy();
+    expect(existsSync(ordinaryPath)).toBe(false);
     expect(liveResult.stdout).toContain("Unowned (cleaned):");
     expect(readDockerLog(logFile)).toContain("stop -t 10 cid-cleanup-live");
     expect(readDockerLog(logFile)).toContain("rm cid-cleanup-live");

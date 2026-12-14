@@ -85,8 +85,8 @@ describe("adopting an Ordinary worktree", () => {
       [depRoot, depWorktree],
       [root, foreignPath]
     ]);
-    expect(state.repos.every((repo) => repo.materializationStatus === "materialized")).toBeTruthy();
-    expect(existsSync(path.join(foreignPath, ".bootstrapped"))).toBeTruthy();
+    expect(state.repos.every((repo) => repo.materializationStatus === "materialized")).toBe(true);
+    expect(existsSync(path.join(foreignPath, ".bootstrapped"))).toBe(true);
     expect(read(foreignPath, "notes.txt")).toBe("uncommitted work\n");
 
     const port = (sourceRoot: string, key: string) =>
@@ -100,7 +100,7 @@ describe("adopting an Ordinary worktree", () => {
     expect(read(foreignPath, ".env")).toContain(
       `DEP_DIR=${path.relative(foreignPath, depWorktree)}\n`
     );
-    expect(existsSync(path.join(home, "worktrees", "root", SESSION))).toBeFalsy();
+    expect(existsSync(path.join(home, "worktrees", "root", SESSION))).toBe(false);
 
     // Re-materializing an already adopted worktree succeeds without repeating the adoption notice.
     const rematerialized = runMonke({ args: ["materialize"], cwd: foreignPath, monkeHome: home });
@@ -131,10 +131,10 @@ describe("adopting an Ordinary worktree", () => {
     });
 
     const depWorktree = path.join(home, "worktrees", "dep", SESSION);
-    expect(existsSync(depWorktree)).toBeTruthy();
+    expect(existsSync(depWorktree)).toBe(true);
     expect(git(depWorktree, ["rev-parse", "HEAD"])).toBe(depHeadFull);
-    expect(existsSync(path.join(depWorktree, "scratch.ts"))).toBeFalsy();
-    expect(existsSync(path.join(depWorktree, "db/notes.txt"))).toBeFalsy();
+    expect(existsSync(path.join(depWorktree, "scratch.ts"))).toBe(false);
+    expect(existsSync(path.join(depWorktree, "db/notes.txt"))).toBe(false);
     expect(adopted.stderr).toContain("2 uncommitted entries");
     expect(adopted.stderr).toContain("were not carried");
 
@@ -195,15 +195,15 @@ describe("adopting an Ordinary worktree", () => {
     const { depRoot, foreignPath, home, root } = createAdoptionFixture("adopt-chop");
     const depWorktree = path.join(home, "worktrees", "dep", SESSION);
     runMonke({ args: ["materialize"], cwd: foreignPath, monkeHome: home });
-    expect(existsSync(depWorktree)).toBeTruthy();
+    expect(existsSync(depWorktree)).toBe(true);
 
     const branchRef = `refs/heads/${SESSION}`;
     const rootHead = git(foreignPath, ["rev-parse", "HEAD"]);
     const depHead = git(depWorktree, ["rev-parse", "HEAD"]);
     runMonke({ args: ["chop", "--force"], cwd: foreignPath, monkeHome: home });
 
-    expect(existsSync(foreignPath)).toBeFalsy();
-    expect(existsSync(depWorktree)).toBeFalsy();
+    expect(existsSync(foreignPath)).toBe(false);
+    expect(existsSync(depWorktree)).toBe(false);
     expect(() => loadSessionState(home, root, SESSION)).toThrow("Missing retained Session state");
     expect(git(root, ["rev-parse", "--verify", branchRef])).toBe(rootHead);
     expect(git(depRoot, ["rev-parse", "--verify", branchRef])).toBe(depHead);
@@ -223,7 +223,7 @@ describe("adopting an Ordinary worktree", () => {
       expect(result.error?.message).toContain(`Adopted Session worktree ${foreignPath} is missing`);
     }
 
-    expect(existsSync(path.join(home, "worktrees", "root", SESSION))).toBeFalsy();
+    expect(existsSync(path.join(home, "worktrees", "root", SESSION))).toBe(false);
   });
 
   it("rejects a worktree inside its Source checkout", () => {
@@ -238,7 +238,7 @@ describe("adopting an Ordinary worktree", () => {
     });
 
     expect(nested.error?.message).toContain("not a valid Session worktree");
-    expect(existsSync(path.join(home, "sessions"))).toBeFalsy();
+    expect(existsSync(path.join(home, "sessions"))).toBe(false);
   });
 
   it("rejects a worktree that contains Monke home through a symlinked path", () => {

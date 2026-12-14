@@ -258,7 +258,9 @@ describe("cleanup evidence from real Git worktrees", () => {
         sessionBranch: BRANCH
       });
 
-      expect(snapshot.commitPullRequests?.[0]?.ancestorOfDefault).not.toBeTruthy();
+      expect(snapshot.commitPullRequests?.[0]?.ancestorOfDefault).toBe(
+        expected.status === "unknown" ? null : false
+      );
       const result = decideCleanupEligibility(snapshot);
       expect(result).toMatchObject(expected);
       expect(
@@ -274,7 +276,7 @@ describe("cleanup evidence from real Git worktrees", () => {
     const fixture = createCommitPrFixture();
     const cache = createCleanupEvidenceCache();
     const snapshot = await collectCleanupEvidence(fixture.runtime, fixture.candidate, cache);
-    expect(snapshot.ancestorOfDefault).toBeFalsy();
+    expect(snapshot.ancestorOfDefault).toBe(false);
     expect(decideCleanupEligibility(snapshot)).toMatchObject({
       code: "merged-pr-head",
       eligible: true
@@ -373,7 +375,7 @@ describe("cleanup evidence from real Git worktrees", () => {
     expect(
       decideCleanupEligibility(await collectCleanupEvidence(fixture.runtime, fixture.candidate))
         .eligible
-    ).toBeFalsy();
+    ).toBe(false);
   });
 
   it.each([
@@ -677,7 +679,7 @@ describe("cleanup evidence from real Git worktrees", () => {
 
       const snapshot = await collectCleanupEvidence(fixture.runtime, fixture.candidate);
 
-      expect(requestedComparison).toBeTruthy();
+      expect(requestedComparison).toBe(true);
       expect(decideCleanupEligibility(snapshot)).toMatchObject({
         code,
         eligible: status === "eligible",
@@ -699,7 +701,7 @@ describe("cleanup evidence from real Git worktrees", () => {
     }
 
     const snapshot = await collectCleanupEvidence(fixture.runtime, fixture.candidate);
-    expect(snapshot.committedWorkAttempted).toBeFalsy();
+    expect(snapshot.committedWorkAttempted).toBe(false);
     expect(decideCleanupEligibility(snapshot)).toMatchObject({
       code: "dirty-worktree",
       eligible: false,
@@ -815,7 +817,7 @@ describe("cleanup evidence from real Git worktrees", () => {
         ]);
 
       const initial = await collectCleanupEvidence(fixture.runtime, fixture.candidate, cache);
-      expect(decideCleanupEligibility(initial).eligible).toBeTruthy();
+      expect(decideCleanupEligibility(initial).eligible).toBe(true);
 
       if (when === "between cached calls") {
         replaceRemote();
@@ -1027,7 +1029,7 @@ describe("cleanup evidence from real Git worktrees", () => {
           snapshot: sessionEvidence
         });
 
-        expect(report.eligibility.eligible).toBeFalsy();
+        expect(report.eligibility.eligible).toBe(false);
         expect(report.members[0]?.checks.committedWork.status).toBe("unknown");
 
         for (const output of [JSON.stringify(report), formatSessionCleanupReport(report)]) {
@@ -1085,12 +1087,12 @@ describe("cleanup evidence from real Git worktrees", () => {
 
       const cache = createCleanupEvidenceCache();
       const snapshot = await collectCleanupEvidence(fixture.runtime, fixture.candidate, cache);
-      expect(decideCleanupEligibility(snapshot).eligible).toBeFalsy();
+      expect(decideCleanupEligibility(snapshot).eligible).toBe(false);
       expect(
         decideCleanupEligibility(
           await collectCleanupEvidence(fixture.runtime, fixture.candidate, cache)
         ).eligible
-      ).toBeFalsy();
+      ).toBe(false);
     }
   );
 });

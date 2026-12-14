@@ -140,7 +140,7 @@ external:
 
     const depWorktree = getExpectedWorktreePath(home, depRoot, "heal");
     git(depRoot, ["worktree", "remove", depWorktree, "--force"]);
-    expect(existsSync(depWorktree)).toBeFalsy();
+    expect(existsSync(depWorktree)).toBe(false);
 
     runMonke({
       args: ["materialize"],
@@ -149,7 +149,7 @@ external:
       monkeHome: home
     });
 
-    expect(existsSync(depWorktree)).toBeTruthy();
+    expect(existsSync(depWorktree)).toBe(true);
     expect(read(depWorktree, ".env")).toBe("DEP_POSTGRES_PORT=10000\n");
     write(depWorktree, "services/db/.env.local", "PORT=5432\n");
     write(depWorktree, ".env", "");
@@ -250,7 +250,7 @@ apps:
     });
 
     expect(liveCleanup.stdout).toContain("Skipped:");
-    expect(existsSync(path.join(root, "cleanup.log"))).toBeFalsy();
+    expect(existsSync(path.join(root, "cleanup.log"))).toBe(false);
     const shellLogBeforeDeadCleanup = readFileSync(shLogPath, "utf-8");
 
     const worktree = getExpectedWorktreePath(home, root, "clean-command");
@@ -265,8 +265,8 @@ apps:
 
     expect(missing.stdout).toContain("Skipped:");
     expect(missing.stdout).toContain("resource-recovery-required");
-    expect(existsSync(path.join(root, "cleanup.log"))).toBeFalsy();
-    expect(existsSync(getSessionStateFilePath(home, root, "clean-command"))).toBeTruthy();
+    expect(existsSync(path.join(root, "cleanup.log"))).toBe(false);
+    expect(existsSync(getSessionStateFilePath(home, root, "clean-command"))).toBe(true);
     runMonke({
       args: ["chop", "clean-command", "--cleanup-from-source"],
       binDirectory,
@@ -454,6 +454,6 @@ apps:
       monkeHome: home
     });
     expect(read(root, "cleanup-failure.log")).toBe("mt-retry-me\nmt-retry-me\n");
-    expect(existsSync(getSessionStateFilePath(home, root, "retry-me"))).toBeFalsy();
+    expect(existsSync(getSessionStateFilePath(home, root, "retry-me"))).toBe(false);
   });
 });

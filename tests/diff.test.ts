@@ -115,7 +115,7 @@ describe("Diff", () => {
 
     await runCliAsync(["diff"], runtime);
     expect(stdout).toBe("No local changes.\n");
-    expect(overlapped).toBeTruthy();
+    expect(overlapped).toBe(true);
   });
 
   it("rejects extra diff targets and unsupported options", async () => {
@@ -209,7 +209,7 @@ describe("Diff", () => {
       selectValues: ["local"]
     });
     expect(prompt?.message).toBe("Diff base");
-    expect(existsSync(codiffLog)).toBeFalsy();
+    expect(existsSync(codiffLog)).toBe(false);
     expect(loadSessionState(home, repoRoot, "session").repos[0]?.diffBaseRef).toBeUndefined();
 
     installFakeCodiff(failingBinDirectory, { exitCode: 23 });
@@ -288,7 +288,7 @@ describe("Diff", () => {
       expect(prompt).toBeUndefined();
       expect(readFileSync(codiffLog, "utf-8")).toBe(`--branch\nrefs/heads/main\n${checkout}\n`);
 
-      expect(existsSync(path.join(home, "sessions"))).toBeFalsy();
+      expect(existsSync(path.join(home, "sessions"))).toBe(false);
     }
   );
 
@@ -325,7 +325,7 @@ describe("Diff", () => {
       const clean = await runMonkeAsync({ ...options, args: ["diff"] });
       expect(clean.stdout).toBe("No local changes.\n");
       expect(prompt).toBeUndefined();
-      expect(existsSync(codiffLog)).toBeFalsy();
+      expect(existsSync(codiffLog)).toBe(false);
 
       async function expectLocalReview() {
         writeFileSync(codiffLog, "");
@@ -345,7 +345,7 @@ describe("Diff", () => {
 
       await runMonkeAsync({ ...options, args: ["diff", "--pick"] });
       expect(prompt?.message).toBe("Diff base");
-      expect(existsSync(path.join(home, "sessions"))).toBeFalsy();
+      expect(existsSync(path.join(home, "sessions"))).toBe(false);
     }
   );
 
@@ -374,7 +374,7 @@ describe("Diff", () => {
     });
 
     expect(prompt?.message).toBe("Diff base");
-    expect(existsSync(codiffLog)).toBeFalsy();
+    expect(existsSync(codiffLog)).toBe(false);
     expect(loadSessionState(home, repoRoot, "session").repos[0]?.diffBaseRef).toBeUndefined();
   });
 
@@ -404,7 +404,7 @@ describe("Diff", () => {
     });
 
     expect(prompt?.message).toBe("Diff base");
-    expect(existsSync(codiffLog)).toBeFalsy();
+    expect(existsSync(codiffLog)).toBe(false);
     expect(loadSessionState(home, repoRoot, "session").repos[0]?.diffBaseRef).toBeUndefined();
   });
 
@@ -444,7 +444,7 @@ describe("Diff", () => {
     });
 
     expect(prompt?.message).toBe("Diff base");
-    expect(existsSync(codiffLog)).toBeFalsy();
+    expect(existsSync(codiffLog)).toBe(false);
     expect(loadSessionState(home, repoRoot, "session").repos[0]?.diffBaseRef).toBeUndefined();
   });
 
@@ -678,7 +678,7 @@ describe("Diff", () => {
       expect(readFileSync(codiffLog, "utf-8")).toBe(
         `--branch\nrefs/remotes/origin/main\n${repoRoot}\n`
       );
-      expect(existsSync(path.join(home, "sessions"))).toBeFalsy();
+      expect(existsSync(path.join(home, "sessions"))).toBe(false);
     }
   );
 
@@ -737,7 +737,7 @@ describe("Diff", () => {
     expect(result.stderr).toContain(
       "Selected Diff base refs/remotes/origin/main is no longer valid"
     );
-    expect(existsSync(codiffLog)).toBeFalsy();
+    expect(existsSync(codiffLog)).toBe(false);
     expect(loadSessionState(home, repoRoot, "session").repos[0]?.diffBaseRef).toBe(
       "refs/heads/main"
     );
@@ -870,7 +870,7 @@ describe("Diff", () => {
         monkeHome: home
       })
     ).rejects.toThrow("Diff base cancelled");
-    expect(existsSync(codiffLog)).toBeFalsy();
+    expect(existsSync(codiffLog)).toBe(false);
     expect(loadSessionState(home, repoRoot, "session").repos[0]?.diffBaseRef).toBe(
       "refs/heads/main"
     );
@@ -900,9 +900,9 @@ describe("Diff", () => {
     });
 
     expect(readFileSync(codiffLog, "utf-8")).toBe(`${ordinaryWorktree}\n`);
-    expect(existsSync(brewLog)).toBeFalsy();
-    expect(existsSync(shellDirective)).toBeFalsy();
-    expect(existsSync(path.join(home, "swing-history"))).toBeFalsy();
+    expect(existsSync(brewLog)).toBe(false);
+    expect(existsSync(shellDirective)).toBe(false);
+    expect(existsSync(path.join(home, "swing-history"))).toBe(false);
 
     const traceEvent = object({ event: string(), name: string().optional() });
 
@@ -1136,7 +1136,7 @@ describe("Diff", () => {
     });
 
     expect(prompts).toHaveLength(2);
-    expect(existsSync(codiffLog)).toBeFalsy();
+    expect(existsSync(codiffLog)).toBe(false);
     expect(result.stderr).toContain(
       "Selected Diff base racy (committed base) is no longer valid; choose another Diff base."
     );
@@ -1193,7 +1193,7 @@ await runCliAsync(["diff", "--pick"], createTestRuntime({
       stdio: "inherit"
     });
 
-    await expect.poll(() => existsSync(ready), { timeout: 5000 }).toBeTruthy();
+    await expect.poll(() => existsSync(ready), { timeout: 5000 }).toBe(true);
     await runMonkeAsync({
       args: ["diff", "--pick"],
       binDirectory,

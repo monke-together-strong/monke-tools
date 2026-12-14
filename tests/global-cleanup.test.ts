@@ -132,7 +132,7 @@ describe("global Session cleanup", () => {
       },
       unownedWorktrees: []
     });
-    expect(existsSync(home)).toBeFalsy();
+    expect(existsSync(home)).toBe(false);
   });
 
   function fixture() {
@@ -308,8 +308,8 @@ describe("global Session cleanup", () => {
       expect(files(f.cwd)).toStrictEqual(removed);
       const execution = await f.run();
       expect(execution.report.sessions[0]?.outcome).toBe("skipped");
-      expect(existsSync(path.join(f.root, "released"))).toBeFalsy();
-      expect(existsSync(getSessionStateFilePath(f.home, f.root, "feature/resources"))).toBeTruthy();
+      expect(existsSync(path.join(f.root, "released"))).toBe(false);
+      expect(existsSync(getSessionStateFilePath(f.home, f.root, "feature/resources"))).toBe(true);
     }
 
     rmSync(f.worktree, { recursive: true });
@@ -346,8 +346,8 @@ describe("global Session cleanup", () => {
     expect(JSON.parse(readFileSync(path.join(f.root, "recovered"), "utf-8"))).toStrictEqual({
       SLOT: "allocated"
     });
-    expect(existsSync(path.join(f.root, "released"))).toBeFalsy();
-    expect(existsSync(checkoutResourceFile(f.home, f.root, f.worktree))).toBeFalsy();
+    expect(existsSync(path.join(f.root, "released"))).toBe(false);
+    expect(existsSync(checkoutResourceFile(f.home, f.root, f.worktree))).toBe(false);
   }, 30_000);
 
   it("reports only pending allocations after a partial release and resumes them in reverse order", async () => {
@@ -389,7 +389,7 @@ export function release({owner, outputs}) {
       },
       outcome: "failed"
     });
-    expect(existsSync(f.worktree)).toBeTruthy();
+    expect(existsSync(f.worktree)).toBe(true);
     expect(readFileSync(path.join(f.root, "releases"), "utf-8")).toBe("second\n");
     write(f.root, "allow-release", "yes");
     const retry = await f.run();
@@ -475,7 +475,7 @@ export function release({owner, outputs}) {
       expect.objectContaining({ worktreePath: worktree })
     );
     expect(files(f.cwd)).toStrictEqual(before);
-    expect(existsSync(f.home)).toBeFalsy();
+    expect(existsSync(f.home)).toBe(false);
   });
 
   it.each(["missing", "unavailable"])(
@@ -498,10 +498,10 @@ export function release({owner, outputs}) {
         worktreeCount: null
       });
       expect(result.report.summary).toMatchObject({ removedWorktrees: 0, sourcesSkipped: 1 });
-      expect(state.repos.every((repo) => existsSync(repo.worktreePath))).toBeTruthy();
-      expect(
-        existsSync(getSessionStateFilePath(f.home, state.rootSourceRoot, state.session))
-      ).toBeTruthy();
+      expect(state.repos.every((repo) => existsSync(repo.worktreePath))).toBe(true);
+      expect(existsSync(getSessionStateFilePath(f.home, state.rootSourceRoot, state.session))).toBe(
+        true
+      );
     }
   );
 
@@ -514,7 +514,7 @@ export function release({owner, outputs}) {
     await expect(runCliAsync(["cleanup", "--recover-with", command], f.runtime)).rejects.toThrow(
       message
     );
-    expect(state.repos.every((repo) => existsSync(repo.worktreePath))).toBeTruthy();
+    expect(state.repos.every((repo) => existsSync(repo.worktreePath))).toBe(true);
   });
 
   it("selects a Session whose recorded member path is lexically equivalent to the target", async () => {
@@ -532,8 +532,8 @@ export function release({owner, outputs}) {
     expect(result.error).toBeUndefined();
     expect(result.report.sessions).toHaveLength(1);
     expect(result.report.sessions[0]?.outcome).toBe("cleaned");
-    expect(state.repos.every((repo) => !existsSync(repo.worktreePath))).toBeTruthy();
-    expect(untouched.repos.every((repo) => existsSync(repo.worktreePath))).toBeTruthy();
+    expect(state.repos.every((repo) => !existsSync(repo.worktreePath))).toBe(true);
+    expect(untouched.repos.every((repo) => existsSync(repo.worktreePath))).toBe(true);
   }, 15_000);
 
   it("reports missing cleanup worktrees and runs explicitly selected recovery with saved resources", async () => {
@@ -560,7 +560,7 @@ export function release({owner, outputs}) {
     expect(readFileSync(path.join(root.sourceRoot, "recovery.txt"), "utf-8")).toBe(
       root.worktreePath
     );
-    expect(existsSync(state.repos[0]?.worktreePath ?? "")).toBeFalsy();
+    expect(existsSync(state.repos[0]?.worktreePath ?? "")).toBe(false);
   }, 15_000);
 
   it("archives untracked files before removal and keeps tracked edits blocked", async () => {
@@ -587,8 +587,8 @@ export function release({owner, outputs}) {
     expect(files(f.cwd)).toStrictEqual(before);
     const result = await f.run(false, f.cwd, ["--archive-untracked"]);
     expect(result.error).toBeUndefined();
-    expect(existsSync(member.worktreePath)).toBeFalsy();
-    expect(existsSync(blockedMember.worktreePath)).toBeTruthy();
+    expect(existsSync(member.worktreePath)).toBe(false);
+    expect(existsSync(blockedMember.worktreePath)).toBe(true);
     const archives = path.join(f.home, "archives", "cleanup");
     const manifests = readdirSync(archives).map((name) => path.join(archives, name));
     expect(manifests).toHaveLength(1);
@@ -624,8 +624,8 @@ export function release({owner, outputs}) {
     ]);
 
     expect(result.error).toBeUndefined();
-    expect(existsSync(selected)).toBeFalsy();
-    expect(existsSync(untouched)).toBeTruthy();
+    expect(existsSync(selected)).toBe(false);
+    expect(existsSync(untouched)).toBe(true);
     expect(result.report.unownedWorktrees).toContainEqual(
       expect.objectContaining({
         outcome: "skipped",
@@ -739,7 +739,7 @@ export function release({owner, outputs}) {
       expect(row?.outcome).toBe("skipped");
       expect(row?.reason).toContain(reason);
       expect(list).toContain(dir);
-      expect(existsSync(registration)).toBeTruthy();
+      expect(existsSync(registration)).toBe(true);
     }
 
     expect(git(f.root, [`--git-dir=${stagedIndex}`, "show", ":tracked.txt"])).toBe(
@@ -766,7 +766,7 @@ export function release({owner, outputs}) {
 
     const result = await f.run(false, f.root, [selected, "--include-unowned"]);
     expect(git(f.root, ["worktree", "list", "--porcelain"])).toContain(selected);
-    expect(existsSync(admin)).toBeTruthy();
+    expect(existsSync(admin)).toBe(true);
     expect(result.report.unownedWorktrees).toContainEqual(
       expect.objectContaining({
         outcome: "skipped",
@@ -798,10 +798,10 @@ export function release({owner, outputs}) {
       expect(readFileSync(path.join(member.worktreePath, "notes.md"), "utf-8")).toBe(
         "must survive\n"
       );
-      expect(existsSync(root.worktreePath)).toBeTruthy();
-      expect(
-        existsSync(getSessionStateFilePath(f.home, state.rootSourceRoot, state.session))
-      ).toBeTruthy();
+      expect(existsSync(root.worktreePath)).toBe(true);
+      expect(existsSync(getSessionStateFilePath(f.home, state.rootSourceRoot, state.session))).toBe(
+        true
+      );
     },
     15_000
   );
@@ -875,7 +875,7 @@ export function release({owner, outputs}) {
     expect(result.report.unavailableSources).toStrictEqual(
       kind.endsWith("unavailable") ? [invocation] : []
     );
-    expect(existsSync(selected)).toBeTruthy();
+    expect(existsSync(selected)).toBe(true);
     expect(readFileSync(path.join(nested, "unfinished.txt"), "utf-8")).toBe("unique work");
     expect(result.report.unownedWorktrees).not.toContainEqual(
       expect.objectContaining({
@@ -954,8 +954,8 @@ export function release({owner, outputs}) {
     expect(git(repo.sourceRoot, [`--git-dir=${admin}`, "show", ":unique.txt"])).toBe(
       "recoverable work"
     );
-    expect(existsSync(getSessionStateFilePath(f.home, f.root, state.session))).toBeTruthy();
-    expect(existsSync(state.repos.at(-1)?.worktreePath ?? "")).toBeTruthy();
+    expect(existsSync(getSessionStateFilePath(f.home, f.root, state.session))).toBe(true);
+    expect(existsSync(state.repos.at(-1)?.worktreePath ?? "")).toBe(true);
   });
 
   it.each(["source", "worktree"])(
@@ -996,7 +996,7 @@ export function release({owner, outputs}) {
       const result = await f.run(false, invocation, [root.worktreePath]);
       expect(readFileSync(path.join(nested, "unfinished.txt"), "utf-8")).toBe("unique work");
       expect(result.report.sessions[0]?.outcome).toBe("skipped");
-      expect(existsSync(getSessionStateFilePath(f.home, f.root, state.session))).toBeTruthy();
+      expect(existsSync(getSessionStateFilePath(f.home, f.root, state.session))).toBe(true);
     }
   );
 
@@ -1037,11 +1037,11 @@ export function release({owner, outputs}) {
         expect.objectContaining({ outcome: "failed", worktreePath: idle })
       ])
     );
-    expect(existsSync(busy)).toBeTruthy();
-    expect(existsSync(idle)).toBeTruthy();
-    expect(alive(busyPid)).toBeTruthy();
+    expect(existsSync(busy)).toBe(true);
+    expect(existsSync(idle)).toBe(true);
+    expect(alive(busyPid)).toBe(true);
     ok(newPid !== undefined);
-    expect(alive(newPid)).toBeTruthy();
+    expect(alive(newPid)).toBe(true);
   }, 15_000);
 
   it("retains an open PR blocker in archive readiness even with a missing sibling", async () => {
@@ -1082,7 +1082,7 @@ export function release({owner, outputs}) {
       });
     }
 
-    expect(roots.every((dir) => existsSync(dir))).toBeTruthy();
+    expect(roots.every((dir) => existsSync(dir))).toBe(true);
   }, 15_000);
 
   it.each([false, true])(
@@ -1136,7 +1136,7 @@ export function release({owner, outputs}) {
         expect(output).not.toContain("Authorization:");
       }
 
-      expect(existsSync(selected)).toBeTruthy();
+      expect(existsSync(selected)).toBe(true);
     }
   );
 
@@ -1155,7 +1155,7 @@ export function release({owner, outputs}) {
         command
       ]);
 
-      expect(existsSync(selected)).toBeTruthy();
+      expect(existsSync(selected)).toBe(true);
       expect(result.report.unownedWorktrees).toStrictEqual(
         expect.arrayContaining([
           expect.objectContaining({ outcome: "failed", worktreePath: selected })
@@ -1221,19 +1221,19 @@ export function release({owner, outputs}) {
     expect(result.report.summary).toMatchObject({ registeredWorktrees: 4, removedWorktrees: 3 });
 
     for (const state of [a, b]) {
-      expect(
-        existsSync(getSessionStateFilePath(f.home, state.rootSourceRoot, state.session))
-      ).toBeFalsy();
+      expect(existsSync(getSessionStateFilePath(f.home, state.rootSourceRoot, state.session))).toBe(
+        false
+      );
 
       for (const repo of state.repos) {
-        expect(existsSync(repo.worktreePath)).toBeFalsy();
+        expect(existsSync(repo.worktreePath)).toBe(false);
         expect(git(repo.sourceRoot, ["rev-parse", "--verify", state.session])).toBe(
           tips.get(repo.sourceRoot)
         );
       }
     }
 
-    expect(existsSync(unowned)).toBeTruthy();
+    expect(existsSync(unowned)).toBe(true);
   }, 30_000);
 
   it("leads human output with a summary and hides skipped Sessions with --eligible", async () => {
@@ -1287,7 +1287,7 @@ export function release({owner, outputs}) {
     expect(result.report.sessions.map((row) => row.outcome)).toStrictEqual(["skipped", "skipped"]);
 
     for (const repo of [...clean.repos, ...preserved.repos]) {
-      expect(existsSync(repo.worktreePath)).toBeTruthy();
+      expect(existsSync(repo.worktreePath)).toBe(true);
     }
 
     // Ignore Monke home here because execution can create its lock there.
@@ -1316,7 +1316,7 @@ export function release({owner, outputs}) {
     expect(readFileSync(path.join(f.home, "lock"), "utf-8")).toBe(contents);
 
     for (const repo of state.repos) {
-      expect(existsSync(repo.worktreePath)).toBeTruthy();
+      expect(existsSync(repo.worktreePath)).toBe(true);
     }
   }, 30_000);
 
@@ -1336,7 +1336,7 @@ export function release({owner, outputs}) {
     expect(readFileSync(path.join(f.home, "lock"), "utf-8")).toBe("replacement lock");
 
     for (const repo of state.repos) {
-      expect(existsSync(repo.worktreePath)).toBeTruthy();
+      expect(existsSync(repo.worktreePath)).toBe(true);
     }
   }, 30_000);
 
@@ -1461,7 +1461,7 @@ export function release({owner, outputs}) {
       expect(result.error).toBeUndefined();
 
       for (const member of [pid, ...descendants]) {
-        expect(alive(member), `pid ${member} should be stopped`).toBeFalsy();
+        expect(alive(member), `pid ${member} should be stopped`).toBe(false);
       }
 
       expect(existsSync(termMarker)).toBe(!forceKill);
@@ -1471,7 +1471,7 @@ export function release({owner, outputs}) {
         sourceRoot: dependency.sourceRoot,
         step: "process-stop"
       });
-      expect(existsSync(dependency.worktreePath)).toBeFalsy();
+      expect(existsSync(dependency.worktreePath)).toBe(false);
     },
     30_000
   );
@@ -1491,10 +1491,10 @@ export function release({owner, outputs}) {
     expect(result.report.sessions[0]?.execution.message).toContain("is in use");
 
     for (const member of state.repos) {
-      expect(existsSync(member.worktreePath)).toBeTruthy();
+      expect(existsSync(member.worktreePath)).toBe(true);
     }
 
-    expect(existsSync(getSessionStateFilePath(f.home, f.root, state.session))).toBeTruthy();
+    expect(existsSync(getSessionStateFilePath(f.home, f.root, state.session))).toBe(true);
   }, 30_000);
 
   it("retains the Session before any effect for recent attached and unattached processes", async () => {
@@ -1512,7 +1512,7 @@ export function release({owner, outputs}) {
 
     for (const { pid, state } of active) {
       const row = result.report.sessions.find((entry) => entry.session === state.session);
-      expect(alive(pid)).toBeTruthy();
+      expect(alive(pid)).toBe(true);
       expect(row).toMatchObject({
         execution: { outcome: "skipped", step: "process-stop" },
         outcome: "skipped"
@@ -1520,10 +1520,10 @@ export function release({owner, outputs}) {
       expect(row?.execution.message).toContain("is in use");
 
       for (const repo of state.repos) {
-        expect(existsSync(repo.worktreePath)).toBeTruthy();
+        expect(existsSync(repo.worktreePath)).toBe(true);
       }
 
-      expect(existsSync(getSessionStateFilePath(f.home, f.root, state.session))).toBeTruthy();
+      expect(existsSync(getSessionStateFilePath(f.home, f.root, state.session))).toBe(true);
     }
   }, 30_000);
 
@@ -1533,7 +1533,7 @@ export function release({owner, outputs}) {
     git(f.root, ["worktree", "add", "-b", "ordinary", selected]);
     ageWorktree(selected);
     const pid = processIn(selected, true);
-    await expect.poll(() => alive(pid)).toBeTruthy();
+    await expect.poll(() => alive(pid)).toBe(true);
     ageProcess(f.runtime, pid, 2);
     const original = f.runtime.exec;
     f.runtime.exec = (command, args, options) =>
@@ -1548,9 +1548,9 @@ export function release({owner, outputs}) {
       "touch recovery-started"
     ]);
 
-    expect(existsSync(path.join(f.root, "recovery-started"))).toBeFalsy();
-    expect(existsSync(selected)).toBeTruthy();
-    expect(alive(pid)).toBeTruthy();
+    expect(existsSync(path.join(f.root, "recovery-started"))).toBe(false);
+    expect(existsSync(selected)).toBe(true);
+    expect(alive(pid)).toBe(true);
     expect(result.report.exitCode).toBe(1);
   }, 30_000);
 
@@ -1565,7 +1565,7 @@ export function release({owner, outputs}) {
       git(f.root, ["worktree", "add", "-b", "ordinary", ordinary]);
       ageWorktree(ordinary);
       const pids = [processIn(root.worktreePath, true), processIn(ordinary, true)];
-      await expect.poll(() => pids.every(alive)).toBeTruthy();
+      await expect.poll(() => pids.every(alive)).toBe(true);
       const original = f.runtime.exec;
       f.runtime.exec = (command, args, options) =>
         command === failedCommand
@@ -1598,11 +1598,11 @@ export function release({owner, outputs}) {
       );
 
       for (const candidate of [...state.repos.map((repo) => repo.worktreePath), ordinary]) {
-        expect(existsSync(candidate)).toBeTruthy();
+        expect(existsSync(candidate)).toBe(true);
       }
 
-      expect(pids.every(alive)).toBeTruthy();
-      expect(existsSync(getSessionStateFilePath(f.home, f.root, state.session))).toBeTruthy();
+      expect(pids.every(alive)).toBe(true);
+      expect(existsSync(getSessionStateFilePath(f.home, f.root, state.session))).toBe(true);
     },
     30_000
   );
@@ -1628,14 +1628,14 @@ export function release({owner, outputs}) {
 
       const result = await f.run(false, f.cwd, [repo.worktreePath, "--recover-with", "true"]);
       ok(pid !== undefined);
-      expect(alive(pid)).toBeTruthy();
+      expect(alive(pid)).toBe(true);
       expect(result.report.sessions[0]?.outcome).toBe("failed");
 
       for (const candidate of state.repos) {
-        expect(existsSync(candidate.worktreePath)).toBeTruthy();
+        expect(existsSync(candidate.worktreePath)).toBe(true);
       }
 
-      expect(existsSync(getSessionStateFilePath(f.home, f.root, state.session))).toBeTruthy();
+      expect(existsSync(getSessionStateFilePath(f.home, f.root, state.session))).toBe(true);
     },
     30_000
   );
@@ -1653,12 +1653,12 @@ export function release({owner, outputs}) {
     ageProcess(f.runtime, pid, 30);
     const result = await f.run();
     expect(result.error).toBeUndefined();
-    expect(alive(pid)).toBeTruthy();
+    expect(alive(pid)).toBe(true);
     expect(result.report.sessions[0]).toMatchObject({ outcome: "cleaned" });
     expect(result.report.sessions[0]?.execution.completedActions?.[0]?.step).not.toBe(
       "process-stop"
     );
-    expect(existsSync(dependency.worktreePath)).toBeFalsy();
+    expect(existsSync(dependency.worktreePath)).toBe(false);
   }, 30_000);
 
   it("reports completed work, retains state, and retries the remaining worktree after removal failure", async () => {
@@ -1687,7 +1687,7 @@ export function release({owner, outputs}) {
       },
       outcome: "failed"
     });
-    expect(existsSync(getSessionStateFilePath(f.home, f.root, state.session))).toBeTruthy();
+    expect(existsSync(getSessionStateFilePath(f.home, f.root, state.session))).toBe(true);
     f.runtime.exec = original;
     const retry = await f.run();
     expect(retry.error).toBeUndefined();
@@ -1758,7 +1758,7 @@ export function release({owner, outputs}) {
     expect(failed?.execution.retryCleanupActions).toHaveLength(2);
 
     for (const repo of state.repos) {
-      expect(existsSync(repo.worktreePath)).toBeTruthy();
+      expect(existsSync(repo.worktreePath)).toBe(true);
     }
 
     expect(result.report.sessions.find((row) => row.session === independent.session)?.outcome).toBe(
@@ -1810,7 +1810,7 @@ export function release({owner, outputs}) {
     );
 
     for (const repo of later.repos) {
-      expect(existsSync(repo.worktreePath)).toBeTruthy();
+      expect(existsSync(repo.worktreePath)).toBe(true);
     }
   }, 30_000);
 
@@ -1866,10 +1866,10 @@ export function release({owner, outputs}) {
       );
 
       for (const repo of state.repos) {
-        expect(existsSync(repo.worktreePath)).toBeFalsy();
+        expect(existsSync(repo.worktreePath)).toBe(false);
       }
 
-      expect(existsSync(getSessionStateFilePath(f.home, f.root, state.session))).toBeFalsy();
+      expect(existsSync(getSessionStateFilePath(f.home, f.root, state.session))).toBe(false);
       expect(row?.execution.completedActions).toStrictEqual(row?.plannedActions);
       expect(row?.execution.completedActions).toStrictEqual(
         preview.report.sessions[0]?.plannedActions
@@ -1940,7 +1940,7 @@ export function release({owner, outputs}) {
     });
     const row = preview.report.sessions.find((session) => session.session === dead.session);
     expect(row?.outcome).toBe("skipped");
-    expect(row?.inspectionFailed).toBeFalsy();
+    expect(row?.inspectionFailed).toBe(false);
     expect(row?.reasons.map((reason) => reason.code)).toStrictEqual(["source-missing"]);
     expect(row?.members[0]?.checks.local.status).toBe("blocked");
     const result = await f.run();
@@ -1948,9 +1948,9 @@ export function release({owner, outputs}) {
     expect(
       result.report.sessions.find((session) => session.session === clean.session)?.outcome
     ).toBe("cleaned");
-    expect(
-      existsSync(getSessionStateFilePath(f.home, dead.rootSourceRoot, dead.session))
-    ).toBeTruthy();
+    expect(existsSync(getSessionStateFilePath(f.home, dead.rootSourceRoot, dead.session))).toBe(
+      true
+    );
   }, 30_000);
 
   it("retains Sessions for an unavailable Source until overlap can be ruled out", async () => {
@@ -1992,8 +1992,8 @@ export function release({owner, outputs}) {
     const result = await f.run();
     expect(result.error).toBeUndefined();
     expect(result.report.sessions[0]?.outcome).toBe("cleaned");
-    expect(existsSync(path.join(f.home, "lock"))).toBeFalsy();
-    expect(existsSync(path.join(f.home, "lock.reclaim"))).toBeTruthy();
+    expect(existsSync(path.join(f.home, "lock"))).toBe(false);
+    expect(existsSync(path.join(f.home, "lock.reclaim"))).toBe(true);
   }, 30_000);
 
   it("does not hide unknown member evidence behind dirty or held Sessions in either mode", async () => {
@@ -2025,7 +2025,7 @@ export function release({owner, outputs}) {
     }
 
     for (const repo of [...dirty.repos, ...held.repos]) {
-      expect(existsSync(repo.worktreePath)).toBeTruthy();
+      expect(existsSync(repo.worktreePath)).toBe(true);
     }
   }, 30_000);
 
@@ -2047,7 +2047,7 @@ export function release({owner, outputs}) {
     expect(result.report.sessions[0]?.outcome).toBe("cleaned");
 
     for (const repo of state.repos) {
-      expect(existsSync(repo.worktreePath)).toBeFalsy();
+      expect(existsSync(repo.worktreePath)).toBe(false);
     }
   }, 30_000);
 
@@ -2080,7 +2080,7 @@ export function release({owner, outputs}) {
     );
 
     for (const repo of state.repos) {
-      expect(existsSync(repo.worktreePath)).toBeTruthy();
+      expect(existsSync(repo.worktreePath)).toBe(true);
     }
   }, 30_000);
 
@@ -2113,7 +2113,7 @@ export function release({owner, outputs}) {
     );
 
     for (const repo of state.repos) {
-      expect(existsSync(repo.worktreePath)).toBeTruthy();
+      expect(existsSync(repo.worktreePath)).toBe(true);
     }
   }, 30_000);
 
@@ -2177,7 +2177,7 @@ export function release({owner, outputs}) {
       expect(retainedTip).toBe(failure === "write-failure" ? "" : competingTip);
 
       for (const repo of state.repos) {
-        expect(existsSync(repo.worktreePath)).toBeTruthy();
+        expect(existsSync(repo.worktreePath)).toBe(true);
       }
     },
     30_000
@@ -2212,7 +2212,7 @@ export function release({owner, outputs}) {
     expect(git(dependency.sourceRoot, ["rev-parse", `refs/monke/retained/${head}`])).toBe(head);
 
     for (const repo of state.repos) {
-      expect(existsSync(repo.worktreePath)).toBeTruthy();
+      expect(existsSync(repo.worktreePath)).toBe(true);
     }
   }, 30_000);
 
@@ -2248,7 +2248,7 @@ export function release({owner, outputs}) {
     expect(result.report.sessions[0]?.outcome).toBe("cleaned");
 
     for (const repo of state.repos) {
-      expect(existsSync(repo.worktreePath)).toBeFalsy();
+      expect(existsSync(repo.worktreePath)).toBe(false);
     }
   }, 30_000);
 });

@@ -219,7 +219,7 @@ Follow the [shared rules][shared].
         "This Team coding baseline is required for all reviews.\n\n" +
           "Repository AGENTS.md and CODING_STANDARDS.md may add stricter or more specific rules; the Team coding baseline takes precedence on conflicts."
       )
-    ).toBeTruthy();
+    ).toBe(true);
     expect(baseline?.instructions).toContain("# Team baseline");
     expect(baseline?.instructions).toContain(
       "Source: skills/references/imported/shared.md\n\n# Shared rules\n\n- Prefer narrow interfaces."

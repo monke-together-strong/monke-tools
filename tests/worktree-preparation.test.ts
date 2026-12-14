@@ -82,12 +82,12 @@ describe("Worktree preparation", () => {
     );
 
     for (const entry of retained) {
-      expect(existsSync(path.join(entry.admin, "index"))).toBeTruthy();
+      expect(existsSync(path.join(entry.admin, "index"))).toBe(true);
       expect(readFileSync(path.join(entry.admin, "index"))).toStrictEqual(entry.index);
       expect(git(sourceRoot, [`--git-dir=${entry.admin}`, "show", ":note.txt"])).toBe(
         `${entry.branch} staged copy`
       );
-      expect(existsSync(entry.worktree)).toBeFalsy();
+      expect(existsSync(entry.worktree)).toBe(false);
     }
   });
 

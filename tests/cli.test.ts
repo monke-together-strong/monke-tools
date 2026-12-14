@@ -38,7 +38,7 @@ describe("CLI", () => {
     expect(result.status).toBe(0);
     expect(result.stdout).toBe(`${home}\n`);
     expect(result.stderr).toBe("");
-    expect(existsSync(home)).toBeFalsy();
+    expect(existsSync(home)).toBe(false);
   });
 
   it("resolves a relative MONKE_HOME against the current directory for mt home", () => {

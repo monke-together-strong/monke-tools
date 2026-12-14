@@ -216,10 +216,10 @@ apps: {}
 
     runMonke({ args: ["chop", "retained", "--force"], cwd: repoRoot, monkeHome: home });
 
-    expect(existsSync(oldCleanupMarker)).toBeTruthy();
-    expect(existsSync(newCleanupMarker)).toBeFalsy();
-    expect(existsSync(newEffectMarker)).toBeFalsy();
-    expect(existsSync(getSessionStateFilePath(home, repoRoot, "retained"))).toBeFalsy();
+    expect(existsSync(oldCleanupMarker)).toBe(true);
+    expect(existsSync(newCleanupMarker)).toBe(false);
+    expect(existsSync(newEffectMarker)).toBe(false);
+    expect(existsSync(getSessionStateFilePath(home, repoRoot, "retained"))).toBe(false);
   });
 });
 

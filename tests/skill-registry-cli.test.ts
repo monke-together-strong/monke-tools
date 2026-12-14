@@ -365,8 +365,8 @@ describe("Skill import registry CLI", () => {
       expect(read(registry, storePath)).toBe(accepted.store);
       expect(read(registry, "skills/.monke-restored.json")).toBe(accepted.marker);
       expect(read(registry, "skills/imported/base/SKILL.md")).toBe(accepted.guidance);
-      expect(existsSync(path.join(registry, "skills/imported", slug, "support.md"))).toBeFalsy();
-      expect(existsSync(path.join(registry, "skills/imported/invalid"))).toBeFalsy();
+      expect(existsSync(path.join(registry, "skills/imported", slug, "support.md"))).toBe(false);
+      expect(existsSync(path.join(registry, "skills/imported/invalid"))).toBe(false);
     }
   );
 
@@ -644,9 +644,9 @@ describe("Skill import registry CLI", () => {
       );
       await runCliAsync(["skills", "remove", `${external}#HEAD`], fixture.runtime);
       await runCliAsync(command, fixture.runtime);
-      expect(
-        existsSync(path.join(fixture.registry, "skills/references/imported/base"))
-      ).toBeFalsy();
+      expect(existsSync(path.join(fixture.registry, "skills/references/imported/base"))).toBe(
+        false
+      );
       const ownEntry = path.join(fixture.installed.codex, "own/SKILL.md");
       expect(existsSync(ownEntry)).toBe(action !== "remove");
       const ownContent = existsSync(ownEntry) ? readFileSync(ownEntry, "utf-8") : "";
@@ -724,9 +724,9 @@ done
         git(publisher, ["add", "-A"]);
         git(publisher, ["commit", "-m", "Replace declared reference with own skill"]);
         await runCliAsync(readd ? add : ["skills", "update"], fixture.runtime);
-        expect(
-          existsSync(path.join(fixture.registry, "skills/references/imported/base"))
-        ).toBeFalsy();
+        expect(existsSync(path.join(fixture.registry, "skills/references/imported/base"))).toBe(
+          false
+        );
         expect(read(fixture.installed.codex, "base/SKILL.md")).toContain(
           "Owned base instructions."
         );
@@ -772,7 +772,7 @@ done
       });
       expect(
         existsSync(path.join(fixture.registry, "skills/references/imported/fancy-author"))
-      ).toBeFalsy();
+      ).toBe(false);
       rmSync(path.join(fixture.registry, "skills/imported/fancy-author"), { recursive: true });
       await runCliAsync(["skills", "update"], fixture.runtime);
       expect(read(fixture.installed.codex, "fancy-author/SKILL.md")).toContain(expected);
@@ -793,7 +793,7 @@ done
       await expect(runCliAsync(command, fixture.runtime)).rejects.toThrow(/fancy-author/u);
       expect(read(fixture.registry, "skills.lock.json")).toBe(acceptedRegistry);
       expect(read(fixture.installed.codex, "fancy-author/SKILL.md")).toBe(acceptedGuidance);
-      expect(existsSync(path.join(fixture.installed.codex, "unrelated"))).toBeFalsy();
+      expect(existsSync(path.join(fixture.installed.codex, "unrelated"))).toBe(false);
     }
   );
 
@@ -862,8 +862,8 @@ done
         /Selected skills not found.*missing-course-skill/u
       );
       expect(readImportRecipeStore(registry).recipes).toStrictEqual([]);
-      expect(existsSync(path.join(installed, "fancy-author"))).toBeFalsy();
-      expect(existsSync(path.join(installed, "course-import"))).toBeFalsy();
+      expect(existsSync(path.join(installed, "fancy-author"))).toBe(false);
+      expect(existsSync(path.join(installed, "course-import"))).toBe(false);
 
       await runCliAsync([...add, "--skill", ...selection], runtime);
 
@@ -896,7 +896,7 @@ done
       ).rejects.toThrow(/Selected skills not found.*fancy-author/u);
       expect(read(registry, "skills.lock.json")).toBe(acceptedRegistry);
       expect(read(registry, "skills/.monke-restored.json")).toBe(acceptedMarker);
-      expect(existsSync(path.join(installed, "missing-course-skill"))).toBeFalsy();
+      expect(existsSync(path.join(installed, "missing-course-skill"))).toBe(false);
     }
   );
 
@@ -956,7 +956,7 @@ done
       const explicit = [...add, "--skill", "internal"];
       await expect(runCliAsync(explicit, runtime)).rejects.toThrow(/internal.*collides/u);
       expect(readImportRecipeStore(registry).recipes).toStrictEqual([]);
-      expect(existsSync(path.join(installed, "internal"))).toBeFalsy();
+      expect(existsSync(path.join(installed, "internal"))).toBe(false);
       await runCliAsync(add, runtime);
       expect(read(installed, "internal/SKILL.md")).toContain("Declared guidance.");
       await runCliAsync(
@@ -1308,7 +1308,7 @@ done
       "Pinned support asset.\n"
     );
     expect(read(registry, "skills/imported/course/SKILL.md")).toContain("Declared guidance.");
-    expect(existsSync(path.join(registry, "skills/imported/internal"))).toBeFalsy();
+    expect(existsSync(path.join(registry, "skills/imported/internal"))).toBe(false);
   });
 
   it.each(["git", "link"] as const)(
@@ -1359,7 +1359,7 @@ done
       expect(read(fixture.installed.codex, "selected-import/SKILL.md")).toContain(
         "Selected import."
       );
-      expect(existsSync(path.join(fixture.installed.codex, "own-skill"))).toBeFalsy();
+      expect(existsSync(path.join(fixture.installed.codex, "own-skill"))).toBe(false);
       expect(existsSync(path.join(publisher, "skills/imported/selected-import/SKILL.md"))).toBe(
         kind === "link"
       );
@@ -1405,7 +1405,7 @@ done
       runCliAsync(["skills", "add", `${publisher}#HEAD`, "--skill", "collision"], fixture.runtime)
     ).rejects.toThrow(/collision.*collides/u);
     expect(readImportRecipeStore(fixture.registry).recipes).toStrictEqual([]);
-    expect(existsSync(path.join(fixture.installed.codex, "collision"))).toBeFalsy();
+    expect(existsSync(path.join(fixture.installed.codex, "collision"))).toBe(false);
   });
 
   it("lets a publisher publish only declared imports without resolving another level", async () => {
@@ -1435,7 +1435,7 @@ done
 
     await runCliAsync(["skills", "add", `${publisher}#HEAD`], fixture.runtime);
     expect(read(fixture.installed.codex, "selected-import/SKILL.md")).toContain("One level only.");
-    expect(existsSync(path.join(fixture.installed.codex, "unwanted-nested"))).toBeFalsy();
+    expect(existsSync(path.join(fixture.installed.codex, "unwanted-nested"))).toBe(false);
   });
 
   it.each([
@@ -1643,7 +1643,7 @@ done
       expect(read(fixture.registry, "skills/references/imported/base/MAIN.md")).toBe(
         "Accepted base.\n"
       );
-      expect(existsSync(path.join(fixture.registry, "skills/imported/base"))).toBeFalsy();
+      expect(existsSync(path.join(fixture.registry, "skills/imported/base"))).toBe(false);
     }
   );
 
@@ -1760,9 +1760,7 @@ done
       );
       expect(read(fixture.registry, "skills.lock.json") === lock).toBe(!succeeds);
       expect(read(fixture.registry, "skills/.monke-restored.json") === marker).toBe(!succeeds);
-      expect(
-        readImportRecipeStore(fixture.registry).recipes[0]?.disableModelInvocation
-      ).toBeTruthy();
+      expect(readImportRecipeStore(fixture.registry).recipes[0]?.disableModelInvocation).toBe(true);
     }
   );
 
@@ -2019,7 +2017,7 @@ done
           ["skills", "add", source, ...flags, "--replace", "--skill", "color"],
           runtime
         );
-        expect(existsSync(path.join(installed, "typography"))).toBeFalsy();
+        expect(existsSync(path.join(installed, "typography"))).toBe(false);
         expect(read(installed, "color/SKILL.md")).toContain("Color instructions.");
 
         const beforeUpdate = stdout.length;
@@ -2190,7 +2188,7 @@ cp -R ${shellQuote(path.join(upstream, "course/skills/typography"))} .agents/ski
         );
         await runCliAsync(["skills", "remove", expectedSource], fixture.runtime);
         await runInstallSkillsLocked(fixture.runtime, fixture.guidance);
-        expect(existsSync(path.join(fixture.installed.codex, "typography"))).toBeFalsy();
+        expect(existsSync(path.join(fixture.installed.codex, "typography"))).toBe(false);
       } finally {
         vi.unstubAllEnvs();
       }
@@ -2424,8 +2422,8 @@ cp -R ${shellQuote(path.join(upstream, "course/skills/typography"))} .agents/ski
     await expect(runCliAsync(["skills", "create", scenario.name], fixture.runtime)).rejects.toThrow(
       scenario.error
     );
-    expect(existsSync(fixture.registry)).toBeFalsy();
-    expect(existsSync(path.join(fixture.monkeHome, "skill-sources", scenario.name))).toBeFalsy();
+    expect(existsSync(fixture.registry)).toBe(false);
+    expect(existsSync(path.join(fixture.monkeHome, "skill-sources", scenario.name))).toBe(false);
     expect(loadGlobalMonkeConfig(fixture.monkeHome)).toStrictEqual(preference);
     expect(read(occupied, "SKILL.md")).toBe("User-owned instructions.\n");
   });
@@ -2450,13 +2448,13 @@ cp -R ${shellQuote(path.join(upstream, "course/skills/typography"))} .agents/ski
       expect(readImportRecipeStore(fixture.registry)).toStrictEqual(previous);
       expect(read(fixture.source, "typography/SKILL.md")).toContain("Course instructions.");
       expect(readFileSync(baseline, "utf-8")).toBe("Existing baseline obstruction.\n");
-      expect(existsSync(`${baseline}.tmp`)).toBeFalsy();
+      expect(existsSync(`${baseline}.tmp`)).toBe(false);
       const managed = path.join(fixture.monkeHome, "skill-sources", slug);
-      expect(existsSync(managed)).toBeFalsy();
+      expect(existsSync(managed)).toBe(false);
       expect(fixture.stdout()).not.toContain(managed);
 
       for (const target of Object.values(fixture.installed)) {
-        expect(existsSync(path.join(target, slug))).toBeFalsy();
+        expect(existsSync(path.join(target, slug))).toBe(false);
       }
     }
   );
@@ -2518,9 +2516,9 @@ cp -R ${shellQuote(path.join(upstream, "course/skills/typography"))} .agents/ski
     expect(readImportRecipeStore(fixture.registry)).toStrictEqual(previous);
     expect(read(fixture.installed.claude, "typography/SKILL.md")).toContain("Git instructions.");
     expect(read(fixture.installed.codex, "typography/SKILL.md")).toContain("Git instructions.");
-    expect(
-      existsSync(path.join(fixture.registry, "skills/imported/renamed-typography"))
-    ).toBeFalsy();
+    expect(existsSync(path.join(fixture.registry, "skills/imported/renamed-typography"))).toBe(
+      false
+    );
   });
 
   it("reports a protected-source error for an unregistered skill inside Monke home", async () => {
@@ -2534,7 +2532,7 @@ cp -R ${shellQuote(path.join(upstream, "course/skills/typography"))} .agents/ski
     expect(read(root, "orphan/SKILL.md")).toContain("Unregistered instructions.");
     expect(readImportRecipeStore(fixture.registry).recipes).toStrictEqual([]);
     expect(fixture.stdout()).not.toContain("Unchanged: orphan");
-    expect(existsSync(path.join(fixture.installed.codex, "orphan"))).toBeFalsy();
+    expect(existsSync(path.join(fixture.installed.codex, "orphan"))).toBe(false);
   });
 
   it("reports a missing selected registered owner during adoption before publication", async () => {
@@ -2548,7 +2546,7 @@ cp -R ${shellQuote(path.join(upstream, "course/skills/typography"))} .agents/ski
     ).rejects.toThrow(`typography: registered owner ${owner} is missing`);
     expect(readImportRecipeStore(fixture.registry)).toStrictEqual(previous);
     expect(read(fixture.source, "typography/SKILL.md")).toContain("Course instructions.");
-    expect(existsSync(path.join(fixture.monkeHome, "skill-sources/typography"))).toBeFalsy();
+    expect(existsSync(path.join(fixture.monkeHome, "skill-sources/typography"))).toBe(false);
   });
 
   it.each([
@@ -2671,7 +2669,7 @@ cp -R ${shellQuote(path.join(upstream, "course/skills/typography"))} .agents/ski
         preference
       );
       expect(read(fixture.source, "typography/SKILL.md")).toContain("Course instructions.");
-      expect(existsSync(path.join(fixture.monkeHome, "skill-sources/typography"))).toBeFalsy();
+      expect(existsSync(path.join(fixture.monkeHome, "skill-sources/typography"))).toBe(false);
       expect(
         existsSync(fixture.installed.claude)
           ? readdirSync(fixture.installed.claude, { encoding: "utf-8", recursive: true }).toSorted(
@@ -2743,7 +2741,7 @@ cp -R ${shellQuote(path.join(upstream, "course/skills/typography"))} .agents/ski
       expect(read(fixture.source, "healthy/SKILL.md")).toContain("Healthy instructions.");
       expect(read(original, "SKILL.md")).toContain("Course instructions.");
       expect(readImportRecipeStore(fixture.registry).recipes).toStrictEqual([]);
-      expect(existsSync(path.join(fixture.monkeHome, "skill-sources/private-course"))).toBeFalsy();
+      expect(existsSync(path.join(fixture.monkeHome, "skill-sources/private-course"))).toBe(false);
     }
   );
 
@@ -2770,8 +2768,8 @@ cp -R ${shellQuote(path.join(upstream, "course/skills/typography"))} .agents/ski
         /relocation.*cannot preserve|symlink would not remain/u
       );
       expect(read(original, "guide.md")).toBe("Original guide.\n");
-      expect(existsSync(fixture.registry)).toBeFalsy();
-      expect(existsSync(path.join(fixture.monkeHome, "skill-sources/alpha"))).toBeFalsy();
+      expect(existsSync(fixture.registry)).toBe(false);
+      expect(existsSync(path.join(fixture.monkeHome, "skill-sources/alpha"))).toBe(false);
     }
   );
 
@@ -2795,8 +2793,8 @@ cp -R ${shellQuote(path.join(upstream, "course/skills/typography"))} .agents/ski
       );
       expect(read(alias, "resource.md")).toBe("Physical guide.\n");
       expect(readlinkSync(alias)).toBe(owner);
-      expect(existsSync(fixture.registry)).toBeFalsy();
-      expect(existsSync(path.join(fixture.monkeHome, "skill-sources/logical-alias"))).toBeFalsy();
+      expect(existsSync(fixture.registry)).toBe(false);
+      expect(existsSync(path.join(fixture.monkeHome, "skill-sources/logical-alias"))).toBe(false);
       await runCliAsync(["skills", "add", owner, "--name", "retained", "--link"], fixture.runtime);
       const previous = readImportRecipeStore(fixture.registry);
       await runCliAsync(
@@ -2820,8 +2818,8 @@ cp -R ${shellQuote(path.join(upstream, "course/skills/typography"))} .agents/ski
     ).rejects.toThrow(/unregistered Skill.*inside managed storage/u);
     expect(read(protectedCollection, "foo/SKILL.md")).toContain("Protected instructions.");
     expect(readlinkSync(alias)).toBe(protectedCollection);
-    expect(existsSync(fixture.registry)).toBeFalsy();
-    expect(existsSync(path.join(fixture.monkeHome, "skill-sources/foo"))).toBeFalsy();
+    expect(existsSync(fixture.registry)).toBe(false);
+    expect(existsSync(path.join(fixture.monkeHome, "skill-sources/foo"))).toBe(false);
   });
 
   it("protects terminal aliases into active guidance during adoption", async () => {
@@ -2837,8 +2835,8 @@ cp -R ${shellQuote(path.join(upstream, "course/skills/typography"))} .agents/ski
     );
     expect(read(owner, "SKILL.md")).toContain("Protected instructions.");
     expect(readlinkSync(alias)).toBe(owner);
-    expect(existsSync(fixture.registry)).toBeFalsy();
-    expect(existsSync(path.join(fixture.monkeHome, "skill-sources/foo"))).toBeFalsy();
+    expect(existsSync(fixture.registry)).toBe(false);
+    expect(existsSync(path.join(fixture.monkeHome, "skill-sources/foo"))).toBe(false);
   });
 
   it.each([false, true])(
@@ -2884,7 +2882,7 @@ cp -R ${shellQuote(path.join(upstream, "course/skills/typography"))} .agents/ski
       expect(existsSync(path.join(fixture.registry, "skills/imported/beta"))).toBe(!missingLink);
       expect(realpathSync(path.join(fixture.registry, "skills/imported/alpha"))).toBe(independent);
       expect(readImportRecipeStore(fixture.registry)).toStrictEqual(previous);
-      expect(existsSync(path.join(fixture.installed.claude, "beta"))).toBeFalsy();
+      expect(existsSync(path.join(fixture.installed.claude, "beta"))).toBe(false);
     }
   );
 
@@ -2913,8 +2911,8 @@ cp -R ${shellQuote(path.join(upstream, "course/skills/typography"))} .agents/ski
       expect(read(collection, "beta/guide.md")).toBe("Supporting guide.\n");
       expect(existsSync(path.join(fixture.registry, "skills/imported/alpha"))).toBe(!missingLink);
       expect(readImportRecipeStore(fixture.registry)).toStrictEqual(previous);
-      expect(existsSync(path.join(fixture.installed.claude, "alpha"))).toBeFalsy();
-      expect(existsSync(path.join(fixture.monkeHome, "skill-sources/beta"))).toBeFalsy();
+      expect(existsSync(path.join(fixture.installed.claude, "alpha"))).toBe(false);
+      expect(existsSync(path.join(fixture.monkeHome, "skill-sources/beta"))).toBe(false);
     }
   );
 
@@ -2948,7 +2946,7 @@ cp -R ${shellQuote(path.join(upstream, "course/skills/typography"))} .agents/ski
       ).then(() => "", String);
 
       expect(failure).toContain("Controlled target publication failure");
-      expect(failed).toBeTruthy();
+      expect(failed).toBe(true);
       expect(readImportRecipeStore(fixture.registry)).toStrictEqual(previous);
       expect(read(fixture.installed.claude, ".monke-tools-flat-skills.json")).toBe(
         previousManifest
@@ -2957,9 +2955,9 @@ cp -R ${shellQuote(path.join(upstream, "course/skills/typography"))} .agents/ski
       expect(read(fixture.installed.claude, "typography/SKILL.md")).toContain(
         "Course instructions."
       );
-      expect(existsSync(path.join(fixture.installed.codex, "second"))).toBeFalsy();
-      expect(existsSync(path.join(fixture.installed.cursor, "typography"))).toBeFalsy();
-      expect(existsSync(path.join(fixture.monkeHome, "skill-sources/private-course"))).toBeFalsy();
+      expect(existsSync(path.join(fixture.installed.codex, "second"))).toBe(false);
+      expect(existsSync(path.join(fixture.installed.cursor, "typography"))).toBe(false);
+      expect(existsSync(path.join(fixture.monkeHome, "skill-sources/private-course"))).toBe(false);
 
       const recoveryNames = readdirSync(fixture.monkeHome).filter((name) =>
         name.startsWith(".monke-adopt-recovery-")
@@ -3055,8 +3053,8 @@ cp -R ${shellQuote(path.join(upstream, "course/skills/typography"))} .agents/ski
       expect(readlinkSync(path.join(original, "alias.md"))).toBe("references/first.md");
       expect(loadGlobalMonkeConfig(fixture.monkeHome)).toStrictEqual(previous);
       expect(readImportRecipeStore(fixture.registry).recipes).toStrictEqual([]);
-      expect(existsSync(path.join(fixture.monkeHome, "skill-sources/private-course"))).toBeFalsy();
-      expect(existsSync(path.join(fixture.installed.codex, "healthy"))).toBeFalsy();
+      expect(existsSync(path.join(fixture.monkeHome, "skill-sources/private-course"))).toBe(false);
+      expect(existsSync(path.join(fixture.installed.codex, "healthy"))).toBe(false);
     }
   );
 
@@ -3079,21 +3077,21 @@ cp -R ${shellQuote(path.join(upstream, "course/skills/typography"))} .agents/ski
     writeSkill(fixture.source, "healthy", "Healthy instructions.\n");
     writeSkill(fixture.installed.claude, "typography", "Divergent instructions.\n");
     const preference = loadGlobalMonkeConfig(fixture.monkeHome);
-    expect(existsSync(fixture.registry)).toBeFalsy();
+    expect(existsSync(fixture.registry)).toBe(false);
     await expect(
       runCliAsync(
         ["skills", "adopt", fixture.checkout, "--skill", "typography", "healthy"],
         fixture.runtime
       )
     ).rejects.toThrow(/differing copies/u);
-    expect(existsSync(fixture.registry)).toBeFalsy();
+    expect(existsSync(fixture.registry)).toBe(false);
     expect(read(fixture.source, "typography/SKILL.md")).toContain("Course instructions.");
     expect(read(fixture.source, "healthy/SKILL.md")).toContain("Healthy instructions.");
     expect(read(fixture.installed.claude, "typography/SKILL.md")).toContain(
       "Divergent instructions."
     );
     expect(loadGlobalMonkeConfig(fixture.monkeHome)).toStrictEqual(preference);
-    expect(existsSync(path.join(fixture.monkeHome, "skill-sources/private-course"))).toBeFalsy();
+    expect(existsSync(path.join(fixture.monkeHome, "skill-sources/private-course"))).toBe(false);
   });
 
   it("preserves scripts and internal aliases during adoption and keeps differently named skills separate", async () => {
@@ -3131,7 +3129,7 @@ cp -R ${shellQuote(path.join(upstream, "course/skills/typography"))} .agents/ski
     expect(realpathSync(path.join(custom, "monke-tools/imported/typography"))).toBe(
       path.join(managed, "typography")
     );
-    expect(existsSync(path.join(custom, "typography"))).toBeFalsy();
+    expect(existsSync(path.join(custom, "typography"))).toBe(false);
     expect(realpathSync(path.join(fixture.installed.claude, "different"))).toBe(
       path.join(managed, "different")
     );
@@ -3146,7 +3144,7 @@ cp -R ${shellQuote(path.join(upstream, "course/skills/typography"))} .agents/ski
     symlinkSync("jump/../guide.md", path.join(original, "resource.md"));
     write(original, "SKILL.md", `${read(original, "SKILL.md")}\n[Guide](jump/../guide.md)\n`);
     expect(read(original, "resource.md")).toBe("Native internal guide.\n");
-    expect(existsSync(path.join(original, "guide.md"))).toBeFalsy();
+    expect(existsSync(path.join(original, "guide.md"))).toBe(false);
     await runCliAsync(["skills", "adopt", original], fixture.runtime);
     const owner = path.join(fixture.monkeHome, "skill-sources/typography/typography");
     expect(read(owner, "resource.md")).toBe("Native internal guide.\n");
@@ -3207,7 +3205,7 @@ cp -R ${shellQuote(path.join(upstream, "course/skills/typography"))} .agents/ski
     ).rejects.toThrow(/alpha: .*would break after removing .*beta/u);
     expect(read(owner, "resource.md")).toBe("Supporting guide.\n");
     expect(readImportRecipeStore(fixture.registry)).toStrictEqual(previous);
-    expect(existsSync(path.join(fixture.monkeHome, "skill-sources/references"))).toBeFalsy();
+    expect(existsSync(path.join(fixture.monkeHome, "skill-sources/references"))).toBe(false);
   });
 
   it("reuses a registered owner for identical copies and reports unchanged on repeat adoption", async () => {
@@ -3217,7 +3215,7 @@ cp -R ${shellQuote(path.join(upstream, "course/skills/typography"))} .agents/ski
     const raw = path.resolve(fixture.installed.codex, "../../typography");
     cpSync(path.join(fixture.source, "typography"), raw, { recursive: true });
     await runCliAsync(["skills", "adopt", raw], fixture.runtime);
-    expect(existsSync(raw)).toBeFalsy();
+    expect(existsSync(raw)).toBe(false);
     expect(readImportRecipeStore(fixture.registry)).toStrictEqual(previous);
     expect(realpathSync(path.join(fixture.installed.claude, "typography"))).toBe(
       path.join(fixture.source, "typography")
@@ -3331,7 +3329,7 @@ cp -R ${shellQuote(path.join(upstream, "course/skills/typography"))} .agents/ski
       expect(readImportRecipeStore(fixture.registry)).toStrictEqual(previous);
       expect(loadGlobalMonkeConfig(fixture.monkeHome)).toStrictEqual(preference);
       expect(realpathSync(path.join(fixture.installed.codex, "alpha"))).toBe(owner);
-      expect(existsSync(path.join(fixture.monkeHome, "skill-sources/dependent-batch"))).toBeFalsy();
+      expect(existsSync(path.join(fixture.monkeHome, "skill-sources/dependent-batch"))).toBe(false);
     }
   );
 
@@ -3347,10 +3345,10 @@ cp -R ${shellQuote(path.join(upstream, "course/skills/typography"))} .agents/ski
     writeSkill(fixture.installed.claude, "typography", "Course instructions.\n");
     await runCliAsync(["skills", "adopt", rawCodex], fixture.runtime);
     const owner = path.join(fixture.monkeHome, "skill-sources/typography/typography");
-    expect(existsSync(rawCodex)).toBeFalsy();
+    expect(existsSync(rawCodex)).toBe(false);
     expect(realpathSync(path.join(fixture.installed.claude, "typography"))).toBe(owner);
     expect(realpathSync(path.join(fixture.installed.codex, "typography"))).toBe(owner);
-    expect(existsSync(path.join(fixture.installed.claude, "monke-tools-core"))).toBeFalsy();
+    expect(existsSync(path.join(fixture.installed.claude, "monke-tools-core"))).toBe(false);
     expect(loadGlobalMonkeConfig(fixture.monkeHome)).toStrictEqual({
       ...config,
       skillInstallPreference: { targets: [{ kind: "codex" }] }
@@ -3369,10 +3367,10 @@ cp -R ${shellQuote(path.join(upstream, "course/skills/typography"))} .agents/ski
       builtInTargetKinds: ["codex"]
     });
     expect(realpathSync(path.join(fixture.installed.claude, "typography"))).toBe(owner);
-    expect(existsSync(path.join(fixture.installed.claude, "monke-tools-core"))).toBeFalsy();
+    expect(existsSync(path.join(fixture.installed.claude, "monke-tools-core"))).toBe(false);
     await runCliAsync(["skills", "remove", "typography"], fixture.runtime);
-    expect(existsSync(path.join(fixture.installed.claude, "typography"))).toBeFalsy();
-    expect(existsSync(path.join(owner, "SKILL.md"))).toBeTruthy();
+    expect(existsSync(path.join(fixture.installed.claude, "typography"))).toBe(false);
+    expect(existsSync(path.join(owner, "SKILL.md"))).toBe(true);
   });
 
   it("shares editable files across targets on creation and retains them through installation and removal", async () => {
@@ -3419,7 +3417,7 @@ cp -R ${shellQuote(path.join(upstream, "course/skills/typography"))} .agents/ski
     expect(readFileSync(path.join(skill, "SKILL.md"), "utf-8")).toContain(
       "My weekly report workflow."
     );
-    expect(existsSync(path.join(fixture.installed.codex, "weekly-report"))).toBeFalsy();
+    expect(existsSync(path.join(fixture.installed.codex, "weekly-report"))).toBe(false);
   });
 
   it("replaces an unmanaged Claude skill with shared links during adoption and preserves supporting files", async () => {
@@ -3471,8 +3469,8 @@ cp -R ${shellQuote(path.join(upstream, "course/skills/typography"))} .agents/ski
       fixture.runtime
     );
     const managed = path.join(fixture.monkeHome, "skill-sources/personal");
-    expect(existsSync(original)).toBeFalsy();
-    expect(existsSync(path.join(fixture.source, "linked"))).toBeFalsy();
+    expect(existsSync(original)).toBe(false);
+    expect(existsSync(path.join(fixture.source, "linked"))).toBe(false);
     expect(realpathSync(path.join(fixture.installed.codex, "linked"))).toBe(
       path.join(managed, "linked")
     );
@@ -3480,7 +3478,7 @@ cp -R ${shellQuote(path.join(upstream, "course/skills/typography"))} .agents/ski
       "External instructions."
     );
     expect(read(fixture.source, "unselected/SKILL.md")).toContain("Unselected.");
-    expect(existsSync(path.join(fixture.installed.codex, "unselected"))).toBeFalsy();
+    expect(existsSync(path.join(fixture.installed.codex, "unselected"))).toBe(false);
     await runCliAsync(["skills", "update"], fixture.runtime);
     await runInstallSkillsLocked(fixture.runtime, fixture.guidance);
     expect(realpathSync(path.join(fixture.installed.codex, "typography"))).toBe(
@@ -3516,7 +3514,7 @@ cp -R ${shellQuote(path.join(upstream, "course/skills/typography"))} .agents/ski
       expect(readlinkSync(path.join(fixture.source, "unselected-alias"))).toBe(target);
       expect(read(fixture.source, "healthy/SKILL.md")).toContain("Healthy instructions.");
       expect(readImportRecipeStore(fixture.registry).recipes).toStrictEqual([]);
-      expect(existsSync(path.join(fixture.installed.codex, "healthy"))).toBeFalsy();
+      expect(existsSync(path.join(fixture.installed.codex, "healthy"))).toBe(false);
     }
   );
 
@@ -3534,7 +3532,7 @@ cp -R ${shellQuote(path.join(upstream, "course/skills/typography"))} .agents/ski
     expect(read(fixture.source, "independent-alias/SKILL.md")).toContain("Course instructions.");
     expect(readlinkSync(path.join(fixture.source, "independent-alias"))).toBe(external);
     expect(read(external, "SKILL.md")).toContain("Course instructions.");
-    expect(existsSync(path.join(fixture.source, "typography"))).toBeFalsy();
+    expect(existsSync(path.join(fixture.source, "typography"))).toBe(false);
   });
 
   it("lets an unselected known-harness alias stop deletion of the selected alias chain", async () => {
@@ -3616,7 +3614,7 @@ cp -R ${shellQuote(path.join(upstream, "course/skills/typography"))} .agents/ski
       const managed = path.join(fixture.monkeHome, "skill-sources/personal/typography");
       expect(read(managed, "SKILL.md")).toContain("Course instructions.");
       expect(realpathSync(path.join(fixture.installed.claude, "typography"))).toBe(managed);
-      expect(existsSync(path.join(fixture.source, "typography"))).toBeFalsy();
+      expect(existsSync(path.join(fixture.source, "typography"))).toBe(false);
       expect(readlinkSync(ancestor)).toBe(fixture.checkout);
     }
   );
@@ -3641,7 +3639,7 @@ cp -R ${shellQuote(path.join(upstream, "course/skills/typography"))} .agents/ski
     write(codexRoot, "unrelated/SKILL.md", "Unrelated.\n");
     symlinkSync(external, path.join(codexRoot, "personal"), "dir");
     await runCliAsync(["skills", "adopt", "~/.codex/skills/personal"], fixture.runtime);
-    expect(existsSync(path.join(codexRoot, "personal"))).toBeFalsy();
+    expect(existsSync(path.join(codexRoot, "personal"))).toBe(false);
     expect(readFileSync(path.join(external, "SKILL.md"), "utf-8")).toContain(
       "External instructions."
     );
@@ -3657,7 +3655,7 @@ cp -R ${shellQuote(path.join(upstream, "course/skills/typography"))} .agents/ski
     const codexRoot = path.join(fixture.sandbox, "home", ".codex", "skills");
     writeSkill(codexRoot, "personal", "Personal instructions.\n");
     await runCliAsync(["skills", "adopt", codexRoot, "--name", "from-codex"], fixture.runtime);
-    expect(existsSync(path.join(codexRoot, "personal"))).toBeFalsy();
+    expect(existsSync(path.join(codexRoot, "personal"))).toBe(false);
     expect(read(fixture.installed.codex, "personal/SKILL.md")).toContain("Personal instructions.");
     expect(
       readImportRecipeStore(fixture.registry).recipes.find((recipe) => recipe.name === "from-codex")
@@ -3667,7 +3665,7 @@ cp -R ${shellQuote(path.join(upstream, "course/skills/typography"))} .agents/ski
       existsSync(
         path.join(fixture.monkeHome, "skill-sources/already-managed/already-managed/SKILL.md")
       )
-    ).toBeTruthy();
+    ).toBe(true);
     expect(
       read(path.join(fixture.guidance, "skills/internal"), "monke-tools-core/SKILL.md")
     ).toContain("Internal instructions.");
@@ -3694,7 +3692,7 @@ cp -R ${shellQuote(path.join(upstream, "course/skills/typography"))} .agents/ski
     await expect(
       runCliAsync(["skills", "create", "monke-tools-core"], fixture.runtime)
     ).rejects.toThrow(/duplicate/u);
-    expect(existsSync(path.join(fixture.monkeHome, "skill-sources/monke-tools-core"))).toBeFalsy();
+    expect(existsSync(path.join(fixture.monkeHome, "skill-sources/monke-tools-core"))).toBe(false);
   });
 
   it("keeps explicit removal through installation and re-enables a bundled source on explicit re-add", async () => {
@@ -3720,7 +3718,7 @@ cp -R ${shellQuote(path.join(upstream, "course/skills/typography"))} .agents/ski
     await runInstallSkillsLocked(fixture.runtime, fixture.guidance);
 
     for (const root of Object.values(fixture.installed)) {
-      expect(existsSync(path.join(root, "git-skill"))).toBeFalsy();
+      expect(existsSync(path.join(root, "git-skill"))).toBe(false);
       expect(realpathSync(path.join(root, "typography"))).toBe(
         path.join(fixture.source, "typography")
       );
@@ -3760,7 +3758,7 @@ cp -R ${shellQuote(path.join(upstream, "course/skills/typography"))} .agents/ski
       { localSource: { kind: "link", skillSourceFolder: fixture.source }, name: "private-course" }
     ]);
     expect(loadGlobalMonkeConfig(fixture.monkeHome)).toMatchObject({ diffAdapter: "codiff" });
-    expect(existsSync(path.join(fixture.guidance, "skills/imported/typography"))).toBeFalsy();
+    expect(existsSync(path.join(fixture.guidance, "skills/imported/typography"))).toBe(false);
   });
 
   it("replays command and Git imports, reapplies policies, and reviews linked file bytes in one update", async () => {
@@ -3915,7 +3913,7 @@ cp -R ${shellQuote(path.join(upstream, "course/skills/typography"))} .agents/ski
 
       await expect(runCliAsync(["skills", "update"], fixture.runtime)).rejects.toThrow(/a-course/u);
       expect(read(fixture.source, "typography/SKILL.md")).toBe(accepted);
-      expect(existsSync(path.join(fixture.source, "monke-tools-core"))).toBeFalsy();
+      expect(existsSync(path.join(fixture.source, "monke-tools-core"))).toBe(false);
       expect(readlinkSync(path.join(fixture.source, "typography/alias.md"))).toBe("reference.md");
       expect(
         readImportRecipeStore(fixture.registry).recipes.find((item) => item.name === "a-course")
@@ -3961,8 +3959,8 @@ cp -R ${shellQuote(path.join(upstream, "course/skills/typography"))} .agents/ski
     expect(read(owner, "SKILL.md")).toBe(ownerBytes);
     await runCliAsync(["skills", "remove", "typography"], fixture.runtime);
     expect(readImportRecipeStore(fixture.registry).recipes).toStrictEqual([]);
-    expect(existsSync(projection)).toBeFalsy();
-    expect(existsSync(path.join(fixture.installed.codex, "typography"))).toBeFalsy();
+    expect(existsSync(projection)).toBe(false);
+    expect(existsSync(path.join(fixture.installed.codex, "typography"))).toBe(false);
     expect(read(owner, "SKILL.md")).toBe(ownerBytes);
   });
 
@@ -3979,7 +3977,7 @@ cp -R ${shellQuote(path.join(upstream, "course/skills/typography"))} .agents/ski
     );
 
     for (const root of Object.values(fixture.installed)) {
-      expect(existsSync(path.join(root, "typography"))).toBeFalsy();
+      expect(existsSync(path.join(root, "typography"))).toBe(false);
       expect(realpathSync(path.join(root, "color"))).toBe(path.join(fixture.source, "color"));
     }
 
@@ -3989,7 +3987,7 @@ cp -R ${shellQuote(path.join(upstream, "course/skills/typography"))} .agents/ski
     await runCliAsync(["skills", "remove", "private-course"], fixture.runtime);
     await runCliAsync(["skills", "list"], fixture.runtime);
     expect(readFileSync(repurposed, "utf-8")).toBe("User-owned file.\n");
-    expect(existsSync(path.join(fixture.installed.codex, "color"))).toBeFalsy();
+    expect(existsSync(path.join(fixture.installed.codex, "color"))).toBe(false);
     expect(read(fixture.source, "color/SKILL.md")).toContain("Color instructions.");
     expect(readImportRecipeStore(fixture.registry).recipes).toStrictEqual([]);
   });
@@ -4071,7 +4069,7 @@ cp -R ${shellQuote(path.join(upstream, "course/skills/typography"))} .agents/ski
     await expect(
       runCliAsync(["skills", "add", "--name", "course", "--command", command], fixture.runtime)
     ).rejects.toThrow(/exited with code 42/u);
-    expect(existsSync(path.join(fixture.monkeHome, "skill-sources/course"))).toBeFalsy();
+    expect(existsSync(path.join(fixture.monkeHome, "skill-sources/course"))).toBe(false);
     expect(readImportRecipeStore(fixture.registry).recipes).toStrictEqual([]);
   });
 
@@ -4151,11 +4149,11 @@ cp -R ${shellQuote(path.join(upstream, "course/skills/typography"))} .agents/ski
         : "";
 
       expect(collectionDocs).toBe(layout === "new_collection" ? "New collection docs.\n" : "");
-      expect(existsSync(path.join(project, "skills/beta"))).toBeFalsy();
-      expect(existsSync(path.join(project, "SKILL.md"))).toBeFalsy();
+      expect(existsSync(path.join(project, "skills/beta"))).toBe(false);
+      expect(existsSync(path.join(project, "SKILL.md"))).toBe(false);
       expect(read(project, "README.md")).toBe("Edited during installation.\n");
       expect(read(project, "notes/README.md")).toBe("Unrelated notes.\n");
-      expect(existsSync(path.join(project, "notes/generated/partial-skill"))).toBeFalsy();
+      expect(existsSync(path.join(project, "notes/generated/partial-skill"))).toBe(false);
       expect(read(project, "notes/generated/README.md")).toBe("New generated docs.\n");
       expect(git(project, ["rev-parse", "--show-toplevel"]).trim()).toBe(project);
       expect(existsSync(path.join(project, ".claude/skills"))).toBe(
@@ -4176,7 +4174,7 @@ cp -R ${shellQuote(path.join(upstream, "course/skills/typography"))} .agents/ski
         : "";
 
       expect(restoredAsset).toBe(layout === "flat" ? "Original supporting asset.\n" : "");
-      expect(existsSync(path.join(project, "typography/assets/SKILL.md"))).toBeFalsy();
+      expect(existsSync(path.join(project, "typography/assets/SKILL.md"))).toBe(false);
       expect(readImportRecipeStore(fixture.registry)).toStrictEqual(accepted);
 
       const unrelatedDocs = existsSync(path.join(project, "skills/README.md"))
@@ -4226,7 +4224,7 @@ cp -R ${shellQuote(path.join(upstream, "course/skills/typography"))} .agents/ski
       expect(read(foreign, `${foreignSlug}/SKILL.md`)).toBe(foreignBytes);
       expect(read(fixture.source, "typography/SKILL.md")).toBe(accepted);
       expect(realpathSync(fixture.source)).toBe(fixture.source);
-      expect(existsSync(path.join(fixture.source, "group"))).toBeFalsy();
+      expect(existsSync(path.join(fixture.source, "group"))).toBe(false);
     }
   );
 
@@ -4284,7 +4282,7 @@ printf '%s\\n' '{"version":1,"ok":true,"command":"review.create","data":{"url":"
       expect(readFileSync(adapter ? fixture.codiffLog : log, "utf-8")).toContain(
         adapter ? "--commit" : "--source\ncommit\n--ref\n"
       );
-      expect(existsSync(adapter ? log : fixture.codiffLog)).toBeFalsy();
+      expect(existsSync(adapter ? log : fixture.codiffLog)).toBe(false);
       expect(fixture.stdout().includes("https://ms.example/review/123")).toBe(
         adapter === undefined
       );
@@ -4321,7 +4319,7 @@ printf '%s\\n' '{"version":1,"ok":true,"command":"review.create","data":{"url":"
     expect(read(fixture.registry, "skills/references/imported/alpha/MAIN.md")).toContain(
       "Alpha instructions."
     );
-    expect(existsSync(path.join(fixture.installed.claude, "alpha"))).toBeFalsy();
+    expect(existsSync(path.join(fixture.installed.claude, "alpha"))).toBe(false);
     await runCliAsync(["skills", "add", source, "--skill", "bravo"], fixture.runtime);
     await runCliAsync(
       ["skills", "policy", "git-source", "--model-invocation", "deny"],
@@ -4426,7 +4424,7 @@ SKILL
         path.join(actual, "typography")
       );
       expect(readlinkSync(path.join(actual, brokenSlug, "agents"))).toBe(metadata);
-      expect(existsSync(path.join(fixture.source, "color"))).toBeFalsy();
+      expect(existsSync(path.join(fixture.source, "color"))).toBe(false);
     }
   );
 
@@ -4466,6 +4464,6 @@ SKILL
     );
     expect(readImportRecipeStore(fixture.registry).recipes).toStrictEqual([]);
     expect(readFileSync(path.join(occupied, "SKILL.md"), "utf-8")).toBe("Unrelated skill.\n");
-    expect(existsSync(path.join(fixture.installed.codex, "typography"))).toBeFalsy();
+    expect(existsSync(path.join(fixture.installed.codex, "typography"))).toBe(false);
   });
 });

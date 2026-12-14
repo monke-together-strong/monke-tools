@@ -146,7 +146,7 @@ describe("Desktop Diff", () => {
         monkeHome: home
       })
     ).rejects.toThrow("Codiff 1.14.0 or newer is required. Found 1.13.9.");
-    expect(existsSync(log)).toBeFalsy();
+    expect(existsSync(log)).toBe(false);
     expect(git(repo, ["status", "--porcelain"])).toBe("");
     expect(git(repo, ["branch", "--show-current"])).toBe("feature");
   });
@@ -178,7 +178,7 @@ describe("Desktop Diff", () => {
         }
       })
     ).rejects.toThrow(/Diff|Choose|Expected/u);
-    expect(existsSync(log)).toBeFalsy();
+    expect(existsSync(log)).toBe(false);
     expect(git(repo, ["status", "--porcelain"])).toBe(before);
     expect(git(repo, ["branch", "--show-current"])).toBe("feature");
   });
@@ -207,7 +207,7 @@ describe("Desktop Diff", () => {
             }
           })
         ).rejects.toThrow("Could not verify commit range support");
-        expect(existsSync(log)).toBeFalsy();
+        expect(existsSync(log)).toBe(false);
       }
     }
   );
@@ -263,6 +263,6 @@ describe("Desktop Diff", () => {
       `ELECTRON_RUN_AS_NODE=unset\n--commit\nHEAD\n${repo}\n`
     );
     expect(readFileSync(path.join(home, "config.yml"), "utf-8")).toBe(saved);
-    expect(existsSync(path.join(home, "sessions"))).toBeFalsy();
+    expect(existsSync(path.join(home, "sessions"))).toBe(false);
   });
 });

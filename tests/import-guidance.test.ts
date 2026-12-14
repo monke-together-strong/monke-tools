@@ -64,7 +64,7 @@ describe("reference conversion", () => {
 
     convert();
 
-    expect(fs.existsSync(path.join(reference, "SKILL.md"))).toBeFalsy();
+    expect(fs.existsSync(path.join(reference, "SKILL.md"))).toBe(false);
     expect(read(reference, "MAIN.md")).toBe("\nSee [UI](UI.md).\n");
     expect(read(reference, "UI.md")).toBe(
       'The [SKILL](MAIN.md "SKILL.md") and [rules](MAIN.md#rules) mention SKILL.md.\n\n[entry]: MAIN.md\n'
@@ -79,7 +79,7 @@ describe("reference conversion", () => {
     });
 
     expect(convert).toThrow("UI.md:1");
-    expect(fs.existsSync(reference)).toBeFalsy();
+    expect(fs.existsSync(reference)).toBe(false);
   });
 });
 
@@ -122,7 +122,7 @@ describe("guidance transaction recovery", () => {
     });
     expect(convertedBytes).toBe("original alpha");
     expect(fs.readFileSync(reference, "utf-8")).toBe("original alpha");
-    expect(fs.existsSync(fixture.target("alpha"))).toBeFalsy();
+    expect(fs.existsSync(fixture.target("alpha"))).toBe(false);
   });
 
   it("restores linked source bytes after a failed description publication without touching agent metadata", () => {
@@ -182,7 +182,7 @@ describe("guidance transaction recovery", () => {
     }).toThrow(/slug .* escapes/u);
     expect(read(fixture.repoRoot, "skills/unrelated/keep.txt")).toBe("user content");
     expect(read(fixture.target("alpha"), "SKILL.md")).toBe("original alpha");
-    expect(fs.existsSync(fixture.target("new"))).toBeFalsy();
+    expect(fs.existsSync(fixture.target("new"))).toBe(false);
   });
 
   it("restores originals and removes newly installed guidance after a recipe commit failure", () => {
@@ -197,7 +197,7 @@ describe("guidance transaction recovery", () => {
     }).toThrow("recipe commit failed");
     expect(read(fixture.target("alpha"), "SKILL.md")).toBe("original alpha");
     expect(read(fixture.target("beta"), "SKILL.md")).toBe("original beta");
-    expect(fs.existsSync(fixture.target("new"))).toBeFalsy();
+    expect(fs.existsSync(fixture.target("new"))).toBe(false);
     expect(
       fs.readdirSync(fixture.repoRoot).filter((name) => name.startsWith(".monke-guidance-backup-"))
     ).toStrictEqual([]);
@@ -253,6 +253,6 @@ describe("guidance transaction recovery", () => {
       return true;
     });
     expect(read(fixture.target("beta"), "SKILL.md")).toBe("original beta");
-    expect(fs.existsSync(fixture.target("new"))).toBeFalsy();
+    expect(fs.existsSync(fixture.target("new"))).toBe(false);
   });
 });

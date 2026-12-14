@@ -176,6 +176,6 @@ console.log("hidden");
 `
     );
 
-    expect(codes.some(({ code }) => code.includes("no-abusive-eslint-disable"))).toBeTruthy();
+    expect(codes.some(({ code }) => code.includes("no-abusive-eslint-disable"))).toBe(true);
   });
 });

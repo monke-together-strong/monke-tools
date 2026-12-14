@@ -194,8 +194,8 @@ describe("skill update summaries", () => {
 
     await summarizeSkillChanges({ after, before, collections: new Map([["", root]]), runtime });
     expect(stdout).toContain("Skill update summary unavailable: Unavailable");
-    expect(existsSync(partial)).toBeFalsy();
-    expect(existsSync(path.join(after, "SKILL_UPDATE_SUMMARY.md"))).toBeFalsy();
+    expect(existsSync(partial)).toBe(false);
+    expect(existsSync(path.join(after, "SKILL_UPDATE_SUMMARY.md"))).toBe(false);
     expect(read(after, "skills/imported/alpha/SKILL.md")).toBe("Guidance for alpha.");
   });
 

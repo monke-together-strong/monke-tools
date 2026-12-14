@@ -382,13 +382,13 @@ printf '${prUrl(661)}\\n'`
       "Library/LaunchAgents/com.monke-together-strong.mt-prs-poll.plist"
     );
 
-    expect(existsSync(plist)).toBeFalsy();
+    expect(existsSync(plist)).toBe(false);
     // Retain the registration so `track` can retry scheduling without creating another PR.
     await expect(mt(sandbox, ["prs", "list"])).resolves.toContain(prUrl(661));
     installRecordingCommand(sandbox, "launchctl");
     await track(sandbox, 661, "darwin");
     expect(sandbox.launchctl().filter(([command]) => command === "bootstrap")).toHaveLength(2);
-    expect(existsSync(plist)).toBeTruthy();
+    expect(existsSync(plist)).toBe(true);
     expect(ghCalls()).toHaveLength(1);
   });
 
@@ -445,7 +445,7 @@ printf '${prUrl(661)}\\n'`
     await expect(mt(sandbox, ["prs", "list"])).resolves.toBe(
       `${prUrl(661)}\tthread thread-661\tcheckout ${sandbox.worktree}\n`
     );
-    expect(sandbox.launchctl().some(([command]) => command === "bootstrap")).toBeTruthy();
+    expect(sandbox.launchctl().some(([command]) => command === "bootstrap")).toBe(true);
   });
 
   it("sends tracked merges to their thread and drops closed PRs", async () => {
@@ -640,18 +640,18 @@ printf '${prUrl(661)}\\n'`
 
       await expect(poll).rejects.toThrow(`Could not hand off ${prUrl(7)}`);
       expect(untracked).toContain(`Untracked ${prUrl(8)}`);
-      expect(stillScheduled).toBeTruthy();
+      expect(stillScheduled).toBe(true);
       expect(concurrentPoll).toBe("");
       await expect(mt(sandbox, ["prs", "list"], platform)).resolves.toBe(
         `${prUrl(7)}\tthread thread-7\tcheckout ${sandbox.worktree}\n`
       );
-      expect(existsSync(job)).toBeTruthy();
+      expect(existsSync(job)).toBe(true);
 
       installRecordingCommand(sandbox, "t3");
       await expect(mt(sandbox, ["prs", "poll"], platform)).resolves.toBe(
         `Sent post-merge for ${prUrl(7)} to thread thread-7\n`
       );
-      expect(existsSync(job)).toBeFalsy();
+      expect(existsSync(job)).toBe(false);
     }
   );
 
@@ -710,12 +710,12 @@ printf '${prUrl(661)}\\n'`
     expect(sandbox.launchctl().map((call) => call[0])).toStrictEqual(["bootout", "bootstrap"]);
 
     await mt(sandbox, ["prs", "untrack", prUrl(1)], "darwin");
-    expect(existsSync(plist)).toBeTruthy();
+    expect(existsSync(plist)).toBe(true);
     installFakeGh(sandbox, { 2: "MERGED" });
     installRecordingCommand(sandbox, "t3");
     await mt(sandbox, ["prs", "poll"], "darwin");
 
-    expect(existsSync(plist)).toBeFalsy();
+    expect(existsSync(plist)).toBe(false);
     expect(sandbox.launchctl().map((call) => call[0])).toStrictEqual([
       "bootout",
       "bootstrap",
@@ -743,8 +743,8 @@ printf '${prUrl(661)}\\n'`
     );
     await expect(mt(sandbox, ["prs", "list"], "linux")).resolves.toBe("");
 
-    expect(existsSync(path.join(units, "mt-prs-poll.service"))).toBeFalsy();
-    expect(existsSync(path.join(units, "mt-prs-poll.timer"))).toBeFalsy();
+    expect(existsSync(path.join(units, "mt-prs-poll.service"))).toBe(false);
+    expect(existsSync(path.join(units, "mt-prs-poll.timer"))).toBe(false);
     expect(sandbox.systemctl()).toStrictEqual([
       ["--user", "daemon-reload"],
       ["--user", "enable", "--now", "mt-prs-poll.timer"],

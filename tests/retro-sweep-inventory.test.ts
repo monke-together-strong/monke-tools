@@ -100,8 +100,8 @@ describe("retro-sweep Hermes inventory", () => {
     `);
     const { code, stores } = inventory(home.path);
     expect(code).toBe(1);
-    expect(stores.find((row) => row.store.endsWith("/state.db"))?.error).toBeTruthy();
-    expect(existsSync(path.join(home.path, "state.db"))).toBeFalsy();
+    expect(stores.find((row) => row.store.endsWith("/state.db"))?.error).toMatch(/\S/u);
+    expect(existsSync(path.join(home.path, "state.db"))).toBe(false);
     expect(
       stores
         .find((row) => row.store.endsWith("/executions.db"))

@@ -214,12 +214,12 @@ describe("versioned installation lifecycle", () => {
         runtime
       );
       expect(readFileSync(projectedEntry, "utf-8")).toContain("Accepted two.");
-      expect(existsSync(path.join(sourceCheckout, "skills/imported/bravo/SKILL.md"))).toBeTruthy();
+      expect(existsSync(path.join(sourceCheckout, "skills/imported/bravo/SKILL.md"))).toBe(true);
       write(sourceCheckout, "monke.yml", acceptedLock);
       await activateLocal({ home, installId: "locked-reverted", monkeHome, sourceCheckout });
       expect(readFileSync(projectedEntry, "utf-8")).toContain("Accepted one.");
-      expect(existsSync(path.join(sourceCheckout, "skills/imported/bravo"))).toBeFalsy();
-      expect(existsSync(path.join(home, ".codex/skills/monke-tools/imported/bravo"))).toBeFalsy();
+      expect(existsSync(path.join(sourceCheckout, "skills/imported/bravo"))).toBe(false);
+      expect(existsSync(path.join(home, ".codex/skills/monke-tools/imported/bravo"))).toBe(false);
       expect(readFileSync(path.join(sourceCheckout, "monke.yml"), "utf-8")).toBe(acceptedLock);
 
       const invalid = readImportRecipeStore(sourceCheckout);
@@ -237,8 +237,8 @@ describe("versioned installation lifecycle", () => {
       writeImportRecipeStore(sourceCheckout, readImportRecipeStore(sourceCheckout));
       write(sourceCheckout, "monke.yml", "apps: {}\n");
       await activateLocal({ home, installId: "locked-removed", monkeHome, sourceCheckout });
-      expect(existsSync(path.join(sourceCheckout, "skills/imported/alpha"))).toBeFalsy();
-      expect(existsSync(projectedEntry)).toBeFalsy();
+      expect(existsSync(path.join(sourceCheckout, "skills/imported/alpha"))).toBe(false);
+      expect(existsSync(projectedEntry)).toBe(false);
       await runCliAsync(["skills", "list"], runtime);
       expect(
         JSON.parse(
@@ -258,7 +258,7 @@ describe("versioned installation lifecycle", () => {
           onStdout() {}
         })
       );
-      expect(existsSync(path.join(sourceCheckout, "skills/imported/alpha"))).toBeFalsy();
+      expect(existsSync(path.join(sourceCheckout, "skills/imported/alpha"))).toBe(false);
       expect(
         JSON.parse(
           readFileSync(path.join(monkeHome, "skill-registry", "skills.lock.json"), "utf-8")
@@ -267,8 +267,8 @@ describe("versioned installation lifecycle", () => {
 
       write(sourceCheckout, "skills/imported/alpha/SKILL.md", "Leftover imported bytes.\n");
       await runCliAsync(["skills", "local-install", sourceCheckout], runtime);
-      expect(existsSync(path.join(sourceCheckout, "skills/imported/alpha"))).toBeFalsy();
-      expect(existsSync(projectedEntry)).toBeFalsy();
+      expect(existsSync(path.join(sourceCheckout, "skills/imported/alpha"))).toBe(false);
+      expect(existsSync(projectedEntry)).toBe(false);
       expect(
         JSON.parse(
           readFileSync(path.join(monkeHome, "skill-registry", "skills.lock.json"), "utf-8")
@@ -324,7 +324,7 @@ describe("versioned installation lifecycle", () => {
     expect(realpathSync(projectedSkill)).toBe(
       path.join(installRoot, "skills", "internal", "example", "SKILL.md")
     );
-    expect(lstatSync(realpathSync(projectedSkill)).isFile()).toBeTruthy();
+    expect(lstatSync(realpathSync(projectedSkill)).isFile()).toBe(true);
     writeFileSync(projectedSkill, "Locally customized.\n", "utf-8");
     expect(readFileSync(path.join(installRoot, "skills/internal/example/SKILL.md"), "utf-8")).toBe(
       "Locally customized.\n"
@@ -365,7 +365,7 @@ describe("versioned installation lifecycle", () => {
       path.join("installs", "release-1.2.3-linux-x64")
     );
     expect(loadGlobalMonkeConfig(monkeHome).skillInstallPreference).toBeUndefined();
-    expect(existsSync(path.join(home, ".codex", "skills", "monke-tools"))).toBeFalsy();
+    expect(existsSync(path.join(home, ".codex", "skills", "monke-tools"))).toBe(false);
     expect(stderr).toContain("mt skills configure");
 
     const installRoot = path.join(monkeHome, "installs", "release-1.2.3-linux-x64");
@@ -386,7 +386,7 @@ describe("versioned installation lifecycle", () => {
     expect(readlinkSync(path.join(home, ".codex", "skills", "monke-tools", "internal"))).toBe(
       path.join(installRoot, "skills", "internal")
     );
-    expect(existsSync(path.join(monkeHome, "install-backups"))).toBeFalsy();
+    expect(existsSync(path.join(monkeHome, "install-backups"))).toBe(false);
   });
 
   it("lets automation install Release guidance into an explicit Custom Skill target", async () => {
@@ -443,8 +443,8 @@ describe("versioned installation lifecycle", () => {
     await expect(activation).rejects.toThrow(
       `Refusing to overwrite non-managed Skill folder at ${collision}`
     );
-    expect(existsSync(path.join(monkeHome, "current"))).toBeFalsy();
-    expect(existsSync(path.join(monkeHome, "installs"))).toBeFalsy();
+    expect(existsSync(path.join(monkeHome, "current"))).toBe(false);
+    expect(existsSync(path.join(monkeHome, "installs"))).toBe(false);
   });
 
   it("rejects read-only and unsearchable Skill destinations before Release activation", async () => {
@@ -476,8 +476,8 @@ describe("versioned installation lifecycle", () => {
       chmodSync(unsearchable, 0o755);
     }
 
-    expect(existsSync(path.join(monkeHome, "current"))).toBeFalsy();
-    expect(existsSync(path.join(monkeHome, "installs"))).toBeFalsy();
+    expect(existsSync(path.join(monkeHome, "current"))).toBe(false);
+    expect(existsSync(path.join(monkeHome, "installs"))).toBe(false);
   });
 
   it("leaves installation state unchanged for invalid Release guidance", async () => {
@@ -497,7 +497,7 @@ describe("versioned installation lifecycle", () => {
       })
     ).rejects.toThrow(/original hashes/u);
 
-    expect(existsSync(monkeHome)).toBeFalsy();
+    expect(existsSync(monkeHome)).toBe(false);
   });
 
   it("rejects unwritable Global instruction files and parents before Release activation", async () => {
@@ -535,8 +535,8 @@ describe("versioned installation lifecycle", () => {
       chmodSync(parent, 0o755);
     }
 
-    expect(existsSync(path.join(monkeHome, "current"))).toBeFalsy();
-    expect(existsSync(path.join(monkeHome, "installs"))).toBeFalsy();
+    expect(existsSync(path.join(monkeHome, "current"))).toBe(false);
+    expect(existsSync(path.join(monkeHome, "installs"))).toBe(false);
   });
 
   it("treats saved deselected absent and unmanaged Global instructions as a no-op during preflight", async () => {
@@ -567,7 +567,7 @@ describe("versioned installation lifecycle", () => {
         runtime: { env: { CLAUDE_CONFIG_DIR: claudeDirectory } },
         sandbox
       });
-      expect(existsSync(path.join(claudeDirectory, "CLAUDE.md"))).toBeFalsy();
+      expect(existsSync(path.join(claudeDirectory, "CLAUDE.md"))).toBe(false);
       expect(readFileSync(instructionsPath, "utf-8")).toBe("User instructions.\n");
       expect(lstatSync(instructionsPath).mode).toBe(originalFileMode);
       expect(lstatSync(claudeDirectory).mode).toBe(originalDirectoryMode);
@@ -681,10 +681,10 @@ describe("versioned installation lifecycle", () => {
     expect(readlinkSync(path.join(home, ".codex", "skills", "monke-tools", "references"))).toBe(
       path.join(sourceCheckout, "skills", "references")
     );
-    expect(existsSync(path.join(home, ".zshrc"))).toBeTruthy();
-    expect(existsSync(path.join(home, ".bashrc"))).toBeFalsy();
-    expect(lockObserved).toBeTruthy();
-    expect(existsSync(path.join(monkeHome, "locks", "installation.lock"))).toBeFalsy();
+    expect(existsSync(path.join(home, ".zshrc"))).toBe(true);
+    expect(existsSync(path.join(home, ".bashrc"))).toBe(false);
+    expect(lockObserved).toBe(true);
+    expect(existsSync(path.join(monkeHome, "locks", "installation.lock"))).toBe(false);
   });
 
   it("rejects a staged mt without execute permission during Local install refresh", async () => {
@@ -703,7 +703,7 @@ describe("versioned installation lifecycle", () => {
         sourceCheckout
       })
     ).rejects.toThrow("Staged mt executable is not executable");
-    expect(existsSync(path.join(monkeHome, "current"))).toBeFalsy();
+    expect(existsSync(path.join(monkeHome, "current"))).toBe(false);
   });
 
   it("identifies a missing installer during Release install activation", async () => {
@@ -721,7 +721,7 @@ describe("versioned installation lifecycle", () => {
         sandbox
       })
     ).rejects.toThrow("Release installer is missing");
-    expect(existsSync(path.join(monkeHome, "current"))).toBeFalsy();
+    expect(existsSync(path.join(monkeHome, "current"))).toBe(false);
   });
 
   it("rejects a manifest outside the selected catalog identity during Release install activation", async () => {
@@ -746,7 +746,7 @@ describe("versioned installation lifecycle", () => {
         sandbox
       })
     ).rejects.toThrow("does not match the selected GitHub Release");
-    expect(existsSync(monkeHome)).toBeFalsy();
+    expect(existsSync(monkeHome)).toBe(false);
   });
 
   it("rejects an unwritable stable command destination during Local install refresh before activation", async () => {
@@ -761,8 +761,8 @@ describe("versioned installation lifecycle", () => {
     await expect(
       activateLocal({ home, installId: "local-no-command", monkeHome, sourceCheckout })
     ).rejects.toThrow("Stable command destination is not writable and searchable");
-    expect(existsSync(path.join(monkeHome, "current"))).toBeFalsy();
-    expect(existsSync(path.join(monkeHome, "installs", "local-no-command"))).toBeFalsy();
+    expect(existsSync(path.join(monkeHome, "current"))).toBe(false);
+    expect(existsSync(path.join(monkeHome, "installs", "local-no-command"))).toBe(false);
     chmodSync(path.join(home, ".local", "bin"), 0o755);
   });
 
@@ -790,7 +790,7 @@ describe("versioned installation lifecycle", () => {
       },
       sandbox
     });
-    expect(activeWhenPrompted).toBeTruthy();
+    expect(activeWhenPrompted).toBe(true);
     expect(readlinkSync(projection)).toBe(path.join(releaseInstall, "skills", "internal"));
 
     await activateLocal({
@@ -804,7 +804,7 @@ describe("versioned installation lifecycle", () => {
     expect(readlinkSync(path.join(monkeHome, "current"))).toBe(
       path.join("installs", "local-after-release")
     );
-    expect(existsSync(releaseInstall)).toBeTruthy();
+    expect(existsSync(releaseInstall)).toBe(true);
     expect(loadGlobalMonkeConfig(monkeHome)).toStrictEqual({
       skillInstallPreference: { targets: [{ kind: "cursor" }] },
       version: 1
@@ -833,7 +833,7 @@ describe("versioned installation lifecycle", () => {
     );
 
     expect(stdout).toBe(`${monkeHome}\n`);
-    expect(existsSync(lockPath)).toBeTruthy();
+    expect(existsSync(lockPath)).toBe(true);
   });
 
   it("keeps the stable command link and a single predecessor across failed and successful Local refreshes", async () => {
@@ -898,21 +898,21 @@ describe("versioned installation lifecycle", () => {
     expect(readlinkSync(path.join(monkeHome, "current"))).toBe(
       path.join("installs", "local-second")
     );
-    expect(existsSync(path.join(monkeHome, "installs", "local-first"))).toBeTruthy();
-    expect(existsSync(path.join(monkeHome, "installs", "local-second"))).toBeTruthy();
+    expect(existsSync(path.join(monkeHome, "installs", "local-first"))).toBe(true);
+    expect(existsSync(path.join(monkeHome, "installs", "local-second"))).toBe(true);
 
     await activateLocal({ home, installId: "local-third", monkeHome, sourceCheckout });
 
     expect(readlinkSync(stableCommand)).toBe(path.join(monkeHome, "current", "mt"));
     expect(lstatSync(stableCommand).ino).toBe(originalStableLink.ino);
-    expect(existsSync(path.join(monkeHome, "installs", "local-first"))).toBeFalsy();
-    expect(existsSync(path.join(monkeHome, "installs", "local-second"))).toBeTruthy();
-    expect(existsSync(path.join(monkeHome, "installs", "local-third"))).toBeTruthy();
-    expect(existsSync(path.join(monkeHome, "install-backups"))).toBeFalsy();
-    expect(existsSync(unvalidatedInstall)).toBeTruthy();
-    expect(
-      lstatSync(path.join(monkeHome, "installs", "release-external")).isSymbolicLink()
-    ).toBeTruthy();
+    expect(existsSync(path.join(monkeHome, "installs", "local-first"))).toBe(false);
+    expect(existsSync(path.join(monkeHome, "installs", "local-second"))).toBe(true);
+    expect(existsSync(path.join(monkeHome, "installs", "local-third"))).toBe(true);
+    expect(existsSync(path.join(monkeHome, "install-backups"))).toBe(false);
+    expect(existsSync(unvalidatedInstall)).toBe(true);
+    expect(lstatSync(path.join(monkeHome, "installs", "release-external")).isSymbolicLink()).toBe(
+      true
+    );
   });
 
   it("preflights predictable Skill collisions during Local install refresh before activation", async () => {
@@ -939,7 +939,7 @@ describe("versioned installation lifecycle", () => {
     expect(readlinkSync(path.join(monkeHome, "current"))).toBe(
       path.join("installs", "local-first")
     );
-    expect(existsSync(path.join(monkeHome, "installs", "local-collision"))).toBeFalsy();
+    expect(existsSync(path.join(monkeHome, "installs", "local-collision"))).toBe(false);
   });
 
   it.each(["personal target", "owned duplicate", "removed bundled import"] as const)(
@@ -1393,7 +1393,7 @@ describe("versioned installation lifecycle", () => {
           ? readImportRecipeStore(sourceCheckout).recipes[0]?.skills
           : [repinned ? { ...reference, selector: "diagnose" } : reference, skill("tidy")]
       );
-      expect(existsSync(path.join(registry, "skills/imported/diagnose"))).toBeFalsy();
+      expect(existsSync(path.join(registry, "skills/imported/diagnose"))).toBe(false);
       expect(readFileSync(path.join(home, ".claude/skills/diagnose/SKILL.md"), "utf-8")).toContain(
         "Wrap."
       );
@@ -1568,7 +1568,7 @@ describe("versioned installation lifecycle", () => {
     );
 
     expect(readlinkSync(path.join(monkeHome, "current"))).toBe(path.join("installs", installId));
-    expect(existsSync(path.join(monkeHome, "installs", installId, "mt"))).toBeTruthy();
+    expect(existsSync(path.join(monkeHome, "installs", installId, "mt"))).toBe(true);
     expect(
       existsSync(
         path.join(
@@ -1581,7 +1581,7 @@ describe("versioned installation lifecycle", () => {
           "SKILL.md"
         )
       )
-    ).toBeTruthy();
+    ).toBe(true);
     expect(realpathSync(path.join(home, ".local", "bin", "mt"))).toBe(
       path.join(monkeHome, "installs", installId, "mt")
     );
@@ -1621,7 +1621,7 @@ describe("versioned installation lifecycle", () => {
     await expect(activation).rejects.toThrow(
       /Local tool install is active[\s\S]*Retry with: mt skills configure/u
     );
-    expect(collisionInjected).toBeTruthy();
+    expect(collisionInjected).toBe(true);
     expect(readlinkSync(path.join(monkeHome, "current"))).toBe(path.join("installs", installId));
   });
 
@@ -1677,6 +1677,6 @@ describe("versioned installation lifecycle", () => {
       skillInstallPreference: { targets: [{ kind: "codex" }] },
       version: 1
     });
-    expect(existsSync(path.join(home, ".cursor", "skills", "monke-tools"))).toBeFalsy();
+    expect(existsSync(path.join(home, ".cursor", "skills", "monke-tools"))).toBe(false);
   });
 });

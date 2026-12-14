@@ -20,7 +20,7 @@ describe("global configuration", () => {
     });
 
     const configPath = path.join(home, "config.yml");
-    expect(existsSync(configPath)).toBeTruthy();
+    expect(existsSync(configPath)).toBe(true);
     expect(parse(read(home, "config.yml"))).toStrictEqual({
       skillInstallPreference: {
         targets: [{ kind: "codex" }, { kind: "custom", path: customSkillRoot }]

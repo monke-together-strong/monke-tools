@@ -117,7 +117,7 @@ describe("cleanup preservation collection", () => {
         paths: ["tracked.txt"],
         witness
       });
-      expect(snapshot.ancestorOfDefault).toBeTruthy();
+      expect(snapshot.ancestorOfDefault).toBe(true);
       expect(decideCleanupEligibility(snapshot)).toMatchObject({
         code: "unchanged-branch",
         eligible: true
@@ -209,7 +209,7 @@ describe("cleanup preservation collection", () => {
         const head = commit(item.worktreePath, "same snapshot\n", "rewritten implementation");
         expect(head).not.toBe(witness);
         const snapshot = await collectCleanupEvidence(item.runtime, item.candidate);
-        expect(snapshot.ancestorOfDefault).toBeFalsy();
+        expect(snapshot.ancestorOfDefault).toBe(false);
         expect(snapshot.defaultTree).toMatchObject({
           tree: git(item.sourceRoot, ["rev-parse", `${witness}^{tree}`]),
           witness
@@ -222,8 +222,8 @@ describe("cleanup preservation collection", () => {
         git(item.worktreePath, ["add", "."]);
         git(item.worktreePath, ["commit", "-m", "unique file outside matching path"]);
         const different = await collectCleanupEvidence(item.runtime, item.candidate);
-        expect(different.defaultTree).toBeFalsy();
-        expect(decideCleanupEligibility(different).eligible).toBeFalsy();
+        expect(different.defaultTree).toBe(false);
+        expect(decideCleanupEligibility(different).eligible).toBe(false);
       }
     );
 

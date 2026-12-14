@@ -263,19 +263,19 @@ writeFileSync(marker(phase + "-done-" + index), "");
         expect(failure).toStrictEqual(expectedFailure);
 
         for (let index = 0; index < limit + 2; index += 1) {
-          expect(existsSync(path.join(sandbox, `fetch-done-${index}`))).toBeTruthy();
+          expect(existsSync(path.join(sandbox, `fetch-done-${index}`))).toBe(true);
         }
 
         for (const index of Array.from({ length: limit + 2 }, (_, item) => item).filter(
           (item) => !failImport || item !== 0
         )) {
-          expect(existsSync(path.join(sandbox, `import-done-${index}`))).toBeTruthy();
+          expect(existsSync(path.join(sandbox, `import-done-${index}`))).toBe(true);
           expect(read(sandbox, `skills/imported/skill-${index}/SKILL.md`)).toBe(
             skillContents[index]
           );
         }
 
-        expect(existsSync(path.join(sandbox, `fetch-start-${limit + 2}`))).toBeFalsy();
+        expect(existsSync(path.join(sandbox, `fetch-start-${limit + 2}`))).toBe(false);
         expect(existsSync(path.join(sandbox, "skills/imported/obsolete"))).toBe(failImport);
         expect(read(sandbox, "skills.lock.json")).toBe(acceptedLock);
         expect(readdirSync(path.join(sandbox, "tmp"))).toStrictEqual([]);

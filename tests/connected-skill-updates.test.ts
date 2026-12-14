@@ -273,7 +273,7 @@ describe("updates through connected local repositories", () => {
       expect(readImportRecipeStore(registry).recipes[0]?.skills).toContainEqual(
         expect.objectContaining({ kind: "reference", slug: "base" })
       );
-      expect(existsSync(path.join(registry, "skills/imported/base"))).toBeFalsy();
+      expect(existsSync(path.join(registry, "skills/imported/base"))).toBe(false);
       expect(read(f.home, ".claude/skills/base/SKILL.md")).toContain("Wrap.");
       expect(read(f.home, ".claude/references/imported/base/MAIN.md")).toContain(
         advanced ? "Second version." : "First version."
@@ -310,7 +310,7 @@ describe("updates through connected local repositories", () => {
     );
 
     expect(read(registry, "skills.lock.json")).toBe(lock);
-    expect(existsSync(path.join(registry, "skills/imported/base"))).toBeFalsy();
+    expect(existsSync(path.join(registry, "skills/imported/base"))).toBe(false);
   });
 
   it.each([false, true])("updates linked publishers once with project=%s", async (project) => {
@@ -948,8 +948,8 @@ exec ${shellQuote(Bun.which("bun") ?? "bun")} ${shellQuote(path.resolve(import.m
         await expect(runCliAsync(["skills", "update"], f.runtime)).rejects.toThrow(
           phase === "consumer before" ? /EACCES/u : /monke\.yml/u
         );
-        expect(existsSync(path.join(f.monkeHome, "skill-reviews/comparisons.json"))).toBeFalsy();
-        expect(existsSync(f.reviewLog)).toBeFalsy();
+        expect(existsSync(path.join(f.monkeHome, "skill-reviews/comparisons.json"))).toBe(false);
+        expect(existsSync(f.reviewLog)).toBe(false);
       } finally {
         if (phase === "consumer before") {
           chmodSync(baseline, 0o644);
@@ -989,8 +989,8 @@ exec ${shellQuote(Bun.which("bun") ?? "bun")} ${shellQuote(path.resolve(import.m
 
     await expect(runCliAsync(["skills", "update"], f.runtime)).rejects.toThrow(/monke\.yml/u);
     expect(readRepoImportRecipeStore(f.checkout).recipes[0]?.commit).toBe(commit);
-    expect(existsSync(path.join(f.monkeHome, "skill-reviews/comparisons.json"))).toBeFalsy();
-    expect(existsSync(f.reviewLog)).toBeFalsy();
+    expect(existsSync(path.join(f.monkeHome, "skill-reviews/comparisons.json"))).toBe(false);
+    expect(existsSync(f.reviewLog)).toBe(false);
     write(broken, "monke.yml", "skills: []\n");
     await runCliAsync(["skills", "update"], f.runtime);
 
