@@ -18,7 +18,7 @@ import type * as z from "zod";
 import { createTempDirSync } from "../packages/kit/src/temp.ts";
 import { runCliAsync } from "../src/index.ts";
 import type { SelectPrompt, SessionRepoState, SessionState } from "../src/types.ts";
-import { createTestRuntime, NO_OP_DOCKER_BIN_DIR } from "./runtime-fixture.ts";
+import { createTestRuntime, NO_OP_DOCKER_BIN_DIR, NO_OP_T3_BIN_DIR } from "./runtime-fixture.ts";
 
 let tempDirectories = new DisposableStack();
 const runMonkeWorkerPath = fileURLToPath(new URL("run-monke-worker.ts", import.meta.url));
@@ -61,7 +61,9 @@ export function spawnMonkeWorker(options: {
     env: {
       ...process.env,
       ...NEUTRALIZED_WORKER_ENV,
-      PATH: [NO_OP_DOCKER_BIN_DIR, process.env.PATH ?? ""].filter(Boolean).join(path.delimiter),
+      PATH: [NO_OP_DOCKER_BIN_DIR, NO_OP_T3_BIN_DIR, process.env.PATH ?? ""]
+        .filter(Boolean)
+        .join(path.delimiter),
       ...options.extraEnv,
       MONKE_HOME: options.monkeHome
     },
@@ -417,6 +419,7 @@ export function runMonkeCapturingFailure(options: RunMonkeOptions) {
   const pathSegments = [
     options.binDirectory ?? "",
     NO_OP_DOCKER_BIN_DIR,
+    NO_OP_T3_BIN_DIR,
     process.env.PATH ?? ""
   ].filter(Boolean);
 
@@ -458,6 +461,7 @@ export async function runMonkeAsync(options: {
   const pathSegments = [
     options.binDirectory ?? "",
     NO_OP_DOCKER_BIN_DIR,
+    NO_OP_T3_BIN_DIR,
     process.env.PATH ?? ""
   ].filter(Boolean);
 

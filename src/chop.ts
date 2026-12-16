@@ -16,6 +16,7 @@ import {
   loadSessionState
 } from "./session-state-store.ts";
 import { requestShellDirectoryAfterRemoval } from "./shell.ts";
+import { assertNoBlockingT3Threads } from "./t3-threads.ts";
 import type { Runtime, SessionState } from "./types.ts";
 import { removeWorktreeContainers } from "./worktree-containers.ts";
 import {
@@ -52,6 +53,18 @@ export function runChop(runtime: Runtime, target: string | undefined, options: C
     });
 
     const selected = resolveChopTarget(runtime, home, invocation, target);
+
+    if (!options.force) {
+      assertNoBlockingT3Threads(
+        runtime,
+        selected.kind === "session"
+          ? selected.state.repos.map((repo) => ({
+              sourceRoot: repo.sourceRoot,
+              worktreePath: repo.worktreePath
+            }))
+          : [{ sourceRoot: invocation.sourceRoot, worktreePath: selected.worktreePath }]
+      );
+    }
 
     if (selected.kind === "session") {
       const result = removeSession(runtime, home, selected, {

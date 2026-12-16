@@ -53,10 +53,11 @@ check remains unverified by that evidence. Name the check and explain the gap.
 
 ## Hand off
 
-Cleanup removes the PR checkout, and a thread bound to a removed checkout can
-never open again. Post-merge runs from a thread whose workspace **survives**
-cleanup: the Source checkout, or any checkout outside the cleanup candidates.
-Read this thread's workspace with `t3_worktree_status`.
+Removing a thread's bound checkout breaks running turns and blocks later turns
+on external or detached worktrees (or recreates a bare T3 worktree and deleted
+branch). Post-merge runs from a thread whose workspace **survives** cleanup: the
+Source checkout, or any checkout outside the cleanup candidates. Read this
+thread's workspace with `t3_worktree_status`.
 
 When this thread's workspace survives, continue below if only routine cleanup
 remains or this thread was started to run post-merge. Without a thread tool,
@@ -82,6 +83,15 @@ skill is the user's request for that thread. In T3 Code, start it with
 
 ## Finish the merge
 
+When the handoff names an original thread, read it with `t3_thread_read` and
+check its status, active run, latest messages, pending requests, background
+tasks, and open PRs (including `mt prs list`). Settle it by `threadId` only
+when idle with no remaining work or unanswered questions; otherwise leave it
+open and protect its workspace (or the PR checkout if its workspace is unknown
+or it is actively running). Exclude protected worktrees — and any worktree
+`mt chop` refuses for an active T3 thread — from removal, Session chop, and
+branch switches below, and continue verification here.
+
 1. Close relevant issues and sub-issues, such as the Spec issue and its
    breakdown issues.
 2. List worktrees and local branches, and
@@ -96,8 +106,8 @@ skill is the user's request for that thread. In T3 Code, start it with
    `mt chop <path>`. Then delete candidate branches. Never run global
    `mt cleanup` here.
 4. Run `git fetch origin`. In a clean checkout already on `baseRefName`, run
-   `git pull --ff-only origin <baseRefName>`. Switch a retained PR checkout to
-   `baseRefName`, and leave other checkouts on their branches.
+   `git pull --ff-only origin <baseRefName>`. Switch an unprotected retained PR
+   checkout to `baseRefName`, and leave other checkouts on their branches.
 
 Never discard authored or unclassified changes, trust git ancestry alone for
 squash merges, or use `git reset --hard`, `git clean`, or forced worktree removal.

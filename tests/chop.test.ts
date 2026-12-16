@@ -18,7 +18,8 @@ import {
   materializedRepoState,
   runMonke,
   runMonkeCapturingFailure,
-  write
+  write,
+  writeExecutable
 } from "./helpers.ts";
 
 interface OrdinaryFixture {
@@ -1931,5 +1932,219 @@ apps: {}
     expect(git(fixture.sourceRoot, ["rev-parse", "--verify", "refs/heads/feature"])).not.toBe("");
     expect(readFileSync(statePath, "utf-8")).toBe("untouched\n");
     expect(existsSync(path.join(fixture.sandbox, "cleanup-ran"))).toBe(false);
+  });
+
+  describe("T3 thread guard", () => {
+    interface FakeT3Thread {
+      activeRunId?: string | null;
+      archived?: boolean;
+      settled: boolean;
+      status: string;
+      threadId: string;
+      title?: string | null;
+      worktreePath?: string | null;
+    }
+
+    function installFakeT3(
+      binDirectory: string,
+      options: {
+        listError?: string;
+        showError?: string;
+        threadsByProject?: Record<string, FakeT3Thread[]>;
+      }
+    ) {
+      mkdirSync(binDirectory, { recursive: true });
+      const configPath = path.join(binDirectory, "t3-fixture.json");
+      writeFileSync(configPath, JSON.stringify(options), "utf-8");
+      writeExecutable(
+        path.join(binDirectory, "t3"),
+        `#!/usr/bin/env bun
+import { readFileSync } from "node:fs";
+const config = JSON.parse(readFileSync(${JSON.stringify(configPath)}, "utf-8"));
+const args = process.argv.slice(2);
+if (args[0] === "thread" && args[1] === "list") {
+  if (config.listError) {
+    process.stderr.write(config.listError + "\\n");
+    process.exit(1);
+  }
+  const projectIndex = args.indexOf("--project");
+  const project = projectIndex === -1 ? "" : args[projectIndex + 1];
+  const entries = config.threadsByProject?.[project] ?? [];
+  process.stdout.write(JSON.stringify(entries.map(({ threadId, title, status, settled }) => ({ threadId, title: title ?? null, status, settled }))));
+  process.exit(0);
+}
+if (args[0] === "thread" && args[1] === "show") {
+  if (config.showError) {
+    process.stderr.write(config.showError + "\\n");
+    process.exit(1);
+  }
+  const id = args.at(-1);
+  const all = Object.values(config.threadsByProject ?? {}).flat();
+  const thread = all.find((entry) => entry.threadId === id);
+  if (!thread) {
+    process.stderr.write(\`Thread \${id} is no longer available.\\n\`);
+    process.exit(1);
+  }
+  process.stdout.write(JSON.stringify({ thread, messages: [], error: null }));
+  process.exit(0);
+}
+process.exit(2);
+`
+      );
+    }
+
+    it.each(["running", "waiting"])(
+      "refuses Ordinary Chop when a %s T3 thread uses the worktree and allows --force",
+      (status) => {
+        const fixture = createOrdinaryFixture(`chop-t3-${status}`);
+        const binDirectory = path.join(fixture.sandbox, "bin");
+        installFakeT3(binDirectory, {
+          threadsByProject: {
+            [fixture.sourceRoot]: [
+              {
+                settled: false,
+                status,
+                threadId: "thread-busy",
+                title: "Active feature work",
+                worktreePath: fixture.worktreePath
+              }
+            ]
+          }
+        });
+
+        const blocked = runMonkeCapturingFailure({
+          args: ["chop", fixture.worktreePath],
+          binDirectory,
+          cwd: fixture.sourceRoot,
+          monkeHome: fixture.home
+        });
+
+        expect(blocked.error?.message).toMatch(/Active feature work.*thread-busy/u);
+        expect(blocked.error?.message).toContain(`(${status})`);
+        expect(existsSync(fixture.worktreePath)).toBe(true);
+
+        runMonke({
+          args: ["chop", fixture.worktreePath, "--force"],
+          binDirectory,
+          cwd: fixture.sourceRoot,
+          monkeHome: fixture.home
+        });
+
+        expect(existsSync(fixture.worktreePath)).toBe(false);
+      }
+    );
+
+    it("allows Ordinary Chop for idle unsettled threads or active threads on other checkouts", () => {
+      const fixture = createOrdinaryFixture("chop-t3-idle-and-other");
+      const binDirectory = path.join(fixture.sandbox, "bin");
+      installFakeT3(binDirectory, {
+        threadsByProject: {
+          [fixture.sourceRoot]: [
+            {
+              settled: false,
+              status: "completed",
+              threadId: "thread-idle-unsettled",
+              title: "Snoozed PR",
+              worktreePath: fixture.worktreePath
+            },
+            {
+              settled: false,
+              status: "running",
+              threadId: "thread-root",
+              title: "Verify PR",
+              worktreePath: null
+            }
+          ]
+        }
+      });
+
+      runMonke({
+        args: ["chop", fixture.worktreePath],
+        binDirectory,
+        cwd: fixture.sourceRoot,
+        monkeHome: fixture.home
+      });
+
+      expect(existsSync(fixture.worktreePath)).toBe(false);
+    });
+
+    it("blocks Session Chop before running cleanup when a dependency worktree has an active thread", () => {
+      const fixture = createMultiRepoSessionFixture("chop-t3-session-dep");
+      installFakeT3(fixture.binDirectory, {
+        threadsByProject: {
+          [fixture.depRoot]: [
+            {
+              settled: false,
+              status: "waiting",
+              threadId: "thread-dep",
+              title: "Dep task",
+              worktreePath: fixture.depWorktree
+            }
+          ],
+          [fixture.root]: []
+        }
+      });
+
+      const blocked = runMonkeCapturingFailure({
+        args: ["chop", fixture.session],
+        binDirectory: fixture.binDirectory,
+        cwd: fixture.root,
+        monkeHome: fixture.home
+      });
+
+      expect(blocked.error?.message).toContain(fixture.depWorktree);
+      expect(blocked.error?.message).toContain("thread-dep");
+      expect(existsSync(fixture.depWorktree)).toBe(true);
+      expect(existsSync(fixture.rootWorktree)).toBe(true);
+      expect(existsSync(fixture.cleanupLog)).toBe(false);
+    });
+
+    it("fails closed when inspecting a listed active thread fails", () => {
+      const fixture = createOrdinaryFixture("chop-t3-show-fail");
+      const binDirectory = path.join(fixture.sandbox, "bin");
+      installFakeT3(binDirectory, {
+        showError: "T3 IPC timed out",
+        threadsByProject: {
+          [fixture.sourceRoot]: [
+            {
+              settled: false,
+              status: "running",
+              threadId: "thread-opaque",
+              title: "Opaque run"
+            }
+          ]
+        }
+      });
+
+      const blocked = runMonkeCapturingFailure({
+        args: ["chop", fixture.worktreePath],
+        binDirectory,
+        cwd: fixture.sourceRoot,
+        monkeHome: fixture.home
+      });
+
+      expect(blocked.error?.message).toContain("thread-opaque");
+      expect(blocked.error?.message).toContain("T3 IPC timed out");
+      expect(existsSync(fixture.worktreePath)).toBe(true);
+    });
+
+    it.each([
+      "No T3 Code project matches '/tmp'. Pass a project id or a path inside a project.",
+      "No running T3 Code server uses /tmp/t3. Start T3 Code, then retry."
+    ])("proceeds silently when T3 reports %s", (listError) => {
+      const fixture = createOrdinaryFixture("chop-t3-ignorable");
+      const binDirectory = path.join(fixture.sandbox, "bin");
+      installFakeT3(binDirectory, { listError });
+
+      const result = runMonke({
+        args: ["chop", fixture.worktreePath],
+        binDirectory,
+        cwd: fixture.sourceRoot,
+        monkeHome: fixture.home
+      });
+
+      expect(existsSync(fixture.worktreePath)).toBe(false);
+      expect(result.stderr.trim()).toBe(`Chopped Ordinary worktree ${fixture.worktreePath}`);
+    });
   });
 });

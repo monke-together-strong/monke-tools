@@ -1,0 +1,3 @@
+#!/bin/sh
+# Default test t3: reports no threads so tests do not depend on a running T3 Code server.
+printf '[]\n'

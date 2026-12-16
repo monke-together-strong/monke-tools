@@ -11,6 +11,12 @@ import type { MultiSelectPrompt, Runtime, SelectPrompt } from "../src/types.ts";
  */
 export const NO_OP_DOCKER_BIN_DIR = fileURLToPath(new URL("fixtures/docker-noop", import.meta.url));
 
+/**
+ * PATH directory with a no-op `t3` executable, so tests do not depend on a running T3 Code server
+ * unless they supply their own `t3` stub or replace PATH.
+ */
+export const NO_OP_T3_BIN_DIR = fileURLToPath(new URL("fixtures/t3-noop", import.meta.url));
+
 export interface TestRuntimeOptions {
   architecture?: string;
   cancelSelect?: boolean;
@@ -35,7 +41,9 @@ export function createTestRuntime(options: TestRuntimeOptions = {}): Runtime {
   const runtime = createRuntime({
     cwd: options.cwd,
     env: {
-      PATH: [NO_OP_DOCKER_BIN_DIR, process.env.PATH ?? ""].filter(Boolean).join(path.delimiter),
+      PATH: [NO_OP_DOCKER_BIN_DIR, NO_OP_T3_BIN_DIR, process.env.PATH ?? ""]
+        .filter(Boolean)
+        .join(path.delimiter),
       ...options.env
     }
   });

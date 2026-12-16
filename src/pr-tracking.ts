@@ -9,13 +9,13 @@ import type { ModelPreference } from "./global-config.ts";
 import { modelPreferences } from "./model-roles.ts";
 import { schedulePoll, unschedulePoll } from "./poll-scheduler.ts";
 import {
-  findExecutable,
   getHomeDirectory,
   getMonkeHome,
   isProcessRunning,
   withScopedLockAsync
 } from "./runtime.ts";
 import { shellQuote } from "./shell-quote.ts";
+import { findT3Cli } from "./t3-threads.ts";
 import type { Runtime } from "./types.ts";
 
 const T3_TIMEOUT_SECONDS = 60;
@@ -224,8 +224,8 @@ export function runPrsList(runtime: Runtime) {
 }
 
 /**
- * Hand tracked merges to their threads and drop closed PRs. Keep failed reads and handoffs for the
- * next poll.
+ * Start a verification thread for each tracked merge and drop closed PRs. Keep failed reads and
+ * handoffs for the next poll.
  */
 export async function runPrsPoll(runtime: Runtime) {
   const tracked = readTrackedPrs(trackedPrsPath(runtime)).filter(
@@ -305,69 +305,47 @@ async function handOffPostMerge(
     return `Could not hand off ${pr.url}: post-merge is not installed at ${skill}. Reinstall or activate monke-tools skills, then rerun mt prs poll.`;
   }
 
-  const message = `${pr.url} merged while tracked. Follow ${skill} for it. Its checkout was ${pr.checkout}.`;
-
-  const sent = await runT3HandoffCommand(runtime, t3, ["thread", "send", pr.thread, message]);
-
-  if (sent.exitCode === 0) {
-    runtime.writeStdout(`Sent post-merge for ${pr.url} to thread ${pr.thread}\n`);
-
-    return undefined;
-  }
-
-  let preference: ModelPreference;
+  const message =
+    `Run post-merge for ${pr.url} in this thread using ${skill}. The PR checkout was ${pr.checkout}.\n` +
+    `Before cleanup, read the original thread ${pr.thread} with t3_thread_read. ` +
+    "Never message it. Settle it with t3_thread_organize only if it is idle, all work (including other PRs) is complete, and no questions remain unanswered.";
 
   try {
-    [preference] = modelPreferences(runtime, "post-merge");
+    // A failed start can still leave a thread. Use only the first model and retry next poll.
+    const [preference] = modelPreferences(runtime, "post-merge");
+    await runtime.execAsync(
+      t3,
+      [
+        "thread",
+        "start",
+        "--title",
+        `Verify #${pr.number}`,
+        "--provider",
+        preference.provider,
+        "--model",
+        preference.model,
+        "--option",
+        `${T3_EFFORT_OPTION[preference.provider]}=${preference.effort}`,
+        pr.sourceCheckout,
+        message
+      ],
+      { timeoutSeconds: T3_TIMEOUT_SECONDS }
+    );
   } catch (cause) {
     return `Could not hand off ${pr.url}: ${errorMessage(ThrownValueSchema.parse(cause))}`;
   }
 
-  // The thread may be gone; start the post-merge thread in the Source checkout, which T3 knows
-  // as the project. A failed start can still leave a thread, so the hand-off uses the role's
-  // first model and leaves retries to the next poll.
-  const started = await runT3HandoffCommand(runtime, t3, [
-    "thread",
-    "start",
-    "--title",
-    `Verify #${pr.number}`,
-    "--provider",
-    preference.provider,
-    "--model",
-    preference.model,
-    "--option",
-    `${T3_EFFORT_OPTION[preference.provider]}=${preference.effort}`,
-    pr.sourceCheckout,
-    `This thread runs post-merge for ${pr.url}. Follow ${skill} for it. Its checkout was ${pr.checkout}.`
-  ]);
+  runtime.writeStdout(`Started a thread for post-merge of ${pr.url}\n`);
 
-  if (started.exitCode === 0) {
-    runtime.writeStdout(`Started a thread for post-merge of ${pr.url}\n`);
-
-    return undefined;
-  }
-
-  const failures = [sent.stderr.trim(), started.stderr.trim()].filter(Boolean);
-
-  return `Could not hand off ${pr.url}: ${failures.join(" ")}`.trim();
-}
-
-async function runT3HandoffCommand(runtime: Runtime, t3: string, args: string[]) {
-  try {
-    return await runtime.execAsync(t3, args, {
-      allowFailure: true,
-      timeoutSeconds: T3_TIMEOUT_SECONDS
-    });
-  } catch (cause) {
-    return { exitCode: -1, stderr: errorMessage(ThrownValueSchema.parse(cause)), stdout: "" };
-  }
+  return undefined;
 }
 
 function resolveT3Cli(runtime: Runtime) {
-  const fallback = path.join(getHomeDirectory(runtime), ".t3", "bin", "t3");
-  const t3 = findExecutable("t3", runtime.env) ?? (existsSync(fallback) ? fallback : null);
+  const t3 = findT3Cli(runtime);
 
   if (t3 === null) {
+    const fallback = path.join(getHomeDirectory(runtime), ".t3", "bin", "t3");
+
     throw new MonkeError(
       `T3 Code CLI not found on PATH or at ${fallback}. Install T3 Code or add t3 to PATH, then rerun mt prs poll.`
     );

@@ -448,44 +448,30 @@ printf '${prUrl(661)}\\n'`
     expect(sandbox.launchctl().some(([command]) => command === "bootstrap")).toBe(true);
   });
 
-  it("sends tracked merges to their thread and drops closed PRs", async () => {
+  it("starts verification in the PR repo while the original thread still owns another PR", async () => {
     const sandbox = createSandbox();
     installFakeGh(sandbox, { 1: "OPEN", 2: "CLOSED", 3: "MERGED" });
     const t3Calls = installRecordingCommand(sandbox, "t3");
-    await Promise.all([1, 2, 3].map((number) => track(sandbox, number)));
-
-    await expect(mt(sandbox, ["prs", "poll"])).resolves.toBe(
-      `Sent post-merge for ${prUrl(3)} to thread thread-3\n`
-    );
-    expect(t3Calls()).toStrictEqual([
-      [
-        "thread",
-        "send",
-        "thread-3",
-        `${prUrl(3)} merged while tracked. Follow ${sandbox.skill} for it. Its checkout was ${sandbox.worktree}.`
-      ]
+    await Promise.all([
+      track(sandbox, 1),
+      track(sandbox, 2),
+      mt(sandbox, [
+        "prs",
+        "track",
+        prUrl(3),
+        "--thread",
+        "thread-1",
+        "--checkout",
+        sandbox.worktree
+      ])
     ]);
-    await expect(mt(sandbox, ["prs", "list"])).resolves.toBe(
-      `${prUrl(1)}\tthread thread-1\tcheckout ${sandbox.worktree}\n`
-    );
-  });
 
-  it("starts a thread in the source checkout when the PR's thread rejects the message", async () => {
-    const sandbox = createSandbox();
-    installFakeGh(sandbox, { 3: "MERGED" });
-    const t3Calls = installRecordingCommand(sandbox, "t3", '[ "$2" = "send" ] && exit 1\nexit 0');
-    await track(sandbox, 3);
-
-    await expect(mt(sandbox, ["prs", "poll"])).resolves.toBe(
-      `Started a thread for post-merge of ${prUrl(3)}\n`
-    );
+    await expect(
+      mt(sandbox, ["prs", "poll"], process.platform, undefined, sandbox.monkeHome)
+    ).resolves.toBe(`Started a thread for post-merge of ${prUrl(3)}\n`);
     const calls = t3Calls();
-    expect(calls.map((call) => call.slice(0, 2))).toStrictEqual([
-      ["thread", "send"],
-      ["thread", "start"]
-    ]);
-
-    const { positionals, values } = parseThreadStart(calls[1]);
+    expect(calls).toHaveLength(1);
+    const { positionals, values } = parseThreadStart(calls[0]);
 
     expect(values).toStrictEqual({
       model: "claude-opus-5-5",
@@ -497,9 +483,13 @@ printf '${prUrl(661)}\\n'`
       "thread",
       "start",
       sandbox.source,
-      `This thread runs post-merge for ${prUrl(3)}. Follow ${sandbox.skill} for it. Its checkout was ${sandbox.worktree}.`
+      `Run post-merge for ${prUrl(3)} in this thread using ${sandbox.skill}. The PR checkout was ${sandbox.worktree}.\n` +
+        "Before cleanup, read the original thread thread-1 with t3_thread_read. " +
+        "Never message it. Settle it with t3_thread_organize only if it is idle, all work (including other PRs) is complete, and no questions remain unanswered."
     ]);
-    await expect(mt(sandbox, ["prs", "list"])).resolves.toBe("");
+    await expect(mt(sandbox, ["prs", "list"])).resolves.toBe(
+      `${prUrl(1)}\tthread thread-1\tcheckout ${sandbox.worktree}\n`
+    );
   });
 
   it.each([
@@ -523,11 +513,8 @@ printf '${prUrl(661)}\\n'`
       await expect(mt(sandbox, ["prs", "poll"])).rejects.toThrow(`Could not hand off ${prUrl(3)}`);
 
       const calls = t3Calls();
-      expect(calls.map((call) => call.slice(0, 2))).toStrictEqual([
-        ["thread", "send"],
-        ["thread", "start"]
-      ]);
-      expect(parseThreadStart(calls[1]).values).toStrictEqual({
+      expect(calls.map((call) => call.slice(0, 2))).toStrictEqual([["thread", "start"]]);
+      expect(parseThreadStart(calls[0]).values).toStrictEqual({
         model,
         option: [option],
         provider,
@@ -537,16 +524,16 @@ printf '${prUrl(661)}\\n'`
     }
   );
 
-  it("keeps a merged PR tracked when a new thread needs an invalid Global monke config", async () => {
+  it("keeps a merged PR tracked when the Global monke config is invalid", async () => {
     const sandbox = createSandbox();
     installFakeGh(sandbox, { 4: "MERGED" });
-    const t3Calls = installRecordingCommand(sandbox, "t3", '[ "$2" = "send" ] && exit 1\nexit 0');
+    const t3Calls = installRecordingCommand(sandbox, "t3");
     await track(sandbox, 4);
     write(sandbox.monkeHome, "config.yml", "version: 2\n");
 
     await expect(mt(sandbox, ["prs", "poll"])).rejects.toThrow(/version: must be 1/u);
     await expect(mt(sandbox, ["prs", "list"])).resolves.toContain(prUrl(4));
-    expect(t3Calls().map((call) => call.slice(0, 2))).toStrictEqual([["thread", "send"]]);
+    expect(t3Calls()).toStrictEqual([]);
   });
 
   it("leaves a PR re-tracked during a poll for the next poll", async () => {
@@ -568,27 +555,15 @@ printf '${prUrl(661)}\\n'`
     installFakeGh(sandbox, { 5: "MERGED" });
 
     await expect(mt(sandbox, ["prs", "poll"])).resolves.toBe(
-      `Sent post-merge for ${prUrl(5)} to thread thread-6\n`
+      `Started a thread for post-merge of ${prUrl(5)}\n`
     );
-    expect(t3Calls().map((call) => call.slice(0, 3))).toStrictEqual([
-      ["thread", "send", "thread-6"]
-    ]);
+    expect(parseThreadStart(t3Calls()[0]).positionals.at(-1)).toContain("original thread thread-6");
   });
 
-  it.each(["send", "start"])("keeps a merged PR tracked when T3 %s cannot spawn", async (stage) => {
+  it("keeps a merged PR tracked when T3 cannot spawn", async () => {
     const sandbox = createSandbox();
     installFakeGh(sandbox, { 6: "MERGED" });
-
-    if (stage === "send") {
-      writeExecutable(path.join(sandbox.bin, "t3"), "#!/nonexistent-monke-test-interpreter\n");
-    } else {
-      installRecordingCommand(
-        sandbox,
-        "t3",
-        `printf '#!/nonexistent-monke-test-interpreter\\n' > "$0"\nexit 1`
-      );
-    }
-
+    writeExecutable(path.join(sandbox.bin, "t3"), "#!/nonexistent-monke-test-interpreter\n");
     await track(sandbox, 6);
 
     await expect(mt(sandbox, ["prs", "poll"])).rejects.toThrow(`Could not hand off ${prUrl(6)}`);
@@ -599,7 +574,7 @@ printf '${prUrl(661)}\\n'`
     installRecordingCommand(sandbox, "t3");
 
     await expect(mt(sandbox, ["prs", "poll"])).resolves.toBe(
-      `Sent post-merge for ${prUrl(6)} to thread thread-6\n`
+      `Started a thread for post-merge of ${prUrl(6)}\n`
     );
     await expect(mt(sandbox, ["prs", "list"])).resolves.toBe("");
   });
@@ -628,7 +603,7 @@ printf '${prUrl(661)}\\n'`
       const poll = runCliAsync(["prs", "poll"], {
         ...runtime,
         async execAsync(command, args, options) {
-          if (args?.[1] === "send") {
+          if (args?.[1] === "start") {
             untracked = await mt(sandbox, ["prs", "untrack", prUrl(8)], platform);
             stillScheduled = existsSync(job);
             concurrentPoll = await mt(sandbox, ["prs", "poll"], platform);
@@ -649,7 +624,7 @@ printf '${prUrl(661)}\\n'`
 
       installRecordingCommand(sandbox, "t3");
       await expect(mt(sandbox, ["prs", "poll"], platform)).resolves.toBe(
-        `Sent post-merge for ${prUrl(7)} to thread thread-7\n`
+        `Started a thread for post-merge of ${prUrl(7)}\n`
       );
       expect(existsSync(job)).toBe(false);
     }
@@ -674,7 +649,7 @@ printf '${prUrl(661)}\\n'`
     installRecordingCommand(sandbox, "t3");
 
     await expect(mt(sandbox, ["prs", "poll"])).resolves.toBe(
-      `Sent post-merge for ${prUrl(1)} to thread thread-1\n`
+      `Started a thread for post-merge of ${prUrl(1)}\n`
     );
     await expect(mt(sandbox, ["prs", "list"])).resolves.toBe("");
   });

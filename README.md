@@ -54,10 +54,14 @@ and track a GitHub PR, or register an existing PR with its T3 thread and checkou
 mt prs track "$pr_url" --thread "$thread_id" --checkout "$checkout"
 ```
 
-When a tracked PR merges, `mt prs poll` asks the owning thread to run
-[post-merge](skills/internal/post-merge/SKILL.md). If delivery fails, it tries
-to start a thread with the first [post-merge model](#model-roles) and its T3
-provider. If you plan to handle post-merge yourself, run
+When a tracked PR merges, `mt prs poll` starts a new T3 thread in the PR
+repo's Source checkout. It uses the first [post-merge model](#model-roles)
+and retries failed starts on the next poll. The new thread runs
+[post-merge](skills/internal/post-merge/SKILL.md) without messaging the
+original thread. It settles the original only when it's idle and has no
+remaining work, including other PRs, or unanswered questions.
+
+If you plan to handle post-merge yourself, run
 `mt prs untrack "$pr_url"` before merging to avoid a second handoff.
 
 ## Configure a repo

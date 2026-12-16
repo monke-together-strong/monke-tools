@@ -248,7 +248,7 @@ function createProgram(runtime: Runtime) {
 
   prs
     .command("poll")
-    .description("Request post-merge for tracked PRs that have merged")
+    .description("Start a verification thread for each tracked PR that has merged")
     .action(() => runPrsPoll(runtime));
 
   program
@@ -258,7 +258,7 @@ function createProgram(runtime: Runtime) {
     .argument("[target]")
     .option(
       "--force",
-      "Discard staged, modified, and untracked files, including staged work saved for missing worktrees. Even without --force, ignored files are always deleted"
+      "Discard staged, modified, and untracked files, including staged work saved for missing worktrees, and skip active T3 thread checks. Even without --force, ignored files are always deleted"
     )
     .option(
       "--cleanup-from-source",
