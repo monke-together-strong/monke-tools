@@ -1,6 +1,6 @@
 ---
 name: documentation-standards
-description: Use when writing or reviewing documentation, code comments, caller-facing text (messages, errors, API descriptions), glossaries, or domain terminology.
+description: Use when writing, consolidating, or reviewing documentation, ADRs, code comments, caller-facing text (messages, errors, API descriptions), glossaries, or domain terminology.
 ---
 
 # Documentation standards
@@ -36,7 +36,7 @@ Explain the cause of each necessary workaround or lint and type suppression unti
 
 - In a how-to or skill, give one recommended path per distinct need with one complete, copyable example. Put details in the example rather than prose, and reuse one example domain across a repository.
 - Consumer skills in `skills/` ship without the repository, so keep their references inside `skills/`.
-- Consolidate related new ADRs that record one decision. Keep the decision and its reasons, and cut inventories of changed code.
+- When adding, editing, consolidating, deleting, or reviewing ADRs, read [ADR standards](references/adrs.md). It supplements domain-modeling's [`ADR-FORMAT.md`](../../imported/domain-modeling/ADR-FORMAT.md) and takes precedence on conflicts.
 - Use lists for parallel items and paragraphs for connected reasoning. Match the established audience, terminology, and structure.
 - Apply [technical-writing](../../imported/technical-writing/SKILL.md) to text you write or correct, and [writing-for-agents](../../imported/writing-for-agents/SKILL.md) to agent-facing documents.
 
