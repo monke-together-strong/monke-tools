@@ -36,7 +36,7 @@ If no PR remains, report why and stop. Otherwise show the user the full wave, in
 
 ## Land the approved wave
 
-1. Follow the [merge checklist](../merge-pr/SKILL.md#checklist) through merge confirmation only. Merge in order, pinning each PR to its reviewed head. Recheck remaining PRs against the updated base and shepherd changed heads again.
+1. Recheck each PR against the current base. If a head changes, shepherd that PR again and rerun affected combined checks with the new head. Once checks pass, merge in order, pinning each PR to its reviewed head. Follow the [merge checklist](../merge-pr/SKILL.md#checklist) through confirmation only.
 2. Run [post-merge](../post-merge/SKILL.md) in the coordinator's thread for each batch, including partial batches. Skip the [handoff](../post-merge/SKILL.md#hand-off) and protect the coordinator's checkout. Run shared checks once on the combined tip. Complete each PR's specific checks and cleanup.
 3. Stop on failure. Once verification passes, rebase dependents onto the updated base, then publish, shepherd, and land the next batch.
 
