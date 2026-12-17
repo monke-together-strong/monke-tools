@@ -1,6 +1,6 @@
 # Architecture
 
-`$improve-loop architecture, 2 waves, ask before merging`
+`$improve-loop architecture`
 
 Follow [Explore](../../../imported/improve-codebase-architecture/SKILL.md#1-explore). Run the HTML report and grilling steps only on request.
 

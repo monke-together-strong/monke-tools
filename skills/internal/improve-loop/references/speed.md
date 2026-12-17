@@ -1,6 +1,6 @@
 # Speed
 
-`$improve-loop speed, 2 waves, ask before merging`
+`$improve-loop speed`
 
 ## Find the bottlenecks
 

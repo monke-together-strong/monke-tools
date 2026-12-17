@@ -6,11 +6,9 @@ disable-model-invocation: true
 
 # Improve loop
 
-A wave starts with discovery on the latest base branch and ends when the merged changes pass verification.
+Prepare one wave at a time. A wave includes all PRs from one discovery pass, even when they land in separate batches.
 
 Identify the user's goal and how to verify it. Ask if the goal is unclear. For [architecture](references/architecture.md) or [speed](references/speed.md), follow only the matching reference throughout the wave.
-
-Use only the permissions and PR or wave limits in the current request. `autonomous` lets you proceed between waves. Merges and fresh threads each require separate authorization.
 
 ## Discover and test candidates
 
@@ -20,7 +18,7 @@ Find candidates that address the goal. Have an independent reviewer compare each
 
 ## Plan the PRs with council
 
-Have [$council smart](../council/SKILL.md) review all branches and their evidence together. Ask it to check for conflicting assumptions and unsafe shortcuts, then decide what to keep and which shared code to rework. Have council plan the PRs and merge order, including any foundation PR and its dependents.
+Have [$council smart](../council/SKILL.md) review all branches and their evidence together. Ask it to check for conflicting assumptions and unsafe shortcuts, then decide what to keep and which shared code to rework. Have council plan the PRs and merge order, including any foundation PR and its dependents. Give PRs that need isolated verification their own batch.
 
 ## Build and verify
 
@@ -30,18 +28,20 @@ For multiple PRs, merge the branches in dependency order in a disposable worktre
 
 Before marking PRs ready, verify the outcome against the user's goal and run any checks specified in the matching reference.
 
-## Shepherd and land
+## Wait for `go`
 
-Publish each batch with [$pr](../pr/SKILL.md). Tell [$shepherd-pr](../shepherd-pr/SKILL.md) to stop at merge readiness, even with standing merge approval. After fixes or rebases, repeat affected checks and reassess the benefit. Drop changes that no longer justify their cost.
+Publish the first batch with [$pr](../pr/SKILL.md). Use [$shepherd-pr](../shepherd-pr/SKILL.md) only to reach merge readiness. After fixes or rebases, repeat affected checks and drop changes that no longer justify their cost.
 
-Merge only with user authorization. Under `auto-merge clean`, ask separately about behavior changes, large refactors, and newly discovered bugs. Give any PR that needs isolated verification its own batch.
+If no PR remains, report why and stop. Otherwise show the user the full wave, including dependents, evidence, and merge order. Wait for `go` to merge the PRs in that plan.
 
-1. Use the [merge checklist](../merge-pr/SKILL.md#checklist) through merge confirmation only. Merge one PR at a time, pinned to the reviewed and authorized head. Recheck remaining PRs against the updated base. If a head changes, shepherd it again and confirm authorization still applies.
-2. When the batch ends or stops early, run [post-merge](../post-merge/SKILL.md) for all landed PRs in the coordinator's thread. Skip the [handoff](../post-merge/SKILL.md#hand-off) and protect the coordinator's checkout from cleanup and branch switches. Run shared checks once on the combined tip. Complete each PR's specific checks and cleanup.
-3. Stop on failure. Wait for all required checks to pass before rebasing dependents onto the updated base. Publish, shepherd, and land them as the next batch.
+## Land the approved wave
 
-## Repeat
+1. Follow the [merge checklist](../merge-pr/SKILL.md#checklist) through merge confirmation only. Merge in order, pinning each PR to its reviewed head. Recheck remaining PRs against the updated base and shepherd changed heads again.
+2. Run [post-merge](../post-merge/SKILL.md) in the coordinator's thread for each batch, including partial batches. Skip the [handoff](../post-merge/SKILL.md#hand-off) and protect the coordinator's checkout. Run shared checks once on the combined tip. Complete each PR's specific checks and cleanup.
+3. Stop on failure. Once verification passes, rebase dependents onto the updated base, then publish, shepherd, and land the next batch.
 
-Report landed PRs, evidence, and reasons for dropping or deferring work. Remove disposable worktrees. Carry these notes into the next wave so rejected ideas stay closed until the evidence changes.
+## Wait for `continue`
 
-Rescan the updated base while the request covers more waves and worthwhile work remains. Stop at the user's limits, when progress is blocked, or when no candidate justifies another PR.
+Report what landed and why other candidates were dropped or deferred. Remove disposable worktrees and stop.
+
+On `continue`, start one new wave on the updated base. Revisit rejected ideas only when the evidence changes. Wait for a fresh `go` before merging.
