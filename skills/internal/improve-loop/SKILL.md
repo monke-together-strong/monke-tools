@@ -12,29 +12,27 @@ A wave starts with discovery on the latest base branch and ends when the merged 
 
 Use only the permissions and PR or wave limits in the current request. `autonomous` lets you proceed between waves. Merges and fresh threads each require separate authorization.
 
-## Discover
+## Discover and test candidates
 
 Fetch the base branch and start clean worktrees at the same commit. Keep edits and builds out of the Source checkout. Check open PRs and active worktrees for overlap. Defer conflicting work and report anything you couldn't inspect.
 
-Use the requested focus. Ask if it's unclear.
+Use the requested focus. Ask if it's unclear. Have an independent reviewer compare each proposal with the simplest existing solution. Delegate promising candidates in parallel, each in a separate worktree.
 
-- **Architecture.** Follow [Explore](../../imported/improve-codebase-architecture/SKILL.md#1-explore). Pursue only `Strong` candidates backed by actual callers, change history, or a reproduction. Skip the report and grilling unless requested.
-- **Speed.** Follow [speed discovery](SPEED-DISCOVERY.md) to find bottlenecks, choose the method, and measure the result.
+- **Architecture.** Follow [Explore](../../imported/improve-codebase-architecture/SKILL.md#1-explore). Skip the report and grilling unless requested. Keep only `Strong` candidates backed by actual callers, change history, or a reproduction. Use [$implement](../implement/SKILL.md) for those changes.
+- **Speed.** Follow [speed discovery](SPEED-DISCOVERY.md) to find bottlenecks and test improvements. Bring the experimental branches and measurements to council.
 - **Custom.** Define an observable outcome for the user's goal and test it.
 
-## Choose and implement
+## Plan the PRs with council
 
-Have an independent reviewer challenge the proposed changes against the simplest existing solution. Narrow or drop changes whose benefit doesn't justify their cost.
+Run [$council smart](../council/SKILL.md) on the entire wave. Give council every branch and its evidence. Ask it to check for conflicting assumptions and unsafe shortcuts, then decide what to keep and which shared code to rework. Have council plan the PRs and merge order, including any foundation PR and its dependents.
 
-Group tightly coupled changes in one PR. Delegate independent PRs in parallel in separate worktrees with clear file ownership. Use [$implement](../implement/SKILL.md) unless the focus calls for another method. Have delegates return committed branches for batch review. Open draft PRs early when CI helps.
+## Build and verify
 
-## Review the batch
+Have delegates build and test the agreed PRs. Reuse, combine, or rewrite experimental changes to fit the design. If the plan calls for a foundation PR, build it first and stack dependents on it. Keep dependents local or in draft until the foundation and independent PRs land and pass verification.
 
-For related PRs, run a [smart council](../council/SKILL.md) over the whole batch. Look for duplicated logic, conflicting assumptions, and shortcuts that compromise correctness. For independent work, use each branch's own review.
+For multiple PRs, merge the branches in dependency order in a disposable worktree. Run static checks and affected tests together. Resolve interactions before marking PRs ready. Fix blocking failures reproduced on the base branch in a separate PR first.
 
-If several PRs introduce the same logic, extract it into a foundation PR and stack dependents on it. Land the foundation and independent PRs first. Keep dependents local or in draft until that batch passes verification. If a failure also blocks the base branch, fix it in a separate PR first.
-
-For multiple PRs, merge the branches in dependency order in a disposable worktree. Run static checks and affected tests together. For speed, benchmark the combined result. Resolve interactions before marking PRs ready.
+For speed, [verify the final changes](SPEED-DISCOVERY.md#verify-the-production-prs) individually and together.
 
 ## Shepherd and land
 
