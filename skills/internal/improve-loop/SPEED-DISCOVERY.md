@@ -29,7 +29,7 @@ Build the fast side as a throwaway patch in a scratch worktree, and hand its evi
 
 Discovery patches and scratch harnesses are throwaway. Keep them out of git and off the wave's branches, in the run's `runs/<run-id>/` directory per [State](SKILL.md#state).
 
-Before a speed PR is published ready, audit its hot path against the repo's existing benchmark suite. When the path lacks permanent coverage, or its measurement fits an existing benchmark script, add a reproducible benchmark to the PR that owns the path, so a regression is caught after merge.
+Before a speed PR is published, audit its hot path against the repo's existing benchmark suite. When the path lacks permanent coverage, or its measurement fits an existing benchmark script, add a reproducible benchmark to the PR that owns the path, so a regression is caught after merge.
 
 ## Route
 
@@ -46,4 +46,4 @@ Rerun the paired benchmark and the output-equivalence check on the PR's current 
 - A correctness or review fix to the PR.
 - A landed PR that touched the workload or could affect the gain.
 
-Compare the result with the threshold. The [value re-check](SKILL.md#4-publish-and-shepherd) owns what happens to a PR that falls short.
+Compare the result with the threshold. The [re-check](SKILL.md#4-publish-and-shepherd) owns what happens to a PR that falls short.
