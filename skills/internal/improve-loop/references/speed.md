@@ -12,13 +12,13 @@ When a dependency dominates the workload, check upgrades allowed by the repo's p
 
 ## Run experiments
 
-- For repeated attempts to improve one metric, run [hillclimb](../../hillclimb/SKILL.md) from the coordinator's thread in a clean worktree. Let it delegate attempts. Skip its PR step and keep the report even if no change survives.
-- For a single hypothesis, delegate a [performance experiment](../../../references/internal/PERFORMANCE.md) in its own worktree. Supply the workload, bottleneck evidence, and target gain. Ask for measurements and any retained branch or diff.
+- For repeated attempts to improve one metric, run [hillclimb](../../hillclimb/SKILL.md) in the coordinator's thread. Skip its PR step and bring its report to council.
+- For a single hypothesis, delegate a [performance experiment](../../../references/internal/PERFORMANCE.md). Supply the workload, bottleneck evidence, and target gain. Ask for measurements and any retained branch or diff.
 - When latency varies with model output or trades off against quality, report the lead separately. Recommend a [smart council](../../council/SKILL.md) to design a paired evaluation with agreed quality criteria. Start that work only on request.
 
 Keep experiments local unless the user requests draft PRs for early CI. After council decides, reuse or close those drafts.
 
-## Build and verify the production PRs
+## Verify the production PRs
 
 Require [paired benchmarks](../../../references/imported/benchmark-checklist/MAIN.md) for each PR and the combined changes. Reuse results that cover the final changes against the current base. Confirm equivalent output for the same inputs. Rerun affected benchmarks after fixes, rebases, or base changes.
 

@@ -10,25 +10,25 @@ Prepare one wave at a time. A wave includes all PRs from one discovery pass, eve
 
 Identify the user's goal and how to verify it. Ask if the goal is unclear.
 
-## Gather evidence
+## Discover candidates
 
-Fetch the base branch and check open PRs and active worktrees for overlap. Defer conflicting work and report anything you couldn't inspect. Start independent work in clean worktrees at the same base commit. Keep edits and builds out of the Source checkout.
+Fetch the base branch and check open PRs and active worktrees for overlap. Defer conflicting work and report anything you couldn't inspect. Start each independent change in a separate clean worktree at the same base commit. Keep edits and builds out of the Source checkout.
 
 For [architecture](references/architecture.md) or [speed](references/speed.md), follow only the matching reference throughout the wave. For other goals, find candidates and test them against the user's criteria.
 
 ## Plan the PRs with council
 
-If there are no results to review, [finish the wave](#finish-the-wave).
+[Finish the wave](#finish-the-wave) if there's no evidence to review or if planning or verification leaves no PRs.
 
-Give [$council smart](../council/SKILL.md) all candidate results, evidence, and available branches together, even when no branch survives.
+Give [$council smart](../council/SKILL.md) all results, evidence, and available branches together, even when no branch survives.
 
 Have council compare candidates with the simplest existing solution and check for conflicting assumptions and unsafe shortcuts. Council decides what to keep, which shared code to rework, and how to split and order PRs, including any foundation PR.
 
-Give PRs that need isolated verification their own batch. If planning or any later check leaves no PRs, [finish the wave](#finish-the-wave).
+Give PRs that need isolated verification their own batch.
 
 ## Build and verify
 
-Reuse verified work that fits council's plan. Build and test the remaining changes. Stack dependents on their foundation PR. Keep dependents local or in draft until the foundation and independent PRs land and pass verification.
+Reuse verified work that fits council's plan. Build and test the remaining changes. Stack dependents on their foundation PR. Keep dependents local or in user-requested drafts until the foundation and independent PRs land and pass verification.
 
 For multiple PRs, merge the branches in dependency order in a disposable worktree. Run static checks and affected tests together. Fix blocking failures reproduced on the base branch in a separate PR first.
 
