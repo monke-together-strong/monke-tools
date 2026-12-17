@@ -20,6 +20,8 @@ Pass the intended PR base SHA, hillclimb report, decision log, and original requ
 
 ## Verify and publish
 
+If the review handoff requires a user decision, preserve both branches and ask the user before proceeding.
+
 Before each push, including fixes and rebases, verify the reworked head against the current PR base in this thread. Run the regression gate and [paired benchmarks](../../references/imported/benchmark-checklist/MAIN.md) with the frozen harness. Confirm the harness measures the intended commit on each run.
 
 If the result fails the user's criteria or [hillclimb's keep criteria](../hillclimb/SKILL.md#4-loop-one-hypothesis-at-a-time), preserve both branches, report the failure, and stop.
