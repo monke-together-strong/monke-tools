@@ -28,7 +28,9 @@ If council proposes no PRs, [finish the wave](#finish-the-wave).
 
 ## Build and verify
 
-Reuse verified work that fits council's plan. Build and test the remaining changes. Stack dependents on the foundation branch and target it with any requested drafts. Keep dependents local or in those drafts until the foundation and independent PRs land and pass verification.
+Build and test PRs in dependency order, reusing verified work that fits council's plan.
+
+Start independent PRs at the wave's base commit. For one direct prerequisite, use its branch tip. For several, use a branch that combines them all. Keep dependents local or in requested drafts targeting that base until their prerequisites land and pass verification.
 
 For multiple PRs, merge the branches in dependency order in a disposable worktree. Run static checks and affected tests together. Fix blocking failures reproduced on the base branch in a separate PR first.
 
@@ -46,7 +48,7 @@ If no PRs remain, [finish the wave](#finish-the-wave). Otherwise show the full p
 
 1. Recheck each PR against the current base with `$shepherd-pr`. Merge in order, pinning each verified head. Follow the [merge checklist](../merge-pr/SKILL.md#checklist) through confirmation only.
 2. Run [post-merge](../post-merge/SKILL.md) in the coordinator's thread for each batch, including partial batches. Skip the [handoff](../post-merge/SKILL.md#hand-off). Protect the coordinator's checkout and keep the thread open under its original name. Run shared checks once on the combined tip. Complete each PR's specific checks and cleanup.
-3. Stop on failure. After verification passes, rebase only the dependent commits onto the updated base and retarget any drafts. [Verify](#build-and-verify), publish, shepherd, and land the next batch.
+3. Stop on failure. After verification passes, rebase each PR in the next batch onto the updated base, replaying only its own commits. Retarget any drafts for that batch, then [verify](#build-and-verify), publish, shepherd, and land it.
 
 ## Finish the wave
 
