@@ -22,7 +22,9 @@ For goals without a reference, find and test candidates against the acceptance c
 
 If discovery yields nothing to review, [finish the wave](#finish-the-wave). Otherwise give [$council smart](../council/SKILL.md) all candidate results, evidence, and any branches together.
 
-Ask council to compare candidates with the simplest existing solution and check for conflicting assumptions and unsafe shortcuts. Council decides what to keep, which shared code to rework, and how to split and order PRs, including any foundation PR. Its plan gives PRs that need isolated verification their own batch.
+Ask council to compare candidates with the simplest existing solution and check for conflicting assumptions and unsafe shortcuts. Council decides what to keep, which shared code to rework, and how to split and order PRs, including any foundation PR.
+
+Council places each dependent PR in a later batch than all its prerequisites. It gives each PR that needs isolated verification its own batch.
 
 If council proposes no PRs, [finish the wave](#finish-the-wave).
 
