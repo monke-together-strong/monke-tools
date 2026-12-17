@@ -1,5 +1,5 @@
 interface:
   display_name: "Improve Loop"
-  short_description: "Land proven codebase improvements in waves of small parallel PRs"
+  short_description: "Find worthwhile codebase improvements and land PRs in waves"
 policy:
   allow_implicit_invocation: false
