@@ -1,0 +1,38 @@
+# Speed discovery
+
+Find speed candidates across the repo and route each one to an execution path. [Performance fixes](../../references/internal/PERFORMANCE.md) and [hillclimb](../hillclimb/SKILL.md) own measuring and fixing one target.
+
+## Ground the workload
+
+Rank by what real use spends time on. Read these before any code:
+
+- Recent performance commits and the regressions or complaints behind them.
+- Existing benchmark scripts and their stored results.
+- Live or demo telemetry, traces, and call-frequency logs.
+
+A path with no evidence of real traffic is cold. Leave it out.
+
+## Discover with two models
+
+Trace and profile the hot paths yourself. In parallel, run a [cross-vendor pass](SKILL.md#cross-vendor-passes) over the same workload evidence, withholding your leads. Merge the two lists and keep each lead's source.
+
+## Prove
+
+Set the threshold before measuring: the smallest end-to-end gain that would justify a PR. A lead is `Strong` only with both of these, measured on the base SHA:
+
+- A paired A/B run that passes [benchmark-checklist](../../references/imported/benchmark-checklist/MAIN.md) and clears the threshold.
+- An output-equivalence check: the fast side returns the same results on the same inputs.
+
+Build the fast side as a throwaway patch in a scratch worktree. Hand its evidence to the delegate and keep the patch off the wave's branches.
+
+## Route
+
+| Lead | Execution path |
+| --- | --- |
+| One localized fix (algorithm, index, batching) | `$implement` following [performance fixes](../../references/internal/PERFORMANCE.md), or a hillclimb of one or two iterations. |
+| A compound hot surface: layered limiters in one flow under one harness | A full hillclimb in its own worktree. |
+| Stochastic latency: model calls, prompts, agent loops, and live workers where quality trades against speed | No PR from this loop. Take it to a smart [council](../council/SKILL.md) with a pre-registered paired evaluation design, and report the lead to the user. |
+
+## Re-benchmark after fixes
+
+Any correctness fix made during review reruns the paired benchmark and the equivalence check. Drop the PR when the remaining gain no longer justifies its complexity or memory cost.

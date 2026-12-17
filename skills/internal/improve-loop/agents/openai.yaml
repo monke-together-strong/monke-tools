@@ -1,0 +1,5 @@
+interface:
+  display_name: "Improve Loop"
+  short_description: "Land proven codebase improvements in waves of small parallel PRs"
+policy:
+  allow_implicit_invocation: false
