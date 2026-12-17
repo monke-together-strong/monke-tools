@@ -100,13 +100,13 @@ Part of the [domain glossary](../../GLOSSARY.md).
 
 **Imported guidance owner**: The one **Skill import recipe** that is allowed to refresh a particular **Imported guidance** item in the **Skill source tree**.
 
-**Agent skill root**: An agent-readable directory where monke-tools exposes **Distributed skills** in the layout supported by the selected **Skill install target**. _Avoid_: Skill discovery surface, package root, compiled executable
+**Agent skill root**: The directory an **Agent harness** scans for skills by default. A **Skill install target** can also register additional source directories. _Avoid_: Skill discovery surface, package root, compiled executable
 
 **Skill namespace**: The monke-tools-owned directory inside an **Agent skill root** where monke-tools installs its **Distributed skills**.
 
 **Managed skill namespace**: A **Skill namespace** whose standard source-folder entries are reconciled by monke-tools while unrelated entries are preserved.
 
-**Skill projection**: The target-specific view of compatible **Distributed skills** and shared **Distributed references** exposed in an **Agent skill root**, either through a **Managed skill namespace** or directly as a **Flat skill projection**.
+**Skill projection**: The target-specific view of compatible **Distributed skills** and shared **Distributed references** exposed to an **Agent harness** through a **Managed skill namespace**, a **Flat skill projection**, or registered source directories.
 
 **Flat skill projection**: A **Skill projection** that exposes each compatible **Distributed skill** directly in the **Agent skill root**, with monke-tools ownership tracked separately from unrelated skills.
 

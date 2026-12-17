@@ -1,8 +1,7 @@
 # Project harness-compatible skills into agent roots
 
-Monke installs shared guidance directly into the user's selected Agent skill
-roots so each repo can use it without separate loading instructions. Each
-harness needs a layout it can discover and only the skills it can run.
+Monke exposes shared guidance to the selected Agent harnesses. Each harness
+needs a layout it can discover and only the skills it can run.
 
 ## Target selection
 
@@ -20,10 +19,16 @@ get a `monke-tools` directory with links to the `internal`, `imported`, and
 folder only for Codex. Edits to linked sources reach the harness directly.
 Refresh imported copies to pick up source changes.
 
-Claude and Antigravity need a flat layout because they do not discover
-nested skills. Each shared skill gets a link directly in the Agent skill root.
-Supporting links beside the root let relative paths resolve across folders
-without exposing references as standalone skills.
+Claude needs a flat layout because it does not discover nested skills. Each
+shared skill gets a link directly in the Agent skill root. Supporting links
+beside the root let relative paths resolve across folders without exposing
+references as standalone skills.
+
+Antigravity discovers symlinked skills in its global Agent skill root but
+blocks access to their files. Monke registers existing `internal` and `imported`
+source directories as owned entries in `~/.gemini/config/skills.json` so
+Antigravity reads the live sources directly. Because Antigravity prefers links
+in that root over registered directories, Monke removes its managed flat links.
 
 Manifests track the links Monke owns, including the supporting links outside
 flat roots. Tracking owned links lets Monke refresh or remove its links when

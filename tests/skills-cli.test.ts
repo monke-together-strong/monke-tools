@@ -758,11 +758,13 @@ describe("skills CLI", () => {
     expect(lstatSync(path.join(osHome, ".codex/skills/monke-tools")).isDirectory()).toBe(true);
     expect(lstatSync(path.join(osHome, ".cursor/skills/monke-tools")).isDirectory()).toBe(true);
 
-    for (const flatRoot of [".claude/skills", ".gemini/config/skills"]) {
-      expect(lstatSync(path.join(osHome, flatRoot, "monke-tools-core")).isSymbolicLink()).toBe(
-        true
-      );
-    }
+    expect(lstatSync(path.join(osHome, ".claude/skills/monke-tools-core")).isSymbolicLink()).toBe(
+      true
+    );
+    const config = path.join(osHome, ".gemini/config/skills.json");
+    expect(JSON.parse(readFileSync(config, "utf-8"))).toMatchObject({
+      entries: [{ path: path.join(sourceCheckout, "skills/internal") }]
+    });
 
     await runCliAsync(["skills", "configure"], runtimeSelecting(["all"]));
 

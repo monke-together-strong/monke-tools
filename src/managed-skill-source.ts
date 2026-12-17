@@ -327,7 +327,7 @@ function registeredOwnerLayoutFailures(
         configured.some((item) => item.agentSkillRoot === target.agentSkillRoot)))
   ) {
     return [
-      `${slug}: registered owner ${owner} occupies ${copy} outside its managed namespace, leaving duplicate discovery entries; preserve its source recipe and reconcile that harness layout separately`
+      `${slug}: registered owner ${owner} occupies ${copy} outside its Skill projection, leaving duplicate discovery entries; preserve its source recipe and reconcile that harness layout separately`
     ];
   }
 
@@ -601,17 +601,21 @@ function planAdoption(options: AdoptionOptions, source: string, selection?: stri
                   !usesFlatSkillLayout(target.kind) && path.dirname(entry) === target.agentSkillRoot
               )
           ),
-          ...configured.map((target) =>
-            usesFlatSkillLayout(target.kind)
-              ? path.join(target.agentSkillRoot, slug)
-              : path.join(
-                  target.namespacePath,
-                  skill
-                    ? "imported"
-                    : path.dirname(path.relative(path.join(options.guidanceRoot, "skills"), owner)),
-                  slug
-                )
-          )
+          ...configured
+            .filter((target) => target.kind !== "antigravity")
+            .map((target) =>
+              usesFlatSkillLayout(target.kind)
+                ? path.join(target.agentSkillRoot, slug)
+                : path.join(
+                    target.namespacePath,
+                    skill
+                      ? "imported"
+                      : path.dirname(
+                          path.relative(path.join(options.guidanceRoot, "skills"), owner)
+                        ),
+                    slug
+                  )
+            )
         ]
           .filter((entry) => existsSync(path.dirname(entry)))
           .map(canonicalEntry)
