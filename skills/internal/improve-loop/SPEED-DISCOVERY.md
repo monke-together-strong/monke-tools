@@ -18,7 +18,7 @@ Trace and profile the hot paths yourself. In parallel, run a [cross-vendor pass]
 
 ## Prove
 
-Set the threshold before measuring: the smallest end-to-end gain that would justify a PR. A lead is `Strong` only with both of these, measured on the base SHA:
+Before measuring, set the threshold to the smallest end-to-end gain that would justify a PR. A lead is `Strong` only with both of these, measured on the base SHA:
 
 - A paired A/B run that passes [benchmark-checklist](../../references/imported/benchmark-checklist/MAIN.md) and clears the threshold.
 - An output-equivalence check: the fast side returns the same results on the same inputs.
@@ -30,8 +30,8 @@ Build the fast side as a throwaway patch in a scratch worktree. Hand its evidenc
 | Lead | Execution path |
 | --- | --- |
 | One localized fix (algorithm, index, batching) | `$implement` following [performance fixes](../../references/internal/PERFORMANCE.md). |
-| A compound hot surface: layered limiters in one flow under one harness | A full hillclimb in its own worktree. |
-| Stochastic latency: model calls, prompts, agent loops, and live workers where quality trades against speed | No PR from this loop. Take it to a smart [council](../council/SKILL.md) with a pre-registered paired evaluation design, and report the lead to the user. |
+| Layered limiters in one hot path measured by one benchmark | [hillclimb](../hillclimb/SKILL.md). |
+| Stochastic latency (model calls, prompts, agent loops, and live workers where quality trades against speed) | No PR from this loop. Take it to a smart [council](../council/SKILL.md) with a pre-registered paired evaluation design, and report the lead to the user. |
 
 ## Re-benchmark after fixes
 
