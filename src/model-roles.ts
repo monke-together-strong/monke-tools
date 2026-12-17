@@ -40,7 +40,7 @@ const WORK_MODELS: Record<ModelRole, ModelPreferences> = {
   ...DEFAULT_MODELS,
   council: [OPUS_XHIGH, SOL, NEON_XHIGH],
   "council-smart": [OPUS_XHIGH, { ...SOL, effort: "xhigh" }, NEON_XHIGH],
-  performance: [SOL, NEON_XHIGH],
+  performance: [OPUS_XHIGH, NEON_XHIGH],
   reviewer: [SOL, NEON]
 };
 

@@ -47,7 +47,7 @@ describe("mt models", () => {
       "claude-opus-5-5 xhigh, gpt-6.2-sol xhigh, gemini-4-neon xhigh\n"
     );
     await expect(models(home, "get", "performance")).resolves.toBe(
-      "gpt-6.2-sol high, gemini-4-neon xhigh\n"
+      "claude-opus-5-5 xhigh, gemini-4-neon xhigh\n"
     );
     await models(home, "set", "council", "codex:gpt-6.2-sol:medium");
     await models(home, "preset", "default");
