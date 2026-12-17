@@ -12,8 +12,6 @@ When a dependency dominates the workload, check upgrades allowed by the repo's p
 
 ## Run experiments
 
-Run one benchmark at a time per host.
-
 - For repeated attempts, run [hillclimb](../../hillclimb/SKILL.md) in the coordinator's thread. Supply the user's metric, regression gate, and stop rule. Derive missing values from the workload without pausing for approval and report them with the results. Start subsequent attempts from the latest kept commit. Skip hillclimb's PR step. Send council the report and decision log even if no change survives.
 - For a single hypothesis, have a delegate follow [performance fixes](../../../references/internal/PERFORMANCE.md). Supply the workload, bottleneck evidence, and minimum gain. Ask for measurements and any retained branch or diff.
 - When latency varies with model output or trades off against quality, report the lead separately. Recommend a [smart council](../../council/SKILL.md) to design a paired evaluation with agreed quality criteria. Start that work only on request.
@@ -22,7 +20,7 @@ Keep experiments local unless the user requests draft PRs for early CI. After co
 
 ## Verify the production PRs
 
-Require [paired benchmarks](../../../references/imported/benchmark-checklist/MAIN.md) for each PR and the combined changes. Reuse results that cover the final changes against the current base. Confirm equivalent output for the same inputs. Rerun affected benchmarks after fixes, rebases, or base changes.
+Require [paired benchmarks](../../../references/imported/benchmark-checklist/MAIN.md) for each PR and the combined changes. Reuse results only when they cover the final changes against the current base. Confirm equivalent output for the same inputs.
 
 Judge a shared foundation's gain together with its dependents. Drop optimizations that fall short of the minimum gain.
 

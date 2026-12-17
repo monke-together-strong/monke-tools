@@ -8,23 +8,23 @@ disable-model-invocation: true
 
 Run one wave at a time. A wave includes every PR from one discovery pass, even across batches.
 
-Identify the user's goal. Ask if it's unclear. For [architecture](references/architecture.md) or [speed](references/speed.md), follow the matching reference throughout the wave.
+Identify the user's goal and define acceptance criteria. Ask if the goal is unclear. For [architecture](references/architecture.md) or [speed](references/speed.md), follow the matching reference throughout the wave.
 
 ## Discover candidates
 
 Fetch the base branch and check open PRs and active worktrees for overlap. Defer conflicting work and report anything you couldn't inspect.
 
-Start independent candidates for the wave in separate clean worktrees at the same base commit. Keep edits and builds out of the Source checkout.
+When testing independent candidates, use separate clean worktrees at the wave's base commit. Keep edits and builds out of the Source checkout.
 
-For goals without a reference, define acceptance criteria, then find and test candidates against them.
+For goals without a reference, find and test candidates against the acceptance criteria.
 
 ## Plan the PRs with council
 
 If discovery yields nothing to review, [finish the wave](#finish-the-wave). Otherwise give [$council smart](../council/SKILL.md) all candidate results, evidence, and any branches together.
 
-Ask council to compare candidates with the simplest existing solution and check for conflicting assumptions and unsafe shortcuts. Have it decide what to keep, which shared code to rework, and how to split and order PRs, including any foundation PR.
+Ask council to compare candidates with the simplest existing solution and check for conflicting assumptions and unsafe shortcuts. Council decides what to keep, which shared code to rework, and how to split and order PRs, including any foundation PR. Its plan gives PRs that need isolated verification their own batch.
 
-If council proposes no PRs, [finish the wave](#finish-the-wave). Give PRs that need isolated verification their own batch.
+If council proposes no PRs, [finish the wave](#finish-the-wave).
 
 ## Build and verify
 
@@ -32,7 +32,7 @@ Reuse verified work that fits council's plan. Build and test the remaining chang
 
 For multiple PRs, merge the branches in dependency order in a disposable worktree. Run static checks and affected tests together. Fix blocking failures reproduced on the base branch in a separate PR first.
 
-Before marking PRs ready, verify the goal and run any checks in the matching reference. Drop changes that no longer justify their cost.
+Before marking PRs ready, check the acceptance criteria and run any checks in the matching reference. Drop changes that no longer justify their cost.
 
 ## Wait for `go`
 
@@ -44,7 +44,7 @@ If no PRs remain, [finish the wave](#finish-the-wave). Otherwise show the full p
 
 ## Land the approved wave
 
-1. Recheck each PR against the current base with `$shepherd-pr`. If a head has changed since verification, [verify it again](#build-and-verify). Merge in order, pinning each verified head. Follow the [merge checklist](../merge-pr/SKILL.md#checklist) through confirmation only.
+1. Recheck each PR against the current base with `$shepherd-pr`. Merge in order, pinning each verified head. Follow the [merge checklist](../merge-pr/SKILL.md#checklist) through confirmation only.
 2. Run [post-merge](../post-merge/SKILL.md) in the coordinator's thread for each batch, including partial batches. Skip the [handoff](../post-merge/SKILL.md#hand-off). Protect the coordinator's checkout and keep the thread open under its original name. Run shared checks once on the combined tip. Complete each PR's specific checks and cleanup.
 3. Stop on failure. After verification passes, rebase only the dependent commits onto the updated base and retarget any drafts. [Verify](#build-and-verify), publish, shepherd, and land the next batch.
 
