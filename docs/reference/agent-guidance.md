@@ -100,7 +100,7 @@ Part of the [domain glossary](../../GLOSSARY.md).
 
 **Imported guidance owner**: The one **Skill import recipe** that is allowed to refresh a particular **Imported guidance** item in the **Skill source tree**.
 
-**Agent skill root**: The directory an **Agent harness** scans for skills by default. A **Skill install target** can also register additional source directories. _Avoid_: Skill discovery surface, package root, compiled executable
+**Agent skill root**: A directory an **Agent harness** scans for skills directly, either a built-in default root or a **Custom skill install target** path. _Avoid_: Skill discovery surface, package root, compiled executable
 
 **Skill namespace**: The monke-tools-owned directory inside an **Agent skill root** where monke-tools installs its **Distributed skills**.
 

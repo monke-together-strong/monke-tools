@@ -8,9 +8,12 @@ import { MonkeError } from "./errors.ts";
 import { assertDirectoryMutationAccess } from "./path-boundary.ts";
 import { unwrapBoundaryResult } from "./validation.ts";
 
+const OWNER = "monke-tools";
+
 const Entry = z.looseObject({
   exclude: z.array(z.string()).optional(),
   include_only: z.array(z.string()).optional(),
+  managedBy: z.unknown().optional(),
   path: z.string().min(1)
 });
 
@@ -42,11 +45,11 @@ export function prepareAntigravityConfig(file: string, folders: string[]) {
 
   const config = stat ? readConfig(file) : {};
   const previous = config.entries ?? [];
-  const entries = previous.filter((entry) => entry.managedBy !== "monke-tools");
+  const entries = previous.filter((entry) => entry.managedBy !== OWNER);
 
   for (const folder of folders) {
     if (!entries.some((entry) => entry.path === folder)) {
-      entries.push({ managedBy: "monke-tools", path: folder });
+      entries.push({ managedBy: OWNER, path: folder });
     }
   }
 

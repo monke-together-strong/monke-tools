@@ -1,7 +1,7 @@
 # Project harness-compatible skills into agent roots
 
 Monke exposes shared guidance to the selected Agent harnesses. Each harness
-needs a layout it can discover and only the skills it can run.
+needs a layout it can discover and read, with only the skills it can run.
 
 ## Target selection
 

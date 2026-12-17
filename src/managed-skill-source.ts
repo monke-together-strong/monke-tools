@@ -29,7 +29,7 @@ import {
   assertDistinctSkillInstallTargets,
   resolveSkillInstallTargets,
   skillPublicationPaths,
-  usesFlatSkillLayout
+  skillTargetPolicy
 } from "./skills.ts";
 import type { Runtime } from "./types.ts";
 
@@ -323,7 +323,7 @@ function registeredOwnerLayoutFailures(
     target &&
     !containsPath(target.namespacePath, copy) &&
     (copy !== path.join(target.agentSkillRoot, slug) ||
-      (!usesFlatSkillLayout(target.kind) &&
+      (skillTargetPolicy(target).layout !== "flat" &&
         configured.some((item) => item.agentSkillRoot === target.agentSkillRoot)))
   ) {
     return [
@@ -554,7 +554,7 @@ function planAdoption(options: AdoptionOptions, source: string, selection?: stri
           copy === path.join(target.agentSkillRoot, slug) &&
           lstatSync(copy).isSymbolicLink() &&
           readlinkSync(copy) === owner &&
-          (usesFlatSkillLayout(target.kind) ||
+          (skillTargetPolicy(target).layout === "flat" ||
             !configured.some((item) => item.agentSkillRoot === target.agentSkillRoot))
         ) {
           return false;
@@ -598,13 +598,14 @@ function planAdoption(options: AdoptionOptions, source: string, selection?: stri
             (entry) =>
               !configured.some(
                 (target) =>
-                  !usesFlatSkillLayout(target.kind) && path.dirname(entry) === target.agentSkillRoot
+                  skillTargetPolicy(target).layout !== "flat" &&
+                  path.dirname(entry) === target.agentSkillRoot
               )
           ),
           ...configured
-            .filter((target) => target.kind !== "antigravity")
+            .filter((target) => skillTargetPolicy(target).layout !== "config")
             .map((target) =>
-              usesFlatSkillLayout(target.kind)
+              skillTargetPolicy(target).layout === "flat"
                 ? path.join(target.agentSkillRoot, slug)
                 : path.join(
                     target.namespacePath,

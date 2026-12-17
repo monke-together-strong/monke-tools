@@ -279,7 +279,11 @@ describe("skills", () => {
 
     expect(JSON.parse(readFileSync(file, "utf-8"))).toMatchObject({
       ...personal,
-      entries: [...personal.entries, { path: internal }, { path: imported }]
+      entries: [
+        ...personal.entries,
+        { managedBy: "monke-tools", path: internal },
+        { managedBy: "monke-tools", path: imported }
+      ]
     });
 
     for (const retired of [legacy, support, path.join(root, ".monke-tools-flat-skills.json")]) {
@@ -287,6 +291,11 @@ describe("skills", () => {
     }
 
     expect(readlinkSync(replaced)).toBe(checkout);
+    symlinkSync(sourcePath, legacy, "dir");
+    expect(() => {
+      reconcileSkillNamespaces({ ...options, nextPreference: antigravity });
+    }).toThrow(/would shadow the Skill registered for Antigravity/u);
+    expect(readlinkSync(legacy)).toBe(sourcePath);
     reconcileSkillNamespaces({ ...options, nextPreference: { targets: [{ kind: "codex" }] } });
     expect(JSON.parse(readFileSync(file, "utf-8"))).toStrictEqual(personal);
     expect(readlinkSync(replaced)).toBe(checkout);
@@ -794,9 +803,10 @@ describe("skills", () => {
     });
 
     expect(lstatSync(path.join(home, ".claude", "skills", "test")).isSymbolicLink()).toBe(true);
-    expect(
-      JSON.parse(readFileSync(path.join(home, ".gemini/config/skills.json"), "utf-8"))
-    ).toMatchObject({ entries: [{ path: path.join(sourceCheckout, "skills/internal") }] });
+    const registered = readFileSync(path.join(home, ".gemini/config/skills.json"), "utf-8");
+    expect(JSON.parse(registered)).toMatchObject({
+      entries: [{ path: path.join(sourceCheckout, "skills/internal") }]
+    });
     expect(lstatSync(path.join(siblingCustomRoot, "monke-tools")).isDirectory()).toBe(true);
 
     // Recover from a previously saved overlapping configuration by deselecting the Custom target.
@@ -826,9 +836,7 @@ describe("skills", () => {
     });
 
     expect(existsSync(staleNamespace)).toBe(false);
-    expect(
-      JSON.parse(readFileSync(path.join(home, ".gemini/config/skills.json"), "utf-8"))
-    ).toMatchObject({ entries: [{ path: path.join(sourceCheckout, "skills/internal") }] });
+    expect(readFileSync(path.join(home, ".gemini/config/skills.json"), "utf-8")).toBe(registered);
   });
 
   it.each([
