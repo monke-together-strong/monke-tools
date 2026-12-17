@@ -53,7 +53,7 @@ Leave the kept commits local. Include the following in your report.
 - Metric and stop rule
 - Baseline and final values with percent delta
 - Kept and reverted iteration counts
-- Starting commit SHA and each kept commit's SHA and one-line summary
-- Frozen harness and regression gate commands
+- Checkout path, starting SHA, and each kept commit's SHA and one-line summary
+- Frozen harness file paths, harness command, and regression gate command
 - Decision log path
 - Strongest untried idea
