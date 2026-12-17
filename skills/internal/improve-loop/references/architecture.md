@@ -2,8 +2,12 @@
 
 `$improve-loop architecture`
 
-Follow [Explore](../../../imported/improve-codebase-architecture/SKILL.md#1-explore). Have the explorer rate each candidate's recommendation strength even without an HTML report. Run the report and grilling steps only on request.
+## Discover candidates
 
-Keep only `Strong` candidates backed by actual callers, change history, or a reproduction. Delegate independent candidates in parallel.
+Follow [improve-codebase-architecture](../../../imported/improve-codebase-architecture/SKILL.md) through Explore. Have the explorer use the report's recommendation scale and flag conflicts with recorded decisions. Run the HTML report and grilling steps only on request.
 
-Give each delegate its selected change, evidence, and acceptance criteria. Have it run [$implement](../../implement/SKILL.md) and return the reviewed branch and verification results. Use the same process for changes council adds or reworks.
+Return only `Strong` candidates backed by actual callers, change history, or a reproduction.
+
+## Build the planned PRs
+
+After council plans the PRs, delegate each one to [$implement](../../implement/SKILL.md). Run independent PRs in parallel. Give each delegate its planned change, evidence, and acceptance criteria. Ask for the reviewed branch, review handoff, and verification results.
