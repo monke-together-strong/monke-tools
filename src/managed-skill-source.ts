@@ -29,7 +29,7 @@ import {
   assertDistinctSkillInstallTargets,
   resolveSkillInstallTargets,
   skillPublicationPaths,
-  usesFlatSkillLayout
+  skillTargetPolicy
 } from "./skills.ts";
 import type { Runtime } from "./types.ts";
 
@@ -323,11 +323,11 @@ function registeredOwnerLayoutFailures(
     target &&
     !containsPath(target.namespacePath, copy) &&
     (copy !== path.join(target.agentSkillRoot, slug) ||
-      (!usesFlatSkillLayout(target.kind) &&
+      (skillTargetPolicy(target).layout !== "flat" &&
         configured.some((item) => item.agentSkillRoot === target.agentSkillRoot)))
   ) {
     return [
-      `${slug}: registered owner ${owner} occupies ${copy} outside its managed namespace, leaving duplicate discovery entries; preserve its source recipe and reconcile that harness layout separately`
+      `${slug}: registered owner ${owner} occupies ${copy} outside its Skill projection, leaving duplicate discovery entries; preserve its source recipe and reconcile that harness layout separately`
     ];
   }
 
@@ -554,7 +554,7 @@ function planAdoption(options: AdoptionOptions, source: string, selection?: stri
           copy === path.join(target.agentSkillRoot, slug) &&
           lstatSync(copy).isSymbolicLink() &&
           readlinkSync(copy) === owner &&
-          (usesFlatSkillLayout(target.kind) ||
+          (skillTargetPolicy(target).layout === "flat" ||
             !configured.some((item) => item.agentSkillRoot === target.agentSkillRoot))
         ) {
           return false;
@@ -598,20 +598,25 @@ function planAdoption(options: AdoptionOptions, source: string, selection?: stri
             (entry) =>
               !configured.some(
                 (target) =>
-                  !usesFlatSkillLayout(target.kind) && path.dirname(entry) === target.agentSkillRoot
+                  skillTargetPolicy(target).layout !== "flat" &&
+                  path.dirname(entry) === target.agentSkillRoot
               )
           ),
-          ...configured.map((target) =>
-            usesFlatSkillLayout(target.kind)
-              ? path.join(target.agentSkillRoot, slug)
-              : path.join(
-                  target.namespacePath,
-                  skill
-                    ? "imported"
-                    : path.dirname(path.relative(path.join(options.guidanceRoot, "skills"), owner)),
-                  slug
-                )
-          )
+          ...configured
+            .filter((target) => skillTargetPolicy(target).layout !== "config")
+            .map((target) =>
+              skillTargetPolicy(target).layout === "flat"
+                ? path.join(target.agentSkillRoot, slug)
+                : path.join(
+                    target.namespacePath,
+                    skill
+                      ? "imported"
+                      : path.dirname(
+                          path.relative(path.join(options.guidanceRoot, "skills"), owner)
+                        ),
+                    slug
+                  )
+            )
         ]
           .filter((entry) => existsSync(path.dirname(entry)))
           .map(canonicalEntry)

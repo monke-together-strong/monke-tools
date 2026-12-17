@@ -18,6 +18,7 @@ import * as z from "zod";
 
 import { readImportRecipeStore } from "../scripts/skill-import-recipes.ts";
 import type { SkillImportRecipeStore } from "../scripts/skill-import-recipes.ts";
+import { prepareAntigravityConfig } from "./antigravity-skills.ts";
 import { errorMessage, MonkeError, ThrownValueSchema } from "./errors.ts";
 import {
   BUILT_IN_SKILL_INSTALL_TARGET_KINDS,
@@ -54,11 +55,10 @@ const SHARED_NAMESPACE_SOURCE_FOLDERS = ["imported", "internal", "references"] a
 const CODEX_NAMESPACE_SOURCE_FOLDERS = ["codex", ...SHARED_NAMESPACE_SOURCE_FOLDERS] as const;
 
 const BUILT_IN_TARGET_ROOTS = {
+  antigravity: path.join(".gemini", "config", "skills"),
   claude: path.join(".claude", "skills"),
   codex: path.join(".codex", "skills"),
-  cursor: path.join(".cursor", "skills"),
-  // Antigravity scans its global customization root `~/.gemini/config/skills` one level deep.
-  antigravity: path.join(".gemini", "config", "skills")
+  cursor: path.join(".cursor", "skills")
 } satisfies Record<BuiltInSkillInstallTargetKind, string>;
 
 const SkillInstallTargetSelectionSchema = z.enum([
@@ -87,11 +87,6 @@ const TARGET_OPTIONS: { kind: SkillInstallTargetKind; label: string }[] = [
 
 export function skillTargetLabel(kind: SkillInstallTargetKind) {
   return TARGET_OPTIONS.find((option) => option.kind === kind)?.label ?? kind;
-}
-
-/** Agents that discover skills only one level below their Agent skill root get flat links. */
-export function usesFlatSkillLayout(kind: SkillInstallTargetKind) {
-  return kind === "claude" || kind === "antigravity";
 }
 
 export interface ResolvedSkillInstallTarget {
@@ -144,23 +139,31 @@ interface SkillTargetFootprint {
   rootLinkPath: string;
   rootPaths: ReadonlySet<string>;
   rootResolved: string;
-  supportingLinkPaths: readonly string[];
+  siblingPaths: readonly string[];
   target: ResolvedSkillInstallTarget;
 }
 
-const canonicalLinkPath = (entry: string) =>
+const canonicalEntryPath = (entry: string) =>
   path.join(resolveSkillPath(path.dirname(entry)).resolved, path.basename(entry));
+
+function targetSiblingPaths(target: ResolvedSkillInstallTarget) {
+  const policy = skillTargetPolicy(target);
+
+  if (policy.layout === "config") {
+    return [policy.managedLocation, ...flatSupportingLinkPaths(target)];
+  }
+
+  return policy.layout === "flat" ? flatSupportingLinkPaths(target) : [];
+}
 
 const inspectTargetFootprint = (target: ResolvedSkillInstallTarget): SkillTargetFootprint => {
   const rootResolution = resolveSkillPath(target.agentSkillRoot);
 
   return {
-    rootLinkPath: canonicalLinkPath(target.agentSkillRoot),
+    rootLinkPath: canonicalEntryPath(target.agentSkillRoot),
     rootPaths: rootResolution.paths,
     rootResolved: rootResolution.resolved,
-    supportingLinkPaths: usesFlatSkillLayout(target.kind)
-      ? flatSupportingLinkPaths(target).map(canonicalLinkPath)
-      : [],
+    siblingPaths: targetSiblingPaths(target).map(canonicalEntryPath),
     target
   };
 };
@@ -178,7 +181,7 @@ const inspectUnselectedBuiltInFootprint = (
       rootLinkPath: normalizedRoot,
       rootPaths: new Set([normalizedRoot]),
       rootResolved: normalizedRoot,
-      supportingLinkPaths: usesFlatSkillLayout(target.kind) ? flatSupportingLinkPaths(target) : [],
+      siblingPaths: targetSiblingPaths(target),
       target
     };
   }
@@ -204,19 +207,19 @@ const footprintOverlapsOther = (left: SkillTargetFootprint, right: SkillTargetFo
     return true;
   }
 
-  for (const supportingLinkPath of left.supportingLinkPaths) {
+  for (const siblingPath of left.siblingPaths) {
     if (
-      containsPath(supportingLinkPath, right.rootResolved) ||
-      containsPath(right.rootResolved, supportingLinkPath) ||
-      pathsTouchRegion(right.rootPaths, supportingLinkPath)
+      containsPath(siblingPath, right.rootResolved) ||
+      containsPath(right.rootResolved, siblingPath) ||
+      pathsTouchRegion(right.rootPaths, siblingPath)
     ) {
       return true;
     }
 
-    for (const otherSupportingLinkPath of right.supportingLinkPaths) {
+    for (const otherSiblingPath of right.siblingPaths) {
       if (
-        containsPath(supportingLinkPath, otherSupportingLinkPath) ||
-        containsPath(otherSupportingLinkPath, supportingLinkPath)
+        containsPath(siblingPath, otherSiblingPath) ||
+        containsPath(otherSiblingPath, siblingPath)
       ) {
         return true;
       }
@@ -301,7 +304,7 @@ export const assertDistinctSkillInstallTargets = (
   }
 };
 
-/** Reject targets whose managed location is inside, or contains, the Skill source tree. */
+/** Reject targets whose managed paths are inside, or contain, the Skill source tree. */
 const assertTargetsOutsideSkillSourceTree = (
   targets: readonly ResolvedSkillInstallTarget[],
   skillSourceTree: string
@@ -315,18 +318,38 @@ const assertTargetsOutsideSkillSourceTree = (
   for (const target of targets) {
     const resolvedRoot = resolveSkillPath(target.agentSkillRoot).resolved;
 
-    const managedLocation = usesFlatSkillLayout(target.kind)
-      ? resolvedRoot
-      : path.join(resolvedRoot, SKILL_NAMESPACE);
+    const policy = skillTargetPolicy(target);
 
-    if (
-      sourceRegions.some(
-        (region) => containsPath(region, managedLocation) || containsPath(managedLocation, region)
-      )
-    ) {
-      throw new MonkeError(
-        `${skillTargetLabel(target.kind)} Agent skill root ${target.agentSkillRoot} overlaps the Skill source tree at ${skillSourceTree}. Configure an Agent skill root outside it with mt skills configure.`
-      );
+    const destinations = [
+      {
+        description: "Agent skill root",
+        display: resolvedRoot,
+        targetPath:
+          policy.layout === "namespace" ? path.join(resolvedRoot, SKILL_NAMESPACE) : resolvedRoot
+      }
+    ];
+
+    if (policy.layout === "config") {
+      const configPath = canonicalEntryPath(policy.managedLocation);
+      destinations.push({
+        description: "skill configuration",
+        display: configPath,
+        targetPath: configPath
+      });
+    }
+
+    for (const destination of destinations) {
+      if (
+        sourceRegions.some(
+          (region) =>
+            containsPath(region, destination.targetPath) ||
+            containsPath(destination.targetPath, region)
+        )
+      ) {
+        throw new MonkeError(
+          `${skillTargetLabel(target.kind)} ${destination.description} at ${destination.display} overlaps the Skill source tree at ${skillSourceTree}. Configure a destination outside it with mt skills configure.`
+        );
+      }
     }
   }
 };
@@ -618,7 +641,7 @@ const legacyContextForScope = (
     scope?.registryRoot === undefined ? undefined : path.join(scope.registryRoot, "skills")
 });
 
-/** Validate affected Agent skill roots and Global agent instructions before mutating them. */
+/** Validate affected Skill install targets and Global agent instructions before mutating them. */
 export function preflightInstallGuidance(
   runtime: Runtime,
   guidanceSourceRoot: string,
@@ -764,22 +787,36 @@ function preflightFlatTarget(
   assertFlatSupportingLinksCanBeManaged(supportingLinks, previousManifest);
 }
 
+function preflightFlatRemoval(target: ResolvedSkillInstallTarget) {
+  const manifest = readFlatManifest(target);
+
+  if (!manifest) {
+    return null;
+  }
+
+  assertDirectoryMutationAccess(target.agentSkillRoot, "Agent skill root");
+
+  for (const link of manifest.supportingLinks ?? []) {
+    assertDirectoryMutationAccess(path.dirname(link.targetPath), "Reference link parent");
+  }
+
+  return manifest;
+}
+
 function preflightSkillTargetRemoval(
   target: ResolvedSkillInstallTarget,
   legacyContext: LegacyNamespaceContext
 ) {
-  if (usesFlatSkillLayout(target.kind)) {
-    const manifest = readFlatManifest(target);
+  const { layout } = skillTargetPolicy(target);
 
-    if (!manifest) {
-      return;
-    }
+  if (layout === "config") {
+    antigravityPlan(target, null).preflight();
 
-    assertDirectoryMutationAccess(target.agentSkillRoot, "Agent skill root");
+    return;
+  }
 
-    for (const link of manifest.supportingLinks ?? []) {
-      assertDirectoryMutationAccess(path.dirname(link.targetPath), "Reference link parent");
-    }
+  if (layout === "flat") {
+    preflightFlatRemoval(target);
 
     return;
   }
@@ -892,9 +929,9 @@ export function reconcileSkillNamespaces(options: {
         reconcileGlobalInstructions(target, options);
       }
 
-      options.writeMessage(
-        `Linked ${SKILL_NAMESPACE} skills at ${skillTargetPolicy(target).managedLocation}\n`
-      );
+      const policy = skillTargetPolicy(target);
+      const action = policy.layout === "config" ? "Registered" : "Linked";
+      options.writeMessage(`${action} ${SKILL_NAMESPACE} skills at ${policy.managedLocation}\n`);
     } catch (cause) {
       const message = errorMessage(ThrownValueSchema.parse(cause));
       failures.push(`${target.agentSkillRoot}: ${message}`);
@@ -947,7 +984,7 @@ function reconcileAdoptedSkillLinks(root: string, targets: ResolvedSkillInstallT
         const stat = lstatSync(destination, { throwIfNoEntry: false });
 
         if (configured) {
-          if (!usesFlatSkillLayout(configured.kind) && stat) {
+          if (skillTargetPolicy(configured).layout !== "flat" && stat) {
             rmSync(destination);
           }
 
@@ -1036,23 +1073,23 @@ export function skillPublicationPaths(
   );
 
   for (const target of targets) {
-    if (usesFlatSkillLayout(target.kind)) {
-      const manifest = readFlatManifest(target);
-      const links = discoverFlatSkillLinks(resolveSkillSourceTree(root));
+    const policy = skillTargetPolicy(target);
+
+    if (policy.layout !== "flat") {
+      paths.push(policy.managedLocation);
+    }
+
+    if (policy.layout !== "namespace") {
+      paths.push(...managedFlatPaths(target));
+    }
+
+    if (policy.layout === "flat") {
+      const tree = resolveSkillSourceTree(root);
+      const names = [...slugs, ...discoverFlatSkillLinks(tree).map((link) => link.name)];
       paths.push(
-        flatManifestPath(target),
-        ...[
-          ...slugs,
-          ...links.map((link) => link.name),
-          ...(manifest?.links.map((link) => link.name) ?? [])
-        ].map((slug) => path.join(target.agentSkillRoot, slug)),
-        ...discoverFlatSupportingLinks(target, resolveSkillSourceTree(root)).map(
-          (link) => link.targetPath
-        ),
-        ...(manifest?.supportingLinks?.map((link) => link.targetPath) ?? [])
+        ...names.map((name) => path.join(target.agentSkillRoot, name)),
+        ...discoverFlatSupportingLinks(target, tree).map((link) => link.targetPath)
       );
-    } else {
-      paths.push(target.namespacePath);
     }
 
     const instructions = scope
@@ -1321,7 +1358,11 @@ function removeManagedTarget(
   },
   legacyContext: LegacyNamespaceContext
 ) {
-  if (usesFlatSkillLayout(target.kind)) {
+  const { layout } = skillTargetPolicy(target);
+
+  if (layout === "config") {
+    antigravityPlan(target, null).reconcile();
+  } else if (layout === "flat") {
     removeFlatManagedLinks(target);
   } else {
     removeManagedNamespace(target, legacyContext);
@@ -1491,6 +1532,8 @@ function assertFlatLinksCanBeManaged(
   previousManifest: FlatSkillManifest | null,
   adoptedLinks: ReadonlyMap<string, string> = new Map()
 ) {
+  const { layout } = skillTargetPolicy(target);
+
   const previousLinks = new Map(
     previousManifest?.links.map((link) => [link.name, link.sourcePath])
   );
@@ -1503,19 +1546,25 @@ function assertFlatLinksCanBeManaged(
       continue;
     }
 
-    if (!linkStat.isSymbolicLink()) {
-      throw new MonkeError(`Refusing to overwrite non-managed Skill at ${linkPath}`);
+    if (linkStat.isSymbolicLink()) {
+      const currentTarget = readlinkSync(linkPath);
+
+      if (
+        (layout === "flat" && currentTarget === link.sourcePath) ||
+        currentTarget === previousLinks.get(link.name) ||
+        currentTarget === adoptedLinks.get(linkPath)
+      ) {
+        continue;
+      }
     }
 
-    const currentTarget = readlinkSync(linkPath);
-
-    if (
-      currentTarget !== link.sourcePath &&
-      currentTarget !== previousLinks.get(link.name) &&
-      currentTarget !== adoptedLinks.get(linkPath)
-    ) {
-      throw new MonkeError(`Refusing to overwrite non-managed Skill at ${linkPath}`);
+    if (layout === "config") {
+      throw new MonkeError(
+        `Non-managed Skill at ${linkPath} would shadow the Skill registered for ${skillTargetLabel(target.kind)}`
+      );
     }
+
+    throw new MonkeError(`Refusing to overwrite non-managed Skill at ${linkPath}`);
   }
 }
 
@@ -1644,6 +1693,57 @@ function flatManifestPath(target: ResolvedSkillInstallTarget) {
   return path.join(target.agentSkillRoot, FLAT_SKILL_MANIFEST);
 }
 
+function managedFlatPaths(target: ResolvedSkillInstallTarget) {
+  const manifest = readFlatManifest(target);
+
+  return [
+    flatManifestPath(target),
+    ...(manifest?.links ?? []).map((link) => path.join(target.agentSkillRoot, link.name)),
+    ...(manifest?.supportingLinks ?? []).map((link) => link.targetPath)
+  ];
+}
+
+function antigravityConfigPath(target: ResolvedSkillInstallTarget) {
+  return path.join(path.dirname(target.agentSkillRoot), "skills.json");
+}
+
+function antigravityPlan(
+  target: ResolvedSkillInstallTarget,
+  skillSourceTree: string | null,
+  adoptedLinks?: ReadonlyMap<string, string>
+) {
+  const folders = skillSourceTree
+    ? discoverNamespaceLinks(skillSourceTree, SHARED_SKILL_SOURCE_FOLDERS).map(
+        (link) => link.sourcePath
+      )
+    : [];
+
+  const publish = prepareAntigravityConfig(antigravityConfigPath(target), folders);
+
+  function preflight() {
+    const manifest = preflightFlatRemoval(target);
+
+    if (skillSourceTree) {
+      assertFlatLinksCanBeManaged(
+        target,
+        discoverFlatSkillLinks(skillSourceTree),
+        manifest,
+        adoptedLinks
+      );
+    }
+  }
+
+  return {
+    preflight,
+    reconcile() {
+      preflight();
+      publish();
+      // Antigravity prefers flat links over skills.json entries, even when it blocks reading them.
+      removeFlatManagedLinks(target);
+    }
+  };
+}
+
 function prepareSkillTargetPlan(
   target: ResolvedSkillInstallTarget,
   skillSourceTree: string,
@@ -1651,6 +1751,10 @@ function prepareSkillTargetPlan(
   legacyContext?: LegacyNamespaceContext
 ) {
   const policy = skillTargetPolicy(target);
+
+  if (policy.layout === "config") {
+    return antigravityPlan(target, skillSourceTree, adoptedLinks);
+  }
 
   if (policy.layout === "flat") {
     const links = discoverFlatSkillLinks(skillSourceTree);
@@ -1682,13 +1786,16 @@ function prepareSkillTargetPlan(
   };
 }
 
-function skillTargetPolicy(target: ResolvedSkillInstallTarget) {
-  const layout = usesFlatSkillLayout(target.kind) ? "flat" : "namespace";
+export function skillTargetPolicy(target: ResolvedSkillInstallTarget) {
+  if (target.kind === "antigravity") {
+    return { layout: "config", managedLocation: antigravityConfigPath(target) } as const;
+  }
 
-  return {
-    layout,
-    managedLocation: layout === "flat" ? target.agentSkillRoot : target.namespacePath
-  };
+  if (target.kind === "claude") {
+    return { layout: "flat", managedLocation: target.agentSkillRoot } as const;
+  }
+
+  return { layout: "namespace", managedLocation: target.namespacePath } as const;
 }
 
 function targetKey(target: ResolvedSkillInstallTarget) {

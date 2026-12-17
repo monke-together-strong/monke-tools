@@ -10,8 +10,8 @@ Check which binary is active with `command -v mt` and `mt --version`.
 
 For local development, run `vp install` and `vpr install:local` in the monke-tools
 Source checkout. Refresh after CLI changes before testing in a Consumer repo.
-Local skill edits appear through source links. After adding or removing skill
-directories, run `mt skills configure` to refresh links. After changing an
+Local skill edits take effect directly. After adding or removing skill
+directories, run `mt skills configure` to refresh skill discovery. After changing an
 import pin in `monke.yml`, rerun `vpr install:local` to restore its guidance.
 
 For a stable release on macOS arm64 or Linux x64, run:

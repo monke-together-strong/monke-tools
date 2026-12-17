@@ -44,7 +44,7 @@
    On a Release install that updated, `mt --version` prints the release the gate
    published or a later one.
 2. Each relative Markdown link that resolves at its source must also resolve
-   after installation. This check covers simple paths in built-in roots from
+   after installation. This check covers simple paths in built-in targets from
    Monke home or the Installed source checkout. Check custom roots and external
    sources separately. Use a Markdown parser for complex paths such as those
    with spaces or percent encoding. Report incomplete coverage as pending,
@@ -59,19 +59,25 @@
    const { sourceCheckout } = JSON.parse(readFileSync(path.join(mtHome, "current/install-manifest.json"), "utf8"));
    const managed = [mtHome, sourceCheckout].filter(Boolean).map((root) => realpathSync(root) + path.sep);
    let unresolved = 0;
-   for (const agent of [".claude", ".codex", ".cursor", ".gemini/config"]) {
-     for (const folder of ["skills", "references"]) {
-       const root = path.join(home, agent, folder);
-       if (!existsSync(root)) continue;
-       for (const file of new Bun.Glob("**/*.md").scanSync({ cwd: root, followSymlinks: true })) {
-         const installed = path.join(root, file);
-         const source = realpathSync(installed);
-         if (!managed.some((prefix) => source.startsWith(prefix))) continue;
-         for (const [, link] of readFileSync(installed, "utf8").matchAll(/(?:\]\(|^ {0,3}\[[^\]]+\]:[ \t]*)<?(?![a-z][a-z0-9+.-]*:|[/#])([^)#\s>]+)/gimu)) {
-           if (existsSync(path.join(path.dirname(source), link)) && !existsSync(path.join(path.dirname(installed), link))) {
-             unresolved += 1;
-             console.log(`${installed}: ${link}`);
-           }
+   const roots = [".claude", ".codex", ".cursor", ".gemini/config"].flatMap((agent) =>
+     ["skills", "references"].map((folder) => path.join(home, agent, folder))
+   );
+   const config = path.join(home, ".gemini/config/skills.json");
+   if (existsSync(config)) {
+     for (const entry of JSON.parse(readFileSync(config, "utf8")).entries ?? []) {
+       if (entry.managedBy === "monke-tools") roots.push(entry.path);
+     }
+   }
+   for (const root of roots) {
+     if (!existsSync(root)) continue;
+     for (const file of new Bun.Glob("**/*.md").scanSync({ cwd: root, followSymlinks: true })) {
+       const installed = path.join(root, file);
+       const source = realpathSync(installed);
+       if (!managed.some((prefix) => source.startsWith(prefix))) continue;
+       for (const [, link] of readFileSync(installed, "utf8").matchAll(/(?:\]\(|^ {0,3}\[[^\]]+\]:[ \t]*)<?(?![a-z][a-z0-9+.-]*:|[/#])([^)#\s>]+)/gimu)) {
+         if (existsSync(path.join(path.dirname(source), link)) && !existsSync(path.join(path.dirname(installed), link))) {
+           unresolved += 1;
+           console.log(`${installed}: ${link}`);
          }
        }
      }

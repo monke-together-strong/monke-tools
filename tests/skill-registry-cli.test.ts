@@ -2688,6 +2688,32 @@ cp -R ${shellQuote(path.join(upstream, "course/skills/typography"))} .agents/ski
     }
   );
 
+  it("retires an adopted link when Antigravity starts reading the registry directly", async () => {
+    const fixture = registryFixture();
+    const config = path.join(fixture.sandbox, "home/.gemini/config");
+    const root = path.join(config, "skills");
+    writeSkill(root, "typography", "Course instructions.\n");
+    await runCliAsync(
+      ["skills", "adopt", path.join(fixture.source, "typography")],
+      fixture.runtime
+    );
+    const link = path.join(root, "typography");
+    const imported = path.join(fixture.registry, "skills/imported");
+    expect(readlinkSync(link)).toBe(path.join(imported, "typography"));
+
+    await runInstallSkillsLocked(fixture.runtime, fixture.guidance, {
+      builtInTargetKinds: ["antigravity"]
+    });
+    expect(existsSync(link)).toBe(false);
+    expect(JSON.parse(read(config, "skills.json"))).toMatchObject({
+      entries: [
+        { path: path.join(fixture.registry, "skills/internal") },
+        { managedBy: "monke-tools", path: imported }
+      ]
+    });
+    expect(read(imported, "typography/SKILL.md")).toContain("Course instructions.");
+  });
+
   it("preserves an incidental projection replaced by a user-owned entry during policy publication", async () => {
     const fixture = registryFixture();
     const config = loadGlobalMonkeConfig(fixture.monkeHome);
