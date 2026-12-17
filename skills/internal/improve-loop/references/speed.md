@@ -6,20 +6,22 @@
 
 Choose a real workload from recent regressions, existing benchmarks, traces, or usage data. Have two models independently profile or inspect it, then compare their findings.
 
-Rank bottlenecks by share of end-to-end time. Give each delegate a reproducible workload, evidence of the bottleneck, and the minimum gain worth shipping.
+Rank bottlenecks by share of end-to-end time. For each, define a reproducible workload and the minimum gain worth shipping.
 
 When a dependency dominates the workload, check upgrades allowed by the repo's pinning and release-age rules before writing a workaround.
 
 ## Run experiments
 
-- For repeated attempts to improve one metric, run [hillclimb](../../hillclimb/SKILL.md). Skip its final PR step. Return the kept commits, measurements, and decision log.
-- For a single hypothesis, test it with [performance fixes](../../../references/internal/PERFORMANCE.md).
+- For repeated attempts to improve one metric, run [hillclimb](../../hillclimb/SKILL.md) from the coordinator's thread in a clean worktree. Let it delegate attempts. Skip its PR step and keep the report even if no change survives.
+- For a single hypothesis, delegate a [performance experiment](../../../references/internal/PERFORMANCE.md) in its own worktree. Supply the workload, bottleneck evidence, and target gain. Ask for measurements and any retained branch or diff.
 - When latency varies with model output or trades off against quality, report the lead separately. Recommend a [smart council](../../council/SKILL.md) to design a paired evaluation with agreed quality criteria. Start that work only on request.
 
-Open draft PRs when early CI helps. Bring the experimental branches and measurements to council.
+Keep experiments local unless the user requests draft PRs for early CI. After council decides, reuse or close those drafts.
 
 ## Build and verify the production PRs
 
-Reuse, combine, or rewrite experimental changes to fit council's design. Rerun the [paired benchmarks](../../../references/imported/benchmark-checklist/MAIN.md) against the current base for each PR and the combined changes. Confirm equivalent output for the same inputs. Repeat after fixes, rebases, or changes to the base that could affect the gain. Drop changes that fall short of the target.
+Require [paired benchmarks](../../../references/imported/benchmark-checklist/MAIN.md) for each PR and the combined changes. Reuse results that cover the final changes against the current base. Confirm equivalent output for the same inputs. Rerun affected benchmarks after fixes, rebases, or base changes.
+
+Judge a shared foundation's gain together with its dependents. Drop optimizations that fall short of the target.
 
 If the repo's benchmark suite misses an improved path, extend an existing benchmark or add a reproducible case in the owning PR. Keep scratch scripts and experiment logs out of Git.
