@@ -30,6 +30,7 @@ const DEFAULT_MODELS: Record<ModelRole, ModelPreferences> = {
     { ...ASTRA, effort: "xhigh" },
     NEON_XHIGH
   ],
+  performance: [ASTRA, NEON_XHIGH],
   "post-merge": [OPUS],
   reviewer: [OPUS, NEON],
   writer: [NEON, OPUS]
@@ -39,6 +40,7 @@ const WORK_MODELS: Record<ModelRole, ModelPreferences> = {
   ...DEFAULT_MODELS,
   council: [OPUS_XHIGH, SOL, NEON_XHIGH],
   "council-smart": [OPUS_XHIGH, { ...SOL, effort: "xhigh" }, NEON_XHIGH],
+  performance: [OPUS_XHIGH, NEON_XHIGH],
   reviewer: [SOL, NEON]
 };
 
@@ -70,11 +72,11 @@ export function runModelsPreset(runtime: Runtime, preset?: ModelPreset) {
 }
 
 export function runModelsGet(runtime: Runtime, role: ModelRole) {
-  const council = role === "council" || role === "council-smart";
+  const parallel = role === "council" || role === "council-smart" || role === "performance";
 
   const line = modelPreferences(runtime, role)
     .map(({ effort, model }, index) => {
-      const label = council ? "" : FALLBACK_LABELS[Math.min(index, 2)];
+      const label = parallel ? "" : FALLBACK_LABELS[Math.min(index, 2)];
 
       return `${label}${model} ${effort}`;
     })

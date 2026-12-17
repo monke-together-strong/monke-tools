@@ -150,7 +150,7 @@ function createProgram(runtime: Runtime) {
   models
     .command("get")
     .description(
-      "Print council members or a role's models in fallback order. mt prs poll starts threads with only the first post-merge model"
+      "Print the models for a role and label any fallbacks. mt prs poll starts threads with only the first post-merge model"
     )
     .addArgument(new Argument("<role>", "Model role").choices(MODEL_ROLES))
     .action((role) => {

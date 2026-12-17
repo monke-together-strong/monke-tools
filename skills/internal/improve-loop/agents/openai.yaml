@@ -1,0 +1,5 @@
+interface:
+  display_name: "Improve Loop"
+  short_description: "Find worthwhile codebase improvements and land PRs in waves"
+policy:
+  allow_implicit_invocation: false
