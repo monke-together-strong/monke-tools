@@ -23,6 +23,7 @@ Each override is independent, and one never implies another:
 | `autonomous` | Wait for approval at [Checkpoint 1](#2-gate-and-batch), and before each next wave unless a multi-wave count was requested. |
 | `fresh threads` | Ask before launching a base-SHA coordinator or [next-wave](#6-next-wave-or-stop) thread. |
 | `auto-merge clean` | Ask before every merge. |
+| `draft PRs` | Keep wave branches local until [review and integration](#3-implement-review-integrate) pass, then publish them ready. |
 | Wave cap | Three waves, when `autonomous` or a request for several waves gives no count. |
 | PR cap | Three improvement PRs per wave. A run-wide PR cap applies only when the user states one. |
 | Models | Chosen per [Cross-vendor passes](#cross-vendor-passes). |
@@ -36,9 +37,9 @@ A **run** is one user request and all of its waves. Keep loop state outside git 
 - `history.md` is the repo's durable **history**, shared by every run. Append each landed wave and PR with its merge commit and post-merge evidence. Append each declined or dropped candidate as `candidate | evidence | reason | what would change it`, and reopen it only when the code or facts behind that reason have changed.
 - `runs/<run-id>.md` is the **run ledger**, written only by the thread that currently owns the run. `runs/<run-id>/` holds the run's working artifacts. The ledger records:
   - The run ID (`<UTC date-time>-<lens>`), the originating user request, and the lens.
-  - Standing authorizations quoted verbatim from the user: `autonomous`, `fresh threads`, `auto-merge clean`, and caps.
+  - Standing authorizations quoted verbatim from the user: `autonomous`, `fresh threads`, `auto-merge clean`, `draft PRs`, and caps.
   - The remaining wave budget, the remaining run-wide PR budget when the user states one, and every loop-created worktree with its purpose.
-  - Per wave: the base SHA, and each PR's branch, owned paths, merge order, [Review handoff](../../references/internal/REVIEW_FIXES.md#review-handoff), and post-merge handoff.
+  - Per wave: the base SHA, the sub-wave order, and each PR's branch, base ref (`origin/main` or the Foundation branch it stacks on), draft or ready state, owned paths, merge order, [Review handoff](../../references/internal/REVIEW_FIXES.md#review-handoff), and post-merge handoff.
 
 A new run reads `history.md` and starts a fresh run ledger. Its authorizations and budgets come only from its own user request, never from an earlier run's ledger. Update the run ledger at the end of every phase, and update `history.md` whenever a candidate is declined, dropped, parked, closed, or landed, so a continuation can resume from them alone. Before any push, merge, or thread launch, reconcile the ledger with newer user instructions. The latest instruction wins.
 
@@ -82,7 +83,7 @@ Discover on the base SHA without committing anything. Pass every discoverer the 
 
 ## 2. Gate and batch
 
-1. **Worth-it gate.** Send the `Strong` candidates with their evidence through a [cross-vendor pass](#cross-vendor-passes). It tests each against the simpler existing solution and returns `GO`, `NARROWER GO` with the reduced scope, or `DROP`. Record every drop and every candidate below `Strong` in the history.
+1. **Worth-it gate.** Send the `Strong` candidates with their evidence through a [cross-vendor pass](#cross-vendor-passes). It tests each against the simpler existing solution and returns `GO`, `NARROWER GO` with the reduced scope, or `DROP`. For a candidate that works around a third-party dependency, the pass also checks whether an **eligible upstream upgrade**, one the repo's release-age and pinning policies allow, already fixes or simplifies it before a custom workaround ships. Record every drop and every candidate below `Strong` in the history.
 2. **Batch.** Hillclimb isolation takes precedence.
    - Give each [hillclimb](../hillclimb/SKILL.md) target its own PR. Defer every other candidate, localized or hillclimb, whose files overlap an active hillclimb target so a later wave rediscovers it on the new base. Between two overlapping hillclimb targets, the one with stronger evidence stays active.
    - Put the remaining candidates that touch overlapping files into one `$implement` PR with one commit per candidate.
@@ -91,9 +92,9 @@ Discover on the base SHA without committing anything. Pass every discoverer the 
 4. **Ownership.** Give each PR its owned paths, and list its siblings' owned paths as off-limits.
 5. **Checkpoint 1.** Present one table: candidate, gate verdict, PR, execution path, and merge order. Wait for approval unless the user chose `autonomous`.
 
-## 3. Implement, review, trial-merge
+## 3. Implement, review, integrate
 
-1. Start one delegate per PR in its own worktree. Use `delegate_task` with `isolation: "worktree"` in T3 Code, and `$monke-worktrees` elsewhere. In T3 Code, let `delegate_task` create every child checkout. Never create one in the shell, in `task`, or with `$monke-worktrees`. Brief each one with:
+1. **Delegate.** Start one delegate per PR in its own worktree. Use `delegate_task` with `isolation: "worktree"` in T3 Code, and `$monke-worktrees` elsewhere. In T3 Code, let `delegate_task` create every child checkout. Never create one in the shell, in `task`, or with `$monke-worktrees`. Brief each one with:
    - The base SHA, and this check: before editing or running `mt materialize`, confirm the assigned checkout is clean, on an attached branch, and at the base SHA. After the check passes, a T3 checkout runs `mt materialize` in place when `$monke-worktrees` requires it. On a mismatch, stop and return it, leaving the edits, `HEAD`, and branch as found. Resolve a returned mismatch here:
      - In T3 Code, stop dispatching and realign this thread's base per [Preflight](#0-preflight) step 3.
      - Outside T3 Code, create a worktree at the base SHA with `$monke-worktrees` and assign it.
@@ -101,15 +102,28 @@ Discover on the base SHA without committing anything. Pass every discoverer the 
    - Owned and off-limits paths.
    - The verification bar, including the measurement to reproduce for a speed PR.
    - The execution path: `$implement`, or [hillclimb](../hillclimb/SKILL.md) for a speed target per [speed discovery](SPEED-DISCOVERY.md#route).
-   - The stop point: a verified, committed local branch with no PR, so review and trial-merge run before any CI or hosted review quota is spent. For hillclimb, this replaces only its final PR step. Keep the rest of hillclimb unchanged.
-   - Where uncommitted working artifacts go (decision logs and scratch benchmarks): `runs/<run-id>/`, so the PR checkout stays clean for rebases and post-merge cleanup.
+   - The stop point: a verified, committed local branch with no PR, so this thread decides when CI and hosted review quota are spent. For hillclimb, this replaces only its final PR step. Keep the rest of hillclimb unchanged.
+   - Where uncommitted working artifacts go (decision logs and throwaway scratch harnesses): `runs/<run-id>/`, so the PR checkout stays clean for rebases and post-merge cleanup. A benchmark worth keeping is committed per [permanent benchmarks](SPEED-DISCOVERY.md#permanent-benchmarks).
    - What to return: its Review handoff, or an explicit no-win result with evidence when no commit survives.
-2. Record each returned Review handoff in the run ledger. Then run a [cross-vendor pass](#cross-vendor-passes) on each committed branch with its evidence and triage ledger. Each pass counts toward that PR's [shared round cap](../../references/internal/REVIEW_FIXES.md#shared-round-cap). Triage with [review fixes](../../references/internal/REVIEW_FIXES.md) and return loop-worthy findings to the branch's delegate.
-3. Trial-merge every pair of sibling branches with `git merge-tree --write-tree <a> <b>`. On a conflict, fold the pair into one PR or set the merge order and plan the rebase. A folded PR carries both Review handoffs with their rounds summed, and repeats verification and step 2 on its combined head before publishing. Record the final merge order.
+2. **Draft fan-out**, under `draft PRs` only. Publish each returned branch as a draft with `$pr`, under the budget check in [Publish](#4-publish-and-shepherd) step 1. Push its later heads from this thread, and return a CI failure the branch caused to its delegate. A draft buys early CI signal for an exploratory multi-area hillclimb batch before the PR spends hosted review quota at ready.
+3. **Review.** Record each returned Review handoff in the run ledger, then review the wave in one of two shapes. Either counts one round toward each covered PR's [shared round cap](../../references/internal/REVIEW_FIXES.md#shared-round-cap). Triage with [review fixes](../../references/internal/REVIEW_FIXES.md) and return loop-worthy findings to the owning branch's delegate.
+   - **Per branch**, for a single PR or small unrelated PRs: run a [cross-vendor pass](#cross-vendor-passes) on each committed branch with its evidence and triage ledger.
+   - **Batch consolidation**, when the wave holds several substantive or hillclimb PRs, or sibling branches duplicate helpers, caching, or safety checks: convene one smart [council](../council/SKILL.md) over every branch together, with each branch's evidence and triage ledger. Ask it for:
+     - Correctness, security, and parity shortcuts taken while hillclimbing.
+     - Duplicated primitives that belong in a shared **Foundation PR**, which deepens the one primitive so siblings stop forking it.
+     - Pre-existing baseline or CI flakes, each split into its own small baseline-fix PR.
+4. **Extract.** A Foundation or baseline-fix PR that consolidation calls for is a batching decision, taken here whatever its review-fix triage class.
+   - Check the run-wide PR budget first, as for a [baseline break](#4-publish-and-shepherd): an extracted PR sits outside the per-wave PR cap, and this thread stops and asks when it would exceed a user-stated budget.
+   - Brief a delegate for it per step 1, with its own verification bar and Review handoff. Have each dependent's delegate rebase onto the Foundation branch and drop its fork. Then take the extracted PR and each reworked dependent through step 2 and a per-branch review on its new head.
+   - Split the wave into **sub-waves**, and record each PR's sub-wave and base ref in the run ledger. Sub-wave 1 holds the extracted and independent PRs, each based on `origin/main`, and merges first. Sub-wave 2 holds the dependents, stacked on the Foundation branch. Under `draft PRs`, retarget each dependent's draft to the Foundation branch.
+5. **Integrate.**
+   - Trial-merge every pair of sibling branches with `git merge-tree --write-tree <a> <b>`. On a conflict, fold the pair into one PR or set the merge order and plan the rebase. A folded PR carries both Review handoffs with their rounds summed, and repeats verification and step 3 on its combined head before publishing. Under `draft PRs`, it keeps one draft and closes the other.
+   - When the wave has more than one PR, merge every wave branch in merge order into a disposable scratch worktree created with `$monke-worktrees` at the base SHA. On that combined head, run the static checks and the full or combined affected test suite, which catch cross-PR runtime and concurrency interactions that pass per branch. For `speed`, also rerun the paired benchmarks against the base SHA, so the wins compose instead of cannibalizing each other.
+   - Bisect a combined-only failure across the merged branches and return it to the branch that owns the fix. Repeat the combined check after every fix until it passes, then record the final merge order.
 
 ## 4. Publish and shepherd
 
-1. Publish each branch with `$pr` from this thread, so this thread owns tracking, links, and watches for every wave PR. Before every publication, baseline fixes included, check any remaining run-wide PR budget, then decrement it in the run ledger.
+1. Publish each branch with `$pr` from this thread on its recorded base ref, Sub-wave 1 first, so this thread owns tracking, links, and watches for every wave PR. Under `draft PRs`, bring each draft's title and body up to its final head with `$pr` and mark it ready instead of publishing it again. Before every publication, draft or ready, baseline fixes included, check any remaining run-wide PR budget, then decrement it in the run ledger. Marking a draft ready spends no second budget slot.
 2. Shepherd every PR with `$shepherd-pr`, carrying its Review handoff. Every `$shepherd-pr` pass in this loop, here and in [Land](#5-land), stops at **merge-ready** and never invokes `$merge-pr`, even under `auto-merge clean`. Land owns every merge. Record the Review handoff each pass reports.
 3. **Baseline break.** When shepherding traces a failure to `origin/main` and it blocks more than one wave PR, fix it in its own small PR from `origin/main`. It sits outside the per-wave PR cap, but counts against a user-stated run-wide PR budget unless the user explicitly exempted baseline fixes. Stop and ask when it would exceed that budget. Hold it at merge-ready and land it first through [Land](#5-land), then rebase the wave PRs onto the new `origin/main`.
 4. **Value re-check.** After any review or correctness fix, measure the PR's value again. Check a speed PR per [re-benchmark after fixes](SPEED-DISCOVERY.md#re-benchmark-after-fixes), and check other PRs by their scope and behavior delta against the gated candidate. When fixes shrink the gain below what the added complexity or memory is worth, or add behavior the gate never saw, close the PR or park it for the user. Record the reason in the history.
@@ -121,6 +135,7 @@ Discover on the base SHA without committing anything. Pass every discoverer the 
    - **Clean**: no Needs-judgment trigger, green CI, reviews resolved, and scope and value as gated.
 2. Merge only with the user's authorization, as `$merge-pr` defines it. `auto-merge clean` covers Clean PRs only.
 3. Land one PR at a time in merge order, invoking `$merge-pr` directly. Pass the PR's classified head as the head shepherding verified, so `$merge-pr` matches that SHA with `--match-head-commit` and never the live `headRefOid` it reads at merge time. When `$merge-pr` reports that the head moved after classification, re-establish merge-readiness on the new head before invoking it again: re-run `$shepherd-pr` to merge-ready, run the [value re-check](#4-publish-and-shepherd), and classify the PR again per step 1. Start the next landing only after the previous PR's post-merge verification **resolves**. Verification resolves when [post-merge](../post-merge/SKILL.md) finishes with every required check passed with evidence or skipped as post-merge authorizes. Before landing the next PR:
+   - After a Foundation PR lands, first retarget every Sub-wave 2 dependent to the base branch and rebase it onto the updated `origin/main`, leaving out the Foundation's pre-merge commits.
    - Re-run `$shepherd-pr` to merge-ready against the updated `origin/main`, and record the updated Review handoff.
    - Run the [value re-check](#4-publish-and-shepherd) when its head changed. For a speed PR, also follow [re-benchmark after fixes](SPEED-DISCOVERY.md#re-benchmark-after-fixes) whenever its triggers apply.
    - When its head changed, classify it again per step 1 and record the new classified head before invoking `$merge-pr`.
@@ -136,7 +151,7 @@ Discover on the base SHA without committing anything. Pass every discoverer the 
 Close the wave:
 
 1. Append the landed PRs, the new `origin/main` SHA, and every declined or dropped candidate with its reason to the history. Update the remaining wave and run-wide PR budgets in the run ledger.
-2. Release disposable loop-created worktrees with `$monke-worktrees` once the ledger holds their findings and evidence: discovery, scratch speed-proof, dropped branches, and closed PRs. Retain parked PRs and any checkout with unclassified changes or an active thread.
+2. Release disposable loop-created worktrees with `$monke-worktrees` once the ledger holds their findings and evidence: discovery, scratch speed-proof, combined integration, dropped branches, and closed PRs. Retain parked PRs and any checkout with unclassified changes or an active thread.
 
 Stop the loop when any of these holds, and report which:
 

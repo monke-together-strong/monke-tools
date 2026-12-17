@@ -23,7 +23,13 @@ Before measuring, set the threshold to the smallest end-to-end gain that would j
 - A paired A/B run that passes [benchmark-checklist](../../references/imported/benchmark-checklist/MAIN.md) and clears the threshold.
 - An output-equivalence check: the fast side returns the same results on the same inputs.
 
-Build the fast side as a throwaway patch in a scratch worktree. Hand its evidence to the delegate and keep the patch off the wave's branches.
+Build the fast side as a throwaway patch in a scratch worktree, and hand its evidence to the delegate. When a lead works around a third-party dependency, also measure the eligible upstream upgrade that the [worth-it gate](SKILL.md#2-gate-and-batch) checks for, so the gate can compare the two.
+
+## Permanent benchmarks
+
+Discovery patches and scratch harnesses are throwaway. Keep them out of git and off the wave's branches, in the run's `runs/<run-id>/` directory per [State](SKILL.md#state).
+
+Before a speed PR is published ready, audit its hot path against the repo's existing benchmark suite. When the path lacks permanent coverage, or its measurement fits an existing benchmark script, add a reproducible benchmark to the PR that owns the path, so a regression is caught after merge.
 
 ## Route
 
