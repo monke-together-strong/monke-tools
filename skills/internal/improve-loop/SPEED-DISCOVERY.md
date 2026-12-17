@@ -31,7 +31,7 @@ Build the fast side as a throwaway patch in a scratch worktree. Hand its evidenc
 | --- | --- |
 | One localized fix (algorithm, index, batching) | `$implement` following [performance fixes](../../references/internal/PERFORMANCE.md). |
 | Layered limiters in one hot path measured by one benchmark | [hillclimb](../hillclimb/SKILL.md). |
-| Stochastic latency (model calls, prompts, agent loops, and live workers where quality trades against speed) | No PR from this loop. Take it to a smart [council](../council/SKILL.md) with a pre-registered paired evaluation design, and report the lead to the user. |
+| Stochastic latency (model calls, prompts, agent loops, and live workers where quality trades against speed) | No PR from this loop. Report the lead to the user and recommend taking it to a smart [council](../council/SKILL.md) with a pre-registered paired evaluation design. Convene that council only when the user asks. |
 
 ## Re-benchmark after fixes
 

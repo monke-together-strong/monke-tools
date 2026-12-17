@@ -60,7 +60,9 @@ Give the delegate the evidence and the question. Withhold your verdict.
 1. Resolve the canonical `<owner>/<repo>`, host, and default base branch with `gh repo view --json nameWithOwner,defaultBranchRef,url`. `origin/main` below stands for that base branch. `mt prs` tracking and `$merge-pr` support GitHub.com only, so on any other host stop and report before starting PR work.
 2. Run `git fetch origin` and record the base branch's head as the wave's **base SHA**.
 3. Choose where the wave runs. The Source checkout stays unedited and unbuilt for the whole loop.
-   - In T3 Code, `delegate_task` with `isolation: "worktree"` cuts each delegate's checkout from this thread's bound commit. Before dispatching delegates, confirm this thread is bound to a clean worktree at the wave's base SHA, not the Source checkout. If it is not and `fresh threads` is authorized, launch a base-SHA coordinator thread per [the fresh-thread handoff](#6-next-wave-or-stop). Otherwise, stop and ask the user for a base-SHA worktree thread.
+   - In T3 Code, `delegate_task` with `isolation: "worktree"` cuts each delegate's checkout from this thread's bound commit. Before dispatching delegates, confirm this thread is bound to a clean worktree at the wave's base SHA, not the Source checkout.
+     - When it is bound to a clean non-Source worktree whose `HEAD` is a strict ancestor of the base SHA, such as a later wave continuing in this thread after the previous wave landed, fast-forward it to the base SHA with `git merge --ff-only <base SHA>`.
+     - When it is bound to the Source checkout, is dirty, or cannot fast-forward to the base SHA, launch a base-SHA coordinator thread per [the fresh-thread handoff](#6-next-wave-or-stop) if `fresh threads` is authorized. Otherwise, stop and ask the user for a base-SHA worktree thread.
    - Outside T3 Code, and for read-only discovery and measurement anywhere, use a worktree created with `$monke-worktrees` at the base SHA.
 4. Build the **caution zone**, the files other work already owns. Candidates inside it wait for that work to land.
    - Every open PR's changed files. Page to the end of both the open PR list and each PR's changed files.
@@ -114,14 +116,14 @@ Discover on the base SHA without committing anything. Pass every discoverer the 
 
 ## 5. Land
 
-1. Classify every merge-ready PR, baseline fixes included. **Needs judgment** takes precedence.
+1. Classify every merge-ready PR, baseline fixes included, and record the head SHA it was classified on as its **classified head** in the run ledger. **Needs judgment** takes precedence.
    - **Needs judgment**: a user-visible behavior change, a large structural refactor, or a surfaced pre-existing bug. Get a fresh read-only review or a smart [council](../council/SKILL.md), then give the user the verdict. Merge only on the user's explicit approval of that PR, even under `auto-merge clean`.
    - **Clean**: no Needs-judgment trigger, green CI, reviews resolved, and scope and value as gated.
 2. Merge only with the user's authorization, as `$merge-pr` defines it. `auto-merge clean` covers Clean PRs only.
-3. Land one PR at a time in merge order, invoking `$merge-pr` directly. Start the next landing only after the previous PR's post-merge verification **resolves**. Verification resolves when [post-merge](../post-merge/SKILL.md) finishes with every required check passed with evidence or skipped as post-merge authorizes. Before landing the next PR:
+3. Land one PR at a time in merge order, invoking `$merge-pr` directly. Pass the PR's classified head as the head shepherding verified, so `$merge-pr` matches that SHA with `--match-head-commit` and never the live `headRefOid` it reads at merge time. When `$merge-pr` reports that the head moved after classification, re-establish merge-readiness on the new head before invoking it again: re-run `$shepherd-pr` to merge-ready, run the [value re-check](#4-publish-and-shepherd), and classify the PR again per step 1. Start the next landing only after the previous PR's post-merge verification **resolves**. Verification resolves when [post-merge](../post-merge/SKILL.md) finishes with every required check passed with evidence or skipped as post-merge authorizes. Before landing the next PR:
    - Re-run `$shepherd-pr` to merge-ready against the updated `origin/main`, and record the updated Review handoff.
    - Run the [value re-check](#4-publish-and-shepherd) when its head changed. For a speed PR, also follow [re-benchmark after fixes](SPEED-DISCOVERY.md#re-benchmark-after-fixes) whenever its triggers apply.
-   - When its head changed, classify it again per step 1 before invoking `$merge-pr`.
+   - When its head changed, classify it again per step 1 and record the new classified head before invoking `$merge-pr`.
 4. **Post-merge handoff.** When [post-merge](../post-merge/SKILL.md#hand-off) hands verification to another thread, this thread still owns the wave:
    - Launch that thread with `notifyOnCompletion: true` when the agent harness supports it.
    - Record its `link`, thread ID, `environmentId` when remote, and T3 `runId` in the run ledger.
