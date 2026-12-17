@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 A wave starts with discovery on the latest base branch and ends when the merged changes pass verification.
 
-`$improve-loop speed, 2 waves, ask before merging`
+Identify the user's goal and how to verify it. Ask if the goal is unclear. For [architecture](references/architecture.md) or [speed](references/speed.md), follow only the matching reference throughout the wave.
 
 Use only the permissions and PR or wave limits in the current request. `autonomous` lets you proceed between waves. Merges and fresh threads each require separate authorization.
 
@@ -16,23 +16,19 @@ Use only the permissions and PR or wave limits in the current request. `autonomo
 
 Fetch the base branch and start clean worktrees at the same commit. Keep edits and builds out of the Source checkout. Check open PRs and active worktrees for overlap. Defer conflicting work and report anything you couldn't inspect.
 
-Use the requested focus. Ask if it's unclear. Have an independent reviewer compare each proposal with the simplest existing solution. Delegate promising candidates in parallel, each in a separate worktree.
-
-- **Architecture.** Follow [Explore](../../imported/improve-codebase-architecture/SKILL.md#1-explore). Skip the report and grilling unless requested. Keep only `Strong` candidates backed by actual callers, change history, or a reproduction. Use [$implement](../implement/SKILL.md) for those changes.
-- **Speed.** Follow [speed discovery](SPEED-DISCOVERY.md) to find bottlenecks and test improvements. Bring the experimental branches and measurements to council.
-- **Custom.** Define an observable outcome for the user's goal and test it.
+Find candidates that address the goal. Have an independent reviewer compare each with the simplest existing solution. Delegate promising candidates in parallel, each in a separate worktree. Pass the goal, how to verify it, and any matching reference. Have each delegate test its candidate and return a branch with evidence.
 
 ## Plan the PRs with council
 
-Run [$council smart](../council/SKILL.md) on the entire wave. Give council every branch and its evidence. Ask it to check for conflicting assumptions and unsafe shortcuts, then decide what to keep and which shared code to rework. Have council plan the PRs and merge order, including any foundation PR and its dependents.
+Have [$council smart](../council/SKILL.md) review all branches and their evidence together. Ask it to check for conflicting assumptions and unsafe shortcuts, then decide what to keep and which shared code to rework. Have council plan the PRs and merge order, including any foundation PR and its dependents.
 
 ## Build and verify
 
-Have delegates build and test the agreed PRs. Reuse, combine, or rewrite experimental changes to fit the design. If the plan calls for a foundation PR, build it first and stack dependents on it. Keep dependents local or in draft until the foundation and independent PRs land and pass verification.
+Have delegates build and test the agreed PRs. If the plan calls for a foundation PR, build it first and stack dependents on it. Keep dependents local or in draft until the foundation and independent PRs land and pass verification.
 
-For multiple PRs, merge the branches in dependency order in a disposable worktree. Run static checks and affected tests together. Resolve interactions before marking PRs ready. Fix blocking failures reproduced on the base branch in a separate PR first.
+For multiple PRs, merge the branches in dependency order in a disposable worktree. Run static checks and affected tests together. Fix blocking failures reproduced on the base branch in a separate PR first.
 
-For speed, [verify the final changes](SPEED-DISCOVERY.md#verify-the-production-prs) individually and together.
+Before marking PRs ready, verify the outcome against the user's goal and run any checks specified in the matching reference.
 
 ## Shepherd and land
 
