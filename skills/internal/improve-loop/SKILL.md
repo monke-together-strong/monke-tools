@@ -36,13 +36,13 @@ For multiple PRs, merge the branches in dependency order in a disposable worktre
 
 Before marking PRs ready, check the acceptance criteria and run any checks in the matching reference. Drop changes that no longer justify their cost.
 
-## Wait for `go`
+## Wait for merge approval
 
-If any PRs pass verification, publish the first batch with [$pr](../pr/SKILL.md), then run [$shepherd-pr](../shepherd-pr/SKILL.md). Stop shepherding at merge readiness, even after `go`.
+If any PRs pass verification, publish the first batch with [$pr](../pr/SKILL.md), then run [$shepherd-pr](../shepherd-pr/SKILL.md). Stop shepherding at merge readiness, even after approval.
 
 After any head change, [rerun affected checks](#build-and-verify), including combined and reference checks, before presenting the plan or merging.
 
-If no PRs remain, [finish the wave](#finish-the-wave). Otherwise show the full plan, including dependents, evidence, and merge order. Wait for `go` to merge the planned PRs.
+If no PRs remain, [finish the wave](#finish-the-wave). Otherwise show the full plan, including dependents, evidence, and merge order. Wait for `merge` or `merge and continue`. Both approve only the current wave.
 
 ## Land the approved wave
 
@@ -52,6 +52,8 @@ If no PRs remain, [finish the wave](#finish-the-wave). Otherwise show the full p
 
 ## Finish the wave
 
-Report what landed and why other candidates were dropped or deferred. Remove disposable worktrees and wait for `continue`.
+Report what landed and why other candidates were dropped or deferred. Remove disposable worktrees.
 
-On `continue`, start one new wave on the updated base. Revisit rejected ideas only when the evidence changes. Wait for a fresh `go` before merging.
+If the user approved this wave with `merge and continue`, proceed once all batches land and pass verification. Otherwise wait for `continue`.
+
+Start one new wave on the updated base. Revisit rejected ideas only when the evidence changes. Wait for fresh merge approval.
