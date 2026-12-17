@@ -1,0 +1,5 @@
+interface:
+  display_name: "Ape Hillclimb"
+  short_description: "Run hillclimb, rework results for production, and shepherd a PR"
+policy:
+  allow_implicit_invocation: false

@@ -42,12 +42,18 @@ For each iteration:
 3. Keep the change only when the error count is zero, the work count matches the baseline, the metric moves past run-to-run noise, and the regression gate stays green. Otherwise revert the change in full. Keep a simplification that holds the metric. Revert any gain that breaks behavior.
 4. Make one commit per kept win, staging only the changed files.
 
-## 5. Push past the first plateau and ship
+## 5. Push past the first plateau
 
 After several consecutive rejects, pivot category, combine near-misses, reread the trace and source, or try a deeper structural change before concluding the metric has plateaued. Stop when the stop predicate holds or when remaining ideas are marginal for their cost. Do not relax the stop predicate to declare success, and surface blockers instead of spinning.
 
-Open a PR with the accepted commits in landing order via [pr](../pr/SKILL.md).
-
 ## Report
 
-Return the metric and stop rule, baseline to final with percent delta, iteration counts (kept and reverted), a one-line summary of each kept fix, the decision log path, and the strongest untried idea for a follow-up round.
+Leave the kept commits local. Include the following in your report.
+
+- Metric and stop rule
+- Baseline and final values with percent delta
+- Kept and reverted iteration counts
+- Starting commit SHA and each kept commit's SHA and one-line summary
+- Frozen harness and regression gate commands
+- Decision log path
+- Strongest untried idea

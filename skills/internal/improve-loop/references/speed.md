@@ -12,7 +12,7 @@ When a dependency dominates the workload, check upgrades allowed by the repo's p
 
 ## Run experiments
 
-- For repeated attempts, run [hillclimb](../../hillclimb/SKILL.md) in the coordinator's thread. Supply the user's metric, regression gate, and stop rule. Derive missing values from the workload without pausing for approval and report them with the results. Start subsequent attempts from the latest kept commit. Skip hillclimb's PR step. Retain the report and decision log as candidate evidence even if no change survives.
+- For repeated attempts, run [hillclimb](../../hillclimb/SKILL.md) in the coordinator's thread. Supply the user's metric, regression gate, and stop rule. Derive missing values from the workload without pausing for approval and report them with the results. Start subsequent attempts from the latest kept commit. Retain the report and decision log as candidate evidence even if no change survives.
 - For a single hypothesis, have a delegate follow [performance fixes](../../../references/internal/PERFORMANCE.md). Supply the workload, bottleneck evidence, and minimum gain. Ask for measurements and any retained branch or diff.
 - When latency varies with model output or trades off against quality, report the lead separately. Recommend a [smart council](../../council/SKILL.md) to design a paired evaluation with agreed quality criteria. Start that work only on request.
 
