@@ -16,88 +16,132 @@ Run one **lens** per wave. Ask which one when the user names none.
 - `speed`: measured performance wins.
 - A custom focus, in the user's words.
 
-Defaults hold unless the user states an override:
+Each override is independent, and one never implies another:
 
-| Override | Default |
+| Override | Without it |
 | --- | --- |
 | `autonomous` | Wait for approval at [Checkpoint 1](#2-gate-and-batch) and before each next wave. |
-| Wave cap | Three waves, when `autonomous` or a request for several waves gives no count. |
+| `fresh threads` | Ask before launching a thread for the [next wave](#6-next-wave-or-stop). |
 | `auto-merge clean` | Ask before every merge. |
-| PR cap | Three PRs per wave. |
+| Wave cap | Three waves, when `autonomous` or a request for several waves gives no count. |
+| PR cap | Three improvement PRs per wave. A run-wide PR cap applies only when the user states one. |
 | Models | Chosen per [Cross-vendor passes](#cross-vendor-passes). |
 
-## Wave ledger
+Example: `$improve-loop speed, 2 waves in fresh threads, autonomous, ask before merging`
 
-Keep one ledger per repo at `$(mt home)/improve-loop/<owner>-<repo>.md`, outside git. Read an existing one before discovery. Update it at the end of every phase so a fresh thread can resume from it alone. It records:
+## State
 
-- The lens, overrides, standing merge authorization, and remaining wave budget.
-- Per wave: number, base SHA, each in-flight PR with its branch, owned paths, and merge order, and each landed PR with its merge commit and post-merge evidence.
-- Declined and dropped candidates, each as `candidate | evidence | reason | what would change it`. Reopen one only when the code or facts its reason rests on have changed.
+A **run** is one user request and all of its waves. Keep loop state outside git under `$(mt home)/improve-loop/<owner>/<repo>/`:
+
+- `history.md` is the repo's durable **history**, shared by every run. Append landed waves and PRs with their merge commits and post-merge evidence, and declined or dropped candidates, each as `candidate | evidence | reason | what would change it`. Reopen a candidate only when the code or facts its reason rests on have changed.
+- `runs/<run-id>.md` is the **run ledger**, written only by the thread that currently owns the run. `runs/<run-id>/` holds the run's working artifacts. The ledger records:
+  - The run ID (`<UTC date-time>-<lens>`), the originating user request, and the lens.
+  - Standing authorizations quoted verbatim from the user: `autonomous`, `fresh threads`, `auto-merge clean`, and caps.
+  - The remaining wave budget, and every loop-created worktree with its purpose.
+  - Per wave: the base SHA, and each PR's branch, owned paths, merge order, [Review handoff](../../references/internal/REVIEW_FIXES.md#review-handoff), and post-merge handoff.
+
+A new run reads `history.md` and starts a fresh run ledger. Its authorizations and budgets come only from its own user request, never from an earlier run's ledger. Update both files at the end of every phase so a continuation can resume from them alone. Before a push, merge, or thread launch, reconcile the ledger with the user's later instructions, and the latest instruction wins.
+
+Monke home is machine-local. Give a continuation on the same machine the absolute paths, and one on another machine the needed state inline.
 
 ## Cross-vendor passes
 
-A **cross-vendor** pass is a read-only delegate on a model from a different vendor than the one that produced the work under test. `mt models get reviewer` lists fallbacks and can resolve to the producer's own vendor, so choose the model explicitly: the user's choice first, otherwise another vendor from `orchestrator_capabilities` in T3 Code or from the harness's subagent tools. When only one vendor is available, run the pass on a fresh context and report it as same-vendor.
+A **cross-vendor** pass is a read-only delegate on a model from a different vendor than the one that produced the work under test. `mt models get reviewer` lists fallbacks and can resolve to the producer's own vendor, so choose the model explicitly: the user's choice first, otherwise another vendor from `orchestrator_capabilities` in T3 Code or from the harness's subagent tools.
+
+- Record each pass's actual producer and reviewer models in the run ledger.
+- When a model the user requested is unavailable, report it and let the user choose the replacement.
+- Label a pass **same-vendor** whenever producer and reviewer share a vendor, whether the user chose that or only one vendor is available. Run it on a fresh context.
+- A same-vendor pass leaves nested skills' own diversity rules unmet: [council](../council/SKILL.md) reports unavailable members, and [show-me-your-work](../show-me-your-work/SKILL.md) requires a cross-vendor review of its trail. Report each unmet rule under its owning skill.
 
 Give the delegate the evidence and the question. Withhold your verdict.
 
 ## 0. Preflight
 
-1. Run `git fetch origin` and record `origin/main` as the wave's base SHA in the ledger.
-2. Read and measure in a checkout at the base SHA. The Source checkout stays unedited and unbuilt for the whole loop, so create a worktree with `$monke-worktrees` when this thread is bound to it.
-3. Build the **caution zone**: the files changed by each open PR (`gh pr list --state open --json number,headRefName,files`) and by each branch checked out in `git worktree list`. Candidates inside it wait for the owning work to land.
+1. Resolve the canonical `<owner>/<repo>`, host, and default base branch with `gh repo view --json nameWithOwner,defaultBranchRef,url`. `origin/main` below stands for that base branch. PR tracking and shepherding support GitHub.com only, so on any other host stop and report before starting PR work.
+2. Run `git fetch origin` and record the base branch's head as the wave's **base SHA**.
+3. Work from a checkout at the base SHA before dispatching, because T3 cuts each delegate's worktree from this thread's commit. The Source checkout stays unedited and unbuilt for the whole loop. When this thread is bound to it, or its checkout cannot move to the base SHA cleanly, create a worktree with `$monke-worktrees` and read and measure there.
+4. Build the **caution zone**, the files other work already owns. Candidates inside it wait for that work to land.
+   - Every open PR's changed files. Page through the harness's PR inventory (`pull_request_list` and `pull_request_read` in T3 Code). Elsewhere raise `gh pr list --state open --json number,headRefName,files --limit <n>` past its default of 30 until it returns fewer than `<n>` PRs.
+   - Every worktree in `git worktree list`: its branch diff against the base, plus its uncommitted and untracked files.
+
+   Report every PR or worktree you could not read as a coverage gap.
 
 ## 1. Discover and prove
 
-Discover on the base SHA without committing anything. Pass every discoverer the caution zone and the ledger's declined candidates. Rank a candidate `Strong` only with evidence from a run or from actual callers and history, never from reading code alone.
+Discover on the base SHA without committing anything. Pass every discoverer the caution zone and the history's declined candidates. Rank a candidate `Strong` only with evidence from a run or from actual callers and history, never from reading code alone.
 
-- `architecture`: run only the [Explore step](../../imported/improve-codebase-architecture/SKILL.md#1-explore) of improve-codebase-architecture and rank its candidates by that skill's recommendation strength. Skip its HTML report and grilling loop unless the user asks to explore interactively. Where feasible, reproduce the friction: the test that cannot be written through the current interface, or the change that touched many modules.
+- `architecture`: run only the [Explore step](../../imported/improve-codebase-architecture/SKILL.md#1-explore) of improve-codebase-architecture. Apply that skill's recommendation strength labels and ADR-conflict criteria to the candidates. Skip its HTML report and grilling loop unless the user asks to explore interactively. Where feasible, reproduce the friction: the test that cannot be written through the current interface, or the change that touched many modules.
 - `speed`: follow [speed discovery](SPEED-DISCOVERY.md).
 - Custom: state the user's goal as a checkable claim, then find and prove candidates the same way.
 
 ## 2. Gate and batch
 
-1. **Worth-it gate.** Send the `Strong` candidates with their evidence through a [cross-vendor pass](#cross-vendor-passes). It tests each against the simpler existing solution and returns `GO`, `NARROWER GO` with the reduced scope, or `DROP`. Record every drop and every candidate below `Strong` in the ledger.
-2. **Batch.** Put candidates that touch overlapping files into one PR with one commit per candidate. Keep disjoint candidates in separate PRs. Hold the wave to the PR cap, which bounds rebase cascades and hosted review quota, and defer the rest to the next wave.
-3. **Ownership.** Give each PR its owned paths, and list its siblings' owned paths as off-limits.
-4. **Checkpoint 1.** Present one table: candidate, gate verdict, PR, execution path, and merge order. Wait for approval unless the user chose `autonomous`.
+1. **Worth-it gate.** Send the `Strong` candidates with their evidence through a [cross-vendor pass](#cross-vendor-passes). It tests each against the simpler existing solution and returns `GO`, `NARROWER GO` with the reduced scope, or `DROP`. Record every drop and every candidate below `Strong` in the history.
+2. **Batch.** Put candidates that touch overlapping files into one `$implement` PR with one commit per candidate. Give each [hillclimb](../hillclimb/SKILL.md) target its own PR. Keep disjoint candidates in separate PRs.
+3. **PR cap.** Hold the wave to the PR cap, which bounds rebase cascades and hosted review quota. The cap resets every wave, and leftover candidates wait for the next one.
+4. **Ownership.** Give each PR its owned paths, and list its siblings' owned paths as off-limits.
+5. **Checkpoint 1.** Present one table: candidate, gate verdict, PR, execution path, and merge order. Wait for approval unless the user chose `autonomous`.
 
 ## 3. Implement, review, trial-merge
 
-1. Start one delegate per PR in its own worktree: `delegate_task` with `isolation: "worktree"` in T3 Code, `$monke-worktrees` elsewhere. A delegate that needs dependencies or resources runs `mt materialize`. Brief each one with:
-   - The base SHA. T3 cuts the worktree from this thread's commit, so the delegate first moves its new branch to the base SHA when they differ.
+1. Start one delegate per PR in its own worktree: `delegate_task` with `isolation: "worktree"` in T3 Code, `$monke-worktrees` elsewhere. Brief each one with:
+   - The base SHA, and this check: before editing or running `mt materialize`, confirm the assigned checkout is clean, on an attached branch, and at the base SHA. On a mismatch, stop and return it, leaving the edits, `HEAD`, and branch as found. Resolve a returned mismatch here by creating a worktree at the base SHA with `$monke-worktrees` and assigning it.
    - The candidate's scope and evidence as gated, plus constraints and ADRs.
    - Owned and off-limits paths.
    - The verification bar, including the measurement to reproduce for a speed PR.
-   - The execution path: `$implement`, or [hillclimb](../hillclimb/SKILL.md) for a speed target per [speed discovery](SPEED-DISCOVERY.md#route).
-   - The stop point: a verified, committed local branch. This replaces hillclimb's own PR step, so review and trial-merge run before any CI or hosted review quota is spent.
-2. Run a [cross-vendor pass](#cross-vendor-passes) on each committed branch with its evidence. Triage with [review fixes](../../references/internal/REVIEW_FIXES.md) and return loop-worthy findings to the branch's delegate. Each pass counts toward that PR's [shared round cap](../../references/internal/REVIEW_FIXES.md#shared-round-cap).
-3. Trial-merge every pair of sibling branches with `git merge-tree --write-tree <a> <b>`. On a conflict, fold the pair into one PR or fix the merge order and plan the rebase. Record the final merge order.
+   - The execution path: `$implement`, or hillclimb for a speed target per [speed discovery](SPEED-DISCOVERY.md#route).
+   - The stop point: a verified, committed local branch with no PR, so review and trial-merge run before any CI or hosted review quota is spent. For hillclimb this replaces only its final `$pr` step. Its one commit per kept win, report, decision log, and audit stay as hillclimb defines them.
+   - Where uncommitted working artifacts go (`decisions.tsv`, audit logs, scratch harnesses): the run's artifact directory, so the PR checkout stays clean for rebases and post-merge cleanup.
+   - What to return: its Review handoff, or an explicit no-win result with evidence when no commit survives.
+2. Record each returned Review handoff in the run ledger. Then run a [cross-vendor pass](#cross-vendor-passes) on each committed branch with its evidence and triage ledger. Triage with [review fixes](../../references/internal/REVIEW_FIXES.md) and return loop-worthy findings to the branch's delegate.
+   - Each pass counts toward that PR's [shared round cap](../../references/internal/REVIEW_FIXES.md#shared-round-cap). Check the cap before dispatching another counted review or fix.
+   - Escalate an exhausted cap or a `disputed` finding to the user. Human reviews, required reviews, and CI fixes stay uncapped, as that reference defines.
+3. Trial-merge every pair of sibling branches with `git merge-tree --write-tree <a> <b>`. On a conflict, fold the pair into one PR or fix the merge order and plan the rebase. A folded PR carries both Review handoffs with their rounds summed, and repeats verification and step 2 on its combined head before publishing. Record the final merge order.
 
 ## 4. Publish and shepherd
 
 1. Publish each branch with `$pr` from this thread, so this thread owns tracking, links, and watches for every wave PR. Delegates never watch.
-2. Shepherd every PR with `$shepherd-pr`.
-3. **Baseline break.** When shepherding traces a failure to `main` and it blocks more than one wave PR, fix it in its own small PR from `origin/main`. Land that first, then refresh the wave PRs.
-4. **Value re-check.** After any review or correctness fix, measure the PR's value again: the paired benchmark for a speed PR, the scope and behavior delta against the gated candidate for the rest. When the fixes shrink the gain below what the added complexity or memory is worth, or add behavior the gate never saw, close the PR or park it for the user. Record the reason in the ledger.
+2. Shepherd every PR with `$shepherd-pr`, carrying its Review handoff, and stop each at **merge-ready**. [Land](#5-land) owns every merge, so hold `$shepherd-pr`'s own `$merge-pr` step even under `auto-merge clean`. Record the Review handoff it reports.
+3. **Baseline break.** When shepherding traces a failure to `main` and it blocks more than one wave PR, fix it in its own small PR from `origin/main`. It sits outside the wave's PR cap, is held at merge-ready like the others, and goes first in merge order. Refresh the wave PRs after it lands.
+4. **Value re-check.** After any review or correctness fix, measure the PR's value again: a speed PR per [re-benchmark after fixes](SPEED-DISCOVERY.md#re-benchmark-after-fixes), the rest by their scope and behavior delta against the gated candidate. When the fixes shrink the gain below what the added complexity or memory is worth, or add behavior the gate never saw, close the PR or park it for the user. Record the reason in the history.
 
 ## 5. Land
 
-1. Sort merge-ready PRs:
-   - **Clean**: green CI, reviews resolved, scope and value as gated.
-   - **Needs judgment**: a behavior change, a large refactor, or a surfaced pre-existing bug. Get a fresh read-only review or a smart [council](../council/SKILL.md), then give the user the verdict.
+1. Classify every merge-ready PR, baseline fixes included. **Needs judgment** takes precedence.
+   - **Needs judgment**: a user-visible behavior change, a large structural refactor, or a surfaced pre-existing bug. Get a fresh read-only review or a smart [council](../council/SKILL.md), then give the user the verdict. Merge only on the user's explicit approval of that PR, even under `auto-merge clean`.
+   - **Clean**: no Needs-judgment trigger, green CI, reviews resolved, and scope and value as gated.
 2. Merge only with the user's authorization, as `$merge-pr` defines it. `auto-merge clean` covers Clean PRs only.
-3. Land one PR at a time with `$merge-pr`, in merge order. Before the next one, rebase it when its files overlap the landed PR or its CI predates the new `origin/main`, and wait for green CI on the new head.
-4. **Wave completion.** When [post-merge](../post-merge/SKILL.md#hand-off) hands verification to another thread, this thread still owns the wave. Record that thread's `link` in the ledger, keep this thread unsettled, and wait on that thread (`t3_thread_wait` in T3 Code) for each check's result. The wave is complete when every landed PR's required post-merge checks have passed with evidence. A failed gate or check stops further landings.
+3. Land one PR at a time with `$merge-pr`, in merge order. Start the next landing only after the previous PR's post-merge verification **resolves**: every required check passed with evidence, or was skipped as [post-merge](../post-merge/SKILL.md) authorizes. Before landing the next PR:
+   - Rebase it when its files overlap the landed PR or its CI predates the new `origin/main`.
+   - Re-establish merge-readiness on the new head through `$shepherd-pr`: live ancestry, required reviews, and green CI.
+   - Re-measure a speed PR per [re-benchmark after fixes](SPEED-DISCOVERY.md#re-benchmark-after-fixes) when a landed PR touched its workload or could affect its gain.
+4. **Post-merge handoff.** When [post-merge](../post-merge/SKILL.md#hand-off) hands verification to another thread, this thread still owns the wave:
+   - Launch that thread with `notifyOnCompletion: true` when the harness supports it.
+   - Record its `link`, thread ID, `environmentId` when remote, and T3 `runId` in the run ledger.
+   - Keep this thread unsettled, recap the rest of the wave as agreed work, and end the turn as post-merge requires.
+5. **Resume.** Read the handoff thread's report and evidence. While it still runs in T3 Code, call `t3_thread_wait` with the recorded IDs (`environmentId` when remote) and follow its `next` rule, ending the turn when a timeout carries `next`. That is a wait timeout. A gate that reports `timed_out` escalates to the user per [post-merge](../post-merge/SKILL.md#wait-for-the-gate).
+6. **Wave completion.** The wave is complete when every landed PR's post-merge verification has resolved. A failed gate or check stops further landings.
 
 ## 6. Next wave or stop
 
-Update the ledger with the landed PRs, the new `origin/main` SHA, and every declined or dropped candidate with its reason.
+Close the wave:
+
+1. Append the landed PRs, the new `origin/main` SHA, and every declined or dropped candidate with its reason to the history. Update the remaining budget in the run ledger.
+2. Release disposable loop-created worktrees with `$monke-worktrees` once the ledger holds their findings and evidence: discovery, scratch speed-proof, dropped branches, and closed PRs. Retain parked PRs and any checkout with unclassified changes or an active thread.
 
 Stop the loop when any of these holds, and report which:
 
 1. No candidate survived the worth-it gate.
 2. The speed lens found no reproducible deterministic win above its threshold. Report stochastic leads with their [routing](SPEED-DISCOVERY.md#route).
-3. The wave or PR budget is spent.
+3. The wave cap is spent, or a run-wide PR cap the user stated.
 4. A break on `main` is unresolved, a post-merge gate or check failed, or the remaining work is concretely blocked.
 
-Otherwise report the wave's results and the ledger path, then ask whether to start the next wave. `autonomous`, or a request for several waves, starts it without asking. Each wave runs in a fresh thread, and starting the wave is the user's request for that thread. In T3 Code, use `t3_thread_launch` with a worktree from `origin/main`. Prompt it with the path to this `SKILL.md`, the ledger path, the lens, the remaining budget, and the standing permissions quoted from the user.
+Otherwise report the wave's results with the history and run ledger paths, then settle two questions separately:
+
+- **Whether** to continue. `autonomous`, or a request for several waves, starts the next wave. Otherwise ask.
+- **Where** it runs. `fresh threads` puts it in a fresh thread. Without that permission, ask whether to use a fresh thread, or continue in this thread when the next wave starts without asking.
+
+Hand a fresh thread this prompt: the path to this `SKILL.md`, the absolute history and run ledger paths (their contents inline on another machine), the lens, the remaining budget, and the standing permissions quoted verbatim.
+
+- In T3 Code, call `t3_thread_launch` with `workspaceStrategy: { type: "worktree", baseRef: "origin/main", startFromOrigin: true }`.
+- Elsewhere, give the user the prompt and paths for their fresh session, or continue in this session under `autonomous`.

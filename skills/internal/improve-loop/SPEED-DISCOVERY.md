@@ -29,10 +29,15 @@ Build the fast side as a throwaway patch in a scratch worktree. Hand its evidenc
 
 | Lead | Execution path |
 | --- | --- |
-| One localized fix (algorithm, index, batching) | `$implement` following [performance fixes](../../references/internal/PERFORMANCE.md), or a hillclimb of one or two iterations. |
+| One localized fix (algorithm, index, batching) | `$implement` following [performance fixes](../../references/internal/PERFORMANCE.md). |
 | A compound hot surface: layered limiters in one flow under one harness | A full hillclimb in its own worktree. |
 | Stochastic latency: model calls, prompts, agent loops, and live workers where quality trades against speed | No PR from this loop. Take it to a smart [council](../council/SKILL.md) with a pre-registered paired evaluation design, and report the lead to the user. |
 
 ## Re-benchmark after fixes
 
-Any correctness fix made during review reruns the paired benchmark and the equivalence check. Drop the PR when the remaining gain no longer justifies its complexity or memory cost.
+Rerun the paired benchmark and the output-equivalence check on the PR's current head and base after either of these:
+
+- A correctness or review fix to the PR.
+- A landed PR that touched the workload or could affect the gain.
+
+Compare the result with the threshold. The [value re-check](SKILL.md#4-publish-and-shepherd) owns what happens to a PR that falls short.
