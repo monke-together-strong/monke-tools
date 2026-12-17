@@ -90,6 +90,7 @@ export const ModelPreferencesSchema = z
 const ModelRolesSchema = z.strictObject({
   council: ModelPreferencesSchema.optional(),
   "council-smart": ModelPreferencesSchema.optional(),
+  performance: ModelPreferencesSchema.optional(),
   "post-merge": ModelPreferencesSchema.optional(),
   reviewer: ModelPreferencesSchema.optional(),
   writer: ModelPreferencesSchema.optional()
