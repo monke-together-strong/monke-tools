@@ -43,8 +43,8 @@ Publish each batch with [$pr](../pr/SKILL.md). Tell [$shepherd-pr](../shepherd-p
 Merge only with user authorization. Under `auto-merge clean`, ask separately about behavior changes, large refactors, and newly discovered bugs. Give any PR that needs isolated verification its own batch.
 
 1. Use the [merge checklist](../merge-pr/SKILL.md#checklist) through merge confirmation only. Merge one PR at a time, pinned to the reviewed and authorized head. Recheck remaining PRs against the updated base. If a head changes, shepherd it again and confirm authorization still applies.
-2. At the end of the batch, run [post-merge](../post-merge/SKILL.md) for all landed PRs, including a partial batch if interrupted. Run shared checks once on the combined tip. Complete each PR's specific checks and cleanup.
-3. Stop if verification fails. Otherwise rebase dependents onto the updated base, then publish, shepherd, and land them as the next batch.
+2. When the batch ends or stops early, run [post-merge](../post-merge/SKILL.md) for all landed PRs in the coordinator's thread. Skip the [handoff](../post-merge/SKILL.md#hand-off) and protect the coordinator's checkout from cleanup and branch switches. Run shared checks once on the combined tip. Complete each PR's specific checks and cleanup.
+3. Stop on failure. Wait for all required checks to pass before rebasing dependents onto the updated base. Publish, shepherd, and land them as the next batch.
 
 ## Repeat
 
