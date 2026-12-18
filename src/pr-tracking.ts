@@ -1,3 +1,4 @@
+import { ok } from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -17,7 +18,7 @@ import {
   withScopedLockAsync
 } from "./runtime.ts";
 import { shellQuote } from "./shell-quote.ts";
-import { findT3Cli, isSettledThread } from "./t3-threads.ts";
+import { findT3Cli, isActiveVerifier, isSettledThread } from "./t3-threads.ts";
 import type { Runtime } from "./types.ts";
 
 const T3_TIMEOUT_SECONDS = 60;
@@ -47,18 +48,20 @@ const CLEARED_GIT_ENV = {
   GIT_WORK_TREE: undefined
 } as const;
 
-const TrackedPrSchema = z.strictObject({
-  base: z.string().min(1).optional(),
-  batch: z.object({ id: z.uuid(), thread: z.string().min(1) }).optional(),
-  checkout: z.string().refine(path.isAbsolute),
-  handoffPid: z.number().int().positive().optional(),
-  number: z.number().int().positive(),
-  repo: z.string().min(1),
-  sourceCheckout: z.string().refine(path.isAbsolute),
-  thread: z.string().min(1),
-  trackedAt: z.string(),
-  url: z.string()
-});
+const TrackedPrSchema = z
+  .strictObject({
+    base: z.string().min(1).optional(),
+    batch: z.object({ id: z.uuid(), thread: z.string().min(1) }).optional(),
+    checkout: z.string().refine(path.isAbsolute),
+    handoffPid: z.number().int().positive().optional(),
+    number: z.number().int().positive(),
+    repo: z.string().min(1),
+    sourceCheckout: z.string().refine(path.isAbsolute),
+    thread: z.string().min(1),
+    trackedAt: z.string(),
+    url: z.string()
+  })
+  .refine((pr) => !pr.batch || pr.base !== undefined, "A post-merge batch needs a base branch.");
 
 const TrackedPrsFileSchema = z.strictObject({
   prs: z.array(TrackedPrSchema),
@@ -330,10 +333,6 @@ async function claimGroup(runtime: Runtime, key: string, group: Merge[]) {
   });
 }
 
-const VerifierSchema = z.object({
-  thread: z.object({ settled: z.boolean(), status: z.string(), threadId: z.string() })
-});
-
 // Append in tracked-prs.json instead of messaging the verifier thread, which could answer a pending question.
 async function appendToActiveBatch(
   runtime: Runtime,
@@ -350,25 +349,9 @@ async function appendToActiveBatch(
   }
 
   const candidates = await Promise.all(
-    [...batches.values()].map(async (batch) => {
-      const response = await runtime.execAsync(
-        t3,
-        ["thread", "show", "--messages", "0", "--json", batch.thread],
-        { timeoutSeconds: T3_TIMEOUT_SECONDS }
-      );
-
-      const { thread } = VerifierSchema.parse(JSON.parse(response.stdout));
-
-      if (
-        thread.threadId === batch.thread &&
-        !thread.settled &&
-        ["preparing", "starting", "queued", "running", "waiting"].includes(thread.status)
-      ) {
-        return batch;
-      }
-
-      return undefined;
-    })
+    [...batches.values()].map(async (batch) =>
+      (await isActiveVerifier(runtime, t3, batch.thread)) ? batch : undefined
+    )
   );
 
   return await withTrackedPrs(runtime, (prs, file) => {
@@ -412,9 +395,7 @@ async function processGroup(runtime: Runtime, key: string, group: Merge[]) {
       [...sources].map(async ([source, merges]) => {
         const [first] = merges;
 
-        if (!first) {
-          return;
-        }
+        ok(first);
 
         const fetched = await updateBase(runtime, source, first);
         const settled = new Map<string, Promise<boolean>>();
@@ -523,9 +504,7 @@ function describePr(pr: TrackedPr) {
 async function handOffPostMerge(runtime: Runtime, t3: string, prs: TrackedPr[], id: string) {
   const [first] = prs;
 
-  if (!first) {
-    throw new MonkeError("Cannot start an empty batch.");
-  }
+  ok(first);
 
   const skill = path.join(
     getMonkeHome(runtime),

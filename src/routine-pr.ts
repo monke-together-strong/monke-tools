@@ -53,9 +53,16 @@ const TEST_PATH = /(?:^|\/)(?:(?:tests|__tests__)\/.*|[^/]+\.(?:test|spec))\.[cm
 const SKILL_METADATA = /^\.agents\/skills\/[^/]+\/agents\/openai\.ya?ml$/u;
 
 const DOC_PATH =
-  /(?:^|\/)(?:README|CHANGELOG|GLOSSARY|AGENTS|CLAUDE)\.md$|^(?:docs|reports|\.agents|\.claude|\.codex)\/.+\.md$/u;
+  /(?:^|\/)(?:README|CHANGELOG|GLOSSARY(?:-MAP)?|AGENTS|CLAUDE|CODING_STANDARDS|CONTRIBUTING|DESIGN|PRODUCT|PR)\.md$|(?:^|\/)(?:docs|plans|reports|\.agents|\.claude|\.codex)\/.+\.md$/u;
 
-function routinePath(file: string) {
+function routinePath(file: string, scope: string[]) {
+  if (
+    scope.length &&
+    !scope.some((entry) => (entry.endsWith("/") ? file.startsWith(entry) : file === entry))
+  ) {
+    return false;
+  }
+
   return TEST_PATH.test(file) || DOC_PATH.test(file) || SKILL_METADATA.test(file);
 }
 
@@ -69,18 +76,23 @@ function requiresVerification(body: string) {
   });
 }
 
-async function permitsRoutineCi(runtime: Runtime, cwd: string, merge: string) {
+function parseRoutineScope(contents: string) {
+  const marker = /^<!-- mt: routine-ci(?<paths>(?: [^ \r\n]+)*) -->$/mu.exec(contents);
+
+  return marker?.groups?.paths?.split(" ").filter(Boolean);
+}
+
+async function routineScope(runtime: Runtime, cwd: string, merge: string) {
   const contract = "POST_MERGE.md";
-  const marker = /^<!-- mt: routine-ci -->$/mu;
 
   if (runGit(runtime, cwd, ["ls-tree", merge, "--", contract])) {
-    return marker.test(runGit(runtime, cwd, ["show", `${merge}:${contract}`]));
+    return parseRoutineScope(runGit(runtime, cwd, ["show", `${merge}:${contract}`]));
   }
 
   const local = path.join(cwd, contract);
 
   if (!existsSync(local)) {
-    return true;
+    return [];
   }
 
   const ignored = runtime.exec("git", ["check-ignore", "-q", contract], {
@@ -88,9 +100,11 @@ async function permitsRoutineCi(runtime: Runtime, cwd: string, merge: string) {
     cwd
   });
 
-  return (
-    ignored.exitCode === 1 || (ignored.exitCode === 0 && marker.test(await Bun.file(local).text()))
-  );
+  if (ignored.exitCode === 1) {
+    return [];
+  }
+
+  return ignored.exitCode === 0 ? parseRoutineScope(await Bun.file(local).text()) : undefined;
 }
 
 export async function isRoutinePr(runtime: Runtime, pr: Pr, view: MergedPr) {
@@ -100,9 +114,14 @@ export async function isRoutinePr(runtime: Runtime, pr: Pr, view: MergedPr) {
       view.isCrossRepository ||
       view.changedFiles === 0 ||
       view.changedFiles > MAX_PR_FILES ||
-      readRepositoryName(runtime, pr.sourceCheckout)?.toLowerCase() !== pr.repo.toLowerCase() ||
-      !(await permitsRoutineCi(runtime, pr.sourceCheckout, view.mergeCommit.oid))
+      readRepositoryName(runtime, pr.sourceCheckout)?.toLowerCase() !== pr.repo.toLowerCase()
     ) {
+      return false;
+    }
+
+    const scope = await routineScope(runtime, pr.sourceCheckout, view.mergeCommit.oid);
+
+    if (!scope) {
       return false;
     }
 
@@ -127,10 +146,10 @@ export async function isRoutinePr(runtime: Runtime, pr: Pr, view: MergedPr) {
       paths.length !== view.changedFiles ||
       !paths.every(
         (file) =>
-          routinePath(file.filename) &&
+          routinePath(file.filename, scope) &&
           (file.previous_filename === undefined
             ? file.status !== "renamed"
-            : routinePath(file.previous_filename))
+            : routinePath(file.previous_filename, scope))
       )
     ) {
       return false;

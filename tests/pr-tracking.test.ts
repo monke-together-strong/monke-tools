@@ -465,7 +465,7 @@ printf '${prUrl(661)}\\n'`
     expect(sandbox.launchctl().some(([command]) => command === "bootstrap")).toBe(true);
   });
 
-  it("silently cleans a routine merge only after T3 settles its owner", async () => {
+  it("silently cleans a routine merge only after T3 settles its original thread", async () => {
     const sandbox = createSandbox();
     const sha = git(sandbox.source, ["rev-parse", "HEAD"]);
     git(sandbox.source, ["remote", "add", "origin", "git@github.com:o/r.git"]);
@@ -520,7 +520,7 @@ printf '${prUrl(661)}\\n'`
     await expect(mt(sandbox, ["prs", "list"])).resolves.toBe("");
   });
 
-  it("batches merges by base and drains later arrivals without restarting interrupted work", async () => {
+  it("groups merges by base and joins later arrivals to the active batch", async () => {
     const sandbox = createSandbox();
 
     const calls = installRecordingCommand(

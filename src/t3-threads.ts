@@ -55,7 +55,7 @@ const SettledThreadSchema = z.object({
       )
       .optional(),
     settled: z.literal(true),
-    status: z.enum(["completed", "idle"])
+    status: z.enum(["completed", "idle", "cancelled", "interrupted"])
   })
 });
 
@@ -78,22 +78,37 @@ export function findT3Cli(runtime: Runtime): string | null {
   return findExecutable("t3", runtime.env) ?? (existsSync(fallback) ? fallback : null);
 }
 
+async function readThread(runtime: Runtime, t3: string, threadId: string) {
+  const result = await runtime.execAsync(
+    t3,
+    ["thread", "show", "--messages", "0", "--json", threadId],
+    { timeoutSeconds: T3_TIMEOUT_SECONDS }
+  );
+
+  return z
+    .object({
+      thread: z.looseObject({
+        settled: z.boolean(),
+        status: z.string(),
+        threadId: z.literal(threadId)
+      })
+    })
+    .parse(JSON.parse(result.stdout));
+}
+
+export async function isActiveVerifier(runtime: Runtime, t3: string, threadId: string) {
+  const { thread } = await readThread(runtime, t3, threadId);
+
+  return !thread.settled && ACTIVE_THREAD_STATUSES.has(thread.status);
+}
+
 /** T3 can settle a delegated thread while its PR is still open. */
 export async function isSettledThread(runtime: Runtime, t3: string, threadId: string) {
   try {
-    const result = await runtime.execAsync(
-      t3,
-      ["thread", "show", "--messages", "0", "--json", threadId],
-      {
-        timeoutSeconds: T3_TIMEOUT_SECONDS
-      }
-    );
-
-    const { thread } = SettledThreadSchema.parse(JSON.parse(result.stdout));
+    const { thread } = SettledThreadSchema.parse(await readThread(runtime, t3, threadId));
     const links = thread.pullRequests ?? [];
 
     return (
-      thread.threadId === threadId &&
       (thread.pullRequestCount ?? 0) === links.length &&
       (!thread.linkedPullRequest ||
         links.some((link) => link.url === thread.linkedPullRequest?.url))

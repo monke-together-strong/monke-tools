@@ -33,9 +33,14 @@ printf '%s\\n' '${output}'
 }
 
 describe("T3 settlement before post-merge cleanup", () => {
-  it("accepts a settled owner after the last linked PR has merged", async () => {
-    await expect(checkSettlement(JSON.stringify({ thread: settled }))).resolves.toBe(true);
-  });
+  it.each(["completed", "cancelled", "interrupted"])(
+    "accepts a settled %s thread after its last linked PR has merged",
+    async (status) => {
+      await expect(
+        checkSettlement(JSON.stringify({ thread: { ...settled, status } }))
+      ).resolves.toBe(true);
+    }
+  );
 
   it("protects the checkout when T3 returns unreadable data", async () => {
     await expect(checkSettlement("invalid")).resolves.toBe(false);

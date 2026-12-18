@@ -61,15 +61,15 @@ with the first [post-merge model](#model-roles). Later merges join the active
 batch. Failed starts retry on the next poll.
 
 Routine Markdown docs, agent guidance, and JavaScript or TypeScript test
-changes need no verification thread. The poller checks the full PR file list,
-passing CI, and both [verification contracts](skills/internal/post-merge/SKILL.md#load-the-contracts).
+changes need no verification thread. The [classifier](src/routine-pr.ts) checks the file list,
+CI, and applicable [verification contracts](skills/internal/post-merge/SKILL.md#load-the-contracts).
 Other changes and extra checks go to the batch. Routine cleanup waits until T3
 reports the original thread settled with no outstanding work. Keep automatic
-settlement on in T3 and link the PR to its owner. Ambiguous cleanup goes to
+settlement on in T3 and link the PR to its original thread. Ambiguous cleanup goes to
 verification.
 
 Use `mt prs list` to find outstanding work. An interrupted batch stays listed
-with its verifier thread. Resume that thread to finish it. The poller leaves
+with its verification thread. Resume that thread to finish it. The poller leaves
 the stopped batch alone and starts a new batch for later merges.
 
 If you plan to handle post-merge yourself, run

@@ -63,15 +63,17 @@ sources:
   adds PR-specific checks. `Not required: <reason>` waives only this section.
 
 For documentation, agent guidance, or tests with no runtime effect, passing
-CI and routine cleanup suffice unless a contract requires more. To let the
-poller handle those changes silently, put this line on its own in the root
-contract only when its scope permits that shortcut:
+CI and routine cleanup suffice unless a contract requires more. Without a
+root contract the poller handles qualifying changes silently. With a root
+contract, opt in only if its scope permits it. Put this line on its own:
 
 ```md
 <!-- mt: routine-ci -->
 ```
 
-A PR-specific check still applies.
+To narrow the shortcut, list repository-relative files or directories before
+`-->`, as in `<!-- mt: routine-ci docs/ tests/ README.md -->`. End directory
+names with `/`. Both sides of a rename must qualify. PR-specific checks still apply.
 
 A contract authorizes the writes it directs. Stop for the user where a
 contract, a skill it runs, this skill, or the user asks. Otherwise stop only on
@@ -151,8 +153,8 @@ squash merges, or use `git reset --hard`, `git clean`, or forced worktree remova
 Use the deployment or release gate named by the applicable contract or task
 requirement. Continue to **Verify** when its checks need no gate.
 
-For a batch, keep one title naming the base and environment. For a single
-change in T3 Code, rename the thread with `t3_thread_update` to
+For multiple PRs, keep one title naming the base and environment. For a
+single change in T3 Code, rename the thread with `t3_thread_update` to
 `Verify #<number>: <subject>`, or `Verify <short-sha>: <subject>` for a direct
 push. Name the behavior under check and its environment in `<subject>`, such as
 `Verify #123: web embeds on production`.

@@ -65,12 +65,14 @@ describe("routine PRs", () => {
     const { github, pr, runtime, view } = fixture();
     github([
       [
-        { filename: "docs/guide.md", status: "added" },
+        { filename: "apps/web/docs/guide.md", status: "added" },
+        { filename: "CODING_STANDARDS.md", status: "modified" },
+        { filename: "plans/backend.md", status: "added" },
         { filename: ".agents/rules/error-handling.md", status: "modified" }
       ],
       [{ filename: "apps/true-ice/tests/unit/check.test.ts", status: "modified" }]
     ]);
-    await expect(isRoutinePr(runtime, pr, { ...view, changedFiles: 3 })).resolves.toBe(true);
+    await expect(isRoutinePr(runtime, pr, { ...view, changedFiles: 5 })).resolves.toBe(true);
   });
 
   it("requires complete paths on both sides of a rename and a successful CI run", async () => {
@@ -117,6 +119,31 @@ describe("routine PRs", () => {
         mergeCommit
       })
     ).resolves.toBe(false);
+  });
+
+  it("limits opt-in to the contract's listed paths on both sides of a rename", async () => {
+    const { github, pr, runtime, view } = fixture({
+      "POST_MERGE.md": "<!-- mt: routine-ci docs/ tests/ README.md -->"
+    });
+
+    github([[{ filename: "tests/cli.test.ts", status: "added" }]]);
+    await expect(isRoutinePr(runtime, pr, view)).resolves.toBe(true);
+    github([[{ filename: "README.md", status: "modified" }]]);
+    await expect(isRoutinePr(runtime, pr, view)).resolves.toBe(true);
+    github([[{ filename: "src/cli.test.ts", status: "added" }]]);
+    await expect(isRoutinePr(runtime, pr, view)).resolves.toBe(false);
+    github([
+      [
+        {
+          filename: "docs/intro.md",
+          previous_filename: "skills/internal/README.md",
+          status: "renamed"
+        }
+      ]
+    ]);
+    await expect(isRoutinePr(runtime, pr, view)).resolves.toBe(false);
+    github([[{ filename: "docs/setup.ts", status: "added" }]]);
+    await expect(isRoutinePr(runtime, pr, view)).resolves.toBe(false);
   });
 
   it("falls back when the only applicable contract is local and ignored", async () => {
