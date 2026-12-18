@@ -42,8 +42,13 @@ describe("T3 settlement before post-merge cleanup", () => {
     }
   );
 
-  it("protects the checkout when T3 returns unreadable data", async () => {
-    await expect(checkSettlement("invalid")).resolves.toBe(false);
+  it.each([
+    "invalid",
+    "{}",
+    JSON.stringify({ thread: { ...settled, threadId: "other" } }),
+    JSON.stringify({ thread: { ...settled, pendingRequestCount: "invalid" } })
+  ])("reports unavailable settlement for %s", async (output) => {
+    await expect(checkSettlement(output)).resolves.toBeNull();
   });
 
   it.each([
@@ -56,8 +61,7 @@ describe("T3 settlement before post-merge cleanup", () => {
     { openPullRequestCount: 1, pullRequests: [{ state: "open", url, watching: false }] },
     { pullRequests: [{ state: null, url, watching: false }] },
     { pullRequestCount: 2 },
-    { linkedPullRequest: { url }, pullRequestCount: 0, pullRequests: [] },
-    { threadId: "other" }
+    { linkedPullRequest: { url }, pullRequestCount: 0, pullRequests: [] }
   ])("protects the checkout when T3 reports %j", async (change) => {
     await expect(
       checkSettlement(JSON.stringify({ thread: { ...settled, ...change } }))

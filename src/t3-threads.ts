@@ -36,26 +36,25 @@ const ThreadDetailSchema = z.object({
   })
 });
 
-const SettledThreadSchema = z.object({
+const SettlementSchema = z.object({
   thread: ThreadDetailSchema.shape.thread.extend({
-    activeRunId: z.null(),
+    activeRunId: z.string().nullable(),
     linkedPullRequest: z.object({ url: z.string() }).nullish(),
-    openPullRequestCount: z.literal(0).optional(),
-    pendingBackgroundTasks: z.tuple([]).optional(),
-    pendingQuestionRequestIds: z.tuple([]).optional(),
-    pendingRequestCount: z.literal(0),
+    openPullRequestCount: z.number().optional(),
+    pendingBackgroundTasks: z.array(z.unknown()).optional(),
+    pendingQuestionRequestIds: z.array(z.unknown()).optional(),
+    pendingRequestCount: z.number(),
     pullRequestCount: z.number().optional(),
     pullRequests: z
       .array(
         z.object({
-          state: z.enum(["merged", "closed"]),
+          state: z.string().nullable(),
           url: z.string(),
-          watching: z.literal(false)
+          watching: z.boolean()
         })
       )
       .optional(),
-    settled: z.literal(true),
-    status: z.enum(["completed", "idle", "cancelled", "interrupted"])
+    settled: z.boolean()
   })
 });
 
@@ -124,7 +123,7 @@ export async function isActiveVerifier(runtime: Runtime, t3: string, threadId: s
   );
 }
 
-/** Return null for a deleted thread. Protect unsettled or unreadable threads and open PRs. */
+/** Return null when T3 cannot identify the thread or report its settlement. */
 export async function isSettledThread(runtime: Runtime, t3: string, threadId: string) {
   try {
     const result = await readThread(runtime, t3, threadId);
@@ -133,17 +132,29 @@ export async function isSettledThread(runtime: Runtime, t3: string, threadId: st
       return null;
     }
 
-    const { thread } = SettledThreadSchema.parse(result);
+    if (!result.thread.settled) {
+      return false;
+    }
+
+    const { thread } = SettlementSchema.parse(result);
     const links = thread.pullRequests ?? [];
 
     return (
+      ["completed", "idle", "cancelled", "interrupted"].includes(thread.status) &&
+      thread.activeRunId === null &&
+      thread.pendingRequestCount === 0 &&
+      (thread.pendingBackgroundTasks?.length ?? 0) === 0 &&
+      (thread.pendingQuestionRequestIds?.length ?? 0) === 0 &&
+      (thread.openPullRequestCount ?? 0) === 0 &&
+      links.every(
+        (link) => !link.watching && (link.state === "merged" || link.state === "closed")
+      ) &&
       (thread.pullRequestCount ?? 0) === links.length &&
       (!thread.linkedPullRequest ||
         links.some((link) => link.url === thread.linkedPullRequest?.url))
     );
   } catch {
-    // Fail closed when T3 cannot confirm settlement.
-    return false;
+    return null;
   }
 }
 

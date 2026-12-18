@@ -208,11 +208,14 @@ export function cleanMergedPr(
       runChop({ ...runtime, cwd: source }, checkout, { force: false });
     }
 
-    if (listWorktrees(runtime, source).some((worktree) => worktree.branch === branch)) {
-      return false;
-    }
+    const inUse = () =>
+      listWorktrees(runtime, source).some((worktree) => worktree.branch === branch);
 
     const tip = runGit(runtime, source, ["for-each-ref", "--format=%(objectname)", ref]).trim();
+
+    if (inUse()) {
+      return false;
+    }
 
     if (tip === "") {
       return true;
@@ -224,6 +227,13 @@ export function cleanMergedPr(
 
     // Compare and delete in one ref transaction so a concurrent commit survives cleanup.
     runGit(runtime, source, ["update-ref", "--no-deref", "-d", ref, view.headRefOid]);
+
+    // A concurrent checkout can claim the branch without changing its tip. Restore only a missing ref.
+    if (inUse()) {
+      runGit(runtime, source, ["update-ref", "--no-deref", ref, view.headRefOid, "0".repeat(40)]);
+
+      return false;
+    }
 
     return true;
   } catch {

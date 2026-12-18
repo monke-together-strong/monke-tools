@@ -436,19 +436,18 @@ async function processGroup(runtime: Runtime, key: string, group: Merge[]) {
 
             const others = readTrackedPrs(trackedPrsPath(runtime));
 
-            if (
-              !others.some((p) => isDeepStrictEqual(p, pr)) ||
-              others.some(
-                (p) =>
-                  p.url !== pr.url &&
-                  (p.checkout === pr.checkout || p.thread === pr.thread) &&
-                  !claimed.some((m) => isDeepStrictEqual(m.pr, p))
-              )
-            ) {
+            if (!others.some((p) => isDeepStrictEqual(p, pr))) {
               return;
             }
 
-            if (cleanMergedPr(runtime, pr, view)) {
+            const conflict = others.some(
+              (p) =>
+                p.url !== pr.url &&
+                (p.checkout === pr.checkout ||
+                  (p.thread === pr.thread && !claimed.some((m) => isDeepStrictEqual(m.pr, p))))
+            );
+
+            if (!conflict && cleanMergedPr(runtime, pr, view)) {
               cleaned.add(pr.url);
             } else {
               handoff.push(pr);
@@ -505,17 +504,18 @@ async function updateBase(runtime: Runtime, cwd: string, { pr, view }: Merge) {
     }
 
     const options = { cwd, env: CLEARED_GIT_ENV, timeoutSeconds: 60 };
-    await runtime.execAsync("git", ["fetch", "origin"], options);
+    const base = `refs/remotes/origin/${view.baseRefName}`;
+    await runtime.execAsync(
+      "git",
+      ["fetch", "origin", `+refs/heads/${view.baseRefName}:${base}`],
+      options
+    );
 
     if (
       gitOutput(runtime, cwd, ["branch", "--show-current"]) === view.baseRefName &&
       !gitOutput(runtime, cwd, ["status", "--porcelain"])
     ) {
-      await runtime.execAsync(
-        "git",
-        ["merge", "--ff-only", `refs/remotes/origin/${view.baseRefName}`],
-        options
-      );
+      await runtime.execAsync("git", ["merge", "--ff-only", base], options);
     }
 
     return true;
@@ -582,15 +582,26 @@ async function handOffPostMerge(runtime: Runtime, t3: string, prs: TrackedPr[], 
 }
 
 function selectBatch(prs: TrackedPr[], batch: string, urls: string[]) {
-  return [...new Set(urls.map((url) => parsePullRequestUrl(url).url))].map((url) => {
-    const member = prs.find((pr) => pr.url === url && pr.batch?.id === batch);
+  const selected = new Set<TrackedPr>();
+
+  for (const url of urls) {
+    const { number, repo } = parsePullRequestUrl(url);
+
+    const member = prs.find(
+      (pr) =>
+        pr.batch?.id === batch &&
+        pr.number === number &&
+        pr.repo.toLowerCase() === repo.toLowerCase()
+    );
 
     if (!member) {
       throw new MonkeError(`${url} is not in batch ${batch}.`);
     }
 
-    return member;
-  });
+    selected.add(member);
+  }
+
+  return [...selected];
 }
 
 export async function runPrsCleanup(runtime: Runtime, batch: string, urls: string[]) {
@@ -601,7 +612,18 @@ export async function runPrsCleanup(runtime: Runtime, batch: string, urls: strin
     members.map(async (pr) => {
       const settlement = settled.get(pr.thread) ?? isSettledThread(runtime, t3, pr.thread);
       settled.set(pr.thread, settlement);
-      const view = (await settlement) ? await readPr(runtime, pr) : undefined;
+      let view;
+
+      try {
+        view = (await settlement) ? await readPr(runtime, pr) : undefined;
+      } catch (cause) {
+        runtime.writeStdout(
+          `Retained ${pr.url} (${errorMessage(ThrownValueSchema.parse(cause))})\n`
+        );
+
+        return;
+      }
+
       const current = readTrackedPrs(trackedPrsPath(runtime));
 
       const clean =

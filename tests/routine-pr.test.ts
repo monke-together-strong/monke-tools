@@ -170,6 +170,24 @@ describe("routine PRs", () => {
     expect(cleanMergedPr(runtime, tracked, view)).toBe(true);
   });
 
+  it("keeps a branch checked out concurrently with its deletion", () => {
+    const { pr, runtime, view } = fixture();
+    const source = pr.sourceCheckout;
+    const other = path.join(path.dirname(source), "concurrent");
+    git(source, ["branch", view.headRefName]);
+    const { exec } = runtime;
+    runtime.exec = (command, args, options) => {
+      if (command === "git" && args?.[0] === "update-ref" && args.includes("-d")) {
+        git(source, ["worktree", "add", other, view.headRefName]);
+      }
+
+      return exec(command, args, options);
+    };
+
+    expect(cleanMergedPr(runtime, { ...pr, checkout: source }, view)).toBe(false);
+    expect(git(other, ["rev-parse", "HEAD"])).toBe(view.headRefOid);
+  });
+
   it("keeps every member of a Session when only one PR is known to have landed", () => {
     const { pr, runtime, view } = fixture();
     const home = getMonkeHome(runtime);
