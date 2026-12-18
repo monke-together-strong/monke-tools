@@ -8,7 +8,10 @@ Choose a real workload from recent regressions, existing benchmarks, traces, or 
 
 Rank bottlenecks by share of end-to-end time. For each, define a reproducible workload and the minimum gain worth shipping.
 
-When a dependency dominates the workload, check upgrades allowed by the repo's pinning and release-age rules before writing a workaround.
+When a dependency dominates the workload, evaluate upstream upgrades before writing a workaround:
+
+- **Range-allowed upgrades.** When an upgrade passes the repo's release-age and trust policies, test it directly.
+- **Exact-pinned, commit-pinned, and patched dependencies.** Inspect the pin rationale, active patches, compatibility, and release-age and trust policies. When a candidate upgrade is viable, test it in an isolated worktree. Give council the tradeoff between the upgrade and a workaround.
 
 ## Run experiments
 
@@ -24,4 +27,4 @@ Require [paired benchmarks](../../../references/imported/benchmark-checklist/MAI
 
 Judge a shared foundation's gain together with its dependents. Drop optimizations that fall short of the minimum gain.
 
-If the repo's benchmark suite misses an improved path, extend an existing benchmark or add a reproducible case in the owning PR. Keep scratch scripts and experiment logs out of Git.
+If the repo's benchmark suite misses an improved path, follow council's benchmark plan: extend an existing benchmark, extract a shared helper, or add a reproducible case in the owning PR. Keep scratch scripts and experiment logs out of Git.
