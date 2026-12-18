@@ -140,9 +140,26 @@ function parseThreadStart(call: string[] | undefined) {
   return { positionals, values: { ...values } };
 }
 
-function installFakeGh(sandbox: Sandbox, states: Record<number, string>) {
+function installFakeGh(
+  sandbox: Sandbox,
+  states: Record<number, string>,
+  bases: Record<number, string> = {}
+) {
   const cases = Object.entries(states)
-    .map(([number, state]) => `  ${prUrl(Number(number))}) printf '{"state":"${state}"}\\n' ;;`)
+    .map(([number, state]) => {
+      const view = {
+        baseRefName: bases[Number(number)] ?? "main",
+        body: "",
+        changedFiles: 1,
+        headRefName: "feature/x",
+        headRefOid: "1".repeat(40),
+        isCrossRepository: false,
+        mergeCommit: { oid: "2".repeat(40) },
+        state
+      };
+
+      return `  ${prUrl(Number(number))}) echo '${JSON.stringify(view)}' ;;`;
+    })
     .join("\n");
 
   installRecordingCommand(
@@ -158,6 +175,58 @@ async function track(sandbox: Sandbox, number: number, platform?: NodeJS.Platfor
     ["prs", "track", prUrl(number), "--thread", `thread-${number}`, "--checkout", sandbox.worktree],
     platform
   );
+}
+
+async function preparePolledMerge(scenario: "routine" | "deleted" | "verification" | "unreadable") {
+  const sandbox = createSandbox();
+  const sha = git(sandbox.source, ["rev-parse", "HEAD"]);
+  git(sandbox.source, ["remote", "add", "origin", "git@github.com:o/r.git"]);
+  git(sandbox.source, ["update-ref", "refs/remotes/origin/main", sha]);
+  installRecordingCommand(sandbox, "docker");
+  installRecordingCommand(
+    sandbox,
+    "gh",
+    `case "$1 $2" in
+      "pr view") echo '{"state":"MERGED","baseRefName":"main","body":"","changedFiles":1,"isCrossRepository":false,"headRefName":"feature/x","headRefOid":"${sha}","mergeCommit":{"oid":"${sha}"}}' ;;
+      "api "*) echo '[[{"filename":"${scenario === "verification" ? "src/index.ts" : "docs/intro.md"}","status":"added"}]]' ;;
+      "pr checks") echo '[{"bucket":"pass","state":"SUCCESS"}]' ;;
+      *) exit 1 ;;
+    esac`
+  );
+
+  const t3 = installRecordingCommand(
+    sandbox,
+    "t3",
+    `case "$2" in
+      start) echo verifier ;;
+      show) if [ "${scenario}" = "unreadable" ]; then echo invalid; exit 0; fi
+        if [ "${scenario}" = "deleted" ]; then echo 'Thread thread-1 is no longer available.' >&2; exit 1; fi
+        if [ -e "${sandbox.home}/settled" ]; then settled=true; else settled=false; fi
+        echo '{"thread":{"activeRunId":null,"threadId":"thread-1","status":"completed","settled":'"$settled"',"pendingRequestCount":0}}' ;;
+      list) echo '[]' ;;
+      *) exit 1 ;;
+    esac`
+  );
+
+  await track(sandbox, 1);
+  const runtime = prsRuntime(sandbox, process.platform, () => {});
+
+  const poll = async () => {
+    await runCliAsync(["prs", "poll"], {
+      ...runtime,
+      async execAsync(command, args, options) {
+        if (command === "git" && args?.[0] === "fetch") {
+          return await runtime.execAsync("git", ["version"]);
+        }
+
+        return await runtime.execAsync(command, args, options);
+      }
+    });
+  };
+
+  await poll();
+
+  return { poll, sandbox, starts: () => t3().filter((call) => call[1] === "start") };
 }
 
 describe("mt prs", () => {
@@ -448,10 +517,190 @@ printf '${prUrl(661)}\\n'`
     expect(sandbox.launchctl().some(([command]) => command === "bootstrap")).toBe(true);
   });
 
+  it.each(["deleted", "unreadable"] as const)(
+    "retains the checkout and requests verification for a %s original thread",
+    async (state) => {
+      const { sandbox, starts } = await preparePolledMerge(state);
+      expect(existsSync(sandbox.worktree)).toBe(true);
+      expect(starts()).toHaveLength(1);
+      await expect(mt(sandbox, ["prs", "list"])).resolves.toContain(prUrl(1));
+    }
+  );
+
+  it("protects a checkout shared by two routine merges and hands them off together", async () => {
+    const { poll, sandbox, starts } = await preparePolledMerge("routine");
+    await mt(sandbox, [
+      "prs",
+      "track",
+      prUrl(2),
+      "--thread",
+      "thread-1",
+      "--checkout",
+      sandbox.worktree
+    ]);
+    write(sandbox.home, "settled", "");
+    await poll();
+    expect(existsSync(sandbox.worktree)).toBe(true);
+    expect(starts()).toHaveLength(1);
+    const prompt = parseThreadStart(starts()[0]).positionals.at(-1);
+    expect(prompt).toContain(prUrl(1));
+    expect(prompt).toContain(prUrl(2));
+  });
+
+  it("reports retained cleanup for a failed GitHub read alongside independent results", async () => {
+    const sandbox = createSandbox();
+    installFakeGh(sandbox, { 1: "MERGED", 2: "MERGED" });
+    installRecordingCommand(
+      sandbox,
+      "t3",
+      `if [ "$2" = start ]; then echo verifier; else
+      echo '{"thread":{"activeRunId":null,"threadId":"'"$6"'","status":"completed","settled":true,"pendingRequestCount":0}}'
+    fi`
+    );
+    await track(sandbox, 1);
+    await track(sandbox, 2);
+    await mt(sandbox, ["prs", "poll"]);
+    const list = await mt(sandbox, ["prs", "list"]);
+    const batch = /batch (?<id>[a-f0-9-]+)/u.exec(list)?.groups?.id ?? "";
+    installFakeGh(sandbox, { 2: "MERGED" });
+    const result = await mt(sandbox, ["prs", "cleanup", "--batch", batch, prUrl(1), prUrl(2)]);
+    expect(result).toContain(`Retained ${prUrl(1)}`);
+    expect(result).toContain("cannot read");
+    expect(result).toContain(`Retained ${prUrl(2)}`);
+    await expect(mt(sandbox, ["prs", "list"])).resolves.toBe(list);
+  });
+
+  it("asks to retry cleanup when T3 is missing and keeps the batch intact", async () => {
+    const { sandbox, starts } = await preparePolledMerge("verification");
+    const prompt = parseThreadStart(starts()[0]).positionals.at(-1);
+    const batch = prompt?.match(/--batch (?<id>[a-f0-9-]+)/u)?.groups?.id ?? "";
+    const runtime = prsRuntime(sandbox, process.platform, () => {});
+    runtime.env.PATH = sandbox.media;
+    await expect(
+      runCliAsync(["prs", "cleanup", "--batch", batch, prUrl(1)], runtime)
+    ).rejects.toThrow("Install T3 Code or add t3 to PATH, then retry.");
+    await expect(mt(sandbox, ["prs", "list"])).resolves.toContain(`batch ${batch}`);
+    expect(existsSync(sandbox.worktree)).toBe(true);
+  });
+
+  it("cleans a batch checkout only after settlement and keeps verification outstanding", async () => {
+    const { sandbox, starts } = await preparePolledMerge("verification");
+    expect(starts()).toHaveLength(1);
+    const prompt = parseThreadStart(starts()[0]).positionals.at(-1);
+    const batch = prompt?.match(/--batch (?<id>[a-f0-9-]+)/u)?.groups?.id ?? "";
+    expect(prompt).toContain("base checked");
+    const cleanup = ["prs", "cleanup", "--batch", batch, prUrl(1)];
+    await expect(mt(sandbox, cleanup)).resolves.toContain("Retained");
+    expect(existsSync(sandbox.worktree)).toBe(true);
+    write(sandbox.home, "settled", "");
+    await expect(mt(sandbox, cleanup)).resolves.toContain("Cleaned");
+    expect(existsSync(sandbox.worktree)).toBe(false);
+    await expect(mt(sandbox, ["prs", "list"])).resolves.toContain(prUrl(1));
+  });
+
+  it("silently cleans a routine merge once the original thread settles", async () => {
+    const { poll, sandbox, starts } = await preparePolledMerge("routine");
+    expect(existsSync(sandbox.worktree)).toBe(true);
+    await expect(mt(sandbox, ["prs", "list"])).resolves.toContain(prUrl(1));
+    write(sandbox.home, "settled", "");
+    await poll();
+    expect(existsSync(sandbox.worktree)).toBe(false);
+    expect(git(sandbox.source, ["branch", "--list", "feature/x"])).toBe("");
+    expect(starts()).toHaveLength(0);
+    await expect(mt(sandbox, ["prs", "list"])).resolves.toBe("");
+  });
+
+  it("groups merges by base and joins later arrivals to the active batch", async () => {
+    const sandbox = createSandbox();
+
+    const calls = installRecordingCommand(
+      sandbox,
+      "t3",
+      `if [ "$2" = show ]; then
+        echo '{"thread":{"threadId":"'"$6"'","status":"running","settled":false}}'
+      elif [ "$4" = "Verify #3" ]; then echo release-verifier
+      else echo main-verifier; fi`
+    );
+
+    installFakeGh(sandbox, { 1: "MERGED", 2: "MERGED", 3: "MERGED", 4: "OPEN" }, { 3: "release" });
+
+    for (const n of [1, 2, 3, 4]) {
+      await track(sandbox, n);
+    }
+
+    await mt(sandbox, ["prs", "poll"]);
+    expect(calls().filter((call) => call[1] === "start")).toHaveLength(2);
+    const starts = calls().map((call) => parseThreadStart(call).positionals.at(-1));
+    const main = starts.find((m) => m?.includes(prUrl(1)));
+    expect(main).toContain(prUrl(2));
+    expect(main).not.toContain(prUrl(3));
+    const batch = main?.match(/--batch (?<id>[a-f0-9-]+)/u)?.groups?.id ?? "";
+    const initial = await mt(sandbox, ["prs", "list"]);
+    const entries = initial.split("\n");
+    expect(entries.find((entry) => entry.startsWith(prUrl(1)))).toContain("verifier main-verifier");
+    expect(entries.find((entry) => entry.startsWith(prUrl(3)))).toContain(
+      "verifier release-verifier"
+    );
+    installFakeGh(sandbox, { 4: "MERGED" });
+    await mt(sandbox, ["prs", "poll"]);
+    await mt(sandbox, ["prs", "poll"]);
+    expect(calls().filter((call) => call[1] === "start")).toHaveLength(2);
+    await expect(mt(sandbox, ["prs", "finish", "--batch", batch, prUrl(3)])).rejects.toThrow(
+      "is not in batch"
+    );
+
+    const remaining = await mt(sandbox, [
+      "prs",
+      "finish",
+      "--batch",
+      batch,
+      prUrl(1).replace("/o/r/", "/O/R/"),
+      prUrl(1),
+      prUrl(2)
+    ]);
+
+    expect(remaining).toContain(prUrl(4));
+    expect(remaining).toContain("thread-4");
+    expect(remaining).not.toContain(prUrl(3));
+    await mt(sandbox, ["prs", "finish", "--batch", batch, prUrl(4)]);
+    const list = await mt(sandbox, ["prs", "list"]);
+    expect(list).toContain(prUrl(3));
+    expect(list).not.toContain(prUrl(4));
+  });
+
+  it.each(["interrupted", "deleted"])(
+    "keeps %s verification recoverable without stranding new merges",
+    async (state) => {
+      const sandbox = createSandbox();
+
+      const calls = installRecordingCommand(
+        sandbox,
+        "t3",
+        `if [ "$2" = show ]; then
+      if [ "${state}" = "deleted" ]; then echo 'Thread verifier is no longer available.' >&2; exit 1; fi
+      echo '{"thread":{"threadId":"verifier","settled":true,"status":"interrupted"}}'
+      else echo verifier; fi`
+      );
+
+      installFakeGh(sandbox, { 1: "MERGED" });
+      await track(sandbox, 1);
+      await mt(sandbox, ["prs", "poll"]);
+      await track(sandbox, 2);
+      installFakeGh(sandbox, { 2: "MERGED" });
+      await mt(sandbox, ["prs", "poll"]);
+      const starts = calls().filter((call) => call[1] === "start");
+      expect(starts).toHaveLength(2);
+      const prompt = parseThreadStart(starts[1]).positionals.at(-1);
+      expect(prompt).toContain(prUrl(2));
+      expect(prompt).not.toContain(prUrl(1));
+      await expect(mt(sandbox, ["prs", "list"])).resolves.toContain(prUrl(1));
+    }
+  );
+
   it("starts verification in the PR repo while the original thread still owns another PR", async () => {
     const sandbox = createSandbox();
     installFakeGh(sandbox, { 1: "OPEN", 2: "CLOSED", 3: "MERGED" });
-    const t3Calls = installRecordingCommand(sandbox, "t3");
+    const t3Calls = installRecordingCommand(sandbox, "t3", "echo verifier");
     await Promise.all([
       track(sandbox, 1),
       track(sandbox, 2),
@@ -479,17 +728,14 @@ printf '${prUrl(661)}\\n'`
       provider: "claudeAgent",
       title: "Verify #3"
     });
-    expect(positionals).toStrictEqual([
-      "thread",
-      "start",
-      sandbox.source,
-      `Run post-merge for ${prUrl(3)} in this thread using ${sandbox.skill}. The PR checkout was ${sandbox.worktree}.\n` +
-        "Before cleanup, read the original thread thread-1 with t3_thread_read. " +
-        "Never message it. Settle it with t3_thread_organize only if it is idle, all work (including other PRs) is complete, and no questions remain unanswered."
-    ]);
-    await expect(mt(sandbox, ["prs", "list"])).resolves.toBe(
-      `${prUrl(1)}\tthread thread-1\tcheckout ${sandbox.worktree}\n`
-    );
+    expect(positionals.slice(0, 3)).toStrictEqual(["thread", "start", sandbox.source]);
+    const prompt = positionals.at(-1);
+    expect(prompt).toContain(sandbox.skill);
+    expect(prompt).toContain(`${prUrl(3)} (original thread thread-1, checkout ${sandbox.worktree}`);
+    const list = await mt(sandbox, ["prs", "list"]);
+    expect(list).toContain(`${prUrl(1)}\tthread thread-1\tcheckout ${sandbox.worktree}\n`);
+    expect(list).not.toContain(prUrl(2));
+    expect(list).toContain(`${prUrl(3)}\tthread thread-1\tcheckout ${sandbox.worktree}\tbatch `);
   });
 
   it.each([
@@ -527,7 +773,7 @@ printf '${prUrl(661)}\\n'`
   it("keeps a merged PR tracked when the Global monke config is invalid", async () => {
     const sandbox = createSandbox();
     installFakeGh(sandbox, { 4: "MERGED" });
-    const t3Calls = installRecordingCommand(sandbox, "t3");
+    const t3Calls = installRecordingCommand(sandbox, "t3", "echo verifier");
     await track(sandbox, 4);
     write(sandbox.monkeHome, "config.yml", "version: 2\n");
 
@@ -539,7 +785,7 @@ printf '${prUrl(661)}\\n'`
   it("leaves a PR re-tracked during a poll for the next poll", async () => {
     const sandbox = createSandbox();
     const state = path.join(sandbox.monkeHome, "tracked-prs.json");
-    const t3Calls = installRecordingCommand(sandbox, "t3");
+    const t3Calls = installRecordingCommand(sandbox, "t3", "echo verifier");
     await track(sandbox, 5);
 
     // While poll waits on a stale CLOSED read, the PR is reopened and re-tracked with another thread.
@@ -571,12 +817,12 @@ printf '${prUrl(661)}\\n'`
       `${prUrl(6)}\tthread thread-6\tcheckout ${sandbox.worktree}\n`
     );
 
-    installRecordingCommand(sandbox, "t3");
+    installRecordingCommand(sandbox, "t3", "echo verifier");
 
     await expect(mt(sandbox, ["prs", "poll"])).resolves.toBe(
       `Started a thread for post-merge of ${prUrl(6)}\n`
     );
-    await expect(mt(sandbox, ["prs", "list"])).resolves.toBe("");
+    await expect(mt(sandbox, ["prs", "list"])).resolves.toContain("\tbatch ");
   });
 
   it.each(["darwin", "linux"] as const)(
@@ -622,7 +868,7 @@ printf '${prUrl(661)}\\n'`
       );
       expect(existsSync(job)).toBe(true);
 
-      installRecordingCommand(sandbox, "t3");
+      installRecordingCommand(sandbox, "t3", "echo verifier");
       await expect(mt(sandbox, ["prs", "poll"], platform)).resolves.toBe(
         `Started a thread for post-merge of ${prUrl(7)}\n`
       );
@@ -646,18 +892,18 @@ printf '${prUrl(661)}\\n'`
 
     write(sandbox.monkeHome, "tracked-prs.json", JSON.stringify({ prs: [pr], version: 1 }));
     installFakeGh(sandbox, { 1: "MERGED" });
-    installRecordingCommand(sandbox, "t3");
+    installRecordingCommand(sandbox, "t3", "echo verifier");
 
     await expect(mt(sandbox, ["prs", "poll"])).resolves.toBe(
       `Started a thread for post-merge of ${prUrl(1)}\n`
     );
-    await expect(mt(sandbox, ["prs", "list"])).resolves.toBe("");
+    await expect(mt(sandbox, ["prs", "list"])).resolves.toContain("\tbatch ");
   });
 
   it("keeps a PR tracked when GitHub cannot be read", async () => {
     const sandbox = createSandbox();
     installFakeGh(sandbox, {});
-    const t3Calls = installRecordingCommand(sandbox, "t3");
+    const t3Calls = installRecordingCommand(sandbox, "t3", "echo verifier");
     await track(sandbox, 4);
 
     await expect(mt(sandbox, ["prs", "poll"])).rejects.toThrow(`Could not read ${prUrl(4)}`);
@@ -687,7 +933,7 @@ printf '${prUrl(661)}\\n'`
     await mt(sandbox, ["prs", "untrack", prUrl(1)], "darwin");
     expect(existsSync(plist)).toBe(true);
     installFakeGh(sandbox, { 2: "MERGED" });
-    installRecordingCommand(sandbox, "t3");
+    installRecordingCommand(sandbox, "t3", "echo verifier");
     await mt(sandbox, ["prs", "poll"], "darwin");
 
     expect(existsSync(plist)).toBe(false);

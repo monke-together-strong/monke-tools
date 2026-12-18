@@ -7,7 +7,7 @@ import { errorMessage, MonkeError, ThrownValueSchema } from "./errors.ts";
 import { createLogger } from "./logger.ts";
 import { containsPath, resolvePhysicalPath } from "./path-identity.ts";
 import { findExecutable, getHomeDirectory } from "./runtime.ts";
-import type { Runtime } from "./types.ts";
+import type { ExecResult, Runtime } from "./types.ts";
 
 const T3_TIMEOUT_SECONDS = 10;
 
@@ -36,6 +36,28 @@ const ThreadDetailSchema = z.object({
   })
 });
 
+const SettlementSchema = z.object({
+  thread: ThreadDetailSchema.shape.thread.extend({
+    activeRunId: z.string().nullable(),
+    linkedPullRequest: z.object({ url: z.string() }).nullish(),
+    openPullRequestCount: z.number().optional(),
+    pendingBackgroundTasks: z.array(z.unknown()).optional(),
+    pendingQuestionRequestIds: z.array(z.unknown()).optional(),
+    pendingRequestCount: z.number(),
+    pullRequestCount: z.number().optional(),
+    pullRequests: z
+      .array(
+        z.object({
+          state: z.string().nullable(),
+          url: z.string(),
+          watching: z.boolean()
+        })
+      )
+      .optional(),
+    settled: z.boolean()
+  })
+});
+
 export interface WorktreeThreadTarget {
   sourceRoot: string;
   worktreePath: string;
@@ -53,6 +75,87 @@ export function findT3Cli(runtime: Runtime): string | null {
   const fallback = path.join(getHomeDirectory(runtime), ".t3", "bin", "t3");
 
   return findExecutable("t3", runtime.env) ?? (existsSync(fallback) ? fallback : null);
+}
+
+function t3FailureDetail(result: ExecResult, ignored: RegExp) {
+  if (result.timedOut) {
+    return `timed out after ${T3_TIMEOUT_SECONDS}s`;
+  }
+
+  const output = `${result.stderr}\n${result.stdout}`.trim();
+
+  return ignored.test(output) ? null : output || `exit code ${result.exitCode}`;
+}
+
+async function readThread(runtime: Runtime, t3: string, threadId: string) {
+  const result = await runtime.execAsync(
+    t3,
+    ["thread", "show", "--messages", "0", "--json", threadId],
+    { allowFailure: true, timeoutSeconds: T3_TIMEOUT_SECONDS }
+  );
+
+  if (result.exitCode !== 0 || result.timedOut) {
+    const detail = t3FailureDetail(result, THREAD_UNAVAILABLE_ERROR);
+
+    if (detail === null) {
+      return null;
+    }
+
+    throw new MonkeError(`Cannot read T3 thread ${threadId}: ${detail}`);
+  }
+
+  return z
+    .object({
+      thread: z.looseObject({
+        settled: z.boolean(),
+        status: z.string(),
+        threadId: z.literal(threadId)
+      })
+    })
+    .parse(JSON.parse(result.stdout));
+}
+
+export async function isActiveVerifier(runtime: Runtime, t3: string, threadId: string) {
+  const result = await readThread(runtime, t3, threadId);
+
+  return (
+    result !== null && !result.thread.settled && ACTIVE_THREAD_STATUSES.has(result.thread.status)
+  );
+}
+
+/** Return null when T3 cannot identify the thread or report its settlement. */
+export async function isSettledThread(runtime: Runtime, t3: string, threadId: string) {
+  try {
+    const result = await readThread(runtime, t3, threadId);
+
+    if (result === null) {
+      return null;
+    }
+
+    if (!result.thread.settled) {
+      return false;
+    }
+
+    const { thread } = SettlementSchema.parse(result);
+    const links = thread.pullRequests ?? [];
+
+    return (
+      ["completed", "idle", "cancelled", "interrupted"].includes(thread.status) &&
+      thread.activeRunId === null &&
+      thread.pendingRequestCount === 0 &&
+      (thread.pendingBackgroundTasks?.length ?? 0) === 0 &&
+      (thread.pendingQuestionRequestIds?.length ?? 0) === 0 &&
+      (thread.openPullRequestCount ?? 0) === 0 &&
+      links.every(
+        (link) => !link.watching && (link.state === "merged" || link.state === "closed")
+      ) &&
+      (thread.pullRequestCount ?? 0) === links.length &&
+      (!thread.linkedPullRequest ||
+        links.some((link) => link.url === thread.linkedPullRequest?.url))
+    );
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -173,15 +276,11 @@ function listProjectThreads(runtime: Runtime, t3: string, sourceRoot: string) {
   }
 
   if (result.timedOut || result.exitCode !== 0) {
-    const combined = `${result.stderr}\n${result.stdout}`.trim();
+    const detail = t3FailureDetail(result, IGNORABLE_LIST_ERRORS);
 
-    if (!result.timedOut && IGNORABLE_LIST_ERRORS.test(combined)) {
+    if (detail === null) {
       return null;
     }
-
-    const detail = result.timedOut
-      ? `timed out after ${T3_TIMEOUT_SECONDS}s`
-      : combined || `exit code ${result.exitCode}`;
 
     createLogger(runtime).warning(
       `Could not check T3 Code threads for ${sourceRoot} (${detail}). Continuing without T3 thread check.`
@@ -221,15 +320,11 @@ function showThread(
   }
 
   if (result.timedOut || result.exitCode !== 0) {
-    const combined = `${result.stderr}\n${result.stdout}`.trim();
+    const detail = t3FailureDetail(result, THREAD_UNAVAILABLE_ERROR);
 
-    if (!result.timedOut && THREAD_UNAVAILABLE_ERROR.test(combined)) {
+    if (detail === null) {
       return null;
     }
-
-    const detail = result.timedOut
-      ? `timed out after ${T3_TIMEOUT_SECONDS}s`
-      : combined || `exit code ${result.exitCode}`;
 
     throw new MonkeError(
       `Cannot chop because T3 thread ${formatThread(candidate)} could not be inspected (${detail}). Check the thread or retry with --force.`

@@ -54,12 +54,21 @@ and track a GitHub PR, or register an existing PR with its T3 thread and checkou
 mt prs track "$pr_url" --thread "$thread_id" --checkout "$checkout"
 ```
 
-When a tracked PR merges, `mt prs poll` starts a new T3 thread in the PR
-repo's Source checkout. It uses the first [post-merge model](#model-roles)
-and retries failed starts on the next poll. The new thread runs
-[post-merge](skills/internal/post-merge/SKILL.md) without messaging the
-original thread. It settles the original only when it's idle and has no
-remaining work, including other PRs, or unanswered questions.
+On macOS and Linux, `mt prs poll` runs every five minutes. It groups tracked
+merges by repository and base branch and starts one
+[verification thread](skills/internal/post-merge/SKILL.md) per group in the
+Source checkout, on the first [post-merge model](#model-roles). Later merges
+join the active batch, and failed starts retry on the next poll.
+
+[Routine changes](skills/internal/post-merge/SKILL.md#load-the-contracts)
+(Markdown docs, agent guidance, and JavaScript or TypeScript tests with passing
+CI) get no thread. The poller cleans them up once T3 settles the original
+thread, so keep automatic settlement on in T3 and link each PR to its thread.
+Cleanup the poller cannot prove safe goes to the verification thread.
+
+`mt prs list` shows outstanding work. A stopped verification thread keeps its
+batch: resume it, or give the batch ID to a new verification thread if it was
+deleted. Later merges start a new batch.
 
 If you plan to handle post-merge yourself, run
 `mt prs untrack "$pr_url"` before merging to avoid a second handoff.

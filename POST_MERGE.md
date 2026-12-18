@@ -1,5 +1,7 @@
 # Post-merge contract
 
+<!-- mt: routine-ci docs/ tests/ AGENTS.md CLAUDE.md GLOSSARY.md README.md -->
+
 - **Scope:** merges and direct pushes to `main` that change a release input, as
   decided by `hasReleaseOwnedChangesBetween` in `src/release-bundle.ts`. Other
   changes need only routine cleanup.

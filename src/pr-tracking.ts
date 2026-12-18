@@ -1,13 +1,16 @@
+import { ok } from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
 import * as z from "zod";
 
+import { readRepositoryName } from "./cleanup-eligibility.ts";
 import { errorMessage, MonkeError, ThrownValueSchema } from "./errors.ts";
 import type { ModelPreference } from "./global-config.ts";
 import { modelPreferences } from "./model-roles.ts";
 import { schedulePoll, unschedulePoll } from "./poll-scheduler.ts";
+import { cleanMergedPr, isRoutinePr, MergedPrSchema } from "./routine-pr.ts";
 import {
   getHomeDirectory,
   getMonkeHome,
@@ -15,7 +18,7 @@ import {
   withScopedLockAsync
 } from "./runtime.ts";
 import { shellQuote } from "./shell-quote.ts";
-import { findT3Cli } from "./t3-threads.ts";
+import { findT3Cli, isActiveVerifier, isSettledThread } from "./t3-threads.ts";
 import type { Runtime } from "./types.ts";
 
 const T3_TIMEOUT_SECONDS = 60;
@@ -45,23 +48,31 @@ const CLEARED_GIT_ENV = {
   GIT_WORK_TREE: undefined
 } as const;
 
-const TrackedPrSchema = z.strictObject({
-  checkout: z.string().refine(path.isAbsolute),
-  handoffPid: z.number().int().positive().optional(),
-  number: z.number().int().positive(),
-  repo: z.string().min(1),
-  sourceCheckout: z.string().refine(path.isAbsolute),
-  thread: z.string().min(1),
-  trackedAt: z.string(),
-  url: z.string()
-});
+const TrackedPrSchema = z
+  .strictObject({
+    base: z.string().min(1).optional(),
+    baseChecked: z.boolean().optional(),
+    batch: z.object({ id: z.uuid(), thread: z.string().min(1) }).optional(),
+    checkout: z.string().refine(path.isAbsolute),
+    handoffPid: z.number().int().positive().optional(),
+    number: z.number().int().positive(),
+    repo: z.string().min(1),
+    sourceCheckout: z.string().refine(path.isAbsolute),
+    thread: z.string().min(1),
+    trackedAt: z.string(),
+    url: z.string()
+  })
+  .refine((pr) => !pr.batch || pr.base !== undefined, "A post-merge batch needs a base branch.");
 
 const TrackedPrsFileSchema = z.strictObject({
   prs: z.array(TrackedPrSchema),
   version: z.literal(1)
 });
 
-const PullRequestStateSchema = z.object({ state: z.enum(["CLOSED", "MERGED", "OPEN"]) });
+const PullRequestStateSchema = z.discriminatedUnion("state", [
+  MergedPrSchema,
+  z.object({ state: z.enum(["CLOSED", "OPEN"]) })
+]);
 
 type TrackedPr = z.infer<typeof TrackedPrSchema>;
 
@@ -219,27 +230,77 @@ export async function runPrsUntrack(runtime: Runtime, url: string) {
 
 export function runPrsList(runtime: Runtime) {
   for (const tracked of readTrackedPrs(trackedPrsPath(runtime))) {
-    runtime.writeStdout(`${tracked.url}\tthread ${tracked.thread}\tcheckout ${tracked.checkout}\n`);
+    runtime.writeStdout(
+      `${tracked.url}\tthread ${tracked.thread}\tcheckout ${tracked.checkout}${tracked.batch ? `\tbatch ${tracked.batch.id}\tverifier ${tracked.batch.thread}\t${tracked.baseChecked ? "base checked" : "check base"}` : ""}\n`
+    );
   }
 }
 
-/**
- * Start a verification thread for each tracked merge and drop closed PRs. Keep failed reads and
- * handoffs for the next poll.
- */
+interface Merge {
+  pr: TrackedPr;
+  view: z.infer<typeof MergedPrSchema>;
+}
+
+function groupKey(pr: TrackedPr, base: string) {
+  return JSON.stringify([pr.repo.toLowerCase(), base]);
+}
+
+function isClaimed(pr: TrackedPr) {
+  return pr.handoffPid !== undefined && isProcessRunning(pr.handoffPid);
+}
+
+async function readPr(runtime: Runtime, pr: TrackedPr) {
+  const response = await runtime.execAsync("gh", [
+    "pr",
+    "view",
+    pr.url,
+    "--json",
+    "state,baseRefName,body,changedFiles,headRefName,headRefOid,isCrossRepository,mergeCommit"
+  ]);
+
+  return PullRequestStateSchema.parse(JSON.parse(response.stdout));
+}
+
 export async function runPrsPoll(runtime: Runtime) {
-  const tracked = readTrackedPrs(trackedPrsPath(runtime)).filter(
-    (pr) => pr.handoffPid === undefined || !isProcessRunning(pr.handoffPid)
+  const pending = readTrackedPrs(trackedPrsPath(runtime)).filter(
+    (pr) => !pr.batch && !isClaimed(pr)
   );
 
-  if (tracked.length > 0) {
-    const t3 = resolveT3Cli(runtime);
-    const results = await Promise.all(tracked.map(async (pr) => await pollPr(runtime, t3, pr)));
-    const failures = results.filter((failure) => failure !== undefined);
+  const failures: string[] = [];
+  const merges: Merge[] = [];
+  await Promise.all(
+    pending.map(async (pr) => {
+      try {
+        const view = await readPr(runtime, pr);
 
-    if (failures.length > 0) {
-      throw new MonkeError(failures.join("\n"));
+        if (view.state === "CLOSED") {
+          await dropClosedPr(runtime, pr);
+        }
+
+        if (view.state === "MERGED") {
+          merges.push({ pr, view });
+        }
+      } catch (cause) {
+        failures.push(`Could not read ${pr.url}: ${errorMessage(ThrownValueSchema.parse(cause))}`);
+      }
+    })
+  );
+
+  for (const [key, group] of Map.groupBy(merges, ({ pr, view }) =>
+    groupKey(pr, view.baseRefName)
+  )) {
+    try {
+      // oxlint-disable-next-line no-await-in-loop -- Separate bases can share the same checkout.
+      await processGroup(runtime, key, group);
+    } catch (cause) {
+      failures.push(
+        `Could not hand off ${group.map((m) => m.pr.url).join(", ")}: ${errorMessage(ThrownValueSchema.parse(cause))}`
+      );
     }
+  }
+
+  if (failures.length) {
+    throw new MonkeError(failures.join("\n"));
   }
 
   await withTrackedPrs(runtime, (prs) => {
@@ -247,51 +308,231 @@ export async function runPrsPoll(runtime: Runtime) {
   });
 }
 
-async function pollPr(runtime: Runtime, t3: string, pr: TrackedPr): Promise<string | undefined> {
-  const view = await runtime.execAsync("gh", ["pr", "view", pr.url, "--json", "state"], {
-    allowFailure: true
+// Claim the group under lock so overlapping polls cannot split or duplicate its handoff.
+async function claimGroup(runtime: Runtime, key: string, group: Merge[]) {
+  return await withTrackedPrs(runtime, (prs, file) => {
+    const existing = prs.filter((p) => p.base !== undefined && groupKey(p, p.base) === key);
+
+    if (existing.some(isClaimed)) {
+      return [];
+    }
+
+    const claimed: Merge[] = [];
+
+    for (const { pr, view } of group) {
+      const current = prs.find((p) => isDeepStrictEqual(p, pr));
+
+      if (!current) {
+        continue;
+      }
+
+      current.base = view.baseRefName;
+
+      current.handoffPid = process.pid;
+      claimed.push({ pr: current, view });
+    }
+
+    writeTrackedPrs(file, prs);
+
+    return claimed;
   });
-
-  if (view.exitCode !== 0) {
-    return `Could not read ${pr.url}: ${view.stderr.trim()}`;
-  }
-
-  const { state } = PullRequestStateSchema.parse(JSON.parse(view.stdout));
-
-  if (state === "OPEN") {
-    return undefined;
-  }
-
-  if (state === "CLOSED") {
-    await replaceTrackedPr(runtime, pr);
-
-    return undefined;
-  }
-
-  // Keep the claim in `tracked-prs.json` so retries stay scheduled and other polls skip it.
-  // Holding the lock across T3 calls would block tracking.
-  const claimed = { ...pr, handoffPid: process.pid };
-
-  if (!(await replaceTrackedPr(runtime, pr, claimed))) {
-    return undefined;
-  }
-
-  const failure = await handOffPostMerge(runtime, t3, pr);
-  await replaceTrackedPr(
-    runtime,
-    claimed,
-    failure === undefined ? undefined : { ...pr, handoffPid: undefined }
-  );
-
-  return failure;
 }
 
-async function handOffPostMerge(
+// Append in tracked-prs.json instead of messaging the verifier thread, which could answer a pending question.
+async function appendToActiveBatch(
   runtime: Runtime,
   t3: string,
-  pr: TrackedPr
-): Promise<string | undefined> {
-  // Post-merge is explicit-only in Codex, so the message points at its installed SKILL.md.
+  key: string,
+  handoff: TrackedPr[],
+  checked: Set<string>
+) {
+  const batches = new Map<string, NonNullable<TrackedPr["batch"]>>();
+
+  for (const pr of readTrackedPrs(trackedPrsPath(runtime))) {
+    if (pr.batch && pr.base && groupKey(pr, pr.base) === key) {
+      batches.set(pr.batch.id, pr.batch);
+    }
+  }
+
+  const candidates = await Promise.all(
+    [...batches.values()].map(async (batch) =>
+      (await isActiveVerifier(runtime, t3, batch.thread)) ? batch : undefined
+    )
+  );
+
+  return await withTrackedPrs(runtime, (prs, file) => {
+    const batch = candidates.find(
+      (candidate) => candidate && prs.some((p) => p.batch?.id === candidate.id)
+    );
+
+    if (!batch) {
+      return false;
+    }
+
+    for (const p of prs) {
+      if (handoff.some((pr) => isDeepStrictEqual(pr, p))) {
+        delete p.handoffPid;
+        p.batch = batch;
+        p.baseChecked = checked.has(p.sourceCheckout);
+      }
+    }
+
+    writeTrackedPrs(file, prs);
+
+    return true;
+  });
+}
+
+async function processGroup(runtime: Runtime, key: string, group: Merge[]) {
+  const claimed = await claimGroup(runtime, key, group);
+
+  if (!claimed.length) {
+    return;
+  }
+
+  const cleaned = new Set<string>();
+  const checked = new Set<string>();
+  const handoff: TrackedPr[] = [];
+  let batch: TrackedPr["batch"];
+
+  try {
+    const t3 = resolveT3Cli(runtime);
+
+    const sources = Map.groupBy(claimed, (m) => m.pr.sourceCheckout);
+    await Promise.all(
+      [...sources].map(async ([source, merges]) => {
+        const [first] = merges;
+
+        ok(first);
+
+        const baseChecked = await updateBase(runtime, source, first);
+
+        if (baseChecked) {
+          checked.add(source);
+        }
+
+        const settled = new Map<string, Promise<boolean | null>>();
+        await Promise.all(
+          merges.map(async ({ pr, view }) => {
+            if (!baseChecked || !(await isRoutinePr(runtime, pr, view))) {
+              handoff.push(pr);
+
+              return;
+            }
+
+            // T3 owns auto-settlement. Leave protected work pending until it settles.
+            const settlement = settled.get(pr.thread) ?? isSettledThread(runtime, t3, pr.thread);
+            settled.set(pr.thread, settlement);
+
+            const settledThread = await settlement;
+
+            if (settledThread === null) {
+              handoff.push(pr);
+            }
+
+            if (!settledThread) {
+              return;
+            }
+
+            const others = readTrackedPrs(trackedPrsPath(runtime));
+
+            if (!others.some((p) => isDeepStrictEqual(p, pr))) {
+              return;
+            }
+
+            const conflict = others.some(
+              (p) =>
+                p.url !== pr.url &&
+                (p.checkout === pr.checkout ||
+                  (p.thread === pr.thread && !claimed.some((m) => isDeepStrictEqual(m.pr, p))))
+            );
+
+            if (!conflict && cleanMergedPr(runtime, pr, view)) {
+              cleaned.add(pr.url);
+            } else {
+              handoff.push(pr);
+            }
+          })
+        );
+      })
+    );
+
+    if (handoff.length && !(await appendToActiveBatch(runtime, t3, key, handoff, checked))) {
+      const id = crypto.randomUUID();
+
+      const thread = await handOffPostMerge(
+        runtime,
+        t3,
+        handoff.map((pr) => ({ ...pr, baseChecked: checked.has(pr.sourceCheckout) })),
+        id
+      );
+
+      batch = { id, thread };
+    }
+  } finally {
+    await withTrackedPrs(runtime, (prs, file) => {
+      const keep = prs.filter((p) => {
+        const merge = claimed.find((m) => isDeepStrictEqual(m.pr, p));
+
+        if (!merge) {
+          return true;
+        }
+
+        if (cleaned.has(p.url)) {
+          return false;
+        }
+
+        delete p.handoffPid;
+
+        if (batch && handoff.includes(merge.pr)) {
+          p.batch = batch;
+          p.baseChecked = checked.has(p.sourceCheckout);
+        }
+
+        return true;
+      });
+
+      writeTrackedPrs(file, keep);
+    });
+  }
+}
+
+async function updateBase(runtime: Runtime, cwd: string, { pr, view }: Merge) {
+  try {
+    if (readRepositoryName(runtime, cwd)?.toLowerCase() !== pr.repo.toLowerCase()) {
+      return false;
+    }
+
+    const options = { cwd, env: CLEARED_GIT_ENV, timeoutSeconds: 60 };
+    const base = `refs/remotes/origin/${view.baseRefName}`;
+    await runtime.execAsync(
+      "git",
+      ["fetch", "origin", `+refs/heads/${view.baseRefName}:${base}`],
+      options
+    );
+
+    if (
+      gitOutput(runtime, cwd, ["branch", "--show-current"]) === view.baseRefName &&
+      !gitOutput(runtime, cwd, ["status", "--porcelain"])
+    ) {
+      await runtime.execAsync("git", ["merge", "--ff-only", base], options);
+    }
+
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function describePr(pr: TrackedPr) {
+  return `${pr.url} (original thread ${pr.thread}, checkout ${pr.checkout}, Source checkout ${pr.sourceCheckout}, ${pr.baseChecked ? "base checked" : "check base"})`;
+}
+
+async function handOffPostMerge(runtime: Runtime, t3: string, prs: TrackedPr[], id: string) {
+  const [first] = prs;
+
+  ok(first);
+
   const skill = path.join(
     getMonkeHome(runtime),
     "skill-registry",
@@ -302,42 +543,120 @@ async function handOffPostMerge(
   );
 
   if (!existsSync(skill)) {
-    return `Could not hand off ${pr.url}: post-merge is not installed at ${skill}. Reinstall or activate monke-tools skills, then rerun mt prs poll.`;
-  }
-
-  const message =
-    `Run post-merge for ${pr.url} in this thread using ${skill}. The PR checkout was ${pr.checkout}.\n` +
-    `Before cleanup, read the original thread ${pr.thread} with t3_thread_read. ` +
-    "Never message it. Settle it with t3_thread_organize only if it is idle, all work (including other PRs) is complete, and no questions remain unanswered.";
-
-  try {
-    // A failed start can still leave a thread. Use only the first model and retry next poll.
-    const [preference] = modelPreferences(runtime, "post-merge");
-    await runtime.execAsync(
-      t3,
-      [
-        "thread",
-        "start",
-        "--title",
-        `Verify #${pr.number}`,
-        "--provider",
-        preference.provider,
-        "--model",
-        preference.model,
-        "--option",
-        `${T3_EFFORT_OPTION[preference.provider]}=${preference.effort}`,
-        pr.sourceCheckout,
-        message
-      ],
-      { timeoutSeconds: T3_TIMEOUT_SECONDS }
+    throw new MonkeError(
+      `Post-merge is not installed at ${skill}. Reinstall or activate monke-tools skills, then rerun mt prs poll.`
     );
-  } catch (cause) {
-    return `Could not hand off ${pr.url}: ${errorMessage(ThrownValueSchema.parse(cause))}`;
   }
 
-  runtime.writeStdout(`Started a thread for post-merge of ${pr.url}\n`);
+  const message = [
+    `Run post-merge in this thread using ${skill} for --batch ${id}:`,
+    ...prs.map(describePr)
+  ].join("\n");
 
-  return undefined;
+  // A timed-out start may still create a thread. Leave retries to the next poll.
+  const [preference] = modelPreferences(runtime, "post-merge");
+
+  const started = await runtime.execAsync(
+    t3,
+    [
+      "thread",
+      "start",
+      "--title",
+      prs.length === 1 ? `Verify #${first.number}` : `Verify ${prs.length} merges on ${first.base}`,
+      "--provider",
+      preference.provider,
+      "--model",
+      preference.model,
+      "--option",
+      `${T3_EFFORT_OPTION[preference.provider]}=${preference.effort}`,
+      first.sourceCheckout,
+      message
+    ],
+    { timeoutSeconds: T3_TIMEOUT_SECONDS }
+  );
+
+  const thread = z.string().trim().min(1).parse(started.stdout);
+  runtime.writeStdout(`Started a thread for post-merge of ${prs.map((pr) => pr.url).join(", ")}\n`);
+
+  return thread;
+}
+
+function selectBatch(prs: TrackedPr[], batch: string, urls: string[]) {
+  const selected = new Set<TrackedPr>();
+
+  for (const url of urls) {
+    const { number, repo } = parsePullRequestUrl(url);
+
+    const member = prs.find(
+      (pr) =>
+        pr.batch?.id === batch &&
+        pr.number === number &&
+        pr.repo.toLowerCase() === repo.toLowerCase()
+    );
+
+    if (!member) {
+      throw new MonkeError(`${url} is not in batch ${batch}.`);
+    }
+
+    selected.add(member);
+  }
+
+  return [...selected];
+}
+
+export async function runPrsCleanup(runtime: Runtime, batch: string, urls: string[]) {
+  const members = selectBatch(readTrackedPrs(trackedPrsPath(runtime)), batch, urls);
+  const t3 = resolveT3Cli(runtime);
+  const settled = new Map<string, Promise<boolean | null>>();
+  await Promise.all(
+    members.map(async (pr) => {
+      const settlement = settled.get(pr.thread) ?? isSettledThread(runtime, t3, pr.thread);
+      settled.set(pr.thread, settlement);
+      let view;
+
+      try {
+        view = (await settlement) ? await readPr(runtime, pr) : undefined;
+      } catch (cause) {
+        runtime.writeStdout(
+          `Retained ${pr.url} (${errorMessage(ThrownValueSchema.parse(cause))})\n`
+        );
+
+        return;
+      }
+
+      const current = readTrackedPrs(trackedPrsPath(runtime));
+
+      const clean =
+        view?.state === "MERGED" &&
+        view.baseRefName === pr.base &&
+        current.some((p) => isDeepStrictEqual(p, pr)) &&
+        !current.some(
+          (p) =>
+            p.url !== pr.url &&
+            (p.checkout === pr.checkout || (p.thread === pr.thread && p.batch?.id !== batch))
+        ) &&
+        cleanMergedPr(runtime, pr, view);
+
+      runtime.writeStdout(`${clean ? "Cleaned" : "Retained"} ${pr.url}\n`);
+    })
+  );
+}
+
+// Acknowledgement and discovery of arrivals share one lock with appendToActiveBatch.
+export async function runPrsFinish(runtime: Runtime, batch: string, urls: string[]) {
+  await withTrackedPrs(runtime, (prs, file) => {
+    const completed = new Set(selectBatch(prs, batch, urls).map((pr) => pr.url));
+    const keep = prs.filter((pr) => !completed.has(pr.url));
+    writeTrackedPrs(file, keep);
+
+    for (const pr of keep) {
+      if (pr.batch?.id === batch) {
+        runtime.writeStdout(`${describePr(pr)}\n`);
+      }
+    }
+
+    unscheduleIfIdle(runtime, keep);
+  });
 }
 
 function resolveT3Cli(runtime: Runtime) {
@@ -347,7 +666,7 @@ function resolveT3Cli(runtime: Runtime) {
     const fallback = path.join(getHomeDirectory(runtime), ".t3", "bin", "t3");
 
     throw new MonkeError(
-      `T3 Code CLI not found on PATH or at ${fallback}. Install T3 Code or add t3 to PATH, then rerun mt prs poll.`
+      `T3 Code CLI not found on PATH or at ${fallback}. Install T3 Code or add t3 to PATH, then retry.`
     );
   }
 
@@ -407,8 +726,8 @@ function withTrackedPrs<T>(runtime: Runtime, action: (prs: TrackedPr[], file: st
   });
 }
 
-/** Leave newer registrations and explicit removals intact across GitHub reads and T3 calls. */
-function replaceTrackedPr(runtime: Runtime, expected: TrackedPr, replacement?: TrackedPr) {
+/** Leave newer registrations and explicit removals intact across the GitHub read. */
+function dropClosedPr(runtime: Runtime, expected: TrackedPr) {
   return withTrackedPrs(runtime, (prs, file) => {
     const index = prs.findIndex((pr) => isDeepStrictEqual(pr, expected));
 
@@ -416,11 +735,7 @@ function replaceTrackedPr(runtime: Runtime, expected: TrackedPr, replacement?: T
       return false;
     }
 
-    if (replacement) {
-      prs[index] = replacement;
-    } else {
-      prs.splice(index, 1);
-    }
+    prs.splice(index, 1);
 
     writeTrackedPrs(file, prs);
 
@@ -433,7 +748,7 @@ function replaceTrackedPr(runtime: Runtime, expected: TrackedPr, replacement?: T
  * launchd can stop a poll that unloads itself.
  */
 function unscheduleIfIdle(runtime: Runtime, prs: TrackedPr[]) {
-  if (prs.length === 0) {
+  if (prs.every((pr) => pr.batch)) {
     unschedulePoll(runtime);
   }
 }
