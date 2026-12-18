@@ -20,9 +20,15 @@ For goals without a reference, find and test candidates against the acceptance c
 
 ## Plan the PRs with council
 
-If discovery yields nothing to review, [finish the wave](#finish-the-wave). Otherwise give [$council smart](../council/SKILL.md) all candidate results, evidence, and any branches together.
+If discovery yields nothing to review, [finish the wave](#finish-the-wave). Otherwise convene [$council smart](../council/SKILL.md) once with all candidate diffs, branches, results, and evidence.
 
-Ask council to compare candidates with the simplest existing solution and check for conflicting assumptions and unsafe shortcuts. Council decides what to keep, which shared code to rework, and how to split and order PRs, including any foundation PR.
+Have every council member inspect all candidate changes together, compare each with the simplest existing solution, and check for conflicting assumptions and unsafe shortcuts. Council decides the final code plan:
+
+- Which improvements to keep or drop
+- What shared code to extract or rework into a common base or foundation PR
+- Which benchmarks or helpers to keep or share
+- The PR split and batch order
+- Each PR's acceptance criteria
 
 Council places each dependent PR in a later batch than all its prerequisites. It gives each PR that needs isolated verification its own batch.
 
@@ -30,7 +36,9 @@ If council proposes no PRs, [finish the wave](#finish-the-wave).
 
 ## Build and verify
 
-Build and test PRs in dependency order, reusing verified work that fits council's plan.
+Delegate each planned PR to [$implement](../implement/SKILL.md) on the implementer model (`mt models get implementer`) in a separate clean worktree at that PR's base. Run independent PRs in parallel and dependents in dependency order. Reuse verified experiment commits that fit council's plan.
+
+Pass the checkout path, the starting commit as the review base, council's planned change, evidence, and that PR's acceptance criteria. From `mt models get reviewer`, pick the first model outside the implementer's model family. If none matches, use the first listed reviewer. Have the delegate run code review and code cleanup on that reviewer model. Require the reviewed branch, [review handoff](../../references/internal/REVIEW_FIXES.md#review-handoff), and verification results.
 
 Start independent PRs at the wave's base commit. For one direct prerequisite, use its branch tip. For several, use a branch that combines them all. Keep dependents local or in requested drafts targeting that base until their prerequisites land and pass verification.
 
@@ -40,7 +48,7 @@ Before marking PRs ready, check the acceptance criteria and run any checks in th
 
 ## Wait for merge approval
 
-If any PRs pass verification, publish the first batch with [$pr](../pr/SKILL.md), then run [$shepherd-pr](../shepherd-pr/SKILL.md). Stop shepherding at merge readiness, even after approval.
+If any PRs pass verification, publish the first batch with [$pr](../pr/SKILL.md), then run [$shepherd-pr](../shepherd-pr/SKILL.md) carrying each PR's review handoff. Stop shepherding at merge readiness, even after approval.
 
 After any head change, [rerun affected checks](#build-and-verify), including combined and reference checks, before presenting the plan or merging.
 

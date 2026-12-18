@@ -30,6 +30,7 @@ const DEFAULT_MODELS: Record<ModelRole, ModelPreferences> = {
     { ...ASTRA, effort: "xhigh" },
     NEON_XHIGH
   ],
+  implementer: [OPUS],
   performance: [ASTRA, NEON_XHIGH],
   "post-merge": [OPUS],
   reviewer: [OPUS, NEON],
