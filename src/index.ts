@@ -20,6 +20,7 @@ import { runModelsGet, runModelsPreset, runModelsReset, runModelsSet } from "./m
 import { runSpawn, runInstallDependencies, runMaterialize, runSetup } from "./monke.ts";
 import type { SpawnOptions } from "./monke.ts";
 import {
+  runPrsCleanup,
   runPrsCreate,
   runPrsFinish,
   runPrsList,
@@ -252,6 +253,13 @@ function createProgram(runtime: Runtime) {
     .action(() => {
       runPrsList(runtime);
     });
+
+  prs
+    .command("cleanup")
+    .description("Clean safe merged checkouts and report which ones need review")
+    .requiredOption("--batch <id>", "Batch ID from the post-merge handoff")
+    .argument("<urls...>")
+    .action((urls, options) => runPrsCleanup(runtime, options.batch, urls));
 
   prs
     .command("finish")

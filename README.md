@@ -68,9 +68,10 @@ reports the original thread settled with no outstanding work. Keep automatic
 settlement on in T3 and link the PR to its original thread. Ambiguous cleanup goes to
 verification.
 
-Use `mt prs list` to find outstanding work. An interrupted batch stays listed
-with its verification thread. Resume that thread to finish it. The poller leaves
-the stopped batch alone and starts a new batch for later merges.
+Use `mt prs list` to find outstanding work. An interrupted or deleted
+verification thread leaves its batch listed. Resume an interrupted thread to
+finish it. If the thread is gone, give the listed batch ID to a new
+post-merge thread. The poller starts a new batch for later merges.
 
 If you plan to handle post-merge yourself, run
 `mt prs untrack "$pr_url"` before merging to avoid a second handoff.

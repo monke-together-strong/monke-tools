@@ -10,7 +10,7 @@ import { errorMessage, MonkeError, ThrownValueSchema } from "./errors.ts";
 import type { ModelPreference } from "./global-config.ts";
 import { modelPreferences } from "./model-roles.ts";
 import { schedulePoll, unschedulePoll } from "./poll-scheduler.ts";
-import { cleanRoutinePr, isRoutinePr, MergedPrSchema } from "./routine-pr.ts";
+import { cleanMergedPr, isRoutinePr, MergedPrSchema } from "./routine-pr.ts";
 import {
   getHomeDirectory,
   getMonkeHome,
@@ -51,6 +51,7 @@ const CLEARED_GIT_ENV = {
 const TrackedPrSchema = z
   .strictObject({
     base: z.string().min(1).optional(),
+    baseChecked: z.boolean().optional(),
     batch: z.object({ id: z.uuid(), thread: z.string().min(1) }).optional(),
     checkout: z.string().refine(path.isAbsolute),
     handoffPid: z.number().int().positive().optional(),
@@ -230,7 +231,7 @@ export async function runPrsUntrack(runtime: Runtime, url: string) {
 export function runPrsList(runtime: Runtime) {
   for (const tracked of readTrackedPrs(trackedPrsPath(runtime))) {
     runtime.writeStdout(
-      `${tracked.url}\tthread ${tracked.thread}\tcheckout ${tracked.checkout}${tracked.batch ? `\tbatch ${tracked.batch.id}\tverifier ${tracked.batch.thread}` : ""}\n`
+      `${tracked.url}\tthread ${tracked.thread}\tcheckout ${tracked.checkout}${tracked.batch ? `\tbatch ${tracked.batch.id}\tverifier ${tracked.batch.thread}\t${tracked.baseChecked ? "base checked" : "check base"}` : ""}\n`
     );
   }
 }
@@ -248,6 +249,18 @@ function isClaimed(pr: TrackedPr) {
   return pr.handoffPid !== undefined && isProcessRunning(pr.handoffPid);
 }
 
+async function readPr(runtime: Runtime, pr: TrackedPr) {
+  const response = await runtime.execAsync("gh", [
+    "pr",
+    "view",
+    pr.url,
+    "--json",
+    "state,baseRefName,body,changedFiles,headRefName,headRefOid,isCrossRepository,mergeCommit"
+  ]);
+
+  return PullRequestStateSchema.parse(JSON.parse(response.stdout));
+}
+
 export async function runPrsPoll(runtime: Runtime) {
   const pending = readTrackedPrs(trackedPrsPath(runtime)).filter(
     (pr) => !pr.batch && !isClaimed(pr)
@@ -258,15 +271,7 @@ export async function runPrsPoll(runtime: Runtime) {
   await Promise.all(
     pending.map(async (pr) => {
       try {
-        const response = await runtime.execAsync("gh", [
-          "pr",
-          "view",
-          pr.url,
-          "--json",
-          "state,baseRefName,body,changedFiles,headRefName,headRefOid,isCrossRepository,mergeCommit"
-        ]);
-
-        const view = PullRequestStateSchema.parse(JSON.parse(response.stdout));
+        const view = await readPr(runtime, pr);
 
         if (view.state === "CLOSED") {
           await dropClosedPr(runtime, pr);
@@ -338,7 +343,8 @@ async function appendToActiveBatch(
   runtime: Runtime,
   t3: string,
   key: string,
-  handoff: TrackedPr[]
+  handoff: TrackedPr[],
+  checked: Set<string>
 ) {
   const batches = new Map<string, NonNullable<TrackedPr["batch"]>>();
 
@@ -367,6 +373,7 @@ async function appendToActiveBatch(
       if (handoff.some((pr) => isDeepStrictEqual(pr, p))) {
         delete p.handoffPid;
         p.batch = batch;
+        p.baseChecked = checked.has(p.sourceCheckout);
       }
     }
 
@@ -384,6 +391,7 @@ async function processGroup(runtime: Runtime, key: string, group: Merge[]) {
   }
 
   const verified = new Set<string>();
+  const checked = new Set<string>();
   const handoff: TrackedPr[] = [];
   let batch: TrackedPr["batch"];
 
@@ -398,7 +406,12 @@ async function processGroup(runtime: Runtime, key: string, group: Merge[]) {
         ok(first);
 
         const fetched = await updateBase(runtime, source, first);
-        const settled = new Map<string, Promise<boolean>>();
+
+        if (fetched) {
+          checked.add(source);
+        }
+
+        const settled = new Map<string, Promise<boolean | null>>();
         await Promise.all(
           merges.map(async ({ pr, view }) => {
             if (!fetched || !(await isRoutinePr(runtime, pr, view))) {
@@ -411,7 +424,13 @@ async function processGroup(runtime: Runtime, key: string, group: Merge[]) {
             const idle = settled.get(pr.thread) ?? isSettledThread(runtime, t3, pr.thread);
             settled.set(pr.thread, idle);
 
-            if (!(await idle)) {
+            const settledThread = await idle;
+
+            if (settledThread === null) {
+              handoff.push(pr);
+            }
+
+            if (!settledThread) {
               return;
             }
 
@@ -429,7 +448,7 @@ async function processGroup(runtime: Runtime, key: string, group: Merge[]) {
               return;
             }
 
-            if (cleanRoutinePr(runtime, pr, view)) {
+            if (cleanMergedPr(runtime, pr, view)) {
               verified.add(pr.url);
             } else {
               handoff.push(pr);
@@ -439,9 +458,16 @@ async function processGroup(runtime: Runtime, key: string, group: Merge[]) {
       })
     );
 
-    if (handoff.length && !(await appendToActiveBatch(runtime, t3, key, handoff))) {
+    if (handoff.length && !(await appendToActiveBatch(runtime, t3, key, handoff, checked))) {
       const id = crypto.randomUUID();
-      const thread = await handOffPostMerge(runtime, t3, handoff, id);
+
+      const thread = await handOffPostMerge(
+        runtime,
+        t3,
+        handoff.map((pr) => ({ ...pr, baseChecked: checked.has(pr.sourceCheckout) })),
+        id
+      );
+
       batch = { id, thread };
     }
   } finally {
@@ -461,6 +487,7 @@ async function processGroup(runtime: Runtime, key: string, group: Merge[]) {
 
         if (batch && handoff.includes(merge.pr)) {
           p.batch = batch;
+          p.baseChecked = checked.has(p.sourceCheckout);
         }
 
         return true;
@@ -498,7 +525,7 @@ async function updateBase(runtime: Runtime, cwd: string, { pr, view }: Merge) {
 }
 
 function describePr(pr: TrackedPr) {
-  return `${pr.url} (original thread ${pr.thread}, checkout ${pr.checkout}, Source checkout ${pr.sourceCheckout})`;
+  return `${pr.url} (original thread ${pr.thread}, checkout ${pr.checkout}, Source checkout ${pr.sourceCheckout}, ${pr.baseChecked ? "base checked" : "check base"})`;
 }
 
 async function handOffPostMerge(runtime: Runtime, t3: string, prs: TrackedPr[], id: string) {
@@ -522,10 +549,8 @@ async function handOffPostMerge(runtime: Runtime, t3: string, prs: TrackedPr[], 
   }
 
   const message = [
-    `Run post-merge in this thread using ${skill} for this batch:`,
-    ...prs.map(describePr),
-    "Read each original thread with t3_thread_read before cleanup. Never message it.",
-    `After verification, run mt prs finish --batch ${id} <verified PR URLs>. Process any remaining entries it prints before settling. Leave unresolved entries tracked.`
+    `Run post-merge in this thread using ${skill} for --batch ${id}:`,
+    ...prs.map(describePr)
   ].join("\n");
 
   const [preference] = modelPreferences(runtime, "post-merge");
@@ -555,18 +580,49 @@ async function handOffPostMerge(runtime: Runtime, t3: string, prs: TrackedPr[], 
   return thread;
 }
 
-// Acknowledgement and discovery of arrivals share one lock with appendToActiveBatch.
-export async function runPrsFinish(runtime: Runtime, batch: string, urls: string[]) {
-  const completed = new Set(urls.map((url) => parsePullRequestUrl(url).url));
-  await withTrackedPrs(runtime, (prs, file) => {
-    const members = prs.filter((p) => p.batch?.id === batch);
+function selectBatch(prs: TrackedPr[], batch: string, urls: string[]) {
+  return [...new Set(urls.map((url) => parsePullRequestUrl(url).url))].map((url) => {
+    const member = prs.find((pr) => pr.url === url && pr.batch?.id === batch);
 
-    for (const url of completed) {
-      if (!members.some((pr) => pr.url === url)) {
-        throw new MonkeError(`${url} is not in batch ${batch}.`);
-      }
+    if (!member) {
+      throw new MonkeError(`${url} is not in batch ${batch}.`);
     }
 
+    return member;
+  });
+}
+
+export async function runPrsCleanup(runtime: Runtime, batch: string, urls: string[]) {
+  const members = selectBatch(readTrackedPrs(trackedPrsPath(runtime)), batch, urls);
+  const t3 = resolveT3Cli(runtime);
+  const settled = new Map<string, Promise<boolean | null>>();
+  await Promise.all(
+    members.map(async (pr) => {
+      const idle = settled.get(pr.thread) ?? isSettledThread(runtime, t3, pr.thread);
+      settled.set(pr.thread, idle);
+      const view = (await idle) ? await readPr(runtime, pr) : undefined;
+      const current = readTrackedPrs(trackedPrsPath(runtime));
+
+      const clean =
+        view?.state === "MERGED" &&
+        view.baseRefName === pr.base &&
+        current.some((p) => isDeepStrictEqual(p, pr)) &&
+        !current.some(
+          (p) =>
+            p.url !== pr.url &&
+            (p.checkout === pr.checkout || (p.thread === pr.thread && p.batch?.id !== batch))
+        ) &&
+        cleanMergedPr(runtime, pr, view);
+
+      runtime.writeStdout(`${clean ? "Cleaned" : "Retained"} ${pr.url}\n`);
+    })
+  );
+}
+
+// Acknowledgement and discovery of arrivals share one lock with appendToActiveBatch.
+export async function runPrsFinish(runtime: Runtime, batch: string, urls: string[]) {
+  await withTrackedPrs(runtime, (prs, file) => {
+    const completed = new Set(selectBatch(prs, batch, urls).map((pr) => pr.url));
     const keep = prs.filter((pr) => !completed.has(pr.url));
     writeTrackedPrs(file, keep);
 
@@ -587,7 +643,7 @@ function resolveT3Cli(runtime: Runtime) {
     const fallback = path.join(getHomeDirectory(runtime), ".t3", "bin", "t3");
 
     throw new MonkeError(
-      `T3 Code CLI not found on PATH or at ${fallback}. Install T3 Code or add t3 to PATH, then rerun mt prs poll.`
+      `T3 Code CLI not found on PATH or at ${fallback}. Install T3 Code or add t3 to PATH, then retry.`
     );
   }
 

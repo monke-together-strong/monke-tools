@@ -7,7 +7,7 @@ import { errorMessage, MonkeError, ThrownValueSchema } from "./errors.ts";
 import { createLogger } from "./logger.ts";
 import { containsPath, resolvePhysicalPath } from "./path-identity.ts";
 import { findExecutable, getHomeDirectory } from "./runtime.ts";
-import type { Runtime } from "./types.ts";
+import type { ExecResult, Runtime } from "./types.ts";
 
 const T3_TIMEOUT_SECONDS = 10;
 
@@ -78,12 +78,32 @@ export function findT3Cli(runtime: Runtime): string | null {
   return findExecutable("t3", runtime.env) ?? (existsSync(fallback) ? fallback : null);
 }
 
+function t3FailureDetail(result: ExecResult, ignored: RegExp) {
+  if (result.timedOut) {
+    return `timed out after ${T3_TIMEOUT_SECONDS}s`;
+  }
+
+  const output = `${result.stderr}\n${result.stdout}`.trim();
+
+  return ignored.test(output) ? null : output || `exit code ${result.exitCode}`;
+}
+
 async function readThread(runtime: Runtime, t3: string, threadId: string) {
   const result = await runtime.execAsync(
     t3,
     ["thread", "show", "--messages", "0", "--json", threadId],
-    { timeoutSeconds: T3_TIMEOUT_SECONDS }
+    { allowFailure: true, timeoutSeconds: T3_TIMEOUT_SECONDS }
   );
+
+  if (result.exitCode !== 0 || result.timedOut) {
+    const detail = t3FailureDetail(result, THREAD_UNAVAILABLE_ERROR);
+
+    if (detail === null) {
+      return null;
+    }
+
+    throw new MonkeError(`Cannot read T3 thread ${threadId}: ${detail}`);
+  }
 
   return z
     .object({
@@ -97,15 +117,23 @@ async function readThread(runtime: Runtime, t3: string, threadId: string) {
 }
 
 export async function isActiveVerifier(runtime: Runtime, t3: string, threadId: string) {
-  const { thread } = await readThread(runtime, t3, threadId);
+  const result = await readThread(runtime, t3, threadId);
 
-  return !thread.settled && ACTIVE_THREAD_STATUSES.has(thread.status);
+  return (
+    result !== null && !result.thread.settled && ACTIVE_THREAD_STATUSES.has(result.thread.status)
+  );
 }
 
-/** T3 can settle a delegated thread while its PR is still open. */
+/** Return null for a deleted thread. Protect unsettled or unreadable threads and open PRs. */
 export async function isSettledThread(runtime: Runtime, t3: string, threadId: string) {
   try {
-    const { thread } = SettledThreadSchema.parse(await readThread(runtime, t3, threadId));
+    const result = await readThread(runtime, t3, threadId);
+
+    if (result === null) {
+      return null;
+    }
+
+    const { thread } = SettledThreadSchema.parse(result);
     const links = thread.pullRequests ?? [];
 
     return (
@@ -237,15 +265,11 @@ function listProjectThreads(runtime: Runtime, t3: string, sourceRoot: string) {
   }
 
   if (result.timedOut || result.exitCode !== 0) {
-    const combined = `${result.stderr}\n${result.stdout}`.trim();
+    const detail = t3FailureDetail(result, IGNORABLE_LIST_ERRORS);
 
-    if (!result.timedOut && IGNORABLE_LIST_ERRORS.test(combined)) {
+    if (detail === null) {
       return null;
     }
-
-    const detail = result.timedOut
-      ? `timed out after ${T3_TIMEOUT_SECONDS}s`
-      : combined || `exit code ${result.exitCode}`;
 
     createLogger(runtime).warning(
       `Could not check T3 Code threads for ${sourceRoot} (${detail}). Continuing without T3 thread check.`
@@ -285,15 +309,11 @@ function showThread(
   }
 
   if (result.timedOut || result.exitCode !== 0) {
-    const combined = `${result.stderr}\n${result.stdout}`.trim();
+    const detail = t3FailureDetail(result, THREAD_UNAVAILABLE_ERROR);
 
-    if (!result.timedOut && THREAD_UNAVAILABLE_ERROR.test(combined)) {
+    if (detail === null) {
       return null;
     }
-
-    const detail = result.timedOut
-      ? `timed out after ${T3_TIMEOUT_SECONDS}s`
-      : combined || `exit code ${result.exitCode}`;
 
     throw new MonkeError(
       `Cannot chop because T3 thread ${formatThread(candidate)} could not be inspected (${detail}). Check the thread or retry with --force.`

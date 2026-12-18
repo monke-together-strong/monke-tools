@@ -4,7 +4,7 @@ import path from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
 import { getExpectedWorktreePath } from "../src/git.ts";
-import { cleanRoutinePr, isRoutinePr } from "../src/routine-pr.ts";
+import { cleanMergedPr, isRoutinePr } from "../src/routine-pr.ts";
 import { getMonkeHome } from "../src/runtime.ts";
 import { saveSessionState } from "../src/session-state-store.ts";
 import {
@@ -158,16 +158,16 @@ describe("routine PRs", () => {
     const checkout = path.join(path.dirname(pr.sourceCheckout), "docs");
     git(pr.sourceCheckout, ["worktree", "add", "-b", view.headRefName, checkout]);
     const tracked = { ...pr, checkout };
-    expect(cleanRoutinePr(runtime, { ...tracked, repo: "other/repo" }, view)).toBe(false);
-    expect(cleanRoutinePr(runtime, tracked, { ...view, headRefOid: "1".repeat(40) })).toBe(false);
+    expect(cleanMergedPr(runtime, { ...tracked, repo: "other/repo" }, view)).toBe(false);
+    expect(cleanMergedPr(runtime, tracked, { ...view, headRefOid: "1".repeat(40) })).toBe(false);
     write(checkout, "notes", "Keep this.");
-    expect(cleanRoutinePr(runtime, tracked, view)).toBe(false);
+    expect(cleanMergedPr(runtime, tracked, view)).toBe(false);
     expect(readFileSync(path.join(checkout, "notes"), "utf-8")).toBe("Keep this.");
     unlinkSync(path.join(checkout, "notes"));
-    expect(cleanRoutinePr(runtime, tracked, view)).toBe(true);
+    expect(cleanMergedPr(runtime, tracked, view)).toBe(true);
     expect(existsSync(checkout)).toBe(false);
     expect(git(pr.sourceCheckout, ["branch", "--list", view.headRefName])).toBe("");
-    expect(cleanRoutinePr(runtime, tracked, view)).toBe(true);
+    expect(cleanMergedPr(runtime, tracked, view)).toBe(true);
   });
 
   it("keeps every member of a Session when only one PR is known to have landed", () => {
@@ -191,14 +191,14 @@ describe("routine PRs", () => {
       completeSessionState({ repos, rootSourceRoot: pr.sourceCheckout, session })
     );
     const checkout = getExpectedWorktreePath(home, pr.sourceCheckout, session);
-    expect(cleanRoutinePr(runtime, { ...pr, checkout }, view)).toBe(false);
+    expect(cleanMergedPr(runtime, { ...pr, checkout }, view)).toBe(false);
 
     for (const repo of repos) {
       expect(git(repo.worktreePath, ["branch", "--show-current"])).toBe(session);
     }
 
     git(pr.sourceCheckout, ["worktree", "remove", checkout]);
-    expect(cleanRoutinePr(runtime, { ...pr, checkout }, view)).toBe(false);
+    expect(cleanMergedPr(runtime, { ...pr, checkout }, view)).toBe(false);
     expect(git(pr.sourceCheckout, ["rev-parse", session])).toBe(view.headRefOid);
   });
 });

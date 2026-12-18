@@ -9,15 +9,25 @@ description: Finish a PR after it merges, or a commit pushed directly to the bas
 
 When the handoff includes a batch ID, own the batch here. Skip **Hand off**.
 Use `mt prs list` to find every entry with that ID, including later arrivals.
-Resolve each PR and its contracts separately. Read each original thread once.
-Check other tracked PRs before settling an original thread or removing its
-checkout. Never message the original threads.
+Resolve each PR and its contracts separately. Never message original threads.
+Share identical checks. Keep behavioral checks, evidence, and commit-specific
+work per PR. Apply ordered changes in merge order. Continue independent work
+when one PR is blocked.
 
-Share the base update and identical checks. Keep cleanup decisions, behavioral
-checks, evidence, and commit-specific work per PR. Apply ordered changes in
-merge order. Continue independent work when one PR is blocked.
+Close relevant issues as in **Finish the merge**. When the contracts allow
+cleanup, clean the eligible PRs together.
 
-After completing checks and cleanup, acknowledge only the finished URLs:
+```sh
+mt prs cleanup --batch <id> <url> [<url> ...]
+```
+
+For `Cleaned`, skip the original thread and steps 2 and 3. For `Retained`, read
+the original thread and follow those steps. If the thread is unavailable,
+protect its checkout. Run the fetch and fast-forward in step 4 once per
+Source checkout marked `check base`. For `base checked`, the poller already
+fetched and checked whether it could fast-forward safely.
+
+After completing checks and cleanup, acknowledge only the finished URLs.
 
 ```sh
 mt prs finish --batch <id> <url> [<url> ...]
@@ -164,12 +174,14 @@ each affected service's status context. Use the merge commit by default.
 
 For continuous deployments, a newer successful deployment can cover several
 merges unless a contract requires an exact commit. Confirm the same service
-and environment, fetch the commits, and require
+and environment, fetch any missing commits, and require
 `git merge-base --is-ancestor <mergeCommit> <deployedCommit>` to succeed for
-each PR. Check the gate on the deployed SHA and confirm it is live and healthy.
-Run each PR's behavioral checks there. Repeat these checks if the live
-revision changes. A cancellation due to a verified replacement needs no
-action. Investigate other failures even when a later deployment passes.
+each PR. Check the gate on the deployed SHA and confirm the deployment is live
+and healthy. Run each PR's behavioral checks there, then read the live revision
+again. If the live revision changed, repeat ancestry, gate, health, and
+behavioral checks on the new revision. Record the verified revision with the
+results. A cancellation due to a verified replacement needs no action.
+Investigate other failures even when a later deployment passes.
 
 Keep exact revision requirements for release artifacts, migrations, repairs,
 and other checks that depend on a particular commit.

@@ -169,8 +169,8 @@ export async function isRoutinePr(runtime: Runtime, pr: Pr, view: MergedPr) {
   }
 }
 
-/** Leave ambiguous cleanup to the verification thread. A retry can find the worktree already gone. */
-export function cleanRoutinePr(
+/** Leave ambiguous cleanup to the caller. A retry can find the worktree already gone. */
+export function cleanMergedPr(
   runtime: Runtime,
   pr: Pick<Pr, "sourceCheckout" | "repo"> & { checkout: string },
   view: MergedPr
