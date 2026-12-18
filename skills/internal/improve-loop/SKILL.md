@@ -36,7 +36,7 @@ If council proposes no PRs, [finish the wave](#finish-the-wave).
 
 ## Build and verify
 
-Delegate each planned PR to [$implement](../implement/SKILL.md) on the implementer model (`mt models get implementer`) in a separate clean worktree at that PR's base, passing council's planned change, evidence, and acceptance criteria. Run independent PRs in parallel and dependents in dependency order. Reuse verified experiment commits that fit council's plan.
+Delegate each planned PR to [$implement](../implement/SKILL.md) on the implementer model (`mt models get implementer`) in a separate clean worktree at that PR's base, passing council's planned change, evidence, and acceptance criteria. Run independent PRs in parallel and dependents in dependency order.
 
 Start independent PRs at the wave's base commit. For one direct prerequisite, use its branch tip. For several, use a branch that combines them all. Keep dependents local or in requested drafts targeting that base until their prerequisites land and pass verification.
 
