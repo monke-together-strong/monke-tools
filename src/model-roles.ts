@@ -33,7 +33,7 @@ const DEFAULT_MODELS: Record<ModelRole, ModelPreferences> = {
   implementer: [OPUS],
   performance: [ASTRA, NEON_XHIGH],
   "post-merge": [OPUS],
-  reviewer: [OPUS, ASTRA, NEON],
+  reviewer: [ASTRA, OPUS, NEON],
   writer: [NEON, OPUS]
 };
 
@@ -86,7 +86,7 @@ export function runModelsGet(runtime: Runtime, role: ModelRole) {
 
   const note =
     role === "reviewer" && preferences.length > 1
-      ? " (use the first available model from a different family than the author)"
+      ? " (use the first available model from a different family)"
       : "";
 
   runtime.writeStdout(`${line}${note}\n`);
