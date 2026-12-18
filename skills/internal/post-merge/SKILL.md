@@ -5,6 +5,29 @@ description: Finish a PR after it merges, or a commit pushed directly to the bas
 
 # Post-merge
 
+## Tracked batches
+
+When the handoff includes a batch ID, own the batch here. Skip **Hand off**.
+Use `mt prs list` to find every entry with that ID, including later arrivals.
+Resolve each PR and its contracts separately. Read each original thread once.
+Check other tracked PRs before settling an original thread or removing its
+checkout. Never message the original threads.
+
+Share the base update and identical checks. Keep cleanup decisions, behavioral
+checks, evidence, and commit-specific work per PR. Apply ordered changes in
+merge order. Continue independent work when one PR is blocked.
+
+After completing checks and cleanup, acknowledge only the finished URLs:
+
+```sh
+mt prs finish --batch <id> <url> [<url> ...]
+```
+
+Process any new entries it prints before settling. Leave unresolved PRs
+tracked. On resumption, start from the outstanding list and check recorded
+evidence before repeating any writes. Report once for the batch. Lead with
+unresolved items and link detailed evidence when the contract requires it.
+
 ## Resolve the PR
 
 For a PR, use the explicit number or URL when given, or `gh pr view` otherwise. Ask if no single PR
@@ -38,6 +61,17 @@ sources:
   local-only. It covers every merged PR within the scope it states.
 - **PR contract**: the `## Post-Merge Verification` section of the PR body. It
   adds PR-specific checks. `Not required: <reason>` waives only this section.
+
+For documentation, agent guidance, or tests with no runtime effect, passing
+CI and routine cleanup suffice unless a contract requires more. To let the
+poller handle those changes silently, put this line on its own in the root
+contract only when its scope permits that shortcut:
+
+```md
+<!-- mt: routine-ci -->
+```
+
+A PR-specific check still applies.
 
 A contract authorizes the writes it directs. Stop for the user where a
 contract, a skill it runs, this skill, or the user asks. Otherwise stop only on
@@ -117,19 +151,33 @@ squash merges, or use `git reset --hard`, `git clean`, or forced worktree remova
 Use the deployment or release gate named by the applicable contract or task
 requirement. Continue to **Verify** when its checks need no gate.
 
-In T3 Code, rename the thread with `t3_thread_update` to
+For a batch, keep one title naming the base and environment. For a single
+change in T3 Code, rename the thread with `t3_thread_update` to
 `Verify #<number>: <subject>`, or `Verify <short-sha>: <subject>` for a direct
 push. Name the behavior under check and its environment in `<subject>`, such as
 `Verify #123: web embeds on production`.
 
-Use `mt prs wait-for-gate --help` for gate selectors. Wait on the merge commit.
-For Railway, check the commit status context of each service the change deploys.
+Use `mt prs wait-for-gate --help` for gate selectors. For Railway, check
+each affected service's status context. Use the merge commit by default.
+
+For continuous deployments, a newer successful deployment can cover several
+merges unless a contract requires an exact commit. Confirm the same service
+and environment, fetch the commits, and require
+`git merge-base --is-ancestor <mergeCommit> <deployedCommit>` to succeed for
+each PR. Check the gate on the deployed SHA and confirm it is live and healthy.
+Run each PR's behavioral checks there. Repeat these checks if the live
+revision changes. A cancellation due to a verified replacement needs no
+action. Investigate other failures even when a later deployment passes.
+
+Keep exact revision requirements for release artifacts, migrations, repairs,
+and other checks that depend on a particular commit.
 
 For a library Release PR, wait for the release workflow and confirm the Release
 PR includes this change's Release entry. Hand off its URL. When the user asks to
 publish the new version, follow [library release](references/library-release.md).
 
-On `skipped`, the gate did not deploy, so skip its deployment checks. On
+On `skipped`, check for a covering deployment first. If none applies, record
+the skip and omit only that deployment's checks. On
 `timed_out`, ask before waiting longer. When the gate has no signal `mt prs wait-for-gate`
 can watch, ask before testing.
 

@@ -19,7 +19,14 @@ import {
 import { runModelsGet, runModelsPreset, runModelsReset, runModelsSet } from "./model-roles.ts";
 import { runSpawn, runInstallDependencies, runMaterialize, runSetup } from "./monke.ts";
 import type { SpawnOptions } from "./monke.ts";
-import { runPrsCreate, runPrsList, runPrsPoll, runPrsTrack, runPrsUntrack } from "./pr-tracking.ts";
+import {
+  runPrsCreate,
+  runPrsFinish,
+  runPrsList,
+  runPrsPoll,
+  runPrsTrack,
+  runPrsUntrack
+} from "./pr-tracking.ts";
 import { runResources, runResourcesExec } from "./resource-lifecycle.ts";
 import { createRuntime, getMonkeHome } from "./runtime.ts";
 import { runShellInit, runShellInstall } from "./shell.ts";
@@ -247,8 +254,17 @@ function createProgram(runtime: Runtime) {
     });
 
   prs
+    .command("finish")
+    .description("Stop tracking verified PRs in a batch and print any remaining entries")
+    .requiredOption("--batch <id>", "Batch ID from the post-merge handoff")
+    .argument("<urls...>")
+    .action((urls, options) => runPrsFinish(runtime, options.batch, urls));
+
+  prs
     .command("poll")
-    .description("Start a verification thread for each tracked PR that has merged")
+    .description(
+      "Clean routine tracked merges silently and batch remaining verification by repository and base branch"
+    )
     .action(() => runPrsPoll(runtime));
 
   program

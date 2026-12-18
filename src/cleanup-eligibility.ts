@@ -991,7 +991,7 @@ async function github(runtime: Runtime, sourceRoot: string, endpoint: string, pa
   return parsed;
 }
 
-function readRepositoryName(runtime: Runtime, sourceRoot: string) {
+export function readRepositoryName(runtime: Runtime, sourceRoot: string) {
   try {
     const remote = runtime
       .exec("git", ["remote", "get-url", "origin"], { cwd: sourceRoot })

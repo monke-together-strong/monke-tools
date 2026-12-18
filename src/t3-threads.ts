@@ -36,6 +36,29 @@ const ThreadDetailSchema = z.object({
   })
 });
 
+const SettledThreadSchema = z.object({
+  thread: ThreadDetailSchema.shape.thread.extend({
+    activeRunId: z.null(),
+    linkedPullRequest: z.object({ url: z.string() }).nullish(),
+    openPullRequestCount: z.literal(0).optional(),
+    pendingBackgroundTasks: z.tuple([]).optional(),
+    pendingQuestionRequestIds: z.tuple([]).optional(),
+    pendingRequestCount: z.literal(0),
+    pullRequestCount: z.number().optional(),
+    pullRequests: z
+      .array(
+        z.object({
+          state: z.enum(["merged", "closed"]),
+          url: z.string(),
+          watching: z.literal(false)
+        })
+      )
+      .optional(),
+    settled: z.literal(true),
+    status: z.enum(["completed", "idle"])
+  })
+});
+
 export interface WorktreeThreadTarget {
   sourceRoot: string;
   worktreePath: string;
@@ -53,6 +76,32 @@ export function findT3Cli(runtime: Runtime): string | null {
   const fallback = path.join(getHomeDirectory(runtime), ".t3", "bin", "t3");
 
   return findExecutable("t3", runtime.env) ?? (existsSync(fallback) ? fallback : null);
+}
+
+/** T3 can settle a delegated thread while its PR is still open. */
+export async function isSettledThread(runtime: Runtime, t3: string, threadId: string) {
+  try {
+    const result = await runtime.execAsync(
+      t3,
+      ["thread", "show", "--messages", "0", "--json", threadId],
+      {
+        timeoutSeconds: T3_TIMEOUT_SECONDS
+      }
+    );
+
+    const { thread } = SettledThreadSchema.parse(JSON.parse(result.stdout));
+    const links = thread.pullRequests ?? [];
+
+    return (
+      thread.threadId === threadId &&
+      (thread.pullRequestCount ?? 0) === links.length &&
+      (!thread.linkedPullRequest ||
+        links.some((link) => link.url === thread.linkedPullRequest?.url))
+    );
+  } catch {
+    // Fail closed when T3 cannot confirm settlement.
+    return false;
+  }
 }
 
 /**
