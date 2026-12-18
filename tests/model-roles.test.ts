@@ -26,7 +26,10 @@ describe("mt models", () => {
     ["council-smart", "claude-fable-5-2 high, gpt-6.3-astra xhigh, gemini-4-neon xhigh"],
     ["implementer", "claude-opus-5-5 high"],
     ["performance", "gpt-6.3-astra high, gemini-4-neon xhigh"],
-    ["reviewer", "claude-opus-5-5 high, fallback gemini-4-neon high"],
+    [
+      "reviewer",
+      "gpt-6.3-astra high, fallback claude-opus-5-5 high, then gemini-4-neon high (use the first available model from a different family)"
+    ],
     ["writer", "gemini-4-neon high, fallback claude-opus-5-5 high"]
   ])("prints the default %s lineup", async (role, expected) => {
     await expect(models(makeTempDir("models-default"), "get", role)).resolves.toBe(`${expected}\n`);
@@ -39,7 +42,7 @@ describe("mt models", () => {
     await models(home, "preset", "work");
     await expect(models(home, "preset")).resolves.toBe("work\n");
     await expect(models(home, "get", "reviewer")).resolves.toBe(
-      "gpt-6.2-sol high, fallback gemini-4-neon high\n"
+      "gpt-6.2-sol high, fallback gemini-4-neon high (use the first available model from a different family)\n"
     );
     await expect(models(home, "get", "council")).resolves.toBe(
       "claude-opus-5-5 xhigh, gpt-6.2-sol high, gemini-4-neon xhigh\n"
@@ -123,8 +126,16 @@ models:
     );
 
     await expect(models(monkeHome, "get", "reviewer")).resolves.toBe(
-      "gpt-review-override xhigh, fallback claude-review-override medium, then gemini-4-neon medium\n"
+      "gpt-review-override xhigh, fallback claude-review-override medium, then gemini-4-neon medium (use the first available model from a different family)\n"
     );
+  });
+
+  it("omits the different-family note for a single-model reviewer override", async () => {
+    const monkeHome = makeTempDir("models-single-reviewer");
+    await expect(models(monkeHome, "set", "reviewer", "codex:gpt-6.3-astra:high")).resolves.toBe(
+      "gpt-6.3-astra high\n"
+    );
+    await expect(models(monkeHome, "get", "reviewer")).resolves.toBe("gpt-6.3-astra high\n");
   });
 
   it("rejects a fallback from the same model family on another provider", async () => {

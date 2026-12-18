@@ -33,7 +33,7 @@ const DEFAULT_MODELS: Record<ModelRole, ModelPreferences> = {
   implementer: [OPUS],
   performance: [ASTRA, NEON_XHIGH],
   "post-merge": [OPUS],
-  reviewer: [OPUS, NEON],
+  reviewer: [ASTRA, OPUS, NEON],
   writer: [NEON, OPUS]
 };
 
@@ -74,8 +74,9 @@ export function runModelsPreset(runtime: Runtime, preset?: ModelPreset) {
 
 export function runModelsGet(runtime: Runtime, role: ModelRole) {
   const parallel = role === "council" || role === "council-smart" || role === "performance";
+  const preferences = modelPreferences(runtime, role);
 
-  const line = modelPreferences(runtime, role)
+  const line = preferences
     .map(({ effort, model }, index) => {
       const label = parallel ? "" : FALLBACK_LABELS[Math.min(index, 2)];
 
@@ -83,7 +84,12 @@ export function runModelsGet(runtime: Runtime, role: ModelRole) {
     })
     .join(", ");
 
-  runtime.writeStdout(`${line}\n`);
+  const note =
+    role === "reviewer" && preferences.length > 1
+      ? " (use the first available model from a different family)"
+      : "";
+
+  runtime.writeStdout(`${line}${note}\n`);
 }
 
 export function runModelsSet(runtime: Runtime, role: ModelRole, entries: string[]) {
