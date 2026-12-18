@@ -167,8 +167,13 @@ push. Name the behavior under check and its environment in `<subject>`, such as
 `Verify #123: web embeds on production`. A thread verifying several PRs keeps
 its title.
 
-Use `mt prs wait-for-gate --help` for gate selectors. For Railway, check
-each affected service's status context. Wait on the merge commit by default.
+Run `mt prs wait-for-gate` on the merge commit by default. See `--help` for
+selectors. For Railway, check each affected service's status context.
+
+With `t3_background_wait`, run the command in the background and register
+the shell task ID. If T3 matches the ID, finish independent work, end the
+turn, and read the result on wake. If unmatched, wait on the same task.
+Without `t3_background_wait`, run the command in the foreground.
 
 Under continuous deployment, one live deployment covers every merge it
 contains. Read `<deployedCommit>` from the live service and require
