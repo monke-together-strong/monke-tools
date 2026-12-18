@@ -7,38 +7,36 @@ description: Finish a PR after it merges, or a commit pushed directly to the bas
 
 ## Tracked batches
 
-When the handoff includes a batch ID, own the batch here. Skip **Hand off**.
-Work only on entries listed by `mt prs list` for that ID, including later arrivals.
-If the batch is missing at startup, wait one minute for the poller to record it,
-then recheck. If the batch is still absent, settle without acting on the handoff.
-Resolve each PR and its contracts separately. Never message original threads.
-Share identical checks. Keep behavioral checks, evidence, and commit-specific
-work per PR. Apply ordered changes in merge order. Continue independent work
-when one PR is blocked.
+A handoff with a batch ID makes this thread the batch's verifier. Skip
+**Hand off** and work from the entries `mt prs list` shows for that ID,
+including later arrivals. If the batch is not listed, recheck after one minute,
+then settle without acting on the handoff.
 
-Close relevant issues as in **Finish the merge**. When the contracts allow
-cleanup, clean the eligible PRs together.
+Run the sections below for each PR. Share identical checks, keep behavioral
+checks and evidence per PR, apply ordered changes in merge order, and keep
+working when one PR is blocked. Never message original threads.
+
+When the contracts allow cleanup, start **Finish the merge** by cleaning the
+PRs together:
 
 ```sh
 mt prs cleanup --batch <id> <url> [<url> ...]
 ```
 
-For `Cleaned`, skip the original thread and steps 2 and 3. For `Retained`, read
-the original thread and follow those steps. If the thread is unavailable,
-protect its checkout. Run the fetch and fast-forward in step 4 once per
-Source checkout marked `check base`. For `base checked`, the poller already
-fetched and checked whether it could fast-forward safely.
+A `Cleaned` PR needs only step 1 of **Finish the merge**. A `Retained` PR needs
+the whole section, with its checkout protected when the original thread is
+unavailable. A Source checkout marked `base checked` needs no fetch or pull in
+step 4.
 
-After completing checks and cleanup, acknowledge only the finished URLs.
+Acknowledge finished PRs. The command prints the batch's remaining entries, so
+process those before settling:
 
 ```sh
 mt prs finish --batch <id> <url> [<url> ...]
 ```
 
-Process any new entries it prints before settling. Leave unresolved PRs
-tracked. On resumption, start from the outstanding list and check recorded
-evidence before repeating any writes. Report once for the batch. Lead with
-unresolved items and link detailed evidence when the contract requires it.
+When resuming, start from the listed entries and check recorded evidence before
+repeating a write. Report once for the batch, unresolved items first.
 
 ## Resolve the PR
 
@@ -74,18 +72,16 @@ sources:
 - **PR contract**: the `## Post-Merge Verification` section of the PR body. It
   adds PR-specific checks. `Not required: <reason>` waives only this section.
 
-For documentation, agent guidance, or tests with no runtime effect, passing
-CI and routine cleanup suffice unless a contract requires more. Without a
-root contract the poller handles qualifying changes silently. With a root
-contract, opt in only if its scope permits it. Put this line on its own:
+Documentation, agent guidance, and test changes are routine: they need only
+passing CI and cleanup, which the poller does without a verification thread. A
+root contract applies in full unless it opts in with this standalone line:
 
 ```md
-<!-- mt: routine-ci -->
+<!-- mt: routine-ci docs/ tests/ README.md -->
 ```
 
-To narrow the shortcut, list repository-relative files or directories before
-`-->`, as in `<!-- mt: routine-ci docs/ tests/ README.md -->`. End directory
-names with `/`. Both sides of a rename must qualify. PR-specific checks still apply.
+The paths are optional and narrow the shortcut to those files and directories
+(ending in `/`). PR contract checks still apply.
 
 A contract authorizes the writes it directs. Stop for the user where a
 contract, a skill it runs, this skill, or the user asks. Otherwise stop only on
@@ -165,37 +161,33 @@ squash merges, or use `git reset --hard`, `git clean`, or forced worktree remova
 Use the deployment or release gate named by the applicable contract or task
 requirement. Continue to **Verify** when its checks need no gate.
 
-For multiple PRs, keep one title naming the base and environment. For a
-single change in T3 Code, rename the thread with `t3_thread_update` to
+In T3 Code, rename a single-change thread with `t3_thread_update` to
 `Verify #<number>: <subject>`, or `Verify <short-sha>: <subject>` for a direct
 push. Name the behavior under check and its environment in `<subject>`, such as
-`Verify #123: web embeds on production`.
+`Verify #123: web embeds on production`. A thread verifying several PRs keeps
+its title.
 
 Use `mt prs wait-for-gate --help` for gate selectors. For Railway, check
-each affected service's status context. Use the merge commit by default.
+each affected service's status context. Wait on the merge commit by default.
 
-For continuous deployments, a newer successful deployment can cover several
-merges unless a contract requires an exact commit. Confirm the same service
-and environment, fetch any missing commits, and require
-`git merge-base --is-ancestor <mergeCommit> <deployedCommit>` to succeed for
-each PR. Check the gate on the deployed SHA and confirm the deployment is live
-and healthy. Run each PR's behavioral checks there, then read the live revision
-again. If the live revision changed, repeat ancestry, gate, health, and
-behavioral checks on the new revision. Record the verified revision with the
-results. A cancellation due to a verified replacement needs no action.
-Investigate other failures even when a later deployment passes.
-
-Keep exact revision requirements for release artifacts, migrations, repairs,
-and other checks that depend on a particular commit.
+Under continuous deployment, one live deployment covers every merge it
+contains. Read `<deployedCommit>` from the live service and require
+`git merge-base --is-ancestor <mergeCommit> <deployedCommit>` for each PR,
+waiting for rollout when a merge is missing. Run the gate and each PR's checks
+against `<deployedCommit>`, then read the live revision again and repeat them
+on a new one. Report the verified revision. A deployment cancelled by a
+verified replacement needs no action. Investigate other failures even when a
+later deployment passes. Checks that depend on one commit, such as release
+artifacts, migrations, and repairs, still use that commit.
 
 For a library Release PR, wait for the release workflow and confirm the Release
 PR includes this change's Release entry. Hand off its URL. When the user asks to
 publish the new version, follow [library release](references/library-release.md).
 
-On `skipped`, check for a covering deployment first. If none applies, record
-the skip and omit only that deployment's checks. On
-`timed_out`, ask before waiting longer. When the gate has no signal `mt prs wait-for-gate`
-can watch, ask before testing.
+On `skipped`, look for a live deployment that covers the merge. Without one,
+report the skip and omit only that deployment's checks. On `timed_out`, ask
+before waiting longer. When the gate has no signal `mt prs wait-for-gate` can
+watch, ask before testing.
 
 ## Verify
 

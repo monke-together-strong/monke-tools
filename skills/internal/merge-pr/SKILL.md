@@ -19,8 +19,8 @@ A direct "merge this PR" or "merge PR #123" is approval.
    fails or remains pending, restore any tracking you removed with
    `mt prs track <url> --thread <id> --checkout <path>`. If the head moved,
    repeat shepherding when it preceded the merge.
-4. For a tracked merge, leave post-merge to the next poll. Settle this thread
+4. The next poll runs post-merge for a tracked merge, so settle this thread
    when no other work or questions remain. For an untracked merge, run
-   [post-merge](../post-merge/SKILL.md) after confirmation.
+   [post-merge](../post-merge/SKILL.md).
 
 Report the PR URL, merge method, and who owns post-merge.

@@ -62,8 +62,6 @@ mt prs create --thread <owning-thread-id> --checkout <PR-checkout> -- \
   --base <base> --head <branch> --title <title> --body-file <body-file>
 ```
 
-Link the published PR to its owning thread with `link_pull_request` if T3 Code has not already linked it. With automatic settlement enabled, T3 uses the link to settle the thread on merge.
-
 If creation fails, check whether the PR already exists before retrying. Run the reported `mt prs track` command when only registration fails. Outside T3 Code, use `gh pr create`. Update existing PRs with `gh pr edit`. If the user asks CodeRabbit to ignore the PR, post `@coderabbitai ignore` as a PR comment.
 
 Verify the published title, body, and attachments, then report the URL and any manual-test handoff.
