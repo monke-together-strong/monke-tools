@@ -390,7 +390,7 @@ async function processGroup(runtime: Runtime, key: string, group: Merge[]) {
     return;
   }
 
-  const verified = new Set<string>();
+  const cleaned = new Set<string>();
   const checked = new Set<string>();
   const handoff: TrackedPr[] = [];
   let batch: TrackedPr["batch"];
@@ -405,26 +405,26 @@ async function processGroup(runtime: Runtime, key: string, group: Merge[]) {
 
         ok(first);
 
-        const fetched = await updateBase(runtime, source, first);
+        const baseChecked = await updateBase(runtime, source, first);
 
-        if (fetched) {
+        if (baseChecked) {
           checked.add(source);
         }
 
         const settled = new Map<string, Promise<boolean | null>>();
         await Promise.all(
           merges.map(async ({ pr, view }) => {
-            if (!fetched || !(await isRoutinePr(runtime, pr, view))) {
+            if (!baseChecked || !(await isRoutinePr(runtime, pr, view))) {
               handoff.push(pr);
 
               return;
             }
 
             // T3 owns auto-settlement. Leave protected work pending until it settles.
-            const idle = settled.get(pr.thread) ?? isSettledThread(runtime, t3, pr.thread);
-            settled.set(pr.thread, idle);
+            const settlement = settled.get(pr.thread) ?? isSettledThread(runtime, t3, pr.thread);
+            settled.set(pr.thread, settlement);
 
-            const settledThread = await idle;
+            const settledThread = await settlement;
 
             if (settledThread === null) {
               handoff.push(pr);
@@ -449,7 +449,7 @@ async function processGroup(runtime: Runtime, key: string, group: Merge[]) {
             }
 
             if (cleanMergedPr(runtime, pr, view)) {
-              verified.add(pr.url);
+              cleaned.add(pr.url);
             } else {
               handoff.push(pr);
             }
@@ -479,7 +479,7 @@ async function processGroup(runtime: Runtime, key: string, group: Merge[]) {
           return true;
         }
 
-        if (verified.has(p.url)) {
+        if (cleaned.has(p.url)) {
           return false;
         }
 
@@ -553,6 +553,7 @@ async function handOffPostMerge(runtime: Runtime, t3: string, prs: TrackedPr[], 
     ...prs.map(describePr)
   ].join("\n");
 
+  // A timed-out start may still create a thread. Leave retries to the next poll.
   const [preference] = modelPreferences(runtime, "post-merge");
 
   const started = await runtime.execAsync(
@@ -598,9 +599,9 @@ export async function runPrsCleanup(runtime: Runtime, batch: string, urls: strin
   const settled = new Map<string, Promise<boolean | null>>();
   await Promise.all(
     members.map(async (pr) => {
-      const idle = settled.get(pr.thread) ?? isSettledThread(runtime, t3, pr.thread);
-      settled.set(pr.thread, idle);
-      const view = (await idle) ? await readPr(runtime, pr) : undefined;
+      const settlement = settled.get(pr.thread) ?? isSettledThread(runtime, t3, pr.thread);
+      settled.set(pr.thread, settlement);
+      const view = (await settlement) ? await readPr(runtime, pr) : undefined;
       const current = readTrackedPrs(trackedPrsPath(runtime));
 
       const clean =

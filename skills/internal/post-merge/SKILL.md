@@ -8,7 +8,9 @@ description: Finish a PR after it merges, or a commit pushed directly to the bas
 ## Tracked batches
 
 When the handoff includes a batch ID, own the batch here. Skip **Hand off**.
-Use `mt prs list` to find every entry with that ID, including later arrivals.
+Work only on entries listed by `mt prs list` for that ID, including later arrivals.
+If the batch is missing at startup, wait one minute for the poller to record it,
+then recheck. If the batch is still absent, settle without acting on the handoff.
 Resolve each PR and its contracts separately. Never message original threads.
 Share identical checks. Keep behavioral checks, evidence, and commit-specific
 work per PR. Apply ordered changes in merge order. Continue independent work
