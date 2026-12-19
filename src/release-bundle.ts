@@ -280,7 +280,8 @@ async function compileExecutable(
       autoloadBunfig: false,
       autoloadDotenv: false,
       outfile: outputPath,
-      target
+      target,
+      trim: true
     },
     define: {
       "process.env.MONKE_TOOLS_BUILD_IDENTITY": JSON.stringify(version)

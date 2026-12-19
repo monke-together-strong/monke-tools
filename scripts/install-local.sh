@@ -140,6 +140,7 @@ STAGED_MT="$STAGED_INSTALL/mt"
 
 cd "$BUILD_DIR"
 bun build --compile \
+  --trim \
   --no-compile-autoload-dotenv \
   --no-compile-autoload-bunfig \
   --define "process.env.MONKE_TOOLS_BUILD_IDENTITY=\"$TOOL_BUILD_IDENTITY\"" \
