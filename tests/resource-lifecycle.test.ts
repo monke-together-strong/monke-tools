@@ -266,7 +266,7 @@ describe("checkout resources", () => {
       const cwd = createRepo(path.join(sandbox, "repo"), {
         "monke.yml": "apps: {}\n",
         "wait.ts":
-          'process.on("SIGTERM", () => {}); await Bun.write("started", String(process.pid)); await new Promise(() => {});'
+          'process.on("SIGTERM", () => {}); await Bun.write("started", String(process.pid)); setInterval(() => {}, 60_000);'
       });
 
       // oxlint-disable-next-line mts/no-raw-detached-spawn -- A separate group lets us signal the wrapper or its group without signalling the test runner.
@@ -405,7 +405,7 @@ describe("checkout resources", () => {
       ".gitignore": "started\nterminated\n",
       "monke.yml": "apps: {}\n",
       "wait.ts":
-        'process.on("SIGTERM", () => { require("node:fs").writeFileSync("terminated", "yes"); process.exit(0); }); await Bun.write("started", String(process.pid)); await new Promise(() => {});'
+        'process.on("SIGTERM", () => { require("node:fs").writeFileSync("terminated", "yes"); process.exit(0); }); await Bun.write("started", String(process.pid)); setInterval(() => {}, 60_000);'
     });
 
     const args = [
