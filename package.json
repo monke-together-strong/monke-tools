@@ -39,17 +39,17 @@
     "@clack/core": "1.5.1",
     "@types/bun": "^1.5.0",
     "@typescript/native": "npm:typescript@^7.0.2",
-    "@vitest/coverage-istanbul": "5.1.0",
+    "@vitest/coverage-istanbul": "5.1.2",
     "mdast-util-from-markdown": "2.0.3",
     "mdast-util-to-string": "4.0.0",
     "tegami": "1.2.6",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
     "unist-util-visit": "5.1.0",
-    "vite": "npm:@voidzero-dev/vite-plus-core@8.3.8000",
-    "vite-plus": "1.7.0"
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.4001",
+    "vite-plus": "1.11.1"
   },
   "overrides": {
-    "vite": "npm:@voidzero-dev/vite-plus-core@8.3.8000"
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.4001"
   },
   "packageManager": "bun@1.5.0"
 }

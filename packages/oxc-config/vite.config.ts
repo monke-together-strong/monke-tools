@@ -1,4 +1,3 @@
-import { createRequire } from "node:module";
 import path from "node:path";
 
 import { defineConfig } from "vite-plus";
@@ -10,15 +9,7 @@ export default defineConfig({
     deps: {
       neverBundle: true
     },
-    dts: {
-      generator: "tsgo",
-      tsgo: {
-        path: path.resolve(
-          path.dirname(createRequire(import.meta.url).resolve("@typescript/native/package.json")),
-          "bin/tsc"
-        )
-      }
-    },
+    dts: { generator: "tsrs" },
     entry: [
       path.resolve(packageRoot, "src/anti-slop-effect-plugin.ts"),
       path.resolve(packageRoot, "src/better-result-plugin.ts"),

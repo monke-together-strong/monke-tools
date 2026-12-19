@@ -1,4 +1,3 @@
-import { createRequire } from "node:module";
 import path from "node:path";
 
 import { defineConfig } from "vite-plus";
@@ -11,15 +10,7 @@ export default defineConfig({
       onlyBundle: ["shell-quote", "tinyglobby", "fdir", "picomatch", "yaml", "zod"],
       onlyImport: []
     },
-    dts: {
-      generator: "tsgo",
-      tsgo: {
-        path: path.resolve(
-          path.dirname(createRequire(import.meta.url).resolve("@typescript/native/package.json")),
-          "bin/tsc"
-        )
-      }
-    },
+    dts: { generator: "tsrs" },
     entry: {
       "cli/check-test-scripts": path.resolve(packageRoot, "src/cli/check-test-scripts.ts"),
       "cli/test-run": path.resolve(packageRoot, "src/cli/test-run.ts"),
