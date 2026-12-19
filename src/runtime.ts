@@ -409,10 +409,13 @@ class AsyncCommandExecution {
   }
 
   private async captureOutput() {
-    [this.#stdout, this.#stderr] = await Promise.all([
+    const [stdout, stderr] = await Promise.all([
       new Response(this.child.stdout).text(),
       new Response(this.child.stderr).text()
     ]);
+
+    this.#stdout = stdout;
+    this.#stderr = stderr;
   }
 
   private clearTimers() {

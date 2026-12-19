@@ -29,7 +29,7 @@ interface GlobalInstructionsOptions {
 }
 
 const ConfiguredDirectorySchema = z.string().refine((value) => value.trim().length > 0, {
-  message: "Must not be empty"
+  error: "Must not be empty"
 });
 
 /**

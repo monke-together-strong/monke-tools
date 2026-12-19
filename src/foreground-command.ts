@@ -51,13 +51,11 @@ export function prepareForegroundCommand(command: string, args: string[]) {
   try {
     terminal = openSync("/dev/tty", "r+");
   } catch (cause) {
-    if (
-      !(
-        cause instanceof Error &&
-        "code" in cause &&
-        ["ENXIO", "ENOENT", "ENODEV"].includes(String(cause.code))
-      )
-    ) {
+    if (!(
+      cause instanceof Error &&
+      "code" in cause &&
+      ["ENXIO", "ENOENT", "ENODEV"].includes(String(cause.code))
+    )) {
       libc.close();
       throw cause;
     }
