@@ -45,7 +45,6 @@ jobs:
         if: steps.preflight.outputs.candidate == 'true'
         uses: voidzero-dev/setup-vp@12ac3887d08942687c0a9b09c59b320aacd7bf11 # v1.22.1
         with:
-          cache: true
           cache-toolchain: true
           node-version-file: .node-version
           # The next step installs with --frozen-lockfile. A plain install here could rewrite bun.lock first.
