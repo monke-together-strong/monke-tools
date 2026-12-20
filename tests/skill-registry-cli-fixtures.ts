@@ -40,7 +40,13 @@ export function registryFixture(install: "local" | "release" = "release") {
 
   const runtime = createTestRuntime({
     cwd: sandbox,
-    env: { HOME: home, MONKE_HOME: monkeHome, PATH: `${bin}${path.delimiter}${process.env.PATH}` },
+    env: {
+      HOME: home,
+      MONKE_HOME: monkeHome,
+      // Without a configured cache, every importer run first spawns `npm config get cache`.
+      npm_config_cache: path.join(home, ".npm"),
+      PATH: `${bin}${path.delimiter}${process.env.PATH}`
+    },
     onStderr: () => undefined,
     onStdout(message) {
       stdout += message;
