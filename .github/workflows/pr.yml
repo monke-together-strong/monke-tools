@@ -73,6 +73,15 @@ jobs:
           --project main
           --shard=${{ matrix.shard }}/${{ strategy.job-total }}
           --reporter=default
+          --reporter=./scripts/test-timings-reporter.ts
+
+      - name: Upload shard report
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          if-no-files-found: error
+          name: test-timings-${{ matrix.shard }}-of-${{ strategy.job-total }}
+          path: tmp/test-timings/
+          retention-days: 14
 
   verify:
     name: Check And Test
@@ -81,6 +90,35 @@ jobs:
     runs-on: ubuntu-24.04
 
     steps:
+      - name: Download shard reports
+        if: needs.tests.result == 'success'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          merge-multiple: true
+          path: shard-reports
+          pattern: test-timings-*
+
+      - name: Verify the shards ran every test file once
+        if: needs.tests.result == 'success'
+        run: |
+          jq --slurp --exit-status '
+            (.[0].discovered | sort) as $all
+            | (.[0].shard | split("/")[1]) as $count
+            | [.[].durations | keys[]] as $ran
+            | {
+                discoveries: (map(.discovered | sort) | unique | length),
+                extra: ($ran - $all),
+                missing: ($all - $ran),
+                repeated: [$ran | group_by(.)[] | select(length > 1) | .[0]],
+                reports: (map(.shard) | sort),
+                testFiles: ($all | length)
+              }
+            | debug
+            | .discoveries == 1
+              and .reports == ([range(1; ($count | tonumber) + 1) | "\(.)/\($count)"] | sort)
+              and .extra == [] and .missing == [] and .repeated == []
+          ' shard-reports/*.json
+
       - name: Verify all checks and test shards passed
         env:
           CHECK_RESULT: ${{ needs.check-and-release-tests.result }}

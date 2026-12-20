@@ -2,7 +2,7 @@ import { defineConfig } from "vite-plus";
 
 import { createOxfmtConfig } from "./packages/oxc-config/src/oxfmt.ts";
 import { createOxlintConfig } from "./packages/oxc-config/src/oxlint.ts";
-import { SizeBalancedSequencer } from "./scripts/size-balanced-sequencer.ts";
+import { TimeBalancedSequencer } from "./scripts/time-balanced-sequencer.ts";
 
 const mtsFmt = createOxfmtConfig({
   ignorePatterns: [".tegami/publish-lock.yaml", "**/imported/**"]
@@ -60,7 +60,7 @@ export default defineConfig({
       }
     ],
     sequence: {
-      sequencer: SizeBalancedSequencer
+      sequencer: TimeBalancedSequencer
     },
     setupFiles: ["./tests/setup-git.ts", "./tests/setup-viewer-guard.ts"]
   }
