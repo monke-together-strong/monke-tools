@@ -43,7 +43,7 @@ jobs:
         run: vpr skills:check-links
 
       - name: Test release bundle
-        run: vpr test tests/release-bundle.test.ts --reporter=default
+        run: vpr test --project release-bundle --reporter=default
 
   tests:
     name: Test (${{ matrix.shard }}/${{ strategy.job-total }})
@@ -68,17 +68,11 @@ jobs:
         run: vp install --frozen-lockfile -- --prefer-offline
 
       - name: Test shard
-        env:
-          SHARD_INDEX: ${{ matrix.shard }}
-          SHARD_TOTAL: ${{ strategy.job-total }}
-        run: |
-          selected="$(bun run scripts/select-test-shard.ts \
-            --shard "$SHARD_INDEX/$SHARD_TOTAL" \
-            --exclude tests/release-bundle.test.ts)"
-          mapfile -t test_files <<< "$selected"
-          printf 'Running %d test files:\n' "${#test_files[@]}"
-          printf '  %s\n' "${test_files[@]}"
-          vpr test --reporter=default "${test_files[@]}"
+        run: >-
+          vpr test
+          --project main
+          --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+          --reporter=default
 
   verify:
     name: Check And Test

@@ -2,6 +2,7 @@ import { defineConfig } from "vite-plus";
 
 import { createOxfmtConfig } from "./packages/oxc-config/src/oxfmt.ts";
 import { createOxlintConfig } from "./packages/oxc-config/src/oxlint.ts";
+import { SizeBalancedSequencer } from "./scripts/size-balanced-sequencer.ts";
 
 const mtsFmt = createOxfmtConfig({
   ignorePatterns: [".tegami/publish-lock.yaml", "**/imported/**"]
@@ -39,9 +40,28 @@ export default defineConfig({
     // Bun shadows node in the runner. Let Vite+ resolve npm and npx against Node again.
     env: { VP_PATH_INJECTED_TOOLS: "" },
     fileParallelism: true,
-    include: ["tests/**/*.test.ts"],
     maxConcurrency: 1,
     maxWorkers: 3,
+    projects: [
+      {
+        extends: true,
+        test: {
+          exclude: ["tests/release-bundle.test.ts"],
+          include: ["tests/**/*.test.ts"],
+          name: "main"
+        }
+      },
+      {
+        extends: true,
+        test: {
+          include: ["tests/release-bundle.test.ts"],
+          name: "release-bundle"
+        }
+      }
+    ],
+    sequence: {
+      sequencer: SizeBalancedSequencer
+    },
     setupFiles: ["./tests/setup-git.ts", "./tests/setup-viewer-guard.ts"]
   }
 });

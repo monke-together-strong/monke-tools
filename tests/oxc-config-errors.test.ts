@@ -21,7 +21,7 @@ const tsgolintExecutable = requireTsgolintDependency.resolve(
 
 const oxlint = path.resolve(import.meta.dirname, "../packages/oxc-config/node_modules/.bin/oxlint");
 
-const fixtureFiles = {
+const invalidFixtureFiles = {
   "dictionary.ts": `interface Dict<T> {
   [key: string]: T;
 }
@@ -33,8 +33,10 @@ export function describePayload(payload: unknown): string { return String(payloa
 export const unsafe = pending.catch((cause: unknown) => cause.message);
 export const untyped = pending.catch((cause) => String(cause));
 export const misnamed = pending.catch((error: unknown) => String(error));
-`,
-  "valid.ts": `declare const pending: Promise<string>;
+`
+};
+
+const validFixtureSource = `declare const pending: Promise<string>;
 
 export const handled = pending.catch((cause: unknown) =>
   cause instanceof Error ? cause.message : String(cause)
@@ -51,21 +53,14 @@ export function caught(): string {
     return describeCause(cause);
   }
 }
-`
-};
+`;
 
-let cachedReport: { exitCode: number | null; linesByFile: Map<string, string[]> } | undefined;
-
-function lintReport() {
-  if (cachedReport !== undefined) {
-    return cachedReport;
-  }
-
+function runOxlint(files: Record<string, string>) {
   using tempDir = createTempDirSync("oxc-errors");
   const root = tempDir.path;
-  const targets = Object.keys(fixtureFiles);
+  const targets = Object.keys(files);
 
-  for (const [file, source] of Object.entries(fixtureFiles)) {
+  for (const [file, source] of Object.entries(files)) {
     write(root, file, source);
   }
 
@@ -90,31 +85,43 @@ function lintReport() {
     timeout: 20_000
   });
 
-  const output = result.stdout.toString() + result.stderr.toString();
-  const lines = output.split("\n");
+  const stdout = result.stdout.toString();
+  const stderr = result.stderr.toString();
+  const lines = `${stdout}\n${stderr}`.split("\n");
 
-  const report = {
+  return {
     exitCode: result.exitCode,
     linesByFile: new Map(
       targets.map((file) => [file, lines.filter((line) => line.startsWith(`${file}:`))])
-    )
+    ),
+    stderr,
+    stdout
   };
+}
 
-  cachedReport = report;
+let cachedInvalidReport: ReturnType<typeof runOxlint> | undefined;
 
-  return report;
+function invalidLintReport() {
+  cachedInvalidReport ??= runOxlint(invalidFixtureFiles);
+
+  return cachedInvalidReport;
 }
 
 describe("oxc-config error parameters", () => {
   it("accepts cause in rejection callbacks, catch clauses and unknown error helpers", () => {
-    expect(lintReport().linesByFile.get("valid.ts")).toStrictEqual([]);
+    const report = runOxlint({ "valid.ts": validFixtureSource });
+
+    expect(report.exitCode).toBe(0);
+    expect(report.stderr).toBe("");
+    expect(report.linesByFile.get("valid.ts")).toStrictEqual([]);
   });
 
   it("rejects unknown payloads, unsafe access, missing annotations and conflicting names", () => {
-    const report = lintReport();
+    const report = invalidLintReport();
     const output = (report.linesByFile.get("invalid.ts") ?? []).join("\n");
 
     expect(report.exitCode).toBe(1);
+    expect(report.stderr).toBe("");
     expect(output).toMatch(/^invalid\.ts:2:.*\[Error\/anti-slop\(no-unknown-parameters\)\]/mu);
     expect(output).toMatch(/^invalid\.ts:3:.*\[Error\/typescript\(TS18046\)\]/mu);
     expect(output).toMatch(
@@ -128,10 +135,11 @@ describe("oxc-config quality rules", () => {
   // Ultracite's bundled anti-slop copy misses this case. @nkzw/oxlint-config fixes it
   // (nkzw-tech/oxlint-config#6).
   it("reports an unknown value type passed to a generic dictionary interface", () => {
-    const report = lintReport();
+    const report = invalidLintReport();
     const lines = report.linesByFile.get("dictionary.ts") ?? [];
 
     expect(report.exitCode).toBe(1);
+    expect(report.stderr).toBe("");
     expect(lines).toHaveLength(1);
     expect(lines[0]).toMatch(
       /^dictionary\.ts:5:30: .*\[Error\/quality\(no-unsafe-dictionary-type\)\]$/u
