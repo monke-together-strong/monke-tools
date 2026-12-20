@@ -6,7 +6,7 @@ on:
     branches: ["main"]
 
 # Cancel superseded PR validations, but never cancel or drop main pushes so a rapid unrelated
-# push cannot suppress a preceding standards change.
+# push cannot suppress a preceding standards change. Publish jobs serialize atomically via git push.
 concurrency:
   group: >-
     ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref ||
@@ -119,9 +119,6 @@ jobs:
     if: github.event_name == 'push' && needs.prepare.outputs.relevant == 'true'
     runs-on: ubuntu-24.04
     environment: coderabbit-sync
-    concurrency:
-      group: ${{ github.workflow }}-publish
-      cancel-in-progress: false
 
     steps:
       - name: Download validated configuration
@@ -157,30 +154,6 @@ jobs:
           SOURCE_REPO: ${{ github.repository }}
           SOURCE_SHA: ${{ github.sha }}
         run: |
-          if [ -f .coderabbit.yaml ]; then
-            published_sha="$(sed -nE '1s/^# Generated from monke-together-strong\/monke-tools@([0-9a-f]{40})\. Do not edit\.$/\1/p' .coderabbit.yaml)"
-            if [ -n "$published_sha" ]; then
-              compare_status="$(GH_TOKEN="$SOURCE_GH_TOKEN" gh api "repos/$SOURCE_REPO/compare/$published_sha...$SOURCE_SHA" --jq .status 2>/dev/null || true)"
-              if [ "$compare_status" = "behind" ] || [ "$compare_status" = "identical" ]; then
-                echo "Skipping publish: central configuration already reflects newer or equal commit $published_sha ($compare_status)."
-                exit 0
-              fi
-            fi
-          fi
-
-          cp "$RUNNER_TEMP/coderabbit-generated/.coderabbit.yaml" .coderabbit.yaml
-          git add -- .coderabbit.yaml
-          if git diff --cached --quiet; then
-            echo "Central CodeRabbit configuration is already current."
-            exit 0
-          fi
-
-          changed_paths="$(git diff --cached --name-only)"
-          if [ "$changed_paths" != ".coderabbit.yaml" ]; then
-            echo "Refusing to publish unexpected paths: $changed_paths" >&2
-            exit 1
-          fi
-
           git config user.name "$APP_SLUG[bot]"
           if bot_id="$(gh api "users/$APP_SLUG%5Bbot%5D" --jq .id)"; then
             git config user.email "$bot_id+$APP_SLUG[bot]@users.noreply.github.com"
@@ -188,5 +161,51 @@ jobs:
             echo "Could not resolve the bot user id. Using a generic committer email." >&2
             git config user.email "$APP_SLUG[bot]@users.noreply.github.com"
           fi
-          git commit -m "chore: sync team coding standards from monke-tools@${SOURCE_SHA:0:12}"
-          git push origin HEAD:main
+
+          escaped_repo="$(printf '%s' "$SOURCE_REPO" | sed 's/[.[\\*^$\/]/\\&/g')"
+          for attempt in 1 2 3 4 5; do
+            git fetch origin main
+            git reset --hard origin/main
+
+            if [ -f .coderabbit.yaml ]; then
+              published_sha="$(sed -nE "1s/^# Generated from ${escaped_repo}@([0-9a-f]{40})\\. Do not edit\\.$/\\1/p" .coderabbit.yaml)"
+              if [ -z "$published_sha" ]; then
+                echo "::warning::Could not parse published source SHA from existing .coderabbit.yaml header; proceeding with publish."
+              else
+                compare_status="$(GH_TOKEN="$SOURCE_GH_TOKEN" gh api "repos/$SOURCE_REPO/compare/$published_sha...$SOURCE_SHA" --jq .status || true)"
+                case "$compare_status" in
+                  behind|identical)
+                    echo "Skipping publish: central configuration already reflects newer or equal commit $published_sha ($compare_status)."
+                    exit 0
+                    ;;
+                  ahead|diverged)
+                    ;;
+                  *)
+                    echo "::warning::Could not compare $published_sha...$SOURCE_SHA (status='${compare_status}'); proceeding with publish."
+                    ;;
+                esac
+              fi
+            fi
+
+            cp "$RUNNER_TEMP/coderabbit-generated/.coderabbit.yaml" .coderabbit.yaml
+            git add -- .coderabbit.yaml
+            if git diff --cached --quiet; then
+              echo "Central CodeRabbit configuration is already current."
+              exit 0
+            fi
+
+            changed_paths="$(git diff --cached --name-only)"
+            if [ "$changed_paths" != ".coderabbit.yaml" ]; then
+              echo "Refusing to publish unexpected paths: $changed_paths" >&2
+              exit 1
+            fi
+
+            git commit -m "chore: sync team coding standards from monke-tools@${SOURCE_SHA:0:12}"
+            if git push origin HEAD:main; then
+              exit 0
+            fi
+            echo "Push attempt $attempt conflicted with a concurrent publish; retrying against updated origin/main." >&2
+          done
+
+          echo "Failed to publish central CodeRabbit configuration after 5 attempts." >&2
+          exit 1
