@@ -98,28 +98,28 @@ describe(TimeBalancedSequencer, () => {
     using dir = createTempDirSync("sequencer-");
 
     const specs = createSpecs(dir.path, {
-      "fast-large.test.ts": 900,
-      "medium.test.ts": 500,
-      "slow-small.test.ts": 10,
-      "unrecorded.test.ts": 400
+      "big-fast.test.ts": 1000,
+      "mid.test.ts": 600,
+      "small-slow.test.ts": 10,
+      "unrecorded.test.ts": 50
     });
 
     writeRecord(dir.path, {
-      "tests/fast-large.test.ts": 1000,
-      "tests/medium.test.ts": 5000,
-      "tests/slow-small.test.ts": 9000
+      "tests/big-fast.test.ts": 1000,
+      "tests/mid.test.ts": 2000,
+      "tests/small-slow.test.ts": 6000
     });
 
     const shards = await Promise.all(
       [1, 2].map((index) => createSequencer(dir.path, { count: 2, index }).shard(specs))
     );
 
-    // 15 000 ms over 1 410 recorded bytes puts the 400-byte unrecorded file near 4 255 ms, so
-    // longest first gives [9 000 + 1 000] and [5 000 + 4 255]. Size alone would pair the two
-    // largest files.
+    // The recorded files average 9 000 ms over 1 610 bytes, so the 50-byte unrecorded file weighs
+    // about 280 ms. Longest first leaves the 6 000 ms file alone on one shard. Snake order by size
+    // would pair it with the largest file instead.
     expect(shards.map((shard) => names(shard))).toStrictEqual([
-      ["fast-large.test.ts", "slow-small.test.ts"],
-      ["medium.test.ts", "unrecorded.test.ts"]
+      ["small-slow.test.ts"],
+      ["big-fast.test.ts", "mid.test.ts", "unrecorded.test.ts"]
     ]);
   });
 
