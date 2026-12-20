@@ -178,24 +178,30 @@ jobs:
             git fetch origin main
             git reset --hard origin/main
 
+            # Publish only when this commit is strictly newer than the one already published, or when
+            # nothing is published yet. Any other answer, including a failed comparison, could let an
+            # older run overwrite newer standards, so it fails the job instead.
             if [ -f .coderabbit.yaml ]; then
               published_sha="$(sed -nE "1s/^# Generated from ${escaped_repo}@([0-9a-f]{40})\\. Do not edit\\.$/\\1/p" .coderabbit.yaml)"
               if [ -z "$published_sha" ]; then
-                echo "::warning::Could not parse published source SHA from existing .coderabbit.yaml header; proceeding with publish."
-              else
-                compare_status="$(GH_TOKEN="$SOURCE_GH_TOKEN" gh api "repos/$SOURCE_REPO/compare/$published_sha...$SOURCE_SHA" --jq .status || true)"
-                case "$compare_status" in
-                  behind|identical)
-                    echo "Skipping publish: central configuration already reflects newer or equal commit $published_sha ($compare_status)."
-                    exit 0
-                    ;;
-                  ahead|diverged)
-                    ;;
-                  *)
-                    echo "::warning::Could not compare $published_sha...$SOURCE_SHA (status='${compare_status}'); proceeding with publish."
-                    ;;
-                esac
+                echo "::error::The central .coderabbit.yaml has no '# Generated from $SOURCE_REPO@<sha>' header, so this run cannot tell whether it is newer. Refusing to publish."
+                exit 1
               fi
+              if ! compare_status="$(GH_TOKEN="$SOURCE_GH_TOKEN" gh api "repos/$SOURCE_REPO/compare/$published_sha...$SOURCE_SHA" --jq .status)"; then
+                echo "::error::Could not compare $published_sha...$SOURCE_SHA. Refusing to publish; re-run this job."
+                exit 1
+              fi
+              case "$compare_status" in
+                ahead) ;;
+                behind | identical)
+                  echo "Skipping publish: central configuration already reflects newer or equal commit $published_sha ($compare_status)."
+                  exit 0
+                  ;;
+                *)
+                  echo "::error::$published_sha...$SOURCE_SHA compared as '$compare_status'; only 'ahead' is safe to publish."
+                  exit 1
+                  ;;
+              esac
             fi
 
             cp "$RUNNER_TEMP/coderabbit-generated/.coderabbit.yaml" .coderabbit.yaml

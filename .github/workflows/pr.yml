@@ -126,6 +126,7 @@ jobs:
               }
             | debug
             | .discoveries == 1
+              and .testFiles > 0
               and .reports == ([range(1; ($count | tonumber) + 1) | "\(.)/\($count)"] | sort)
               and .extra == [] and .missing == [] and .repeated == []
           ' shard-reports/*.json

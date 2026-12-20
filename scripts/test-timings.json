@@ -68,7 +68,6 @@
   "tests/sha256.test.ts": 28,
   "tests/shell-navigation.test.ts": 3772,
   "tests/single-repo.test.ts": 42828,
-  "tests/size-balanced-sequencer.test.ts": 163,
   "tests/skill-history.test.ts": 2541,
   "tests/skill-metadata.test.ts": 291,
   "tests/skill-registry-cli-adoption.test.ts": 4978,

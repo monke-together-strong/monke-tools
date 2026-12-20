@@ -79,6 +79,7 @@ describe("spawn from worktrees", () => {
 
   it("refuses to resume an interrupted dirty carry once the donor checkout, HEAD or destination moves", () => {
     const { donor, home, originalHead, root, target } = interruptDirtyCarry();
+    const [retained] = loadSessionState(home, root, "interrupted").repos;
     git(root, ["switch", "--detach", originalHead]);
     expect(() => runMonke({ args: ["spawn", "interrupted"], cwd: root, monkeHome: home })).toThrow(
       /dirty carry.*checkout/isu
@@ -93,7 +94,12 @@ describe("spawn from worktrees", () => {
       /carrying dirty changes onto a diverged branch is unsafe/u
     );
     expect(read(target, "tracked.txt")).toBe("base\n");
-    expect(loadSessionState(home, root, "interrupted").repos[0]?.dirtyCarryStatus).toBe("pending");
+    // Refusals must leave the retained donor intact, so the resume test's starting state is reachable.
+    expect(loadSessionState(home, root, "interrupted").repos[0]).toStrictEqual(retained);
+    expect(retained).toMatchObject({
+      dirtyCarrySource: { checkoutRoot: donor, headCommit: originalHead },
+      dirtyCarryStatus: "pending"
+    });
   });
 
   it("resumes an interrupted dirty carry from the retained donor", () => {
