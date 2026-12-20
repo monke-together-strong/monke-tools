@@ -1,17 +1,20 @@
 import { spawnSync } from "node:child_process";
 import {
+  appendFileSync,
   chmodSync,
+  cpSync,
   mkdirSync,
   readFileSync,
   readdirSync,
   realpathSync,
+  rmSync,
   utimesSync,
   writeFileSync
 } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { afterEach } from "vite-plus/test";
+import { afterAll, afterEach } from "vite-plus/test";
 import { parse } from "yaml";
 import type * as z from "zod";
 
@@ -21,7 +24,21 @@ import type { SelectPrompt, SessionRepoState, SessionState } from "../src/types.
 import { createTestRuntime, NO_OP_DOCKER_BIN_DIR, NO_OP_T3_BIN_DIR } from "./runtime-fixture.ts";
 
 let tempDirectories = new DisposableStack();
+let repoTemplateResources = new DisposableStack();
+let repoTemplateGitDir: string | undefined;
 const runMonkeWorkerPath = fileURLToPath(new URL("run-monke-worker.ts", import.meta.url));
+
+const REPO_TEMPLATE_CONFIG = [
+  "[user]",
+  "\temail = test@example.com",
+  "\tname = Test User",
+  // Disable background git maintenance and gc so `.git/objects/maintenance.lock` cannot race fixture tree snapshots.
+  "[gc]",
+  "\tauto = 0",
+  "[maintenance]",
+  "\tauto = false",
+  ""
+].join("\n");
 
 const NEUTRALIZED_WORKER_ENV = {
   EDITOR: undefined,
@@ -48,6 +65,35 @@ afterEach(() => {
   tempDirectories = new DisposableStack();
   finished.dispose();
 });
+
+afterAll(() => {
+  repoTemplateGitDir = undefined;
+  const finished = repoTemplateResources;
+  repoTemplateResources = new DisposableStack();
+  finished.dispose();
+});
+
+function getRepoTemplateGitDir() {
+  if (repoTemplateGitDir !== undefined) {
+    return repoTemplateGitDir;
+  }
+
+  const sandbox = repoTemplateResources.use(createTempDirSync("monke-repo-template")).path;
+  const repoRoot = path.join(sandbox, "repo");
+  mkdirSync(repoRoot, { recursive: true });
+  git(repoRoot, ["init", "-b", "main"]);
+  const gitDir = path.join(repoRoot, ".git");
+  const hooksDir = path.join(gitDir, "hooks");
+
+  for (const entry of readdirSync(hooksDir)) {
+    rmSync(path.join(hooksDir, entry), { force: true, recursive: true });
+  }
+
+  appendFileSync(path.join(gitDir, "config"), REPO_TEMPLATE_CONFIG, "utf-8");
+  repoTemplateGitDir = gitDir;
+
+  return gitDir;
+}
 
 /** Start `mt` in a separate process so interruption tests can terminate it mid-command. */
 export function spawnMonkeWorker(options: {
@@ -122,12 +168,7 @@ export function createConfiguredRepo(root: string, files: Record<string, string>
 
 export function createRepo(root: string, files: Record<string, string>) {
   mkdirSync(root, { recursive: true });
-  git(root, ["init", "-b", "main"]);
-  git(root, ["config", "user.email", "test@example.com"]);
-  git(root, ["config", "user.name", "Test User"]);
-  // Disable background git maintenance and gc so `.git/objects/maintenance.lock` cannot race fixture tree snapshots.
-  git(root, ["config", "gc.auto", "0"]);
-  git(root, ["config", "maintenance.auto", "false"]);
+  cpSync(getRepoTemplateGitDir(), path.join(root, ".git"), { recursive: true });
 
   for (const [relativePath, contents] of Object.entries(files)) {
     write(root, relativePath, contents);
