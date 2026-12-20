@@ -40,13 +40,12 @@ interface ProjectSkillRegistry {
 
 /** Keep project registrations local to the clone and shared by its worktrees. */
 export function projectSkillRegistry(runtime: Runtime, cwd = runtime.cwd): ProjectSkillRegistry {
-  const checkoutRoot = runtime
-    .exec("git", ["rev-parse", "--path-format=absolute", "--show-toplevel"], { cwd })
-    .stdout.trim();
-
-  const gitCommonDir = runtime
-    .exec("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd })
-    .stdout.trim();
+  const [checkoutRoot = "", gitCommonDir = ""] = runtime
+    .exec("git", ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"], {
+      cwd
+    })
+    .stdout.trim()
+    .split("\n");
 
   return {
     checkoutRoot,

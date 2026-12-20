@@ -28,6 +28,8 @@ interface ResourceCommandScenario {
   cleanup: () => { stderr: string; stdout: string };
   home: string;
   materialize: (session: string) => { stderr: string; stdout: string };
+  /** Run Materialize in this process; it skips a CLI worker startup. */
+  materializeInProcess: (session: string) => Promise<{ stderr: string; stdout: string }>;
   readSessionState: () => SessionState;
   readWorktree: (session: string, relativePath: string) => string;
   recordedCommands: (
@@ -38,6 +40,8 @@ interface ResourceCommandScenario {
     session: string,
     extraEnv?: Record<string, string | undefined>
   ) => { stderr: string; stdout: string };
+  /** Run Spawn in this process; it skips a CLI worker startup. */
+  spawnInProcess: (session: string) => Promise<{ stderr: string; stdout: string }>;
   worktree: (session: string) => string;
   writeRoot: (relativePath: string, contents: string) => void;
   writeWorktree: (session: string, relativePath: string, contents: string) => void;
@@ -54,13 +58,7 @@ describe("resource commands", () => {
 
     const namespace = `resource-command\u0000${scenario.repoRoot}\u0000e2e-symbols`;
 
-    const spawn = () =>
-      runMonkeAsync({
-        args: ["spawn", "locked"],
-        binDirectory: scenario.binDirectory,
-        cwd: scenario.repoRoot,
-        monkeHome: scenario.home
-      });
+    const spawn = () => scenario.spawnInProcess("locked");
 
     await withScopedLockAsync(scenario.home, namespace, async () => {
       vi.useFakeTimers({ toFake: ["Date", "setTimeout"] }).setTimerTickMode("nextTimerAsync");
@@ -312,7 +310,7 @@ export default function ({ previous }) {
     );
   });
 
-  it("establishes a new retained input namespace for resource command renames", () => {
+  it("establishes a new retained input namespace for resource command renames", async () => {
     const scenario = createResourceCommandScenario({
       module: `export default function ({ previous }) {
   return { E2E_FLOW1_SYMBOL: previous.E2E_FLOW1_SYMBOL.length ? "LINK/USDT:USDT" : "SOL/USDT:USDT" };
@@ -321,8 +319,8 @@ export default function ({ previous }) {
       name: "single-repo-resource-command-rename"
     });
 
-    scenario.spawn("banana");
-    scenario.spawn("other");
+    await scenario.spawnInProcess("banana");
+    await scenario.spawnInProcess("other");
     scenario.writeRoot(
       "monke.yml",
       singleCommandMonkeYml({
@@ -341,7 +339,7 @@ export default function ({ previous }) {
 `
     );
 
-    scenario.materialize("banana");
+    await scenario.materializeInProcess("banana");
 
     expect(JSON.parse(scenario.readWorktree("banana", "command-stdin-renamed.json"))).toStrictEqual(
       {
@@ -795,6 +793,14 @@ function createResourceCommandScenario(options: {
         monkeHome: home
       });
     },
+    async materializeInProcess(session) {
+      return await runMonkeAsync({
+        args: ["materialize"],
+        binDirectory,
+        cwd: worktree(session),
+        monkeHome: home
+      });
+    },
     readSessionState() {
       return readSingleYamlFile(path.join(home, "sessions"), SessionStateSchema);
     },
@@ -812,6 +818,14 @@ function createResourceCommandScenario(options: {
         binDirectory,
         cwd: repoRoot,
         extraEnv,
+        monkeHome: home
+      });
+    },
+    async spawnInProcess(session) {
+      return await runMonkeAsync({
+        args: ["spawn", session],
+        binDirectory,
+        cwd: repoRoot,
         monkeHome: home
       });
     },
