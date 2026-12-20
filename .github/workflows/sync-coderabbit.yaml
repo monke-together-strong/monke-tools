@@ -17,7 +17,7 @@ jobs:
     name: Detect And Validate
     runs-on: ubuntu-24.04
     outputs:
-      relevant: ${{ steps.relevance.outputs.relevant }}
+      relevant: ${{ steps.relevance.outputs.relevant || 'false' }}
 
     steps:
       - name: Checkout
@@ -26,24 +26,40 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Check candidate paths
+        id: preflight
+        env:
+          AFTER_SHA: ${{ github.sha }}
+          BEFORE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          candidate="$(node scripts/coderabbit-sync-preflight.ts \
+            --before "$BEFORE_SHA" \
+            --after "$AFTER_SHA")"
+          printf 'candidate=%s\n' "$candidate" >> "$GITHUB_OUTPUT"
+
       - name: Setup Vite+
+        if: steps.preflight.outputs.candidate == 'true'
         uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1
         with:
           cache: true
 
       - name: Setup Bun
+        if: steps.preflight.outputs.candidate == 'true'
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version-file: package.json
 
       - name: Install dependencies
+        if: steps.preflight.outputs.candidate == 'true'
         run: vp install --frozen-lockfile -- --prefer-offline
 
       - name: Restore locked guidance
+        if: steps.preflight.outputs.candidate == 'true'
         run: bun run src/index.ts skills restore --repo
 
       - name: Detect relevant changes
         id: relevance
+        if: steps.preflight.outputs.candidate == 'true'
         env:
           AFTER_SHA: ${{ github.sha }}
           BEFORE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}

@@ -12,8 +12,8 @@ permissions:
   pull-requests: read
 
 jobs:
-  verify:
-    name: Check And Test
+  check-and-release-tests:
+    name: Check And Release Tests
     runs-on: ubuntu-24.04
 
     steps:
@@ -42,9 +42,58 @@ jobs:
       - name: Check packaged skill links
         run: vpr skills:check-links
 
-      - name: Test
-        run: >-
-          vpr test
-          --reporter=default
-          --reporter=junit
-          --outputFile.junit=junit-vitest.xml
+      - name: Test release bundle
+        run: vpr test tests/release-bundle.test.ts --reporter=default
+
+  tests:
+    name: Test (${{ matrix.shard }}/${{ strategy.job-total }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+
+      - name: Setup Vite+
+        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1
+        with:
+          cache: true
+
+      - name: Install dependencies
+        run: vp install --frozen-lockfile -- --prefer-offline
+
+      - name: Test shard
+        env:
+          SHARD_INDEX: ${{ matrix.shard }}
+          SHARD_TOTAL: ${{ strategy.job-total }}
+        run: |
+          selected="$(bun run scripts/select-test-shard.ts \
+            --shard "$SHARD_INDEX/$SHARD_TOTAL" \
+            --exclude tests/release-bundle.test.ts)"
+          mapfile -t test_files <<< "$selected"
+          printf 'Running %d test files:\n' "${#test_files[@]}"
+          printf '  %s\n' "${test_files[@]}"
+          vpr test --reporter=default "${test_files[@]}"
+
+  verify:
+    name: Check And Test
+    needs: [check-and-release-tests, tests]
+    if: always()
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Verify all checks and test shards passed
+        env:
+          CHECK_RESULT: ${{ needs.check-and-release-tests.result }}
+          TESTS_RESULT: ${{ needs.tests.result }}
+        run: |
+          if [ "$CHECK_RESULT" != "success" ] || [ "$TESTS_RESULT" != "success" ]; then
+            echo "check-and-release-tests: $CHECK_RESULT" >&2
+            echo "tests: $TESTS_RESULT" >&2
+            exit 1
+          fi

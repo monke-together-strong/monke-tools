@@ -20,26 +20,17 @@ import type { output } from "zod";
 
 import { configureCliParser, reportCliFailure } from "../src/cli-errors.ts";
 import { errorMessage, MonkeError, ThrownValueSchema } from "../src/errors.ts";
+import {
+  CODE_RABBIT_SOURCE_ROOT,
+  CODE_RABBIT_SYNC_INPUTS,
+  listChangedPaths as listGitChangedPaths
+} from "./coderabbit-sync-preflight.ts";
 
-const SOURCE_ROOT = path.join("skills", "references");
+const SOURCE_ROOT = path.join(...CODE_RABBIT_SOURCE_ROOT.split("/"));
 const ROOT_DOCUMENT = path.join(SOURCE_ROOT, "internal", "CODING_STANDARDS.md");
 const SOURCES_PATH = path.join("config", "coderabbit", "sources.yaml");
 const TEMPLATE_PATH = path.join("config", "coderabbit", "template.yaml");
 const MAX_INSTRUCTION_CHARACTERS = 20_000;
-
-const CODE_RABBIT_SYNC_INPUTS = new Set([
-  ".github/workflows/sync-coderabbit.yaml",
-  "bun.lock",
-  "config/coderabbit/sources.yaml",
-  "config/coderabbit/template.yaml",
-  "package.json",
-  "monke.yml",
-  "scripts/skill-lock.ts",
-  "scripts/skill-import-recipes.ts",
-  "scripts/skills-cli.ts",
-  "scripts/import-guidance.ts",
-  "scripts/generate-coderabbit-config.ts"
-]);
 
 const RenderOptionsSchema = object({
   repoRoot: stringSchema(),
@@ -82,52 +73,11 @@ function isCodeRabbitSyncRelevant(options: output<typeof RelevanceOptionsSchema>
 }
 
 function listChangedPaths(repoRoot: string, before: string, after: string) {
-  let hasBeforeCommit = false;
-
-  if (!/^0+$/u.test(before)) {
-    try {
-      hasBeforeCommit =
-        Bun.spawnSync({
-          cmd: ["git", "cat-file", "-e", `${before}^{commit}`],
-          cwd: repoRoot,
-          stderr: "ignore",
-          stdout: "ignore"
-        }).exitCode === 0;
-    } catch {
-      hasBeforeCommit = false;
-    }
-  }
-
-  const args = hasBeforeCommit
-    ? ["diff", "--name-only", "--no-renames", "-z", before, after, "--"]
-    : ["ls-tree", "-r", "-z", "--name-only", after];
-
-  let result: Bun.ReadableSyncSubprocess;
-
   try {
-    result = Bun.spawnSync({
-      cmd: ["git", ...args],
-      cwd: repoRoot,
-      stderr: "pipe",
-      stdout: "pipe"
-    });
+    return listGitChangedPaths(repoRoot, before, after);
   } catch (cause) {
-    throw new MonkeError(
-      `Could not inspect changed paths: ${errorMessage(ThrownValueSchema.parse(cause))}`,
-      {
-        cause
-      }
-    );
+    throw new MonkeError(errorMessage(ThrownValueSchema.parse(cause)), { cause });
   }
-
-  const stdout = result.stdout.toString();
-  const stderr = result.stderr.toString();
-
-  if (result.exitCode !== 0) {
-    throw new MonkeError(`Could not inspect changed paths: ${(stderr || stdout).trim()}`);
-  }
-
-  return stdout.split("\0").filter(Boolean);
 }
 
 function renderCodeRabbitConfig(options: output<typeof RenderOptionsSchema>) {
