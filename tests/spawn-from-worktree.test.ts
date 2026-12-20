@@ -77,33 +77,8 @@ describe("spawn from worktrees", () => {
     );
   });
 
-  it("retains the donor of an interrupted worktree dirty carry", () => {
-    const { donor, home, root, sandbox } = createWorktreeFixture();
-    const target = getExpectedWorktreePath(home, root, "interrupted");
-    write(donor, "tracked.txt", "donor edits\n");
-    write(donor, "notes.txt", "donor notes\n");
-    const originalHead = git(donor, ["rev-parse", "HEAD"]).trim();
-    const binDirectory = path.join(sandbox, "bin");
-    installGitShim(binDirectory, {
-      afterCommand: {
-        args: `worktree add ${target} interrupted`,
-        cwd: root,
-        script: 'kill -KILL "$PPID"'
-      }
-    });
-
-    const interrupted = runMonkeCapturingFailure({
-      args: ["spawn", "interrupted"],
-      binDirectory,
-      cwd: donor,
-      monkeHome: home
-    });
-
-    expect(interrupted.error).not.toBeNull();
-    expect(loadSessionState(home, root, "interrupted").repos[0]).toMatchObject({
-      dirtyCarrySource: { checkoutRoot: donor, headCommit: originalHead },
-      dirtyCarryStatus: "pending"
-    });
+  it("refuses to resume an interrupted dirty carry once the donor checkout, HEAD or destination moves", () => {
+    const { donor, home, originalHead, root, target } = interruptDirtyCarry();
     git(root, ["switch", "--detach", originalHead]);
     expect(() => runMonke({ args: ["spawn", "interrupted"], cwd: root, monkeHome: home })).toThrow(
       /dirty carry.*checkout/isu
@@ -117,7 +92,12 @@ describe("spawn from worktrees", () => {
     expect(() => runMonke({ args: ["spawn", "interrupted"], cwd: donor, monkeHome: home })).toThrow(
       /carrying dirty changes onto a diverged branch is unsafe/u
     );
-    git(target, ["reset", "--soft", originalHead]);
+    expect(read(target, "tracked.txt")).toBe("base\n");
+    expect(loadSessionState(home, root, "interrupted").repos[0]?.dirtyCarryStatus).toBe("pending");
+  });
+
+  it("resumes an interrupted dirty carry from the retained donor", () => {
+    const { donor, home, root, target } = interruptDirtyCarry();
     expect(read(target, "tracked.txt")).toBe("base\n");
 
     const resumed = runMonke({ args: ["spawn", "interrupted"], cwd: donor, monkeHome: home });
@@ -229,4 +209,36 @@ function createWorktreeFixture(options: { configless?: boolean } = {}) {
   git(donor, ["commit", "-m", "Donor commit"]);
 
   return { donor, home, root, sandbox };
+}
+
+// Kills Spawn right after it adds the destination worktree, before the dirty carry completes.
+function interruptDirtyCarry() {
+  const { donor, home, root, sandbox } = createWorktreeFixture();
+  const target = getExpectedWorktreePath(home, root, "interrupted");
+  write(donor, "tracked.txt", "donor edits\n");
+  write(donor, "notes.txt", "donor notes\n");
+  const originalHead = git(donor, ["rev-parse", "HEAD"]).trim();
+  const binDirectory = path.join(sandbox, "bin");
+  installGitShim(binDirectory, {
+    afterCommand: {
+      args: `worktree add ${target} interrupted`,
+      cwd: root,
+      script: 'kill -KILL "$PPID"'
+    }
+  });
+
+  const interrupted = runMonkeCapturingFailure({
+    args: ["spawn", "interrupted"],
+    binDirectory,
+    cwd: donor,
+    monkeHome: home
+  });
+
+  expect(interrupted.error).not.toBeNull();
+  expect(loadSessionState(home, root, "interrupted").repos[0]).toMatchObject({
+    dirtyCarrySource: { checkoutRoot: donor, headCommit: originalHead },
+    dirtyCarryStatus: "pending"
+  });
+
+  return { donor, home, originalHead, root, target };
 }
