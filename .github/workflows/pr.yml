@@ -23,9 +23,13 @@ jobs:
           persist-credentials: false
 
       - name: Setup Vite+
-        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1
+        uses: voidzero-dev/setup-vp@12ac3887d08942687c0a9b09c59b320aacd7bf11 # v1.22.1
         with:
           cache: true
+          cache-toolchain: true
+          node-version-file: .node-version
+          # The next step installs with --frozen-lockfile. A plain install here could rewrite bun.lock first.
+          run-install: false
 
       - name: Install dependencies
         run: vp install --frozen-lockfile -- --prefer-offline
@@ -60,9 +64,13 @@ jobs:
           persist-credentials: false
 
       - name: Setup Vite+
-        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1
+        uses: voidzero-dev/setup-vp@12ac3887d08942687c0a9b09c59b320aacd7bf11 # v1.22.1
         with:
           cache: true
+          cache-toolchain: true
+          node-version-file: .node-version
+          # The next step installs with --frozen-lockfile. A plain install here could rewrite bun.lock first.
+          run-install: false
 
       - name: Install dependencies
         run: vp install --frozen-lockfile -- --prefer-offline
