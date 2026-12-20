@@ -5,9 +5,13 @@ on:
   push:
     branches: ["main"]
 
+# Cancel superseded PR validations, but never cancel or drop main pushes so a rapid unrelated
+# push cannot suppress a preceding standards change. Publish jobs serialize atomically via git push.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: >-
+    ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref ||
+      format('push-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -17,7 +21,7 @@ jobs:
     name: Detect And Validate
     runs-on: ubuntu-24.04
     outputs:
-      relevant: ${{ steps.relevance.outputs.relevant }}
+      relevant: ${{ steps.relevance.outputs.relevant || 'false' }}
 
     steps:
       - name: Checkout
@@ -26,24 +30,51 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Check candidate paths
+        id: preflight
+        env:
+          AFTER_SHA: ${{ github.sha }}
+          BEFORE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          candidate="$(node scripts/coderabbit-sync-preflight.ts \
+            --before "$BEFORE_SHA" \
+            --after "$AFTER_SHA")"
+          # Fail closed: empty or unexpected output must not read as "skip the sync".
+          case "$candidate" in
+            true | false) ;;
+            *)
+              echo "::error::coderabbit-sync-preflight printed '$candidate', expected true or false"
+              exit 1
+              ;;
+          esac
+          printf 'candidate=%s\n' "$candidate" >> "$GITHUB_OUTPUT"
+
       - name: Setup Vite+
-        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1
+        if: steps.preflight.outputs.candidate == 'true'
+        uses: voidzero-dev/setup-vp@12ac3887d08942687c0a9b09c59b320aacd7bf11 # v1.22.1
         with:
-          cache: true
+          cache-toolchain: true
+          node-version-file: .node-version
+          # The next step installs with --frozen-lockfile. A plain install here could rewrite bun.lock first.
+          run-install: false
 
       - name: Setup Bun
+        if: steps.preflight.outputs.candidate == 'true'
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version-file: package.json
 
       - name: Install dependencies
+        if: steps.preflight.outputs.candidate == 'true'
         run: vp install --frozen-lockfile -- --prefer-offline
 
       - name: Restore locked guidance
+        if: steps.preflight.outputs.candidate == 'true'
         run: bun run src/index.ts skills restore --repo
 
       - name: Detect relevant changes
         id: relevance
+        if: steps.preflight.outputs.candidate == 'true'
         env:
           AFTER_SHA: ${{ github.sha }}
           BEFORE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
@@ -130,21 +161,10 @@ jobs:
         env:
           APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          SOURCE_GH_TOKEN: ${{ github.token }}
+          SOURCE_REPO: ${{ github.repository }}
           SOURCE_SHA: ${{ github.sha }}
         run: |
-          cp "$RUNNER_TEMP/coderabbit-generated/.coderabbit.yaml" .coderabbit.yaml
-          git add -- .coderabbit.yaml
-          if git diff --cached --quiet; then
-            echo "Central CodeRabbit configuration is already current."
-            exit 0
-          fi
-
-          changed_paths="$(git diff --cached --name-only)"
-          if [ "$changed_paths" != ".coderabbit.yaml" ]; then
-            echo "Refusing to publish unexpected paths: $changed_paths" >&2
-            exit 1
-          fi
-
           git config user.name "$APP_SLUG[bot]"
           if bot_id="$(gh api "users/$APP_SLUG%5Bbot%5D" --jq .id)"; then
             git config user.email "$bot_id+$APP_SLUG[bot]@users.noreply.github.com"
@@ -152,5 +172,57 @@ jobs:
             echo "Could not resolve the bot user id. Using a generic committer email." >&2
             git config user.email "$APP_SLUG[bot]@users.noreply.github.com"
           fi
-          git commit -m "chore: sync team coding standards from monke-tools@${SOURCE_SHA:0:12}"
-          git push origin HEAD:main
+
+          escaped_repo="$(printf '%s' "$SOURCE_REPO" | sed 's/[.[\\*^$\/]/\\&/g')"
+          for attempt in 1 2 3 4 5; do
+            git fetch origin main
+            git reset --hard origin/main
+
+            # Publish only when this commit is strictly newer than the one already published, or when
+            # nothing is published yet. Any other answer, including a failed comparison, could let an
+            # older run overwrite newer standards, so it fails the job instead.
+            if [ -f .coderabbit.yaml ]; then
+              published_sha="$(sed -nE "1s/^# Generated from ${escaped_repo}@([0-9a-f]{40})\\. Do not edit\\.$/\\1/p" .coderabbit.yaml)"
+              if [ -z "$published_sha" ]; then
+                echo "::error::The central .coderabbit.yaml has no '# Generated from $SOURCE_REPO@<sha>' header, so this run cannot tell whether it is newer. Refusing to publish."
+                exit 1
+              fi
+              if ! compare_status="$(GH_TOKEN="$SOURCE_GH_TOKEN" gh api "repos/$SOURCE_REPO/compare/$published_sha...$SOURCE_SHA" --jq .status)"; then
+                echo "::error::Could not compare $published_sha...$SOURCE_SHA. Refusing to publish; re-run this job."
+                exit 1
+              fi
+              case "$compare_status" in
+                ahead) ;;
+                behind | identical)
+                  echo "Skipping publish: central configuration already reflects newer or equal commit $published_sha ($compare_status)."
+                  exit 0
+                  ;;
+                *)
+                  echo "::error::$published_sha...$SOURCE_SHA compared as '$compare_status'; only 'ahead' is safe to publish."
+                  exit 1
+                  ;;
+              esac
+            fi
+
+            cp "$RUNNER_TEMP/coderabbit-generated/.coderabbit.yaml" .coderabbit.yaml
+            git add -- .coderabbit.yaml
+            if git diff --cached --quiet; then
+              echo "Central CodeRabbit configuration is already current."
+              exit 0
+            fi
+
+            changed_paths="$(git diff --cached --name-only)"
+            if [ "$changed_paths" != ".coderabbit.yaml" ]; then
+              echo "Refusing to publish unexpected paths: $changed_paths" >&2
+              exit 1
+            fi
+
+            git commit -m "chore: sync team coding standards from monke-tools@${SOURCE_SHA:0:12}"
+            if git push origin HEAD:main; then
+              exit 0
+            fi
+            echo "Push attempt $attempt conflicted with a concurrent publish; retrying against updated origin/main." >&2
+          done
+
+          echo "Failed to publish central CodeRabbit configuration after 5 attempts." >&2
+          exit 1
