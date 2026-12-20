@@ -63,15 +63,17 @@ export function resolveRepoContext(
   home?: string | null,
   options: ResolveRepoContextOptions = {}
 ) {
-  // One spawn answers both structural reads. HEAD stays a separate, live read.
-  const [worktreeRoot = "", gitCommonDir = ""] = runGit(runtime, cwd, [
+  const worktreeRoot = runGit(runtime, cwd, [
     "rev-parse",
     "--path-format=absolute",
-    "--show-toplevel",
+    "--show-toplevel"
+  ]).trim();
+
+  const gitCommonDir = runGit(runtime, cwd, [
+    "rev-parse",
+    "--path-format=absolute",
     "--git-common-dir"
-  ])
-    .trim()
-    .split("\n");
+  ]).trim();
 
   const currentBranch = runGit(runtime, cwd, ["rev-parse", "--symbolic-full-name", "HEAD"])
     .trim()
