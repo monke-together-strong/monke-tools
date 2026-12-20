@@ -53,7 +53,7 @@ jobs:
   tests:
     name: Test (${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: ubuntu-24.04
-    # 35s to 95s when healthy, depending on the runner CPU.
+    # 40s to 70s when healthy, depending on the runner CPU.
     timeout-minutes: 10
     strategy:
       fail-fast: false

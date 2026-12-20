@@ -8,8 +8,9 @@ import type { ShardReport } from "./test-timings.ts";
 
 /**
  * Writes a shard report to `tmp/test-timings/`: every test file Vitest discovered, and how long
- * each file this run executed kept a worker busy. CI uses the reports to prove that the shards
- * together ran every file once and to refresh `scripts/test-timings.json`.
+ * each file this run executed kept a worker busy. The CI gate checks the reports for a file that
+ * ran twice or not at all, and `bun scripts/test-timings.ts update` refreshes
+ * `scripts/test-timings.json` from them.
  */
 export default class TestTimingsReporter implements Reporter {
   #vitest: Vitest | undefined;
