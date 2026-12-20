@@ -40,6 +40,7 @@ export default defineConfig({
     // Bun shadows node in the runner. Let Vite+ resolve npm and npx against Node again.
     env: { VP_PATH_INJECTED_TOOLS: "" },
     fileParallelism: true,
+    globalSetup: ["./tests/global-setup-monke-worker.ts"],
     maxConcurrency: 1,
     maxWorkers: 3,
     projects: [

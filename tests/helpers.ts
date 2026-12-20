@@ -12,9 +12,8 @@ import {
   writeFileSync
 } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 
-import { afterAll, afterEach } from "vite-plus/test";
+import { afterAll, afterEach, inject } from "vite-plus/test";
 import { parse } from "yaml";
 import type * as z from "zod";
 
@@ -26,7 +25,9 @@ import { createTestRuntime, NO_OP_DOCKER_BIN_DIR, NO_OP_T3_BIN_DIR } from "./run
 let tempDirectories = new DisposableStack();
 let repoTemplateResources = new DisposableStack();
 let repoTemplateGitDir: string | undefined;
-const runMonkeWorkerPath = fileURLToPath(new URL("run-monke-worker.ts", import.meta.url));
+
+// Built once per run by global-setup-monke-worker.ts; see there for why.
+const runMonkeWorkerPath = inject("monkeWorkerPath");
 
 const REPO_TEMPLATE_CONFIG = [
   "[user]",
