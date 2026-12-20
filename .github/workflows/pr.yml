@@ -12,9 +12,11 @@ permissions:
   pull-requests: read
 
 jobs:
-  verify:
-    name: Check And Test
+  check-and-release-tests:
+    name: Check And Release Tests
     runs-on: ubuntu-24.04
+    # About 45s when healthy. Fail a hung job instead of holding the PR for GitHub's 6-hour default.
+    timeout-minutes: 10
 
     steps:
       - name: Checkout
@@ -23,9 +25,12 @@ jobs:
           persist-credentials: false
 
       - name: Setup Vite+
-        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1
+        uses: voidzero-dev/setup-vp@12ac3887d08942687c0a9b09c59b320aacd7bf11 # v1.22.1
         with:
-          cache: true
+          cache-toolchain: true
+          node-version-file: .node-version
+          # The next step installs with --frozen-lockfile. A plain install here could rewrite bun.lock first.
+          run-install: false
 
       - name: Install dependencies
         run: vp install --frozen-lockfile -- --prefer-offline
@@ -42,9 +47,97 @@ jobs:
       - name: Check packaged skill links
         run: vpr skills:check-links
 
-      - name: Test
+      - name: Test release bundle
+        run: vpr test --project release-bundle --reporter=default
+
+  tests:
+    name: Test (${{ matrix.shard }}/${{ strategy.job-total }})
+    runs-on: ubuntu-24.04
+    # 40s to 70s when healthy, depending on the runner CPU.
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+
+      - name: Setup Vite+
+        uses: voidzero-dev/setup-vp@12ac3887d08942687c0a9b09c59b320aacd7bf11 # v1.22.1
+        with:
+          cache-toolchain: true
+          node-version-file: .node-version
+          # The next step installs with --frozen-lockfile. A plain install here could rewrite bun.lock first.
+          run-install: false
+
+      - name: Install dependencies
+        run: vp install --frozen-lockfile -- --prefer-offline
+
+      - name: Test shard
         run: >-
           vpr test
+          --project main
+          --shard=${{ matrix.shard }}/${{ strategy.job-total }}
           --reporter=default
-          --reporter=junit
-          --outputFile.junit=junit-vitest.xml
+          --reporter=./scripts/test-timings-reporter.ts
+
+      - name: Upload shard report
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          if-no-files-found: error
+          name: test-timings-${{ matrix.shard }}-of-${{ strategy.job-total }}
+          path: tmp/test-timings/
+          retention-days: 14
+
+  verify:
+    name: Check And Test
+    needs: [check-and-release-tests, tests]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+
+    steps:
+      - name: Download shard reports
+        if: needs.tests.result == 'success'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          merge-multiple: true
+          path: shard-reports
+          pattern: test-timings-*
+
+      - name: Verify the shards ran every test file once
+        if: needs.tests.result == 'success'
+        run: |
+          jq --slurp --exit-status '
+            (.[0].discovered | sort) as $all
+            | (.[0].shard | split("/")[1]) as $count
+            | [.[].durations | keys[]] as $ran
+            | {
+                discoveries: (map(.discovered | sort) | unique | length),
+                extra: ($ran - $all),
+                missing: ($all - $ran),
+                repeated: [$ran | group_by(.)[] | select(length > 1) | .[0]],
+                reports: (map(.shard) | sort),
+                testFiles: ($all | length)
+              }
+            | debug
+            | .discoveries == 1
+              and .testFiles > 0
+              and .reports == ([range(1; ($count | tonumber) + 1) | "\(.)/\($count)"] | sort)
+              and .extra == [] and .missing == [] and .repeated == []
+          ' shard-reports/*.json
+
+      - name: Verify all checks and test shards passed
+        env:
+          CHECK_RESULT: ${{ needs.check-and-release-tests.result }}
+          TESTS_RESULT: ${{ needs.tests.result }}
+        run: |
+          if [ "$CHECK_RESULT" != "success" ] || [ "$TESTS_RESULT" != "success" ]; then
+            echo "check-and-release-tests: $CHECK_RESULT" >&2
+            echo "tests: $TESTS_RESULT" >&2
+            exit 1
+          fi

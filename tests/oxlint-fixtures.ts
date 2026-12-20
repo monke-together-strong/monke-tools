@@ -3,9 +3,10 @@ import path from "node:path";
 
 import * as z from "zod";
 
+import { createTempDirSync } from "../packages/kit/src/temp.ts";
 import type { CreateOxlintConfigOptions } from "../packages/oxc-config/src/oxlint.ts";
 import { createOxlintConfig } from "../packages/oxc-config/src/oxlint.ts";
-import { makeTempDir, write } from "./helpers.ts";
+import { write } from "./helpers.ts";
 
 const oxlint = path.resolve(import.meta.dirname, "../packages/oxc-config/node_modules/.bin/oxlint");
 
@@ -26,15 +27,15 @@ const oxlintEnv = Object.fromEntries(
   Object.entries(process.env).filter(([key]) => key !== "VP_VERSION")
 );
 
-export function lintDiagnostics(
-  target: string | string[],
-  source: string,
+export function lintFiles(
+  files: Record<string, string>,
   configOptions: Omit<CreateOxlintConfigOptions, "root"> = {}
 ) {
-  const root = makeTempDir("oxc-rules");
-  const files = Array.isArray(target) ? target : [target];
+  using tempDir = createTempDirSync("oxc-rules");
+  const root = tempDir.path;
+  const targets = Object.keys(files);
 
-  for (const file of files) {
+  for (const [file, source] of Object.entries(files)) {
     write(root, file, source);
   }
 
@@ -50,16 +51,18 @@ export function lintDiagnostics(
 
   write(root, "oxlint.config.mjs", `export default ${JSON.stringify(config)};\n`);
 
-  const result = spawnSync(oxlint, ["-c", "oxlint.config.mjs", "-f", "json", ...files], {
+  const result = spawnSync(oxlint, ["-c", "oxlint.config.mjs", "-f", "json", ...targets], {
     cwd: root,
     encoding: "utf-8",
     env: oxlintEnv,
     timeout: 20_000
   });
 
-  const lines = source.split("\n");
+  const linesByFile = new Map(
+    Object.entries(files).map(([file, source]) => [file, source.split("\n")])
+  );
 
-  return oxlintReportSchema
+  const diagnostics = oxlintReportSchema
     .parse(JSON.parse(result.stdout))
     .diagnostics.map(({ code, filename, labels, message, severity }) => ({
       code: code ?? "",
@@ -67,8 +70,31 @@ export function lintDiagnostics(
       line: labels[0].span.line,
       message,
       severity,
-      source: lines[labels[0].span.line - 1]?.trim()
+      source: linesByFile.get(filename)?.[labels[0].span.line - 1]?.trim()
     }));
+
+  return {
+    all: diagnostics,
+    forFile(filename: string) {
+      if (!linesByFile.has(filename)) {
+        throw new Error(`Unknown lint fixture file: ${filename}`);
+      }
+
+      return diagnostics.filter((diagnostic) => diagnostic.filename === filename);
+    }
+  };
+}
+
+export function lintDiagnostics(
+  target: string | string[],
+  source: string,
+  configOptions: Omit<CreateOxlintConfigOptions, "root"> = {}
+) {
+  const files = Object.fromEntries(
+    (Array.isArray(target) ? target : [target]).map((file) => [file, source])
+  );
+
+  return lintFiles(files, configOptions).all;
 }
 
 export function reportedLines(diagnostics: ReturnType<typeof lintDiagnostics>, code: string) {
