@@ -39,6 +39,14 @@ jobs:
           candidate="$(node scripts/coderabbit-sync-preflight.ts \
             --before "$BEFORE_SHA" \
             --after "$AFTER_SHA")"
+          # Fail closed: empty or unexpected output must not read as "skip the sync".
+          case "$candidate" in
+            true | false) ;;
+            *)
+              echo "::error::coderabbit-sync-preflight printed '$candidate', expected true or false"
+              exit 1
+              ;;
+          esac
           printf 'candidate=%s\n' "$candidate" >> "$GITHUB_OUTPUT"
 
       - name: Setup Vite+

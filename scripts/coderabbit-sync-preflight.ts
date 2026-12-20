@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { spawnSync } from "node:child_process";
-import path from "node:path";
+import { realpathSync } from "node:fs";
 import { parseArgs } from "node:util";
 
 export const CODE_RABBIT_SOURCE_ROOT = "skills/references";
@@ -86,7 +86,8 @@ function runPreflightCli() {
   process.stdout.write(`${String(mayAffectCodeRabbitSync(changedPaths))}\n`);
 }
 
-if (process.argv[1] !== undefined && path.resolve(process.argv[1]) === import.meta.filename) {
+// import.meta.filename is the resolved path, so resolve symlinks in argv[1] before comparing.
+if (process.argv[1] !== undefined && realpathSync(process.argv[1]) === import.meta.filename) {
   try {
     runPreflightCli();
   } catch (cause) {

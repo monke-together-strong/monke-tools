@@ -5,10 +5,10 @@ import { describe, expect, it } from "vite-plus/test";
 import { parse } from "yaml";
 import { array as arraySchema, looseObject, string as stringSchema } from "zod";
 
+import { listChangedPaths, mayAffectCodeRabbitSync } from "../scripts/coderabbit-sync-preflight.ts";
 import { createRepo, git, makeTempDir, read, write } from "./helpers.ts";
 
 const generator = path.resolve(import.meta.dirname, "../scripts/generate-coderabbit-config.ts");
-const preflight = path.resolve(import.meta.dirname, "../scripts/coderabbit-sync-preflight.ts");
 
 function renderConfig(repoRoot: string, sourceCommit = "abc123") {
   const output = "generated/config.yaml";
@@ -386,24 +386,17 @@ reviews:
     }
 
     function preflightCandidate(before: string, after: string) {
-      const result = Bun.spawnSync(
-        ["node", preflight, "--repo-root", repoRoot, "--before", before, "--after", after],
-        { cwd: import.meta.dirname }
-      );
-
-      expect(result.exitCode).toBe(0);
-
-      return result.stdout.toString();
+      return mayAffectCodeRabbitSync(listChangedPaths(repoRoot, before, after));
     }
 
-    expect(preflightCandidate(beforeRelevant, afterRelevant)).toBe("true\n");
+    expect(preflightCandidate(beforeRelevant, afterRelevant)).toBe(true);
     expect(relevance(beforeRelevant, afterRelevant)).toBe("true\n");
 
     write(repoRoot, "skills/references/imported/unrelated.md", "# Unrelated\n\nChanged.\n");
     git(repoRoot, ["add", "."]);
     git(repoRoot, ["commit", "-m", "change unrelated rules"]);
     const afterIrrelevant = git(repoRoot, ["rev-parse", "HEAD"]);
-    expect(preflightCandidate(afterRelevant, afterIrrelevant)).toBe("true\n");
+    expect(preflightCandidate(afterRelevant, afterIrrelevant)).toBe(true);
     expect(relevance(afterRelevant, afterIrrelevant)).toBe("false\n");
     expect(relevance(beforeRelevant, afterIrrelevant)).toBe("true\n");
 
@@ -411,17 +404,17 @@ reviews:
     git(repoRoot, ["add", "."]);
     git(repoRoot, ["commit", "-m", "change unrelated source"]);
     const afterSourceChange = git(repoRoot, ["rev-parse", "HEAD"]);
-    expect(preflightCandidate(afterIrrelevant, afterSourceChange)).toBe("false\n");
+    expect(preflightCandidate(afterIrrelevant, afterSourceChange)).toBe(false);
     expect(relevance(afterIrrelevant, afterSourceChange)).toBe("false\n");
 
     write(repoRoot, "monke.yml", "skills: []\n");
     git(repoRoot, ["add", "."]);
     git(repoRoot, ["commit", "-m", "change locked guidance"]);
     const afterLock = git(repoRoot, ["rev-parse", "HEAD"]);
-    expect(preflightCandidate(afterSourceChange, afterLock)).toBe("true\n");
+    expect(preflightCandidate(afterSourceChange, afterLock)).toBe(true);
     expect(relevance(afterSourceChange, afterLock)).toBe("true\n");
-    expect(preflightCandidate("0".repeat(beforeRelevant.length), afterSourceChange)).toBe("true\n");
-    expect(preflightCandidate("f".repeat(beforeRelevant.length), afterSourceChange)).toBe("true\n");
+    expect(preflightCandidate("0".repeat(beforeRelevant.length), afterSourceChange)).toBe(true);
+    expect(preflightCandidate("f".repeat(beforeRelevant.length), afterSourceChange)).toBe(true);
     expect(relevance("0".repeat(beforeRelevant.length), afterSourceChange)).toBe("true\n");
     expect(relevance("f".repeat(beforeRelevant.length), afterSourceChange)).toBe("true\n");
   });
