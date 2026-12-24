@@ -23,7 +23,7 @@ async function models(monkeHome: string, ...args: string[]) {
 
 describe("mt models", () => {
   it.each([
-    ["council-smart", "claude-fable-5-2 high, gpt-6.3-astra xhigh, gemini-4-neon xhigh"],
+    ["council-smart", "claude-opus-5-6 xhigh, gpt-6.3-astra xhigh, gemini-4-neon xhigh"],
     ["implementer", "claude-opus-5-5 high"],
     ["performance", "gpt-6.3-astra high, gemini-4-neon xhigh"],
     [
@@ -45,10 +45,10 @@ describe("mt models", () => {
       "gpt-6.2-sol high, fallback gemini-4-neon high (use the first available model from a different family)\n"
     );
     await expect(models(home, "get", "council")).resolves.toBe(
-      "claude-opus-5-5 xhigh, gpt-6.2-sol high, gemini-4-neon xhigh\n"
+      "claude-opus-5-6 xhigh, gpt-6.2-sol high, gemini-4-neon xhigh\n"
     );
     await expect(models(home, "get", "council-smart")).resolves.toBe(
-      "claude-opus-5-5 xhigh, gpt-6.2-sol xhigh, gemini-4-neon xhigh\n"
+      "claude-opus-5-6 xhigh, gpt-6.2-sol xhigh, gemini-4-neon xhigh\n"
     );
     await expect(models(home, "get", "implementer")).resolves.toBe("claude-opus-5-5 high\n");
     await expect(models(home, "get", "performance")).resolves.toBe(
@@ -61,7 +61,7 @@ describe("mt models", () => {
     await expect(models(home, "get", "council")).resolves.toBe("gpt-6.2-sol medium\n");
     await models(home, "reset", "council");
     await expect(models(home, "get", "council")).resolves.toBe(
-      "claude-opus-5-5 xhigh, gpt-6.2-sol high, gemini-4-neon xhigh\n"
+      "claude-opus-5-6 xhigh, gpt-6.2-sol high, gemini-4-neon xhigh\n"
     );
   });
 
@@ -89,7 +89,7 @@ describe("mt models", () => {
 
     await models(home, "reset", "council");
     await expect(models(home, "get", "council")).resolves.toBe(
-      "claude-opus-5-5 xhigh, gpt-6.3-astra high, gemini-4-neon xhigh\n"
+      "claude-opus-5-6 xhigh, gpt-6.3-astra high, gemini-4-neon xhigh\n"
     );
     await expect(models(home, "get", "council-smart")).resolves.toBe(
       "gpt-6.2-sol xhigh, gemini-4-neon xhigh\n"
