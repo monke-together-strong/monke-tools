@@ -20,44 +20,58 @@ const NEON: ModelPreference = { effort: "high", model: "gemini-4-neon", provider
 export const ASTRA: ModelPreference = { effort: "high", model: "gpt-6.3-astra", provider: "codex" };
 const SOL: ModelPreference = { effort: "high", model: "gpt-6.2-sol", provider: "codex" };
 
-const OPUS_XHIGH: ModelPreference = { ...OPUS, effort: "xhigh" };
-const NEON_XHIGH: ModelPreference = { ...NEON, effort: "xhigh" };
-
-const DEFAULT_MODELS: Record<ModelRole, ModelPreferences> = {
-  council: [OPUS_XHIGH, ASTRA, NEON_XHIGH],
-  "council-smart": [
-    { effort: "high", model: "claude-fable-5-2", provider: "claudeAgent" },
-    { ...ASTRA, effort: "xhigh" },
-    NEON_XHIGH
-  ],
-  implementer: [OPUS],
-  performance: [ASTRA, NEON_XHIGH],
-  "post-merge": [OPUS],
-  reviewer: [ASTRA, OPUS, NEON],
-  writer: [NEON, OPUS]
+const COUNCIL_OPUS: ModelPreference = {
+  effort: "xhigh",
+  model: "claude-opus-5-6",
+  provider: "claudeAgent"
 };
 
-const WORK_MODELS: Record<ModelRole, ModelPreferences> = {
-  ...DEFAULT_MODELS,
-  council: [OPUS_XHIGH, SOL, NEON_XHIGH],
-  "council-smart": [OPUS_XHIGH, { ...SOL, effort: "xhigh" }, NEON_XHIGH],
-  performance: [OPUS_XHIGH, NEON_XHIGH],
-  reviewer: [SOL, NEON]
+const NEON_XHIGH: ModelPreference = { ...NEON, effort: "xhigh" };
+
+interface ModelRoleDefinition {
+  models: ModelPreferences;
+  selection: "parallel" | "first-available" | "first-available-different-family";
+  workModels?: ModelPreferences;
+}
+
+const ROLE_DEFINITIONS: Record<ModelRole, ModelRoleDefinition> = {
+  council: {
+    models: [COUNCIL_OPUS, ASTRA, NEON_XHIGH],
+    selection: "parallel",
+    workModels: [COUNCIL_OPUS, SOL, NEON_XHIGH]
+  },
+  "council-smart": {
+    models: [COUNCIL_OPUS, { ...ASTRA, effort: "xhigh" }, NEON_XHIGH],
+    selection: "parallel",
+    workModels: [COUNCIL_OPUS, { ...SOL, effort: "xhigh" }, NEON_XHIGH]
+  },
+  implementer: { models: [OPUS], selection: "first-available" },
+  performance: {
+    models: [ASTRA, NEON_XHIGH],
+    selection: "parallel",
+    workModels: [{ ...OPUS, effort: "xhigh" }, NEON_XHIGH]
+  },
+  "post-merge": { models: [OPUS], selection: "first-available" },
+  reviewer: {
+    models: [ASTRA, OPUS, NEON],
+    selection: "first-available-different-family",
+    workModels: [SOL, NEON]
+  },
+  writer: { models: [NEON, OPUS], selection: "first-available" }
 };
 
 const FALLBACK_LABELS = ["", "fallback ", "then "];
 
-function activePreset(config: GlobalMonkeConfig) {
-  return config.modelPreset === "work"
-    ? ({ defaults: WORK_MODELS, key: "workModels" } as const)
-    : ({ defaults: DEFAULT_MODELS, key: "models" } as const);
+function activePresetKey(config: GlobalMonkeConfig) {
+  return config.modelPreset === "work" ? "workModels" : "models";
 }
 
 export function modelPreferences(runtime: Runtime, role: ModelRole) {
   const config = loadGlobalMonkeConfig(getMonkeHome(runtime));
-  const { defaults, key } = activePreset(config);
+  const key = activePresetKey(config);
+  const definition = ROLE_DEFINITIONS[role];
 
-  return config[key]?.[role] ?? defaults[role];
+  return config[key]?.[role] ?? definition[key] ?? definition.models;
 }
 
 export function runModelsPreset(runtime: Runtime, preset?: ModelPreset) {
@@ -73,19 +87,19 @@ export function runModelsPreset(runtime: Runtime, preset?: ModelPreset) {
 }
 
 export function runModelsGet(runtime: Runtime, role: ModelRole) {
-  const parallel = role === "council" || role === "council-smart" || role === "performance";
+  const { selection } = ROLE_DEFINITIONS[role];
   const preferences = modelPreferences(runtime, role);
 
   const line = preferences
     .map(({ effort, model }, index) => {
-      const label = parallel ? "" : FALLBACK_LABELS[Math.min(index, 2)];
+      const label = selection === "parallel" ? "" : FALLBACK_LABELS[Math.min(index, 2)];
 
       return `${label}${model} ${effort}`;
     })
     .join(", ");
 
   const note =
-    role === "reviewer" && preferences.length > 1
+    selection === "first-available-different-family" && preferences.length > 1
       ? " (use the first available model from a different family)"
       : "";
 
@@ -110,7 +124,7 @@ export function runModelsSet(runtime: Runtime, role: ModelRole, entries: string[
 
   const home = getMonkeHome(runtime);
   const config = loadGlobalMonkeConfig(home);
-  const { key } = activePreset(config);
+  const key = activePresetKey(config);
 
   saveGlobalMonkeConfig(home, { ...config, [key]: { ...config[key], [role]: models } });
   runModelsGet(runtime, role);
@@ -119,7 +133,7 @@ export function runModelsSet(runtime: Runtime, role: ModelRole, entries: string[
 export function runModelsReset(runtime: Runtime, role: ModelRole) {
   const home = getMonkeHome(runtime);
   const config = loadGlobalMonkeConfig(home);
-  const { key } = activePreset(config);
+  const key = activePresetKey(config);
   const overrides = config[key];
 
   if (overrides?.[role]) {

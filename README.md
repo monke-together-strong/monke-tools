@@ -109,7 +109,7 @@ project installs. For imports pinned in `monke.yml`, see
 
 Monke presets configure [model roles](docs/reference/agent-guidance.md) on
 this machine. Your harness selects the main thread's model. A fresh install
-uses `default`. Try `work` if Astra or Fable is unavailable.
+uses `default`. Try `work` if Astra is unavailable.
 
 ```bash
 mt models preset              # Show the active preset
@@ -118,11 +118,14 @@ mt models get reviewer        # Reviewer and fallbacks
 mt models get council         # Parallel members
 ```
 
+When the reviewer has fallbacks, `mt models get reviewer` asks the calling
+agent to pick the first available model outside its own family.
+
 To replace a role's full list, pass at most one `provider:model:effort` per model
 family. Switching presets preserves each preset's overrides.
 
 ```bash
-mt models set council claudeAgent:claude-opus-5-5:xhigh codex:gpt-6.2-sol:high
+mt models set council claudeAgent:claude-opus-5-6:xhigh codex:gpt-6.2-sol:high
 mt models reset council       # Restore this preset's council
 mt models preset default      # Switch back
 ```

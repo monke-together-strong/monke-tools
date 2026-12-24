@@ -5,6 +5,7 @@ description: Review changes since a fixed point along separate Standards and Spe
 
 Before starting a review, read and follow
 [Matt Pocock's base review workflow](../../references/imported/code-review/MAIN.md).
+Use the reviewer model (`mt models get reviewer`) for both review axes.
 
 For each `$implement` review round, including combined Spec reviews, pin the
 current `HEAD` SHA as the candidate. Use `git diff <review-base>...<candidate>`
