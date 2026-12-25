@@ -1,0 +1,249 @@
+import { existsSync } from "node:fs";
+import path from "node:path";
+
+import { describe, expect, it } from "vite-plus/test";
+import * as z from "zod";
+
+import { getSessionStateFilePath } from "../src/session-state-store.ts";
+import type { SessionState } from "../src/types.ts";
+import { fixture } from "./global-cleanup-fixtures.ts";
+import { ageWorktree, git, write } from "./helpers.ts";
+
+type Fixture = ReturnType<typeof fixture>;
+
+const LIST = /^repos\/(?<name>[^/]+\/[^/]+)\/pulls\?/u;
+
+/** The fixture merges a PR for every Session. Add an open PR for `branch` once `opened` holds. */
+function github(f: Fixture) {
+  const requests: string[] = [];
+  const openPrs: { branch: string; opened: () => boolean }[] = [];
+  const { execAsync } = f.runtime;
+
+  f.runtime.execAsync = async (command, args, options) => {
+    if (command !== "gh") {
+      return await execAsync(command, args, options);
+    }
+
+    const endpoint = args?.[1] ?? "";
+    const name = LIST.exec(endpoint)?.groups?.name;
+    const open = openPrs.filter(({ opened }) => opened());
+    requests.push(endpoint);
+
+    if (endpoint.includes("/commits/")) {
+      return { exitCode: 0, stderr: "", stdout: "[[]]" };
+    }
+
+    const result = await execAsync(command, args, options);
+
+    if (!name) {
+      return result;
+    }
+
+    const added = open.map(({ branch }, index) => ({
+      base: { ref: "main", repo: { full_name: name } },
+      head: { ref: branch, repo: { full_name: name }, sha: "a".repeat(40) },
+      html_url: `https://github.com/${name}/pull/${100 + index}`,
+      merged_at: null,
+      number: 100 + index,
+      state: "open"
+    }));
+
+    const pages = z.array(z.unknown()).parse(JSON.parse(result.stdout));
+
+    return { ...result, stdout: JSON.stringify([...pages, added]) };
+  };
+
+  return {
+    lists: () => requests.filter((endpoint) => LIST.test(endpoint)),
+    openPr: (branch: string, opened = () => true) => openPrs.push({ branch, opened }),
+    requests
+  };
+}
+
+function setup() {
+  const f = fixture();
+  const [source] = f.sources;
+
+  if (!source) {
+    throw new Error("Missing fixture Source");
+  }
+
+  const addSessions = (...names: string[]) =>
+    names
+      .map((name) => f.addSession(name, source))
+      // Cleanup visits Sessions in state file order.
+      .toSorted((a, b) =>
+        getSessionStateFilePath(f.home, source, a.session).localeCompare(
+          getSessionStateFilePath(f.home, source, b.session)
+        )
+      );
+
+  const addOrdinary = (branch: string) => {
+    const worktree = path.join(f.cwd, branch);
+    git(source, ["worktree", "add", "-b", branch, worktree]);
+    ageWorktree(worktree);
+
+    return worktree;
+  };
+
+  return { ...f, addOrdinary, addSessions, gh: github(f), source };
+}
+
+function worktreeOf(state: SessionState | undefined) {
+  const worktree = state?.repos[0]?.worktreePath;
+
+  if (!worktree) {
+    throw new Error("Missing Session worktree");
+  }
+
+  return worktree;
+}
+
+describe("Cleanup GitHub evidence", () => {
+  it.each(["inspection", "another removal"])(
+    "keeps a Session whose branch gets an open PR after %s",
+    async (moment) => {
+      const f = setup();
+      const [first, later] = f.addSessions("feature/a", "feature/b");
+      const [kept, removed] = moment === "inspection" ? [first, later] : [later, first];
+
+      f.gh.openPr(kept?.session ?? "", () =>
+        moment === "inspection" ? f.gh.lists().length > 0 : !existsSync(worktreeOf(removed))
+      );
+
+      const { report } = await f.run();
+
+      expect(report.sessions.find((row) => row.session === kept?.session)).toMatchObject({
+        outcome: "skipped",
+        reasons: [{ code: "open-pr" }]
+      });
+      expect(existsSync(worktreeOf(kept))).toBe(true);
+      expect(existsSync(worktreeOf(removed))).toBe(false);
+    },
+    30_000
+  );
+
+  it.each(["inspection", "another removal"])(
+    "keeps an Ordinary worktree whose branch gets an open PR after %s",
+    async (moment) => {
+      const f = setup();
+      const [session] = f.addSessions("feature/keep");
+      f.gh.openPr("feature/keep");
+      const removed = f.addOrdinary("ordinary-a");
+      const kept = f.addOrdinary("ordinary-b");
+
+      f.gh.openPr("ordinary-b", () =>
+        moment === "inspection" ? f.gh.lists().length > 0 : !existsSync(removed)
+      );
+
+      const { report } = await f.run(false, f.cwd, [
+        worktreeOf(session),
+        removed,
+        kept,
+        "--include-unowned",
+        "--recover-with",
+        "true"
+      ]);
+
+      expect(report.unownedWorktrees).toStrictEqual([
+        expect.objectContaining({ outcome: "cleaned", worktreePath: removed }),
+        expect.objectContaining({ outcome: "skipped", reason: "open-pr", worktreePath: kept })
+      ]);
+      expect(existsSync(kept)).toBe(true);
+    },
+    30_000
+  );
+
+  it("keeps a Session that has a new commit after inspection", async () => {
+    const f = setup();
+    const [state] = f.addSessions("feature/a");
+    const worktree = worktreeOf(state);
+    const { execAsync } = f.runtime;
+
+    f.runtime.execAsync = async (command, args, options) => {
+      const inspected = f.gh.lists().length > 0;
+
+      if (command === "gh" && inspected && !existsSync(path.join(worktree, "new.txt"))) {
+        write(worktree, "new.txt", "new work\n");
+        git(worktree, ["add", "."]);
+        git(worktree, ["commit", "-m", "New work"]);
+      }
+
+      return await execAsync(command, args, options);
+    };
+
+    const { report } = await f.run();
+
+    expect(report.sessions).toMatchObject([{ outcome: "skipped" }]);
+    expect(existsSync(path.join(worktree, "new.txt"))).toBe(true);
+  }, 30_000);
+
+  it("keeps a Session that becomes eligible after inspection until the next run", async () => {
+    const f = setup();
+    const [state] = f.addSessions("feature/a");
+    f.gh.openPr("feature/a", () => f.gh.lists().length === 0);
+
+    const { report } = await f.run();
+
+    expect(report.sessions).toMatchObject([{ outcome: "skipped", reasons: [{ code: "open-pr" }] }]);
+    expect(existsSync(worktreeOf(state))).toBe(true);
+
+    const next = await f.run();
+
+    expect(next.report.sessions).toMatchObject([{ outcome: "cleaned" }]);
+  }, 30_000);
+
+  it("asks GitHub again before keeping a Session because a request failed", async () => {
+    const f = setup();
+    const [state] = f.addSessions("feature/a");
+    const { execAsync } = f.runtime;
+    let failed = false;
+
+    f.runtime.execAsync = async (command, args, options) => {
+      if (command === "gh" && !failed) {
+        failed = true;
+
+        return { exitCode: 1, stderr: "gh: HTTP 503", stdout: "" };
+      }
+
+      return await execAsync(command, args, options);
+    };
+
+    const { report } = await f.run();
+
+    expect(report.sessions).toMatchObject([{ outcome: "cleaned" }]);
+    expect(existsSync(worktreeOf(state))).toBe(false);
+  }, 30_000);
+
+  it("downloads each repository's PR list once to report, however many worktrees it keeps", async () => {
+    const f = setup();
+    const names = ["feature/a", "feature/b", "feature/c"];
+    f.addSessions(...names);
+
+    for (const name of names) {
+      f.gh.openPr(name);
+    }
+
+    for (const name of ["ordinary-a", "ordinary-b", "ordinary-c"]) {
+      f.addOrdinary(name);
+    }
+
+    const preview = await f.run(true, f.source, ["--include-unowned"]);
+
+    // Repository, default branch, and PR list.
+    expect(f.gh.requests).toHaveLength(3);
+
+    f.gh.requests.length = 0;
+    const actual = await f.run(false, f.source, ["--include-unowned"]);
+
+    // One set for the Sessions, and one collected after the last possible Session removal.
+    expect(f.gh.requests).toHaveLength(6);
+
+    for (const { report } of [preview, actual]) {
+      expect(report.sessions.map((row) => row.outcome)).toStrictEqual(names.map(() => "skipped"));
+      expect(report.unownedWorktrees.map((row) => row.reason)).toStrictEqual(
+        names.map(() => "resource-recovery-required")
+      );
+    }
+  }, 30_000);
+});

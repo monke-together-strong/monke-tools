@@ -12,7 +12,12 @@ import {
   revalidateCleanupEvidence,
   sourceReads
 } from "./cleanup-eligibility.ts";
-import type { CleanupCode, CleanupDecision, CleanupEvidence } from "./cleanup-eligibility.ts";
+import type {
+  CleanupCode,
+  CleanupDecision,
+  CleanupEvidence,
+  CleanupEvidenceCache
+} from "./cleanup-eligibility.ts";
 import { inspectCleanupObligations } from "./cleanup-obligations.ts";
 import { prefetchGitReads, readOnlyCleanupRuntime, shareStructureReads } from "./cleanup-reads.ts";
 import {
@@ -289,6 +294,14 @@ function withRelevantPullRequests(snapshot: SessionCleanupEvidence): SessionClea
 
 const MAX_CONCURRENT_MEMBERS = 8;
 
+/**
+ * Only a dry run may share GitHub evidence with other inspections. A pass that holds the operation
+ * lock can lead to removal, so it always collects its own.
+ */
+type InspectionEvidence =
+  | { evidence?: CleanupEvidenceCache; operationLock?: undefined }
+  | { evidence?: undefined; operationLock: OperationLock };
+
 /** Discover retained Sessions globally without acquiring a lock or changing Git or Session state. */
 export async function inspectSessionCleanup(
   runtime: Runtime,
@@ -297,11 +310,10 @@ export async function inspectSessionCleanup(
   options: {
     archiveUntracked?: boolean;
     discovered?: SessionCleanupDiscovery;
-    operationLock?: OperationLock;
     recoveryCommand?: string;
     sessionFile?: string;
     targets?: string[];
-  } = {}
+  } & InspectionEvidence = {}
 ) {
   const scan = scanSessionStates(home);
   const states = scan.records.flatMap((record) => (record.state ? [record.state] : []));
@@ -316,7 +328,7 @@ export async function inspectSessionCleanup(
 
   // Collection shares per-Source-checkout structure; revalidation and discovery below read fresh.
   const collector = shareStructureReads(runtime, sharedSources);
-  const cache = createCleanupEvidenceCache();
+  const cache = options.evidence ?? createCleanupEvidenceCache();
   const limit = pLimit(MAX_CONCURRENT_MEMBERS);
 
   const lockPresent = () => {
