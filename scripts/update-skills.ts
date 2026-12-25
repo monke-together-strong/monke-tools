@@ -44,6 +44,7 @@ import {
   assertManagedGuidanceRoots,
   bundledReferenceFallbacks,
   copyStagedGuidanceToManagedRoots,
+  importedGuidancePath,
   IMPORTED_REFERENCES_ROOT,
   IMPORTED_SKILLS_ROOT
 } from "./import-guidance.ts";
@@ -558,7 +559,11 @@ async function updateSkills(
     rememberBaseline: () => {
       if (reviewedStore) {
         if (existsSync(path.join(repoRoot, ".monke-skill-baseline"))) {
-          rememberSkillGuidance(repoRoot, acceptedGuidance, reviewedStore);
+          rememberSkillGuidance(
+            repoRoot,
+            [...acceptedGuidance, ...removedGuidance(before, reviewedStore)],
+            reviewedStore
+          );
         }
 
         forgetBefore?.();
@@ -577,6 +582,27 @@ async function updateSkills(
         runtime
       )
   };
+}
+
+/**
+ * An earlier update whose comparison failed to save may have already dropped removed guidance from
+ * the recipes. Another skills command before a retry rewrites the baseline's recipe store, so scan
+ * the before snapshot's directories instead.
+ */
+function removedGuidance(before: string, reviewedStore: SkillImportRecipeStore) {
+  const retained = new Set(
+    reviewedStore.recipes.flatMap((recipe) =>
+      recipe.skills.map((item) => importedGuidancePath(before, item))
+    )
+  );
+
+  return (["skill", "reference"] as const).flatMap((kind) =>
+    listGuidanceDirectories(
+      path.join(before, kind === "skill" ? IMPORTED_SKILLS_ROOT : IMPORTED_REFERENCES_ROOT)
+    )
+      .map((slug) => ({ kind, selector: slug, slug }))
+      .filter((item) => !retained.has(importedGuidancePath(before, item)))
+  );
 }
 
 function snapshotUpdateBefore(options: {
