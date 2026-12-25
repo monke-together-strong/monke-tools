@@ -17,7 +17,8 @@ export async function withSkillPublicationTransaction<T>(
   mkdirSync(recoveryRoot, { recursive: true });
   const recovery = mkdtempSync(path.join(recoveryRoot, ".monke-adopt-recovery-"));
 
-  const roots = [...new Set(paths)].filter(
+  // Two spellings of one path would each count as the other's parent, leaving it without a snapshot.
+  const roots = [...new Set(paths.map((item) => path.resolve(item)))].filter(
     (item, index, all) =>
       !all.some((parent, parentIndex) => parentIndex !== index && containsPath(parent, item))
   );
