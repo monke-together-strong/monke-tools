@@ -2,11 +2,12 @@
 
 <!-- mt: routine-ci docs/ tests/ AGENTS.md CLAUDE.md GLOSSARY.md README.md -->
 
-- **Scope:** merges and direct pushes to `main` that change either of these.
+- **Scope:** merges and direct pushes to `main` that meet either condition.
   Other changes need only routine cleanup.
-  - A release input, as decided by `hasReleaseOwnedChangesBetween` in
+  - A release input changed in this commit, or in an earlier one that no Release
+    includes yet, as decided by `hasUnreleasedChanges` in
     `src/release-bundle.ts`: refresh and verify each host.
-  - The `version` in `packages/kit/package.json` or
+  - The `version` changed in `packages/kit/package.json` or
     `packages/oxc-config/package.json`, as in a `Version Packages` PR:
     [confirm the npm packages](#confirm-the-npm-packages).
 - **Authority:** a release input change authorizes refreshing the Active tool
