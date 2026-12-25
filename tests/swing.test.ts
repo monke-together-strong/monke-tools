@@ -27,6 +27,7 @@ import {
   runMonkeAsync,
   runMonkeCapturingFailure,
   withPlatform,
+  write,
   writeExecutable
 } from "./helpers.ts";
 
@@ -267,6 +268,42 @@ describe("Swing", () => {
 
     expect(stale.error?.message ?? "").toContain(`remain ${expected}`);
     expect(stale.stdout).toBe("");
+  });
+
+  it("limits unreadable Session state during swing to the repo whose worktrees it references", () => {
+    const sandbox = makeTempDir("swing-unreadable-session");
+    const home = path.join(sandbox, "home");
+
+    const repoRoot = createRepo(path.join(sandbox, "root"), {
+      "README.md": "hello\n"
+    });
+
+    const worktreeRoot = path.join(sandbox, "ordinary");
+    const siblingRoot = path.join(sandbox, "sibling");
+    git(repoRoot, ["worktree", "add", "-b", "ordinary", worktreeRoot]);
+    git(repoRoot, ["worktree", "add", "-b", "sibling", siblingRoot]);
+
+    const writeUnsupportedState = (sourceRoot: string, worktreePath: string) => {
+      write(
+        home,
+        "sessions/unsupported.yml",
+        JSON.stringify({
+          repos: [{ sourceRoot, worktreePath }],
+          rootSourceRoot: sourceRoot,
+          session: "sibling",
+          version: 2
+        })
+      );
+    };
+
+    writeUnsupportedState("/unrelated", "/unrelated-worktree");
+    const swung = runMonke({ args: ["swing", "ordinary"], cwd: repoRoot, monkeHome: home });
+    expect(swung.stdout).toBe(`${worktreeRoot}\n`);
+
+    writeUnsupportedState(repoRoot, siblingRoot);
+    expect(() => runMonke({ args: ["swing", "ordinary"], cwd: repoRoot, monkeHome: home })).toThrow(
+      /Unsupported Session state version 2 in .*unsupported\.yml/u
+    );
   });
 
   it("keeps a separate Previous Swing target per Source checkout for mt swing -", () => {
