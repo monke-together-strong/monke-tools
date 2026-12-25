@@ -499,6 +499,8 @@ export async function inspectSessionCleanup(
   }
 
   return {
+    /** Source checkouts whose evidence may improve if GitHub is asked again. */
+    failedSources: cache.failedSources,
     inspectedAt: new Date().toISOString(),
     sessions: snapshots.map((snapshot) => ({
       decision: decideSessionCleanupEligibility(snapshot),

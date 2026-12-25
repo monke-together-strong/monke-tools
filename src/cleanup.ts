@@ -270,9 +270,12 @@ async function executeInventory(
     if (original.decision.status === "ineligible" && ownershipUnchanged(home, lock, original)) {
       const report = reportSession(original, { outcome: "not-attempted" }, false, runtime.cwd);
 
-      // Reusing a definite "ineligible" can only keep more. A check that failed, such as a GitHub
-      // request, is worth another try.
-      if (!report.inspectionFailed) {
+      const githubFailed = original.snapshot.members.some((member) =>
+        inventory.failedSources.has(member.sourceRoot)
+      );
+
+      // Reusing a definite "ineligible" can only keep more. A failed check is worth another try.
+      if (!githubFailed && !report.inspectionFailed) {
         sessions.push(report);
         continue;
       }

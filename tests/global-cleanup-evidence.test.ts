@@ -215,6 +215,52 @@ describe("Cleanup GitHub evidence", () => {
     expect(existsSync(worktreeOf(state))).toBe(false);
   }, 30_000);
 
+  it("asks GitHub again when another reason to keep a Session hides a failed request", async () => {
+    const f = setup();
+    const [state] = f.addSessions("feature/a");
+    const head = git(f.source, ["rev-parse", "feature/a"]);
+    const { execAsync } = f.runtime;
+    let comparisons = 0;
+
+    f.runtime.execAsync = async (command, args, options) => {
+      const endpoint = command === "gh" ? (args?.[1] ?? "") : "";
+
+      if (endpoint.includes("/compare/")) {
+        comparisons += 1;
+
+        return comparisons === 1
+          ? { exitCode: 1, stderr: "gh: HTTP 503", stdout: "" }
+          : {
+              exitCode: 0,
+              stderr: "",
+              stdout: JSON.stringify({
+                behind_by: 0,
+                merge_base_commit: { sha: head },
+                status: "ahead"
+              })
+            };
+      }
+
+      const result = await execAsync(command, args, options);
+
+      if (endpoint.includes("/git/ref/heads/")) {
+        // The default branch moved on GitHub, so only a comparison can prove ancestry.
+        return { ...result, stdout: JSON.stringify({ object: { sha: "b".repeat(40) } }) };
+      }
+
+      // The branch's merged PR had another head, which alone keeps the Session.
+      return LIST.test(endpoint)
+        ? { ...result, stdout: result.stdout.replaceAll(head, "c".repeat(40)) }
+        : result;
+    };
+
+    const { report } = await f.run();
+
+    expect(comparisons).toBeGreaterThan(1);
+    expect(report.sessions).toMatchObject([{ outcome: "cleaned" }]);
+    expect(existsSync(worktreeOf(state))).toBe(false);
+  }, 30_000);
+
   it("asks GitHub again when a request failed for a Session that is held anyway", async () => {
     const f = setup();
     const [state] = f.addSessions("feature/a");
