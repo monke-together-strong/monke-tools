@@ -12,7 +12,7 @@ const ZOMBIE_STATE = "Z";
 const PS_LINE_PATTERN =
   /^\s*(?<pid>\d+)\s+(?<ppid>\d+)\s+(?<pgid>\d+)\s+(?<state>\S+)\s+(?<command>.*)$/u;
 
-export interface ProcessGroupMember {
+export interface DiscoveredProcess {
   readonly command: string;
   readonly pgid: number;
   readonly pid: number;
@@ -32,17 +32,24 @@ function canProbeProcessGroup(pgid: number): boolean {
   }
 }
 
-function signalProcessGroup(pgid: number, signal: NodeJS.Signals): void {
+/** Signal process group `pgid`, ignoring a group that is gone or holds only zombies. */
+export function signalProcessGroup(pgid: number, signal: NodeJS.Signals): void {
   try {
     process.kill(-pgid, signal);
-  } catch {
-    // The group may already be gone.
+  } catch (cause) {
+    const code = getErrnoCode(cause);
+
+    if (code !== "ESRCH" && code !== "EPERM") {
+      throw cause;
+    }
   }
 }
 
-function readLinuxCommandLine(pid: string): string {
+export function readLinuxCommandLine(pid: number): string {
   try {
-    return readFileSync(`/proc/${pid}/cmdline`, "utf-8").replaceAll("\0", " ").trim();
+    return readFileSync(`/proc/${String(pid)}/cmdline`, "utf-8")
+      .replaceAll("\0", " ")
+      .trim();
   } catch {
     return "";
   }
@@ -52,7 +59,7 @@ function readLinuxCommandLine(pid: string): string {
  * The running members of process group `pgid` read from `/proc`, or `undefined` when `/proc` cannot
  * be read. Needs no `ps`, which slim container images leave out.
  */
-function readLinuxProcessGroup(pgid: number): ProcessGroupMember[] | undefined {
+function readLinuxProcessGroup(pgid: number): DiscoveredProcess[] | undefined {
   let names: string[];
 
   try {
@@ -61,7 +68,7 @@ function readLinuxProcessGroup(pgid: number): ProcessGroupMember[] | undefined {
     return undefined;
   }
 
-  const members: ProcessGroupMember[] = [];
+  const members: DiscoveredProcess[] = [];
 
   for (const name of names) {
     const pid = Number(name);
@@ -79,7 +86,7 @@ function readLinuxProcessGroup(pgid: number): ProcessGroupMember[] | undefined {
         continue;
       }
 
-      const args = readLinuxCommandLine(name);
+      const args = readLinuxCommandLine(pid);
 
       members.push({
         command: args.length > 0 ? args : statText.slice(statText.indexOf("(") + 1, nameEnd),
@@ -96,7 +103,7 @@ function readLinuxProcessGroup(pgid: number): ProcessGroupMember[] | undefined {
 }
 
 /** The running members of process group `pgid` listed by `ps`, or `undefined` when `ps` fails. */
-function readPsProcessGroup(pgid: number): ProcessGroupMember[] | undefined {
+function readPsProcessGroup(pgid: number): DiscoveredProcess[] | undefined {
   let output: string;
 
   try {
@@ -111,7 +118,7 @@ function readPsProcessGroup(pgid: number): ProcessGroupMember[] | undefined {
     return undefined;
   }
 
-  const members: ProcessGroupMember[] = [];
+  const members: DiscoveredProcess[] = [];
 
   for (const line of output.split("\n")) {
     const groups = PS_LINE_PATTERN.exec(line)?.groups;
@@ -136,7 +143,7 @@ function readPsProcessGroup(pgid: number): ProcessGroupMember[] | undefined {
   return members;
 }
 
-function listProcessGroup(pgid: number): ProcessGroupMember[] | undefined {
+function listProcessGroup(pgid: number): DiscoveredProcess[] | undefined {
   return (
     (process.platform === "linux" ? readLinuxProcessGroup(pgid) : undefined) ??
     readPsProcessGroup(pgid)
@@ -166,7 +173,7 @@ export function isProcessGroupRunning(pgid: number): boolean {
 export async function reapProcessGroup(
   pgid: number,
   gracefulTimeoutMs: number
-): Promise<ProcessGroupMember[]> {
+): Promise<DiscoveredProcess[]> {
   // Helpers such as esbuild's service exit on their own shortly after their parent; they are not
   // leaks.
   const drained = await waitUntil(

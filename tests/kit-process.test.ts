@@ -1,4 +1,5 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
@@ -285,6 +286,44 @@ setInterval(() => {}, 60_000);
       ]);
 
       expect(outcome).toBe(7);
+    }
+  );
+
+  it.each(RUNTIMES)(
+    "signals no group from a watchOwnerPipe child that does not lead one ($label)",
+    async ({ runtime }) => {
+      await using dir = await createTempDir("kit-owner-pipe-member");
+      const childScriptPath = path.join(dir.path, "child.mjs");
+
+      // A process can leave the group it led. Members that stay behind keep its PID as their group ID.
+      writeFileSync(
+        childScriptPath,
+        `import { watchOwnerPipe } from ${JSON.stringify(PROCESS_MODULE_PATH)};
+
+process.kill = (pid) => {
+  process.stdout.write(String(pid));
+  return true;
+};
+watchOwnerPipe({ exitCode: 7, fd: 0 });
+setInterval(() => {}, 60_000);
+`,
+        "utf-8"
+      );
+
+      const child = spawn(runtime, [childScriptPath], {
+        stdio: ["pipe", "pipe", "ignore"],
+        timeout: 3000
+      });
+
+      const signaled: string[] = [];
+      child.stdout.on("data", (chunk: Buffer) => {
+        signaled.push(chunk.toString());
+      });
+      child.stdin.end();
+      await once(child, "close");
+
+      expect(child.exitCode).toBe(7);
+      expect(signaled).toStrictEqual([]);
     }
   );
 

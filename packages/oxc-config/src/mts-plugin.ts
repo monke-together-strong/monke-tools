@@ -3,321 +3,42 @@
  * that Node's type stripping cannot erase.
  */
 
-interface SourceLocation {
-  readonly end: { readonly column: number; readonly line: number };
-  readonly start: { readonly column: number; readonly line: number };
+import type { Context as RuleContext, ESTree, Rule } from "vite-plus/lint/plugins";
+
+type AstNode = ESTree.Node;
+
+/** Unlike `Extract`, also matches nodes whose interface covers several `type` values. */
+type NodeOf<Type extends AstNode["type"], Node = AstNode> = Node extends { type: infer Own }
+  ? Type extends Own
+    ? Node & { type: Type }
+    : never
+  : never;
+
+type CallExpression = ESTree.CallExpression;
+
+type VariableDeclarator = ESTree.VariableDeclarator;
+
+function is<Type extends AstNode["type"]>(
+  node: AstNode | null | undefined,
+  type: Type
+): node is NodeOf<Type> {
+  return node?.type === type;
 }
 
-interface AstNode {
-  readonly loc?: SourceLocation;
-  readonly parent?: AstNode | null;
-  readonly type: string;
+function isFunctionNode(
+  node: AstNode | null | undefined
+): node is
+  | ESTree.ArrowFunctionExpression
+  | (NodeOf<"FunctionExpression"> & { body: ESTree.FunctionBody }) {
+  return is(node, "ArrowFunctionExpression") || is(node, "FunctionExpression");
 }
 
-interface Identifier extends AstNode {
-  readonly name: string;
-  readonly type: "Identifier";
+function isForInOrOfStatement(node: AstNode | null | undefined) {
+  return is(node, "ForInStatement") || is(node, "ForOfStatement");
 }
 
-interface Literal extends AstNode {
-  readonly type: "Literal";
-  readonly value: unknown;
-}
-
-interface MemberExpression extends AstNode {
-  readonly computed: boolean;
-  readonly object: AstNode;
-  readonly property: AstNode;
-  readonly type: "MemberExpression";
-}
-
-interface CallExpression extends AstNode {
-  readonly arguments: readonly AstNode[];
-  readonly callee: AstNode;
-  readonly type: "CallExpression";
-}
-
-interface ObjectExpression extends AstNode {
-  readonly properties: readonly AstNode[];
-  readonly type: "ObjectExpression";
-}
-
-interface Property extends AstNode {
-  readonly computed: boolean;
-  readonly key: AstNode;
-  readonly type: "Property";
-  readonly value: AstNode;
-}
-
-interface ImportSpecifierNode extends AstNode {
-  readonly imported?: AstNode;
-  readonly importKind?: "type" | "value";
-  readonly local: Identifier;
-}
-
-interface ImportDeclaration extends AstNode {
-  readonly importKind?: "type" | "value";
-  readonly source: Literal;
-  readonly specifiers: readonly ImportSpecifierNode[];
-  readonly type: "ImportDeclaration";
-}
-
-interface Program extends AstNode {
-  readonly body: readonly AstNode[];
-  readonly type: "Program";
-}
-
-interface VariableDeclarator extends AstNode {
-  readonly id: AstNode;
-  readonly init: AstNode | null;
-  readonly type: "VariableDeclarator";
-}
-
-interface VariableDeclaration extends AstNode {
-  readonly declarations: readonly VariableDeclarator[];
-  readonly kind: string;
-  readonly type: "VariableDeclaration";
-}
-
-interface ArrayExpression extends AstNode {
-  readonly elements: readonly (AstNode | null)[];
-  readonly type: "ArrayExpression";
-}
-
-interface ArrayPattern extends AstNode {
-  readonly elements: readonly (AstNode | null)[];
-  readonly type: "ArrayPattern";
-}
-
-interface AssignmentPattern extends AstNode {
-  readonly left: AstNode;
-  readonly type: "AssignmentPattern";
-}
-
-interface AwaitExpression extends AstNode {
-  readonly argument: AstNode;
-  readonly type: "AwaitExpression";
-}
-
-interface ArrowFunctionExpression extends AstNode {
-  readonly body: AstNode;
-  readonly params: readonly AstNode[];
-  readonly type: "ArrowFunctionExpression";
-}
-
-interface BinaryExpression extends AstNode {
-  readonly left: AstNode;
-  readonly operator: string;
-  readonly right: AstNode;
-  readonly type: "BinaryExpression";
-}
-
-interface BlockStatement extends AstNode {
-  readonly body: readonly AstNode[];
-  readonly type: "BlockStatement";
-}
-
-interface CatchClause extends AstNode {
-  readonly body: BlockStatement;
-  readonly param: AstNode | null;
-  readonly type: "CatchClause";
-}
-
-interface ClassDeclaration extends AstNode {
-  readonly id: Identifier | null;
-  readonly type: "ClassDeclaration";
-}
-
-interface DoWhileStatement extends AstNode {
-  readonly body: AstNode;
-  readonly type: "DoWhileStatement";
-}
-
-interface ExportAllDeclaration extends AstNode {
-  readonly exportKind?: "type" | "value";
-  readonly source: Literal;
-  readonly type: "ExportAllDeclaration";
-}
-
-interface ExportSpecifier extends AstNode {
-  readonly exported: AstNode;
-  readonly exportKind?: "type" | "value";
-  readonly local: AstNode;
-  readonly type: "ExportSpecifier";
-}
-
-interface ExportNamedDeclaration extends AstNode {
-  readonly declaration?: AstNode | null;
-  readonly exportKind?: "type" | "value";
-  readonly source?: Literal | null;
-  readonly specifiers: readonly ExportSpecifier[];
-  readonly type: "ExportNamedDeclaration";
-}
-
-interface ExpressionStatement extends AstNode {
-  readonly expression: AstNode;
-  readonly type: "ExpressionStatement";
-}
-
-interface ExpressionWrapper extends AstNode {
-  readonly expression: AstNode;
-}
-
-interface ForInOrOfStatement extends AstNode {
-  readonly body: AstNode;
-  readonly left: AstNode;
-  readonly type: "ForInStatement" | "ForOfStatement";
-}
-
-interface ForStatement extends AstNode {
-  readonly body: AstNode;
-  readonly init: AstNode | null;
-  readonly type: "ForStatement";
-}
-
-interface FunctionDeclaration extends AstNode {
-  readonly body: BlockStatement;
-  readonly id: Identifier | null;
-  readonly params: readonly AstNode[];
-  readonly type: "FunctionDeclaration";
-}
-
-interface FunctionExpression extends AstNode {
-  readonly body: AstNode;
-  readonly id: Identifier | null;
-  readonly params: readonly AstNode[];
-  readonly type: "FunctionExpression";
-}
-
-interface IfStatement extends AstNode {
-  readonly alternate: AstNode | null;
-  readonly consequent: AstNode;
-  readonly type: "IfStatement";
-}
-
-interface ImportExpression extends AstNode {
-  readonly source: AstNode;
-  readonly type: "ImportExpression";
-}
-
-interface LabeledStatement extends AstNode {
-  readonly body: AstNode;
-  readonly type: "LabeledStatement";
-}
-
-interface MetaProperty extends AstNode {
-  readonly meta: Identifier;
-  readonly property: Identifier;
-  readonly type: "MetaProperty";
-}
-
-interface MethodDefinition extends AstNode {
-  readonly computed: boolean;
-  readonly key: AstNode;
-  readonly type: "MethodDefinition";
-}
-
-interface NewExpression extends AstNode {
-  readonly arguments: readonly AstNode[];
-  readonly callee: AstNode;
-  readonly type: "NewExpression";
-}
-
-interface ObjectPattern extends AstNode {
-  readonly properties: readonly AstNode[];
-  readonly type: "ObjectPattern";
-}
-
-interface PropertyDefinition extends AstNode {
-  readonly computed: boolean;
-  readonly key: AstNode;
-  readonly type: "PropertyDefinition";
-}
-
-interface RestElement extends AstNode {
-  readonly argument: AstNode;
-  readonly type: "RestElement";
-}
-
-interface ReturnStatement extends AstNode {
-  readonly argument: AstNode | null;
-  readonly type: "ReturnStatement";
-}
-
-interface SequenceExpression extends AstNode {
-  readonly expressions: readonly AstNode[];
-  readonly type: "SequenceExpression";
-}
-
-interface SwitchCase extends AstNode {
-  readonly consequent: readonly AstNode[];
-  readonly type: "SwitchCase";
-}
-
-interface SwitchStatement extends AstNode {
-  readonly cases: readonly SwitchCase[];
-  readonly type: "SwitchStatement";
-}
-
-interface TryStatement extends AstNode {
-  readonly block: BlockStatement;
-  readonly finalizer: BlockStatement | null;
-  readonly handler: CatchClause | null;
-  readonly type: "TryStatement";
-}
-
-interface UnaryExpression extends AstNode {
-  readonly argument: AstNode;
-  readonly operator: string;
-  readonly type: "UnaryExpression";
-}
-
-interface WhileStatement extends AstNode {
-  readonly body: AstNode;
-  readonly type: "WhileStatement";
-}
-
-interface Comment {
-  readonly loc: SourceLocation;
-  readonly type: string;
-  readonly value: string;
-}
-
-type ReportDescriptor =
-  | { readonly loc: SourceLocation; readonly message: string }
-  | { readonly message: string; readonly node: AstNode };
-
-interface RuleContext {
-  readonly options: readonly unknown[];
-  readonly report: (descriptor: ReportDescriptor) => void;
-  readonly sourceCode: { readonly getAllComments: () => readonly Comment[] };
-}
-
-interface RuleVisitor {
-  readonly BinaryExpression?: (node: BinaryExpression) => void;
-  readonly CallExpression?: (node: CallExpression) => void;
-  readonly ExportAllDeclaration?: (node: ExportAllDeclaration) => void;
-  readonly ExportNamedDeclaration?: (node: ExportNamedDeclaration) => void;
-  readonly ExportSpecifier?: (node: ExportSpecifier) => void;
-  readonly FunctionDeclaration?: (node: FunctionDeclaration) => void;
-  readonly ImportDeclaration?: (node: ImportDeclaration) => void;
-  readonly ImportExpression?: (node: ImportExpression) => void;
-  readonly MemberExpression?: (node: MemberExpression) => void;
-  readonly MethodDefinition?: (node: MethodDefinition) => void;
-  readonly NewExpression?: (node: NewExpression) => void;
-  readonly Program?: (node: Program) => void;
-  readonly Property?: (node: Property) => void;
-  readonly PropertyDefinition?: (node: PropertyDefinition) => void;
-  readonly VariableDeclarator?: (node: VariableDeclarator) => void;
-}
-
-interface Rule {
-  readonly create: (context: RuleContext) => RuleVisitor;
-  readonly meta: {
-    readonly docs: { readonly description: string };
-    readonly schema: readonly unknown[];
-    readonly type: "problem" | "suggestion";
-  };
+function isExpressionWrapper(node: AstNode | null | undefined): node is ESTree.ChainExpression {
+  return node !== null && node !== undefined && EXPRESSION_WRAPPERS.has(node.type);
 }
 
 const FS_MODULES = new Set(["fs", "fs/promises", "node:fs", "node:fs/promises"]);
@@ -401,174 +122,7 @@ function isNumber(value: unknown): value is number {
   return typeof value === "number";
 }
 
-function isIdentifier(node: AstNode | null | undefined): node is Identifier {
-  return node?.type === "Identifier";
-}
-
-function isLiteral(node: AstNode | null | undefined): node is Literal {
-  return node?.type === "Literal";
-}
-
-function isMemberExpression(node: AstNode | null | undefined): node is MemberExpression {
-  return node?.type === "MemberExpression";
-}
-
-function isCallExpression(node: AstNode | null | undefined): node is CallExpression {
-  return node?.type === "CallExpression";
-}
-
-function isObjectExpression(node: AstNode | null | undefined): node is ObjectExpression {
-  return node?.type === "ObjectExpression";
-}
-
-function isProperty(node: AstNode | null | undefined): node is Property {
-  return node?.type === "Property";
-}
-
-function isImportDeclaration(node: AstNode | null | undefined): node is ImportDeclaration {
-  return node?.type === "ImportDeclaration";
-}
-
-function isVariableDeclarator(node: AstNode | null | undefined): node is VariableDeclarator {
-  return node?.type === "VariableDeclarator";
-}
-
-function isVariableDeclaration(node: AstNode | null | undefined): node is VariableDeclaration {
-  return node?.type === "VariableDeclaration";
-}
-
-function isArrayExpression(node: AstNode | null | undefined): node is ArrayExpression {
-  return node?.type === "ArrayExpression";
-}
-
-function isArrayPattern(node: AstNode | null | undefined): node is ArrayPattern {
-  return node?.type === "ArrayPattern";
-}
-
-function isAssignmentPattern(node: AstNode | null | undefined): node is AssignmentPattern {
-  return node?.type === "AssignmentPattern";
-}
-
-function isAwaitExpression(node: AstNode | null | undefined): node is AwaitExpression {
-  return node?.type === "AwaitExpression";
-}
-
-function isArrowFunctionExpression(
-  node: AstNode | null | undefined
-): node is ArrowFunctionExpression {
-  return node?.type === "ArrowFunctionExpression";
-}
-
-function isBinaryExpression(node: AstNode | null | undefined): node is BinaryExpression {
-  return node?.type === "BinaryExpression";
-}
-
-function isBlockStatement(node: AstNode | null | undefined): node is BlockStatement {
-  return node?.type === "BlockStatement";
-}
-
-function isCatchClause(node: AstNode | null | undefined): node is CatchClause {
-  return node?.type === "CatchClause";
-}
-
-function isClassDeclaration(node: AstNode | null | undefined): node is ClassDeclaration {
-  return node?.type === "ClassDeclaration";
-}
-
-function isDoWhileStatement(node: AstNode | null | undefined): node is DoWhileStatement {
-  return node?.type === "DoWhileStatement";
-}
-
-function isExportNamedDeclaration(
-  node: AstNode | null | undefined
-): node is ExportNamedDeclaration {
-  return node?.type === "ExportNamedDeclaration";
-}
-
-function isExpressionStatement(node: AstNode | null | undefined): node is ExpressionStatement {
-  return node?.type === "ExpressionStatement";
-}
-
-function isExpressionWrapper(node: AstNode | null | undefined): node is ExpressionWrapper {
-  return (
-    node !== null &&
-    node !== undefined &&
-    EXPRESSION_WRAPPERS.has(node.type) &&
-    "expression" in node
-  );
-}
-
-function isForInOrOfStatement(node: AstNode | null | undefined): node is ForInOrOfStatement {
-  return node?.type === "ForInStatement" || node?.type === "ForOfStatement";
-}
-
-function isForStatement(node: AstNode | null | undefined): node is ForStatement {
-  return node?.type === "ForStatement";
-}
-
-function isFunctionDeclaration(node: AstNode | null | undefined): node is FunctionDeclaration {
-  return node?.type === "FunctionDeclaration";
-}
-
-function isFunctionExpression(node: AstNode | null | undefined): node is FunctionExpression {
-  return node?.type === "FunctionExpression";
-}
-
-function isFunctionNode(
-  node: AstNode | null | undefined
-): node is ArrowFunctionExpression | FunctionExpression {
-  return isArrowFunctionExpression(node) || isFunctionExpression(node);
-}
-
-function isIfStatement(node: AstNode | null | undefined): node is IfStatement {
-  return node?.type === "IfStatement";
-}
-
-function isLabeledStatement(node: AstNode | null | undefined): node is LabeledStatement {
-  return node?.type === "LabeledStatement";
-}
-
-function isMetaProperty(node: AstNode | null | undefined): node is MetaProperty {
-  return node?.type === "MetaProperty";
-}
-
-function isObjectPattern(node: AstNode | null | undefined): node is ObjectPattern {
-  return node?.type === "ObjectPattern";
-}
-
-function isProgram(node: AstNode | null | undefined): node is Program {
-  return node?.type === "Program";
-}
-
-function isRestElement(node: AstNode | null | undefined): node is RestElement {
-  return node?.type === "RestElement";
-}
-
-function isReturnStatement(node: AstNode | null | undefined): node is ReturnStatement {
-  return node?.type === "ReturnStatement";
-}
-
-function isSequenceExpression(node: AstNode | null | undefined): node is SequenceExpression {
-  return node?.type === "SequenceExpression";
-}
-
-function isSwitchStatement(node: AstNode | null | undefined): node is SwitchStatement {
-  return node?.type === "SwitchStatement";
-}
-
-function isTryStatement(node: AstNode | null | undefined): node is TryStatement {
-  return node?.type === "TryStatement";
-}
-
-function isUnaryExpression(node: AstNode | null | undefined): node is UnaryExpression {
-  return node?.type === "UnaryExpression";
-}
-
-function isWhileStatement(node: AstNode | null | undefined): node is WhileStatement {
-  return node?.type === "WhileStatement";
-}
-
-function unwrapExpression(node: AstNode): AstNode {
+export function unwrapExpression(node: AstNode): AstNode {
   let current = node;
 
   while (isExpressionWrapper(current)) {
@@ -579,19 +133,19 @@ function unwrapExpression(node: AstNode): AstNode {
 }
 
 function staticName(node: AstNode | null | undefined): string | undefined {
-  if (isIdentifier(node)) {
+  if (is(node, "Identifier")) {
     return node.name;
   }
 
-  if (isLiteral(node) && isString(node.value)) {
+  if (is(node, "Literal") && isString(node.value)) {
     return node.value;
   }
 
   return undefined;
 }
 
-function memberPropertyName(node: MemberExpression): string | undefined {
-  return node.computed && !isLiteral(node.property) ? undefined : staticName(node.property);
+function memberPropertyName(node: ESTree.MemberExpression): string | undefined {
+  return node.computed && !is(node.property, "Literal") ? undefined : staticName(node.property);
 }
 
 interface ModuleBindings {
@@ -602,13 +156,13 @@ interface ModuleBindings {
 }
 
 function collectModuleBindings(
-  program: Program,
+  { sourceCode }: RuleContext,
   isTargetModule: (source: string) => boolean
 ): ModuleBindings {
   const bindings: ModuleBindings = { named: new Map(), namespaces: new Set() };
 
-  for (const statement of program.body) {
-    if (!isImportDeclaration(statement)) {
+  for (const statement of sourceCode.ast.body) {
+    if (!is(statement, "ImportDeclaration")) {
       continue;
     }
 
@@ -640,23 +194,23 @@ function collectModuleBindings(
  * `undefined` when the callee is not bound to the module.
  */
 function resolveImportedCallee(callee: AstNode, bindings: ModuleBindings): string | undefined {
-  if (isIdentifier(callee)) {
+  if (is(callee, "Identifier")) {
     return bindings.named.get(callee.name);
   }
 
-  if (!isMemberExpression(callee)) {
+  if (!is(callee, "MemberExpression")) {
     return undefined;
   }
 
   const propertyName = memberPropertyName(callee);
   let { object } = callee;
 
-  if (isMemberExpression(object) && memberPropertyName(object) === "promises") {
+  if (is(object, "MemberExpression") && memberPropertyName(object) === "promises") {
     ({ object } = object);
   }
 
   if (
-    isIdentifier(object) &&
+    is(object, "Identifier") &&
     (bindings.namespaces.has(object.name) || bindings.named.get(object.name) === "promises")
   ) {
     return propertyName;
@@ -667,13 +221,13 @@ function resolveImportedCallee(callee: AstNode, bindings: ModuleBindings): strin
 
 const noRawTempDir: Rule = {
   create(context) {
-    let fsBindings: ModuleBindings = { named: new Map(), namespaces: new Set() };
+    const fsBindings = collectModuleBindings(context, (source) => FS_MODULES.has(source));
 
     return {
       CallExpression(node) {
         const { callee } = node;
 
-        if (isMemberExpression(callee) && memberPropertyName(callee) === "makeTempDirectory") {
+        if (is(callee, "MemberExpression") && memberPropertyName(callee) === "makeTempDirectory") {
           context.report({
             message:
               "Tie the directory to a cleanup scope. For Effect, use `makeTempDirectoryScoped`.",
@@ -691,9 +245,6 @@ const noRawTempDir: Rule = {
             node
           });
         }
-      },
-      Program(node) {
-        fsBindings = collectModuleBindings(node, (source) => FS_MODULES.has(source));
       }
     };
   },
@@ -708,26 +259,21 @@ const noRawTempDir: Rule = {
 
 /** Project helpers named in the rule's `functions` option, matched by name wherever they come from. */
 function readExtraDisposableFunctions(options: readonly unknown[]): Set<string> {
-  const names = new Set<string>();
   const [first] = options;
 
-  if (first instanceof Object && "functions" in first && Array.isArray(first.functions)) {
-    for (const name of first.functions) {
-      if (isString(name)) {
-        names.add(name);
-      }
-    }
-  }
-
-  return names;
+  return new Set(
+    first instanceof Object && "functions" in first && Array.isArray(first.functions)
+      ? first.functions.filter(isString)
+      : []
+  );
 }
 
 function calleeName(callee: AstNode): string | undefined {
-  if (isIdentifier(callee)) {
+  if (is(callee, "Identifier")) {
     return callee.name;
   }
 
-  return isMemberExpression(callee) ? memberPropertyName(callee) : undefined;
+  return is(callee, "MemberExpression") ? memberPropertyName(callee) : undefined;
 }
 
 interface DisposableBindings {
@@ -758,16 +304,16 @@ function isOwnedDisposable(call: CallExpression): boolean {
   let node: AstNode = call;
   let { parent } = call;
 
-  if (isAwaitExpression(parent) && parent.argument === node) {
+  if (is(parent, "AwaitExpression") && parent.argument === node) {
     node = parent;
     ({ parent } = parent);
   }
 
-  if (isVariableDeclarator(parent) && parent.init === node) {
+  if (is(parent, "VariableDeclarator") && parent.init === node) {
     const declaration = parent.parent;
 
     return (
-      isVariableDeclaration(declaration) &&
+      is(declaration, "VariableDeclaration") &&
       (declaration.kind === "using" || declaration.kind === "await using")
     );
   }
@@ -776,12 +322,12 @@ function isOwnedDisposable(call: CallExpression): boolean {
     return true;
   }
 
-  if (isArrowFunctionExpression(parent) && parent.body === node) {
+  if (is(parent, "ArrowFunctionExpression") && parent.body === node) {
     return true;
   }
 
-  if (isCallExpression(parent) && parent.arguments.includes(node)) {
-    const stackMethod = isMemberExpression(parent.callee)
+  if (is(parent, "CallExpression") && parent.arguments.includes(node)) {
+    const stackMethod = is(parent.callee, "MemberExpression")
       ? memberPropertyName(parent.callee)
       : undefined;
 
@@ -793,12 +339,13 @@ function isOwnedDisposable(call: CallExpression): boolean {
 
 const requireDisposableUsing: Rule = {
   create(context) {
-    const extra = readExtraDisposableFunctions(context.options);
-
-    let bindings: DisposableBindings = {
-      extra,
-      fs: { named: new Map(), namespaces: new Set() },
-      kit: { named: new Map(), namespaces: new Set() }
+    const bindings: DisposableBindings = {
+      extra: readExtraDisposableFunctions(context.options),
+      fs: collectModuleBindings(context, (source) => FS_MODULES.has(source)),
+      kit: collectModuleBindings(
+        context,
+        (source) => source === KIT_MODULE || source.startsWith(`${KIT_MODULE}/`)
+      )
     };
 
     return {
@@ -813,16 +360,6 @@ const requireDisposableUsing: Rule = {
           message: `Return \`${name}(...)\` from a helper or take ownership of its result. Await any promise first. For async disposal, use \`await using\` or \`AsyncDisposableStack.use\`. For sync disposal, use \`using\` or \`DisposableStack.use\`.`,
           node
         });
-      },
-      Program(node) {
-        bindings = {
-          extra,
-          fs: collectModuleBindings(node, (source) => FS_MODULES.has(source)),
-          kit: collectModuleBindings(
-            node,
-            (source) => source === KIT_MODULE || source.startsWith(`${KIT_MODULE}/`)
-          )
-        };
       }
     };
   },
@@ -848,16 +385,16 @@ function isRecognizedSpawnCall(
   childProcessBindings: ModuleBindings,
   crossSpawnBindings: ModuleBindings
 ): boolean {
-  if (isMemberExpression(callee)) {
+  if (is(callee, "MemberExpression")) {
     const propertyName = memberPropertyName(callee);
 
-    if (isIdentifier(callee.object) && callee.object.name === "Bun") {
+    if (is(callee.object, "Identifier") && callee.object.name === "Bun") {
       return propertyName !== undefined && BUN_SPAWN_FUNCTIONS.has(propertyName);
     }
 
     // cross-spawn exposes `spawn.sync(...)` on its default export.
     if (
-      isIdentifier(callee.object) &&
+      is(callee.object, "Identifier") &&
       crossSpawnBindings.namespaces.has(callee.object.name) &&
       propertyName === "sync"
     ) {
@@ -865,7 +402,7 @@ function isRecognizedSpawnCall(
     }
   }
 
-  if (isIdentifier(callee) && crossSpawnBindings.namespaces.has(callee.name)) {
+  if (is(callee, "Identifier") && crossSpawnBindings.namespaces.has(callee.name)) {
     return true;
   }
 
@@ -876,31 +413,26 @@ function isRecognizedSpawnCall(
   return name !== undefined && SPAWN_FUNCTIONS.has(name);
 }
 
-function findDetachedProperty(node: CallExpression): Property | undefined {
-  for (const argument of node.arguments) {
-    if (!isObjectExpression(argument)) {
-      continue;
-    }
-
-    for (const property of argument.properties) {
-      if (
-        isProperty(property) &&
-        !(property.computed && !isLiteral(property.key)) &&
-        staticName(property.key) === "detached" &&
-        !(isLiteral(property.value) && property.value.value === false)
-      ) {
-        return property;
-      }
-    }
-  }
-
-  return undefined;
+function hasDetachedOption(node: CallExpression): boolean {
+  return node.arguments.some(
+    (argument) =>
+      is(argument, "ObjectExpression") &&
+      argument.properties.some(
+        (property) =>
+          is(property, "Property") &&
+          staticKeyName(property) === "detached" &&
+          !(is(property.value, "Literal") && property.value.value === false)
+      )
+  );
 }
 
 const noRawDetachedSpawn: Rule = {
   create(context) {
-    let childProcessBindings: ModuleBindings = { named: new Map(), namespaces: new Set() };
-    let crossSpawnBindings: ModuleBindings = { named: new Map(), namespaces: new Set() };
+    const childProcessBindings = collectModuleBindings(context, (source) =>
+      CHILD_PROCESS_MODULES.has(source)
+    );
+
+    const crossSpawnBindings = collectModuleBindings(context, (source) => source === "cross-spawn");
 
     return {
       CallExpression(node) {
@@ -908,7 +440,7 @@ const noRawDetachedSpawn: Rule = {
           return;
         }
 
-        if (findDetachedProperty(node) !== undefined) {
+        if (hasDetachedOption(node)) {
           // Report the call, not the property, so a suppression above a multi-line call applies.
           context.report({
             message:
@@ -916,12 +448,6 @@ const noRawDetachedSpawn: Rule = {
             node
           });
         }
-      },
-      Program(node) {
-        childProcessBindings = collectModuleBindings(node, (source) =>
-          CHILD_PROCESS_MODULES.has(source)
-        );
-        crossSpawnBindings = collectModuleBindings(node, (source) => source === "cross-spawn");
       }
     };
   },
@@ -965,14 +491,14 @@ function staticKeyName(node: {
   readonly computed: boolean;
   readonly key: AstNode;
 }): string | undefined {
-  return node.computed && !isLiteral(node.key) ? undefined : staticName(node.key);
+  return node.computed && !is(node.key, "Literal") ? undefined : staticName(node.key);
 }
 
 function isImportMeta(node: AstNode): boolean {
   const unwrapped = unwrapExpression(node);
 
   return (
-    isMetaProperty(unwrapped) &&
+    is(unwrapped, "MetaProperty") &&
     unwrapped.meta.name === "import" &&
     unwrapped.property.name === "meta"
   );
@@ -981,7 +507,7 @@ function isImportMeta(node: AstNode): boolean {
 function isTestEnvModeExpression(node: AstNode): boolean {
   const unwrapped = unwrapExpression(node);
 
-  if (!isMemberExpression(unwrapped)) {
+  if (!is(unwrapped, "MemberExpression")) {
     return false;
   }
 
@@ -995,7 +521,7 @@ function isTestEnvModeExpression(node: AstNode): boolean {
     const object = unwrapExpression(unwrapped.object);
 
     return (
-      isMemberExpression(object) &&
+      is(object, "MemberExpression") &&
       memberPropertyName(object) === "env" &&
       isImportMeta(object.object)
     );
@@ -1007,7 +533,7 @@ function isTestEnvModeExpression(node: AstNode): boolean {
 function isTestModeLiteral(node: AstNode): boolean {
   const unwrapped = unwrapExpression(node);
 
-  return isLiteral(unwrapped) && unwrapped.value === "test";
+  return is(unwrapped, "Literal") && unwrapped.value === "test";
 }
 
 function reportTestHookName(context: RuleContext, node: AstNode, name: string | undefined): void {
@@ -1041,7 +567,7 @@ const noTestHooksInProduction: Rule = {
       ExportSpecifier(node) {
         if (
           node.exportKind === "type" ||
-          (isExportNamedDeclaration(node.parent) && node.parent.exportKind === "type")
+          (is(node.parent, "ExportNamedDeclaration") && node.parent.exportKind === "type")
         ) {
           return;
         }
@@ -1050,7 +576,7 @@ const noTestHooksInProduction: Rule = {
         const localName = staticName(node.local);
 
         const isReExport =
-          isExportNamedDeclaration(node.parent) &&
+          is(node.parent, "ExportNamedDeclaration") &&
           node.parent.source !== null &&
           node.parent.source !== undefined;
 
@@ -1059,7 +585,7 @@ const noTestHooksInProduction: Rule = {
         }
       },
       FunctionDeclaration(node) {
-        if (isIdentifier(node.id)) {
+        if (is(node.id, "Identifier")) {
           reportTestHookName(context, node.id, node.id.name);
         }
       },
@@ -1089,7 +615,7 @@ const noTestHooksInProduction: Rule = {
         reportTestHookName(context, node.key, staticKeyName(node));
       },
       VariableDeclarator(node) {
-        if (isIdentifier(node.id)) {
+        if (is(node.id, "Identifier")) {
           reportTestHookName(context, node.id, node.id.name);
         }
       }
@@ -1107,13 +633,7 @@ const noTestHooksInProduction: Rule = {
 function readMaxSleepMs(options: readonly unknown[]): number {
   const [first] = options;
 
-  if (
-    first instanceof Object &&
-    "maxMs" in first &&
-    isNumber(first.maxMs) &&
-    Number.isFinite(first.maxMs) &&
-    first.maxMs >= 0
-  ) {
+  if (first instanceof Object && "maxMs" in first && isNumber(first.maxMs)) {
     return first.maxMs;
   }
 
@@ -1125,27 +645,27 @@ function patternBindsName(pattern: AstNode | null | undefined, name: string): bo
     return false;
   }
 
-  if (isIdentifier(pattern)) {
+  if (is(pattern, "Identifier")) {
     return pattern.name === name;
   }
 
-  if (isAssignmentPattern(pattern)) {
+  if (is(pattern, "AssignmentPattern")) {
     return patternBindsName(pattern.left, name);
   }
 
-  if (isRestElement(pattern)) {
+  if (is(pattern, "RestElement")) {
     return patternBindsName(pattern.argument, name);
   }
 
-  if (isArrayPattern(pattern)) {
+  if (is(pattern, "ArrayPattern")) {
     return pattern.elements.some((element) => patternBindsName(element, name));
   }
 
-  if (isObjectPattern(pattern)) {
+  if (is(pattern, "ObjectPattern")) {
     return pattern.properties.some((property) =>
-      isRestElement(property)
+      is(property, "RestElement")
         ? patternBindsName(property.argument, name)
-        : isProperty(property) && patternBindsName(property.value, name)
+        : is(property, "Property") && patternBindsName(property.value, name)
     );
   }
 
@@ -1158,7 +678,7 @@ type BindingResolution =
   | undefined;
 
 function resolveBindingInDeclaration(
-  declaration: VariableDeclaration,
+  declaration: ESTree.VariableDeclaration,
   name: string
 ): BindingResolution {
   for (const declarator of declaration.declarations) {
@@ -1166,7 +686,11 @@ function resolveBindingInDeclaration(
       continue;
     }
 
-    if (declaration.kind === "const" && isIdentifier(declarator.id) && declarator.init !== null) {
+    if (
+      declaration.kind === "const" &&
+      is(declarator.id, "Identifier") &&
+      declarator.init !== null
+    ) {
       return { declarator, kind: "const" };
     }
 
@@ -1181,23 +705,23 @@ function resolveBindingInStatements(
   name: string
 ): BindingResolution {
   for (const statement of statements) {
-    const inner = isExportNamedDeclaration(statement)
+    const inner = is(statement, "ExportNamedDeclaration")
       ? (statement.declaration ?? undefined)
       : statement;
 
-    if (isVariableDeclaration(inner)) {
+    if (is(inner, "VariableDeclaration")) {
       const resolved = resolveBindingInDeclaration(inner, name);
 
       if (resolved !== undefined) {
         return resolved;
       }
     } else if (
-      (isFunctionDeclaration(inner) || isClassDeclaration(inner)) &&
+      (is(inner, "FunctionDeclaration") || is(inner, "ClassDeclaration")) &&
       inner.id?.name === name
     ) {
       return { kind: "non-const" };
     } else if (
-      isImportDeclaration(statement) &&
+      is(statement, "ImportDeclaration") &&
       statement.specifiers.some((specifier) => specifier.local.name === name)
     ) {
       return { kind: "non-const" };
@@ -1208,31 +732,31 @@ function resolveBindingInStatements(
 }
 
 function resolveScopeBinding(scope: AstNode, name: string): BindingResolution {
-  if (isBlockStatement(scope) || isProgram(scope)) {
+  if (is(scope, "BlockStatement") || is(scope, "Program")) {
     return resolveBindingInStatements(scope.body, name);
   }
 
-  if (isForStatement(scope) && isVariableDeclaration(scope.init)) {
+  if (is(scope, "ForStatement") && is(scope.init, "VariableDeclaration")) {
     return resolveBindingInDeclaration(scope.init, name);
   }
 
   if (
     isForInOrOfStatement(scope) &&
-    isVariableDeclaration(scope.left) &&
+    is(scope.left, "VariableDeclaration") &&
     resolveBindingInDeclaration(scope.left, name) !== undefined
   ) {
     // Loop variables receive a new runtime binding per iteration and are never static constants.
     return { kind: "non-const" };
   }
 
-  if (isCatchClause(scope) && patternBindsName(scope.param, name)) {
+  if (is(scope, "CatchClause") && patternBindsName(scope.param, name)) {
     return { kind: "non-const" };
   }
 
   if (
-    (isFunctionDeclaration(scope) || isFunctionNode(scope)) &&
+    (is(scope, "FunctionDeclaration") || isFunctionNode(scope)) &&
     (scope.params.some((param) => patternBindsName(param, name)) ||
-      (isFunctionExpression(scope) && scope.id?.name === name))
+      (is(scope, "FunctionExpression") && scope.id?.name === name))
   ) {
     return { kind: "non-const" };
   }
@@ -1285,12 +809,10 @@ function evaluateBinaryNumber(operator: string, left: number, right: number): nu
 }
 
 function evaluateIdentifierNumber(
-  name: string,
-  contextNode: AstNode,
-  cache: Map<VariableDeclarator, number | undefined>,
-  visiting: Set<VariableDeclarator>
+  node: NodeOf<"Identifier">,
+  cache: Map<VariableDeclarator, number | undefined>
 ): number | undefined {
-  const declarator = resolveConstDeclarator(name, contextNode);
+  const declarator = resolveConstDeclarator(node.name, node);
 
   if (declarator === undefined || declarator.init === null) {
     return undefined;
@@ -1300,13 +822,9 @@ function evaluateIdentifierNumber(
     return cache.get(declarator);
   }
 
-  if (visiting.has(declarator)) {
-    return undefined;
-  }
-
-  visiting.add(declarator);
-  const value = evaluateStaticNumber(declarator.init, declarator.init, cache, visiting);
-  visiting.delete(declarator);
+  // A cyclic initializer reads this placeholder instead of recursing.
+  cache.set(declarator, undefined);
+  const value = evaluateStaticNumber(declarator.init, cache);
   cache.set(declarator, value);
 
   return value;
@@ -1314,9 +832,7 @@ function evaluateIdentifierNumber(
 
 function evaluateStaticNumber(
   node: AstNode | undefined,
-  contextNode: AstNode,
-  cache: Map<VariableDeclarator, number | undefined>,
-  visiting = new Set<VariableDeclarator>()
+  cache: Map<VariableDeclarator, number | undefined>
 ): number | undefined {
   if (node === undefined) {
     return undefined;
@@ -1324,23 +840,26 @@ function evaluateStaticNumber(
 
   const unwrapped = unwrapExpression(node);
 
-  if (isLiteral(unwrapped) && isNumber(unwrapped.value) && Number.isFinite(unwrapped.value)) {
+  if (is(unwrapped, "Literal") && isNumber(unwrapped.value) && Number.isFinite(unwrapped.value)) {
     return unwrapped.value;
   }
 
-  if (isIdentifier(unwrapped)) {
-    return evaluateIdentifierNumber(unwrapped.name, contextNode, cache, visiting);
+  if (is(unwrapped, "Identifier")) {
+    return evaluateIdentifierNumber(unwrapped, cache);
   }
 
-  if (isUnaryExpression(unwrapped) && (unwrapped.operator === "+" || unwrapped.operator === "-")) {
-    const operand = evaluateStaticNumber(unwrapped.argument, contextNode, cache, visiting);
+  if (
+    is(unwrapped, "UnaryExpression") &&
+    (unwrapped.operator === "+" || unwrapped.operator === "-")
+  ) {
+    const operand = evaluateStaticNumber(unwrapped.argument, cache);
 
     return operand === undefined ? undefined : unwrapped.operator === "-" ? -operand : operand;
   }
 
-  if (isBinaryExpression(unwrapped)) {
-    const left = evaluateStaticNumber(unwrapped.left, contextNode, cache, visiting);
-    const right = evaluateStaticNumber(unwrapped.right, contextNode, cache, visiting);
+  if (is(unwrapped, "BinaryExpression")) {
+    const left = evaluateStaticNumber(unwrapped.left, cache);
+    const right = evaluateStaticNumber(unwrapped.right, cache);
 
     if (left === undefined || right === undefined) {
       return undefined;
@@ -1363,19 +882,19 @@ function isAwaitedOrReturned(node: AstNode): boolean {
     ({ parent } = parent);
   }
 
-  if (isAwaitExpression(parent) && parent.argument === current) {
+  if (is(parent, "AwaitExpression") && parent.argument === current) {
     return true;
   }
 
-  if (isReturnStatement(parent) && parent.argument === current) {
+  if (is(parent, "ReturnStatement") && parent.argument === current) {
     return true;
   }
 
-  return isArrowFunctionExpression(parent) && parent.body === current;
+  return is(parent, "ArrowFunctionExpression") && parent.body === current;
 }
 
 function singleBodyExpression(body: AstNode): AstNode | undefined {
-  if (!isBlockStatement(body)) {
+  if (!is(body, "BlockStatement")) {
     return body;
   }
 
@@ -1385,11 +904,11 @@ function singleBodyExpression(body: AstNode): AstNode | undefined {
 
   const [statement] = body.body;
 
-  if (isExpressionStatement(statement)) {
+  if (is(statement, "ExpressionStatement")) {
     return statement.expression;
   }
 
-  if (isReturnStatement(statement) && statement.argument !== null) {
+  if (is(statement, "ReturnStatement") && statement.argument !== null) {
     return statement.argument;
   }
 
@@ -1399,7 +918,7 @@ function singleBodyExpression(body: AstNode): AstNode | undefined {
 function stripVoid(node: AstNode): AstNode {
   const unwrapped = unwrapExpression(node);
 
-  return isUnaryExpression(unwrapped) && unwrapped.operator === "void"
+  return is(unwrapped, "UnaryExpression") && unwrapped.operator === "void"
     ? unwrapExpression(unwrapped.argument)
     : unwrapped;
 }
@@ -1413,16 +932,16 @@ function isTimersPromisesSetTimeout(
     return true;
   }
 
-  if (!isMemberExpression(callee) || memberPropertyName(callee) !== "setTimeout") {
+  if (!is(callee, "MemberExpression") || memberPropertyName(callee) !== "setTimeout") {
     return false;
   }
 
   const object = unwrapExpression(callee.object);
 
   return (
-    isMemberExpression(object) &&
+    is(object, "MemberExpression") &&
     memberPropertyName(object) === "promises" &&
-    isIdentifier(object.object) &&
+    is(object.object, "Identifier") &&
     timersBindings.namespaces.has(object.object.name)
   );
 }
@@ -1436,7 +955,7 @@ function classifyCallbackSetTimeout(
 ): CallbackSetTimeoutKind | undefined {
   const unwrapped = unwrapExpression(callee);
 
-  if (isIdentifier(unwrapped)) {
+  if (is(unwrapped, "Identifier")) {
     if (timersBindings.named.get(unwrapped.name) === "setTimeout") {
       return "timers-module";
     }
@@ -1448,13 +967,13 @@ function classifyCallbackSetTimeout(
     return undefined;
   }
 
-  if (!isMemberExpression(unwrapped) || memberPropertyName(unwrapped) !== "setTimeout") {
+  if (!is(unwrapped, "MemberExpression") || memberPropertyName(unwrapped) !== "setTimeout") {
     return undefined;
   }
 
   const object = unwrapExpression(unwrapped.object);
 
-  if (!isIdentifier(object)) {
+  if (!is(object, "Identifier")) {
     return undefined;
   }
 
@@ -1472,7 +991,7 @@ function classifyCallbackSetTimeout(
 function invokesResolve(callback: AstNode, resolveName: string): boolean {
   const unwrapped = unwrapExpression(callback);
 
-  if (isIdentifier(unwrapped)) {
+  if (is(unwrapped, "Identifier")) {
     return unwrapped.name === resolveName;
   }
 
@@ -1488,23 +1007,27 @@ function invokesResolve(callback: AstNode, resolveName: string): boolean {
 
   const inner = stripVoid(bodyExpression);
 
-  return isCallExpression(inner) && isIdentifier(inner.callee) && inner.callee.name === resolveName;
+  return (
+    is(inner, "CallExpression") &&
+    is(inner.callee, "Identifier") &&
+    inner.callee.name === resolveName
+  );
 }
 
 function rootCalleeName(callee: AstNode): string | undefined {
   let current = unwrapExpression(callee);
 
   while (true) {
-    if (isIdentifier(current)) {
+    if (is(current, "Identifier")) {
       return current.name;
     }
 
-    if (isMemberExpression(current)) {
+    if (is(current, "MemberExpression")) {
       current = unwrapExpression(current.object);
       continue;
     }
 
-    if (isCallExpression(current)) {
+    if (is(current, "CallExpression")) {
       current = unwrapExpression(current.callee);
       continue;
     }
@@ -1513,18 +1036,18 @@ function rootCalleeName(callee: AstNode): string | undefined {
   }
 }
 
-function isUseFakeTimersMember(node: AstNode): boolean {
+function isRunnerUtilityMember(node: AstNode, name: string): boolean {
   const unwrapped = unwrapExpression(node);
 
   return (
-    isMemberExpression(unwrapped) &&
-    isIdentifier(unwrapped.object) &&
+    is(unwrapped, "MemberExpression") &&
+    is(unwrapped.object, "Identifier") &&
     RESET_MODULES_OWNERS.has(unwrapped.object.name) &&
-    memberPropertyName(unwrapped) === "useFakeTimers"
+    memberPropertyName(unwrapped) === name
   );
 }
 
-function arrayIncludesLiteral(array: ArrayExpression, expected: string): boolean {
+function arrayIncludesLiteral(array: ESTree.ArrayExpression, expected: string): boolean {
   return array.elements.some((element) => {
     if (element === null) {
       return false;
@@ -1532,12 +1055,12 @@ function arrayIncludesLiteral(array: ArrayExpression, expected: string): boolean
 
     const unwrappedElement = unwrapExpression(element);
 
-    return isLiteral(unwrappedElement) && unwrappedElement.value === expected;
+    return is(unwrappedElement, "Literal") && unwrappedElement.value === expected;
   });
 }
 
 function fakeTimersCallFakesSetTimeout(node: CallExpression): boolean {
-  if (!isUseFakeTimersMember(node.callee)) {
+  if (!isRunnerUtilityMember(node.callee, "useFakeTimers")) {
     return false;
   }
 
@@ -1549,14 +1072,14 @@ function fakeTimersCallFakesSetTimeout(node: CallExpression): boolean {
 
   const unwrappedConfig = unwrapExpression(configArg);
 
-  if (!isObjectExpression(unwrappedConfig)) {
+  if (!is(unwrappedConfig, "ObjectExpression")) {
     return true;
   }
 
   let fakesSetTimeout = true;
 
   for (const property of unwrappedConfig.properties) {
-    if (!isProperty(property)) {
+    if (!is(property, "Property")) {
       continue;
     }
 
@@ -1568,7 +1091,7 @@ function fakeTimersCallFakesSetTimeout(node: CallExpression): boolean {
 
     const value = unwrapExpression(property.value);
 
-    if (!isArrayExpression(value)) {
+    if (!is(value, "ArrayExpression")) {
       continue;
     }
 
@@ -1589,32 +1112,23 @@ function expressionEnablesFakeSetTimeout(node: AstNode | null | undefined): bool
 
   const unwrapped = unwrapExpression(node);
 
-  if (isCallExpression(unwrapped)) {
+  if (is(unwrapped, "CallExpression")) {
     if (fakeTimersCallFakesSetTimeout(unwrapped)) {
       return true;
     }
 
-    const rootName = rootCalleeName(unwrapped.callee);
-
-    if (
-      rootName !== undefined &&
-      (TEST_CASE_CALL_NAMES.has(rootName) || SUITE_CALL_NAMES.has(rootName))
-    ) {
-      return false;
-    }
-
-    if (isMemberExpression(unwrapped.callee)) {
+    if (is(unwrapped.callee, "MemberExpression")) {
       return expressionEnablesFakeSetTimeout(unwrapped.callee.object);
     }
 
     return false;
   }
 
-  if (isAwaitExpression(unwrapped)) {
+  if (is(unwrapped, "AwaitExpression")) {
     return expressionEnablesFakeSetTimeout(unwrapped.argument);
   }
 
-  if (isSequenceExpression(unwrapped)) {
+  if (is(unwrapped, "SequenceExpression")) {
     return unwrapped.expressions.some((item) => expressionEnablesFakeSetTimeout(item));
   }
 
@@ -1626,22 +1140,22 @@ function statementEnablesFakeSetTimeout(statement: AstNode | null | undefined): 
     return false;
   }
 
-  if (isExpressionStatement(statement)) {
+  if (is(statement, "ExpressionStatement")) {
     return expressionEnablesFakeSetTimeout(statement.expression);
   }
 
-  if (isBlockStatement(statement)) {
+  if (is(statement, "BlockStatement")) {
     return statement.body.some((item) => statementEnablesFakeSetTimeout(item));
   }
 
-  if (isIfStatement(statement)) {
+  if (is(statement, "IfStatement")) {
     return (
       statementEnablesFakeSetTimeout(statement.consequent) ||
       statementEnablesFakeSetTimeout(statement.alternate)
     );
   }
 
-  if (isTryStatement(statement)) {
+  if (is(statement, "TryStatement")) {
     return (
       statementEnablesFakeSetTimeout(statement.block) ||
       statementEnablesFakeSetTimeout(statement.handler?.body) ||
@@ -1649,23 +1163,23 @@ function statementEnablesFakeSetTimeout(statement: AstNode | null | undefined): 
     );
   }
 
-  if (isSwitchStatement(statement)) {
+  if (is(statement, "SwitchStatement")) {
     return statement.cases.some((switchCase) =>
       switchCase.consequent.some((item) => statementEnablesFakeSetTimeout(item))
     );
   }
 
   if (
-    isForStatement(statement) ||
+    is(statement, "ForStatement") ||
     isForInOrOfStatement(statement) ||
-    isWhileStatement(statement) ||
-    isDoWhileStatement(statement) ||
-    isLabeledStatement(statement)
+    is(statement, "WhileStatement") ||
+    is(statement, "DoWhileStatement") ||
+    is(statement, "LabeledStatement")
   ) {
     return statementEnablesFakeSetTimeout(statement.body);
   }
 
-  if (isReturnStatement(statement)) {
+  if (is(statement, "ReturnStatement")) {
     return expressionEnablesFakeSetTimeout(statement.argument);
   }
 
@@ -1673,19 +1187,19 @@ function statementEnablesFakeSetTimeout(statement: AstNode | null | undefined): 
 }
 
 function functionBodyEnablesFakeSetTimeout(body: AstNode): boolean {
-  return isBlockStatement(body)
+  return is(body, "BlockStatement")
     ? statementEnablesFakeSetTimeout(body)
     : expressionEnablesFakeSetTimeout(body);
 }
 
 function setupHookEnablesFakeSetTimeout(statement: AstNode): boolean {
-  if (!isExpressionStatement(statement)) {
+  if (!is(statement, "ExpressionStatement")) {
     return false;
   }
 
   const expression = unwrapExpression(statement.expression);
 
-  if (!isCallExpression(expression)) {
+  if (!is(expression, "CallExpression")) {
     return false;
   }
 
@@ -1696,7 +1210,7 @@ function setupHookEnablesFakeSetTimeout(statement: AstNode): boolean {
   }
 
   return expression.arguments.some((argument) => {
-    if (isUseFakeTimersMember(argument)) {
+    if (isRunnerUtilityMember(argument, "useFakeTimers")) {
       return true;
     }
 
@@ -1711,48 +1225,22 @@ function suiteStatementsEnableFakeSetTimeout(statements: readonly AstNode[]): bo
   );
 }
 
-function cachedBodyFakeSetTimeout(body: AstNode, cache: Map<AstNode, boolean>): boolean {
-  const cached = cache.get(body);
-
-  if (cached !== undefined) {
-    return cached;
-  }
-
-  const value = functionBodyEnablesFakeSetTimeout(body);
-  cache.set(body, value);
-
-  return value;
-}
-
-function cachedSuiteFakeSetTimeout(
-  scopeNode: AstNode,
-  statements: readonly AstNode[],
-  cache: Map<AstNode, boolean>
-): boolean {
-  const cached = cache.get(scopeNode);
-
-  if (cached !== undefined) {
-    return cached;
-  }
-
-  const value = suiteStatementsEnableFakeSetTimeout(statements);
-  cache.set(scopeNode, value);
-
-  return value;
-}
-
-function isUnderFakeSetTimeout(node: AstNode, cache: Map<AstNode, boolean>): boolean {
+function isUnderFakeSetTimeout(node: AstNode): boolean {
   let current = node;
   let { parent } = node;
 
   while (parent !== null && parent !== undefined) {
-    if (isFunctionNode(current) && isCallExpression(parent) && parent.arguments.includes(current)) {
+    if (
+      isFunctionNode(current) &&
+      is(parent, "CallExpression") &&
+      parent.arguments.includes(current)
+    ) {
       const name = rootCalleeName(parent.callee);
 
       if (
         name !== undefined &&
         TEST_CASE_CALL_NAMES.has(name) &&
-        cachedBodyFakeSetTimeout(current.body, cache)
+        functionBodyEnablesFakeSetTimeout(current.body)
       ) {
         return true;
       }
@@ -1760,12 +1248,12 @@ function isUnderFakeSetTimeout(node: AstNode, cache: Map<AstNode, boolean>): boo
       if (
         name !== undefined &&
         SUITE_CALL_NAMES.has(name) &&
-        isBlockStatement(current.body) &&
-        cachedSuiteFakeSetTimeout(current.body, current.body.body, cache)
+        is(current.body, "BlockStatement") &&
+        suiteStatementsEnableFakeSetTimeout(current.body.body)
       ) {
         return true;
       }
-    } else if (isProgram(parent) && cachedSuiteFakeSetTimeout(parent, parent.body, cache)) {
+    } else if (is(parent, "Program") && suiteStatementsEnableFakeSetTimeout(parent.body)) {
       return true;
     }
 
@@ -1781,15 +1269,15 @@ function isInsideLoop(node: AstNode): boolean {
   let current = node.parent;
 
   while (current !== null && current !== undefined) {
-    if (isFunctionDeclaration(current) || isFunctionNode(current)) {
+    if (is(current, "FunctionDeclaration") || isFunctionNode(current)) {
       return false;
     }
 
-    if (isWhileStatement(current) || isDoWhileStatement(current)) {
+    if (is(current, "WhileStatement") || is(current, "DoWhileStatement")) {
       return true;
     }
 
-    if (isForStatement(current) && child !== current.init) {
+    if (is(current, "ForStatement") && child !== current.init) {
       return true;
     }
 
@@ -1807,15 +1295,14 @@ function isInsideLoop(node: AstNode): boolean {
 interface PromiseSleepMatch {
   readonly delayArgument: AstNode | undefined;
   readonly isGlobalTimer: boolean;
-  readonly timerCall: CallExpression;
 }
 
 function matchPromiseSleep(
-  node: NewExpression,
+  node: ESTree.NewExpression,
   timersBindings: ModuleBindings,
   timersPromisesBindings: ModuleBindings
 ): PromiseSleepMatch | undefined {
-  if (!isIdentifier(node.callee) || node.callee.name !== "Promise") {
+  if (!is(node.callee, "Identifier") || node.callee.name !== "Promise") {
     return undefined;
   }
 
@@ -1827,7 +1314,7 @@ function matchPromiseSleep(
 
   const [firstParam] = executor.params;
 
-  if (!isIdentifier(firstParam)) {
+  if (!is(firstParam, "Identifier")) {
     return undefined;
   }
 
@@ -1839,7 +1326,7 @@ function matchPromiseSleep(
 
   const inner = stripVoid(bodyExpression);
 
-  if (!isCallExpression(inner)) {
+  if (!is(inner, "CallExpression")) {
     return undefined;
   }
 
@@ -1859,7 +1346,7 @@ function matchPromiseSleep(
     return undefined;
   }
 
-  return { delayArgument, isGlobalTimer: timerKind === "global", timerCall: inner };
+  return { delayArgument, isGlobalTimer: timerKind === "global" };
 }
 
 function reportLoopSleep(context: RuleContext, node: AstNode): void {
@@ -1890,7 +1377,7 @@ function checkSleepCall(
     return;
   }
 
-  const ms = evaluateStaticNumber(delayArgument, node, constValueCache);
+  const ms = evaluateStaticNumber(delayArgument, constValueCache);
 
   if (ms !== undefined && ms > maxMs) {
     reportFixedSleep(context, node, ms, maxMs);
@@ -1899,8 +1386,8 @@ function checkSleepCall(
 
 function isBunMethodCall(callee: AstNode, methodName: string): boolean {
   return (
-    isMemberExpression(callee) &&
-    isIdentifier(callee.object) &&
+    is(callee, "MemberExpression") &&
+    is(callee.object, "Identifier") &&
     callee.object.name === "Bun" &&
     memberPropertyName(callee) === methodName
   );
@@ -1910,15 +1397,17 @@ const noTestSleep: Rule = {
   create(context) {
     const maxMs = readMaxSleepMs(context.options);
     const constValueCache = new Map<VariableDeclarator, number | undefined>();
-    const fakeTimersCache = new Map<AstNode, boolean>();
-    let timersBindings: ModuleBindings = { named: new Map(), namespaces: new Set() };
-    let timersPromisesBindings: ModuleBindings = { named: new Map(), namespaces: new Set() };
+    const timersBindings = collectModuleBindings(context, (source) => TIMERS_MODULES.has(source));
+
+    const timersPromisesBindings = collectModuleBindings(context, (source) =>
+      TIMERS_PROMISES_MODULES.has(source)
+    );
 
     return {
       CallExpression(node) {
         const { callee } = node;
 
-        if (isMemberExpression(callee) && memberPropertyName(callee) === "waitForTimeout") {
+        if (is(callee, "MemberExpression") && memberPropertyName(callee) === "waitForTimeout") {
           context.report({
             message:
               "Do not use `waitForTimeout(...)` in tests. Wait on a condition with `expect.poll`, locator auto-waiting, or Playwright web-first assertions.",
@@ -1941,7 +1430,7 @@ const noTestSleep: Rule = {
         const isAsyncSleepCall =
           isBunMethodCall(callee, "sleep") ||
           isTimersPromisesSetTimeout(callee, timersPromisesBindings, timersBindings) ||
-          (isIdentifier(callee) && DIRECT_SLEEP_NAMES.has(callee.name));
+          (is(callee, "Identifier") && DIRECT_SLEEP_NAMES.has(callee.name));
 
         if (isAsyncSleepCall) {
           checkSleepCall(context, node, node.arguments[0], maxMs, constValueCache);
@@ -1958,27 +1447,11 @@ const noTestSleep: Rule = {
           return;
         }
 
-        if (match.isGlobalTimer && isUnderFakeSetTimeout(node, fakeTimersCache)) {
+        if (match.isGlobalTimer && isUnderFakeSetTimeout(node)) {
           return;
         }
 
-        if (isInsideLoop(node)) {
-          reportLoopSleep(context, node);
-
-          return;
-        }
-
-        const ms = evaluateStaticNumber(match.delayArgument, match.timerCall, constValueCache);
-
-        if (ms !== undefined && ms > maxMs) {
-          reportFixedSleep(context, node, ms, maxMs);
-        }
-      },
-      Program(node) {
-        timersBindings = collectModuleBindings(node, (source) => TIMERS_MODULES.has(source));
-        timersPromisesBindings = collectModuleBindings(node, (source) =>
-          TIMERS_PROMISES_MODULES.has(source)
-        );
+        checkSleepCall(context, node, match.delayArgument, maxMs, constValueCache);
       }
     };
   },
@@ -2000,17 +1473,6 @@ const noTestSleep: Rule = {
   }
 };
 
-function isResetModulesMember(node: AstNode): boolean {
-  const unwrapped = unwrapExpression(node);
-
-  return (
-    isMemberExpression(unwrapped) &&
-    isIdentifier(unwrapped.object) &&
-    RESET_MODULES_OWNERS.has(unwrapped.object.name) &&
-    memberPropertyName(unwrapped) === "resetModules"
-  );
-}
-
 function isPerTestHookCall(node: CallExpression): boolean {
   const name = calleeName(node.callee);
 
@@ -2024,7 +1486,7 @@ function isInsidePerTestHook(node: AstNode): boolean {
   while (parent !== null && parent !== undefined) {
     if (
       isFunctionNode(current) &&
-      isCallExpression(parent) &&
+      is(parent, "CallExpression") &&
       isPerTestHookCall(parent) &&
       parent.arguments.includes(current)
     ) {
@@ -2047,7 +1509,7 @@ const noResetModulesInHooks: Rule = {
       CallExpression(node) {
         if (isPerTestHookCall(node)) {
           for (const argument of node.arguments) {
-            if (isResetModulesMember(argument)) {
+            if (isRunnerUtilityMember(argument, "resetModules")) {
               context.report({ message: RESET_MODULES_MESSAGE, node: argument });
             }
           }
@@ -2055,7 +1517,7 @@ const noResetModulesInHooks: Rule = {
           return;
         }
 
-        if (isResetModulesMember(node.callee) && isInsidePerTestHook(node)) {
+        if (isRunnerUtilityMember(node.callee, "resetModules") && isInsidePerTestHook(node)) {
           context.report({ message: RESET_MODULES_MESSAGE, node });
         }
       }
