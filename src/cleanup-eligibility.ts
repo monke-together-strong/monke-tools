@@ -173,6 +173,8 @@ export function createCleanupEvidenceCache() {
   return {
     commitPullRequests: new Map<string, Promise<CommitPullRequestEvidence[] | null>>(),
     defaultHistories: new Map<string, Promise<DefaultHistory | null>>(),
+    /** Source checkouts with a failed GitHub request. A decision can hide the failure. */
+    failedSources: new Set<string>(),
     repositories: new Map<string, Promise<RepositoryInspection>>()
   };
 }
@@ -560,7 +562,7 @@ export async function collectCleanupEvidence(
   let repository = cache.repositories.get(cacheKey);
 
   if (!repository) {
-    repository = inspectRepository(readOnly, candidate.sourceRoot, repositoryName);
+    repository = inspectRepository(readOnly, candidate.sourceRoot, repositoryName, cache);
     cache.repositories.set(cacheKey, repository);
   }
 
@@ -588,7 +590,8 @@ export async function collectCleanupEvidence(
       readOnly,
       candidate.sourceRoot,
       snapshot.head,
-      snapshot.repository
+      snapshot.repository,
+      cache
     );
 
     if (allowsDetached(candidate) && snapshot.ancestorOfDefault !== true) {
@@ -1010,7 +1013,31 @@ class GitHubNotFoundError extends GitHubEvidenceError {
   }
 }
 
-async function github(runtime: Runtime, sourceRoot: string, endpoint: string, paginate = false) {
+async function github(
+  runtime: Runtime,
+  sourceRoot: string,
+  cache: CleanupEvidenceCache,
+  endpoint: string,
+  paginate = false
+) {
+  try {
+    return await requestGitHub(runtime, sourceRoot, endpoint, paginate);
+  } catch (cause) {
+    // A missing result is an answer; asking again cannot improve it.
+    if (!(cause instanceof GitHubNotFoundError)) {
+      cache.failedSources.add(sourceRoot);
+    }
+
+    throw cause;
+  }
+}
+
+async function requestGitHub(
+  runtime: Runtime,
+  sourceRoot: string,
+  endpoint: string,
+  paginate: boolean
+) {
   const result = await runtime.execAsync(
     "gh",
     ["api", endpoint, "--hostname", "github.com", ...(paginate ? ["--paginate", "--slurp"] : [])],
@@ -1057,10 +1084,13 @@ export function readRepositoryName(runtime: Runtime, sourceRoot: string) {
 async function inspectRepository(
   runtime: Runtime,
   sourceRoot: string,
-  name: string
+  name: string,
+  cache: CleanupEvidenceCache
 ): Promise<RepositoryInspection> {
   try {
-    const metadata = RepositorySchema.parse(await github(runtime, sourceRoot, `repos/${name}`));
+    const metadata = RepositorySchema.parse(
+      await github(runtime, sourceRoot, cache, `repos/${name}`)
+    );
 
     if (metadata.full_name.toLowerCase() !== name.toLowerCase()) {
       return {
@@ -1073,9 +1103,10 @@ async function inspectRepository(
       github(
         runtime,
         sourceRoot,
+        cache,
         `repos/${name}/git/ref/heads/${encodeURIComponent(metadata.default_branch)}`
       ),
-      github(runtime, sourceRoot, `repos/${name}/pulls?state=all&per_page=100`, true)
+      github(runtime, sourceRoot, cache, `repos/${name}/pulls?state=all&per_page=100`, true)
     ]);
 
     return {
@@ -1098,7 +1129,8 @@ async function inspectAncestry(
   runtime: Runtime,
   sourceRoot: string,
   head: string,
-  repository: CleanupRepositoryEvidence
+  repository: CleanupRepositoryEvidence,
+  cache: CleanupEvidenceCache
 ): Promise<boolean | null> {
   try {
     const result = await runtime.execAsync(
@@ -1126,6 +1158,7 @@ async function inspectAncestry(
         await github(
           runtime,
           sourceRoot,
+          cache,
           `repos/${repository.name}/compare/${head}...${repository.defaultHead}`
         )
       );
@@ -1155,6 +1188,7 @@ async function inspectCommitPullRequests(
     const pages = await github(
       runtime,
       sourceRoot,
+      cache,
       `repos/${repository.name}/commits/${head}/pulls?per_page=100`,
       true
     );
@@ -1170,14 +1204,17 @@ async function inspectCommitPullRequests(
         const ancestorOfDefault =
           pr.merge_commit_sha === null
             ? null
-            : await inspectAncestry(runtime, sourceRoot, pr.merge_commit_sha, repository);
+            : await inspectAncestry(runtime, sourceRoot, pr.merge_commit_sha, repository, cache);
 
         const headContainsCurrent =
           ancestorOfDefault === true && pr.head.sha !== head
-            ? (await inspectAncestry(runtime, sourceRoot, head, {
-                ...repository,
-                defaultHead: pr.head.sha
-              })) === true
+            ? (await inspectAncestry(
+                runtime,
+                sourceRoot,
+                head,
+                { ...repository, defaultHead: pr.head.sha },
+                cache
+              )) === true
             : false;
 
         const mergeTree =

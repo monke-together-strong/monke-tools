@@ -1,7 +1,9 @@
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 
-import { RECENT_WORKTREE_MS } from "./cleanup-eligibility.ts";
-import { cleanupOrdinaryWorktrees } from "./cleanup-ordinary.ts";
+import { createCleanupEvidenceCache, RECENT_WORKTREE_MS } from "./cleanup-eligibility.ts";
+import type { CleanupEvidenceCache } from "./cleanup-eligibility.ts";
+import { cleanupOrdinaryWorktrees, previewOrdinaryWorktrees } from "./cleanup-ordinary.ts";
 import { readOnlyCleanupRuntime } from "./cleanup-reads.ts";
 import { errorMessage, MonkeError, ThrownValueSchema } from "./errors.ts";
 import { resolveRepoContext } from "./git.ts";
@@ -62,14 +64,19 @@ export async function runCleanup(runtime: Runtime, options: CleanupOptions) {
 
   try {
     if (options.dryRun) {
-      inventory = await inspectSessionCleanup(runtime, home, [...knownSources], inspectionOptions);
+      // A dry run changes nothing, so its Sessions and Ordinary worktrees share evidence.
+      const evidence = createCleanupEvidenceCache();
+      inventory = await inspectSessionCleanup(runtime, home, [...knownSources], {
+        ...inspectionOptions,
+        evidence
+      });
       validateInputs(inventory);
 
       for (const row of inventory.sessions) {
         sessions.push(reportSession(row, { outcome: "not-attempted" }, true, runtime.cwd));
       }
 
-      await ordinary(inventory);
+      await ordinary(inventory, { evidence });
     } else {
       await withGlobalLockAsync(home, async (lock) => {
         inventory = await inspectSessionCleanup(runtime, home, [...knownSources], {
@@ -79,7 +86,7 @@ export async function runCleanup(runtime: Runtime, options: CleanupOptions) {
         validateInputs(inventory);
         assertGlobalSafety(lock, inventory);
         await executeInventory(runtime, home, lock, inventory, sessions, options);
-        await ordinary(inventory, lock);
+        await ordinary(inventory, { lock });
       });
     }
   } catch (cause) {
@@ -198,7 +205,10 @@ function prepareCleanup(runtime: Runtime, options: CleanupOptions) {
     }
   };
 
-  const ordinary = async (inventory: Inventory, lock?: OperationLock) => {
+  const ordinary = async (
+    inventory: Inventory,
+    mode: { evidence: CleanupEvidenceCache } | { lock: OperationLock }
+  ) => {
     if (!options.includeUnowned) {
       return;
     }
@@ -209,17 +219,15 @@ function prepareCleanup(runtime: Runtime, options: CleanupOptions) {
         targets?.some((target) => samePath(target, repo.worktreePath))
     );
 
-    const results = await cleanupOrdinaryWorktrees(
-      runtime,
-      home,
-      selected,
-      {
-        ...options,
-        // Failed discovery still leaves known ownership that removal must recheck.
-        sourceRoots: [...inventory.sourceRoots, ...inventory.unavailableSources]
-      },
-      lock
-    );
+    const ordinaryOptions = {
+      recoveryCommand: options.recoveryCommand,
+      // Failed discovery still leaves known ownership that removal must recheck.
+      sourceRoots: [...inventory.sourceRoots, ...inventory.unavailableSources]
+    };
+
+    const results = await ("lock" in mode
+      ? cleanupOrdinaryWorktrees(runtime, home, selected, ordinaryOptions, mode.lock)
+      : previewOrdinaryWorktrees(runtime, home, selected, ordinaryOptions, mode.evidence));
 
     inventory.unownedWorktrees = inventory.unownedWorktrees.map(
       (repo) => results.find((result) => result.worktreePath === repo.worktreePath) ?? repo
@@ -259,6 +267,20 @@ async function executeInventory(
   options: CleanupOptions
 ) {
   for (const original of inventory.sessions) {
+    if (original.decision.status === "ineligible" && ownershipUnchanged(home, lock, original)) {
+      const report = reportSession(original, { outcome: "not-attempted" }, false, runtime.cwd);
+
+      const githubFailed = original.snapshot.members.some((member) =>
+        inventory.failedSources.has(member.sourceRoot)
+      );
+
+      // Reusing a definite "ineligible" can only keep more. A failed check is worth another try.
+      if (!githubFailed && !report.inspectionFailed) {
+        sessions.push(report);
+        continue;
+      }
+    }
+
     // oxlint-disable-next-line no-await-in-loop -- Earlier Cleanup commands may change later Sessions, Git refs, or provider evidence.
     const fresh = await inspectSessionCleanup(runtime, home, [], {
       archiveUntracked: options.archiveUntracked,
@@ -413,6 +435,27 @@ function summarizeCleanup(report: CleanupReport & { summary: ReturnType<typeof c
   ].filter((note) => note !== null);
 
   return `Inspected ${quantity(report.summary.sourcesInspected, "Source checkout")}, ${quantity(report.summary.registeredWorktrees, "registered worktree")}, ${quantity(sessions.length, "Session")}${parts.length > 0 ? `: ${parts.join(", ")}` : "."}${notes.length > 0 ? ` (${notes.join("; ")})` : ""}`;
+}
+
+/**
+ * An earlier Session's cleanup command can damage Session state. Later removals rely on that state
+ * to know what is owned, so any change needs a full inspection, which can stop Cleanup.
+ */
+function ownershipUnchanged(
+  home: string,
+  lock: OperationLock,
+  { snapshot, state }: Inventory["sessions"][number]
+) {
+  const { records } = scanSessionStates(home);
+
+  return (
+    lock.isHeld() &&
+    records.every((record) => record.state !== null) &&
+    records.some(
+      (record) =>
+        samePath(record.filePath, snapshot.filePath) && isDeepStrictEqual(record.state, state)
+    )
+  );
 }
 
 function assertGlobalSafety(lock: OperationLock, inventory: Inventory) {
