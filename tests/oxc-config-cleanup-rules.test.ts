@@ -8,6 +8,7 @@ const rawTempDirCalls = [
   'fs.mkdtempSync("/tmp/x-");',
   'nodeFs.mkdtemp("/tmp/x-", () => {});',
   'await fs.promises.mkdtemp("/tmp/x-");',
+  'await fsPromises.mkdtemp("/tmp/x-");',
   "effectFs.makeTempDirectory();"
 ];
 
@@ -16,6 +17,7 @@ const disposableLeaks = [
   'const leakedSync = createTempDirSync("f");',
   'const leakedProc = spawnManagedProcess("sleep", ["1"]);',
   'const leakedNative = mkdtempDisposableSync("/tmp/g-");',
+  'const leakedPromises = await promises.mkdtempDisposable("/tmp/i-");',
   'track(createTempDirSync("h"));'
 ];
 
@@ -67,7 +69,7 @@ spawn("sleep", ["1"], { detached: false });
 spawn("sleep", ["1"], { stdio: "ignore" });
 fixture({ detached: true });
 `,
-    "tests/disposable-using.test.ts": `import { mkdtempDisposableSync } from "node:fs";
+    "tests/disposable-using.test.ts": `import { mkdtempDisposableSync, promises } from "node:fs";
 import { createTempDir, createTempDirSync } from "@monke-together-strong/kit/temp";
 import { spawnManagedProcess } from "@monke-together-strong/kit/process";
 
@@ -84,9 +86,9 @@ const stack = new DisposableStack();
 stack.use(mkdtempDisposableSync("/tmp/d-"));
 
 ${disposableLeaks.join("\n")}
-export { leakedAsync, leakedNative, leakedProc, leakedSync, owned, ownedSync, proc };
+export { leakedAsync, leakedNative, leakedProc, leakedPromises, leakedSync, owned, ownedSync, proc };
 `,
-    "tests/raw-temp-dir.test.ts": `import fs, { mkdtempDisposableSync, mkdtempSync as rawTempDir } from "node:fs";
+    "tests/raw-temp-dir.test.ts": `import fs, { mkdtempDisposableSync, mkdtempSync as rawTempDir, promises as fsPromises } from "node:fs";
 import { mkdtemp } from "fs/promises";
 import * as nodeFs from "fs";
 declare const effectFs: any;

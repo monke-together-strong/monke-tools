@@ -626,8 +626,9 @@ function collectModuleBindings(
 }
 
 /**
- * Resolve the imported function name a call targets, for `name()`, `ns.name()`, and
- * `ns.promises.name()` shapes. Returns `undefined` when the callee is not bound to the module.
+ * Resolve the imported function name a call targets, for `name()`, `ns.name()`,
+ * `ns.promises.name()`, and `promises.name()` shapes, where `promises` is a named import. Returns
+ * `undefined` when the callee is not bound to the module.
  */
 function resolveImportedCallee(callee: AstNode, bindings: ModuleBindings): string | undefined {
   if (isIdentifier(callee)) {
@@ -645,7 +646,10 @@ function resolveImportedCallee(callee: AstNode, bindings: ModuleBindings): strin
     ({ object } = object);
   }
 
-  if (isIdentifier(object) && bindings.namespaces.has(object.name)) {
+  if (
+    isIdentifier(object) &&
+    (bindings.namespaces.has(object.name) || bindings.named.get(object.name) === "promises")
+  ) {
     return propertyName;
   }
 
