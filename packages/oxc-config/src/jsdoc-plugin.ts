@@ -6,7 +6,7 @@ type UpstreamContext = Parameters<UpstreamRule["create"]>[0];
 
 interface RuleContext extends UpstreamContext {
   readonly sourceCode: UpstreamContext["sourceCode"] & {
-    readonly getAllComments: () => readonly { readonly type: string; readonly value: string }[];
+    readonly getAllComments: () => readonly { readonly value: string }[];
   };
 }
 
@@ -18,19 +18,20 @@ if (!upstreamRule) {
 
 /**
  * Upstream looks up the JSDoc comment of every AST node, but reports only names inside JSDoc tags
- * and inline links. Skip the walk in files where no JSDoc comment has one.
+ * and inline links. Skip the walk in files where no JSDoc comment contains `@`.
  */
 const noUndefinedTypes = {
   ...upstreamRule,
   create(context: RuleContext) {
-    // Creating the visitor also reports invalid `settings.jsdoc`, so do it before skipping.
+    // Creating the visitor also reports invalid `structuredTags` settings, so do it before skipping.
     const visitor = upstreamRule.create(context);
 
-    const hasTag = context.sourceCode
+    // `checkUsedTypedefs` also reads line comments such as `//* @typedef`, so accept any comment type.
+    const mayHaveTag = context.sourceCode
       .getAllComments()
-      .some(({ type, value }) => type === "Block" && value.startsWith("*") && value.includes("@"));
+      .some(({ value }) => value.startsWith("*") && value.includes("@"));
 
-    return hasTag ? visitor : {};
+    return mayHaveTag ? visitor : {};
   }
 };
 
