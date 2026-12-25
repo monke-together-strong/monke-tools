@@ -11,6 +11,7 @@ import {
   provePendingWork
 } from "./cleanup-pending-work.ts";
 import type { PendingWork, PendingWorkProof } from "./cleanup-pending-work.ts";
+import { revParse } from "./git.ts";
 import { samePath } from "./path-identity.ts";
 import type { ExecResult, Runtime } from "./types.ts";
 import {
@@ -776,18 +777,18 @@ function inspectLocal(runtime: Runtime, candidate: CleanupCandidate) {
   }
 
   try {
-    const git = (args: string[]) =>
-      runtime.exec("git", args, { cwd: candidate.worktreePath }).stdout.trim();
-
-    const grafts = git(["rev-parse", "--path-format=absolute", "--git-path", "info/grafts"]);
+    const [grafts, head, branch] = revParse(runtime, candidate.worktreePath, [
+      ["--git-path", "info/grafts"],
+      ["HEAD"],
+      ["--abbrev-ref", "HEAD"]
+    ]);
 
     if (existsSync(grafts)) {
       throw new Error("Grafted history cannot prove cleanup eligibility");
     }
 
-    const branch = git(["rev-parse", "--abbrev-ref", "HEAD"]);
     local.branch = branch === "HEAD" ? null : branch;
-    local.head = OidSchema.parse(git(["rev-parse", "HEAD"]));
+    local.head = OidSchema.parse(head);
 
     if (!local.branch && !allowsDetached(candidate)) {
       local.localBlock = decision("ineligible", "detached-head");
@@ -829,8 +830,9 @@ type StructureMemo = { ok: true; result: ExecResult } | { error: unknown; ok: fa
 
 /**
  * Cache repository-structure reads (worktree listings, top-level and common-dir lookups) for one
- * collection pass. Branch, HEAD, status, and index reads stay live. Start with a fresh structure
- * cache for revalidation, and read directly from Git before removal.
+ * collection pass. Branch, HEAD, status, and index reads stay live: the lookups also carry a branch
+ * that identity checks ignore. Start with a fresh structure cache for revalidation, and read
+ * directly from Git before removal.
  */
 export function memoizeRepoStructure(runtime: Runtime): Runtime {
   const cache = new Map<string, StructureMemo>();
