@@ -92,10 +92,11 @@ function prepareGlobalInstructions(
 
   const filePath = resolveInstructionFile(destinationPath);
 
+  // Agents read these instructions from any folder, so a path to a guide has to be absolute.
   const body = readFileSync(
     path.join(options.guidanceSourceRoot, GLOBAL_INSTRUCTIONS_RELATIVE_PATH),
     "utf-8"
-  );
+  ).replaceAll("{{skills}}", () => path.join(path.resolve(options.guidanceSourceRoot), "skills"));
 
   const existingContent = existsSync(filePath) ? readFileSync(filePath, "utf-8") : "";
 
