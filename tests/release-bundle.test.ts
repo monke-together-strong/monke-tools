@@ -3,7 +3,7 @@ import { hash } from "node:crypto";
 import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   buildReleaseBundle,
@@ -377,6 +377,32 @@ describe("Release bundle verifier", () => {
     },
     RELEASE_BUNDLE_BUILD_TIMEOUT_MS
   );
+
+  it("reports the compiler message when the executable does not build", async () => {
+    const directory = makeTempDir("release-build-failure");
+    const entrypoint = path.join(directory, "index.ts");
+    writeFileSync(entrypoint, 'import "./missing.ts";\n', "utf-8");
+
+    const { build } = Bun;
+
+    // The real compiler runs with the production settings. Only the source it compiles is broken.
+    const compiler = vi
+      .spyOn(Bun, "build")
+      .mockImplementation(async (config) => await build({ ...config, entrypoints: [entrypoint] }));
+
+    try {
+      await expect(
+        buildReleaseBundle({
+          outputDirectory: directory,
+          platform: process.platform === "darwin" ? "macos-arm64" : "linux-x64",
+          sourceCommit: SOURCE_COMMIT,
+          version: RELEASE_VERSION
+        })
+      ).rejects.toThrow('bun build failed: Could not resolve: "./missing.ts"');
+    } finally {
+      compiler.mockRestore();
+    }
+  });
 });
 
 describe("Mainline Release selection", () => {
@@ -403,6 +429,8 @@ describe("Mainline Release selection", () => {
 
   it.each([
     { paths: ["src/index.ts"], relevant: true },
+    { paths: ["scripts/check-skill-links.ts"], relevant: true },
+    { paths: ["scripts/skill-summary.ts"], relevant: true },
     { paths: ["skills/codex/example/SKILL.md"], relevant: true },
     { paths: ["install.sh"], relevant: true },
     { paths: [".github/workflows/publish.yml"], relevant: true },
@@ -438,5 +466,70 @@ describe("Mainline Release selection", () => {
 
     expect(result.status).toBe(0);
     expect(result.stdout.trim()).toBe(String(relevant));
+  });
+
+  describe("since the last Release", () => {
+    function commitFile(repo: string, file: string) {
+      createFiles(repo, { [file]: "changed" });
+      git(repo, ["add", "."]);
+      git(repo, ["commit", "-m", `change ${file}`]);
+
+      return git(repo, ["rev-parse", "HEAD"]);
+    }
+
+    function isRelevant(repo: string, after: string) {
+      const result = spawnSync(
+        "bun",
+        ["run", "scripts/release-bundle.ts", "relevant", "--after", after],
+        {
+          cwd: path.resolve(import.meta.dirname, ".."),
+          encoding: "utf-8",
+          env: { ...process.env, GIT_DIR: path.join(repo, ".git") }
+        }
+      );
+
+      expect(result).toMatchObject({ status: 0, stderr: "" });
+
+      return result.stdout.trim();
+    }
+
+    it("selects a Release until the last one contains every release input change", () => {
+      const repo = createRepo(makeTempDir("release-catch-up"), { "initial.txt": "initial" });
+      const initial = git(repo, ["rev-parse", "HEAD"]);
+      const source = commitFile(repo, "src/index.ts");
+      const after = commitFile(repo, "README.md");
+
+      expect(isRelevant(repo, after)).toBe("true");
+
+      git(repo, ["tag", "monke-tools-v0.0.9", initial]);
+      expect(isRelevant(repo, after)).toBe("true");
+
+      git(repo, ["tag", "monke-tools-v0.0.10-rc.1", source]);
+      expect(isRelevant(repo, after)).toBe("true");
+
+      git(repo, ["tag", "monke-tools-v0.0.10", source]);
+      expect(isRelevant(repo, after)).toBe("false");
+    });
+
+    it("selects a lockfile change that follows an unreleased package change", () => {
+      const repo = createRepo(makeTempDir("release-lockfile"), { "initial.txt": "initial" });
+      git(repo, ["tag", "monke-tools-v0.0.9"]);
+
+      const packageChange = commitFile(repo, "packages/oxc-config/src/oxlint.ts");
+      expect(isRelevant(repo, packageChange)).toBe("false");
+
+      const lockfileChange = commitFile(repo, "bun.lock");
+      expect(isRelevant(repo, lockfileChange)).toBe("true");
+    });
+
+    it("selects a released commit again so a full re-run can recover a failed catalog update", () => {
+      const repo = createRepo(makeTempDir("release-rerun"), { "initial.txt": "initial" });
+      git(repo, ["tag", "monke-tools-v0.0.9"]);
+
+      const source = commitFile(repo, "src/index.ts");
+      git(repo, ["tag", "monke-tools-v0.0.10"]);
+
+      expect(isRelevant(repo, source)).toBe("true");
+    });
   });
 });
