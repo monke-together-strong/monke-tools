@@ -545,6 +545,24 @@ describe("Diff", () => {
       });
     });
 
+    it("asks for a base when a rebase lands on another branch during the check", async () => {
+      const { binDirectory, commit, parent, repoRoot, runDiff, setRef } = createFeatureCheckout();
+      const main = git(repoRoot, ["rev-parse", "main"]);
+      const rebased = commit("rebased feature", [parent]);
+      setRef("refs/heads/parent", parent);
+      setRef("refs/heads/feature", commit("feature", [main]));
+      installGitShim(binDirectory, {
+        afterCommand: {
+          args: "merge-base --all refs/heads/main HEAD",
+          occurrence: 1,
+          script: `git update-ref refs/heads/feature ${rebased}`
+        }
+      });
+
+      await expect(runDiff()).resolves.toStrictEqual({ launched: "", prompt: "Diff base" });
+      expect(git(repoRoot, ["rev-parse", "HEAD"])).toBe(rebased);
+    });
+
     it("runs the same number of Git processes however many branches exist", async () => {
       const { binDirectory, commit, root, runDiff, setRef } = createFeatureCheckout();
       const gitLog = installGitShim(binDirectory);

@@ -326,7 +326,8 @@ function hasCompetingBranchBase(
       [
         "merge-base",
         "--all",
-        head,
+        // Not `head`: a rebase may have moved the checkout since that was read.
+        "HEAD",
         defaultMergeBase,
         ...tips.slice(start, start + MERGE_BASE_TIP_LIMIT)
       ],
