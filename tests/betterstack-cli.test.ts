@@ -192,25 +192,34 @@ describe("Better Stack content I/O", () => {
     expect(result).toStrictEqual(expected);
   });
 
-  it.each([
-    { args: ["--env-file", "missing.env"], env: {}, label: "--env-file" },
-    { args: [], env: { BETTERSTACK_ENV_FILE: "missing.env" }, label: "BETTERSTACK_ENV_FILE" }
-  ])(
-    "rejects a missing file named by $label instead of using inherited credentials",
-    async ({ args, env }) => {
-      const result = await runWithEnv(
-        { ...env, BETTER_STACK_TOKEN: "inherited-token" },
-        ["source", "list", ...args],
-        { body: '{"data":[]}' }
-      );
+  it("rejects a missing --env-file instead of using inherited credentials", async () => {
+    const result = await runWithEnv(
+      { BETTER_STACK_TOKEN: "inherited-token" },
+      ["source", "list", "--env-file", "missing.env"],
+      { body: '{"data":[]}' }
+    );
 
-      expect(result).toStrictEqual({
-        exitCode: 1,
-        stderr: "Env file not found: missing.env\n",
-        stdout: ""
-      });
-    }
-  );
+    expect(result).toStrictEqual({
+      exitCode: 1,
+      stderr: "Env file not found: missing.env\n",
+      stdout: ""
+    });
+  });
+
+  it("warns about a missing BETTERSTACK_ENV_FILE and uses the credentials it has", async () => {
+    const result = await runWithEnv(
+      { BETTERSTACK_ENV_FILE: "missing.env" },
+      ["source", "list", "--token", "test-token"],
+      { body: '{"data":[]}' }
+    );
+
+    expect(result).toStrictEqual({
+      exitCode: 0,
+      stderr:
+        "Warning: BETTERSTACK_ENV_FILE not found: missing.env. Using only options and environment variables.\n",
+      stdout: '{"data":[]}\n'
+    });
+  });
 
   it("reports a query URL without HTTPS as one line", async () => {
     await expect(
@@ -224,9 +233,7 @@ describe("Better Stack content I/O", () => {
 
   it("ignores missing Better Stack env files and propagates other read errors", async () => {
     const directory = makeTempDir("betterstack-env-read-errors");
-    await expect(
-      loadEnvFileIfPresent(path.join(directory, "missing.env"))
-    ).resolves.toBeUndefined();
+    await expect(loadEnvFileIfPresent(path.join(directory, "missing.env"))).resolves.toBe(false);
     await expect(loadEnvFileIfPresent(directory)).rejects.toMatchObject({ code: "EISDIR" });
   });
 });

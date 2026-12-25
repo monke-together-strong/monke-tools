@@ -1,7 +1,5 @@
 #!/usr/bin/env bun
 
-import { existsSync } from "node:fs";
-
 import { Command, InvalidArgumentError } from "@commander-js/extra-typings";
 import type { OptionValues } from "@commander-js/extra-typings";
 
@@ -135,15 +133,23 @@ function parseIntegerOption(value: string) {
 }
 
 async function initializeEnvironment(envFilePath?: string) {
-  const namedFile = [envFilePath, process.env.BETTERSTACK_ENV_FILE].find(
-    (filePath) => filePath !== undefined && filePath !== ""
-  );
+  if (envFilePath !== undefined && envFilePath !== "") {
+    if (!(await loadEnvFileIfPresent(envFilePath))) {
+      fail(`Env file not found: ${envFilePath}`);
+    }
 
-  if (namedFile !== undefined && !existsSync(namedFile)) {
-    fail(`Env file not found: ${namedFile}`);
+    return;
   }
 
-  await loadEnvFileIfPresent(namedFile ?? ".env.demo");
+  const defaultEnvFile = getFirstEnvValue(["BETTERSTACK_ENV_FILE"]);
+  const loaded = await loadEnvFileIfPresent(defaultEnvFile ?? ".env.demo");
+
+  // A repo script can set this variable in every checkout, including those without the ignored file.
+  if (defaultEnvFile !== undefined && !loaded) {
+    process.stderr.write(
+      `Warning: BETTERSTACK_ENV_FILE not found: ${defaultEnvFile}. Using only options and environment variables.\n`
+    );
+  }
 }
 
 async function handleSourceList(options: PaginationOptions) {
