@@ -27,7 +27,7 @@ import {
   resolveActiveInstallRoot,
   installIdForManifest
 } from "./install-manifest.ts";
-import type { ReleaseInstallManifest, ToolInstallManifest } from "./install-manifest.ts";
+import type { ToolInstallManifest } from "./install-manifest.ts";
 import {
   assertManagedInstallRoot,
   cleanupInactiveToolInstalls,
@@ -135,26 +135,25 @@ export async function runActivateReleaseInstall(
     const stagingRootExisted = existsSync(stagingRoot);
     mkdirSync(stagingRoot, { recursive: true });
     assertDirectChildPath(stagedInstall, stagingRoot, "staged Release tool install");
-    let manifest: ReleaseInstallManifest;
+    using staging = new DisposableStack();
 
-    try {
-      cpSync(sourceBundle, stagedInstall, { recursive: true });
-      manifest = validateReleaseBundle(runtime, stagedInstall, options.expectedReleaseIdentity);
-
-      if (JSON.stringify(manifest) !== JSON.stringify(sourceManifest)) {
-        throw new MonkeError("Release bundle changed while it was being staged");
-      }
-
-      preflightSkillRegistryInstall(runtime, stagedInstall, options.explicitTargets);
-    } catch (cause) {
+    // Activation moves the staged install out, so only a failure leaves a copy to remove.
+    staging.defer(() => {
       rmSync(stagedInstall, { force: true, recursive: true });
 
-      if (!stagingRootExisted && readdirSync(stagingRoot).length === 0) {
-        rmdirSync(stagingRoot);
+      if (!stagingRootExisted) {
+        removeEmptyDirectory(stagingRoot);
       }
+    });
+    cpSync(sourceBundle, stagedInstall, { recursive: true });
 
-      throw cause;
+    const manifest = validateReleaseBundle(runtime, stagedInstall, options.expectedReleaseIdentity);
+
+    if (JSON.stringify(manifest) !== JSON.stringify(sourceManifest)) {
+      throw new MonkeError("Release bundle changed while it was being staged");
     }
+
+    preflightSkillRegistryInstall(runtime, stagedInstall, options.explicitTargets);
 
     const installId = installIdForManifest(manifest);
 
@@ -245,7 +244,7 @@ function prepareValidatedInactiveInstallCollision(
   }
 
   if (realpathSync.native(installRoot) === activeInstallRoot) {
-    throw new MonkeError(`Tool install identity already exists: ${installId}`);
+    throw new MonkeError(`Release install ${installId} is already active`);
   }
 
   assertManagedInstallRoot(installRoot, installId);

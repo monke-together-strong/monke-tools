@@ -724,6 +724,27 @@ describe("versioned installation lifecycle", () => {
     expect(existsSync(path.join(monkeHome, "current"))).toBe(false);
   });
 
+  it("leaves no staged copy when the Release install is already active", async () => {
+    const sandbox = makeTempDir("release-install-already-active");
+    const home = path.join(sandbox, "home");
+    const monkeHome = path.join(sandbox, "monke-home");
+    const { bundleRoot } = prepareReleaseBundle(sandbox);
+
+    const activate = () =>
+      activateRelease({ args: ["--targets", "codex"], bundleRoot, home, monkeHome, sandbox });
+
+    await activate();
+    const stagingRoot = path.join(monkeHome, "install-staging");
+    mkdirSync(stagingRoot, { recursive: true });
+
+    await expect(activate()).rejects.toThrow("release-1.2.3-linux-x64 is already active");
+
+    expect(readdirSync(stagingRoot)).toStrictEqual([]);
+    expect(readlinkSync(path.join(monkeHome, "current"))).toBe(
+      path.join("installs", "release-1.2.3-linux-x64")
+    );
+  });
+
   it("rejects a manifest outside the selected catalog identity during Release install activation", async () => {
     const sandbox = makeTempDir("release-install-catalog-mismatch");
     const home = path.join(sandbox, "home");
