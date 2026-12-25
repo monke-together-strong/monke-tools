@@ -146,6 +146,8 @@ function touchedLines(root: string, range: string[]) {
   const diff = git([
     "-C",
     root,
+    "-c",
+    "core.quotePath=false",
     "diff",
     "-U0",
     "--no-color",
@@ -158,9 +160,15 @@ function touchedLines(root: string, range: string[]) {
   let lines: Set<number> | undefined;
 
   for (const line of diff.split("\n")) {
-    if (line.startsWith("+++ ")) {
+    if (line.startsWith("diff --git ")) {
+      lines = undefined;
+      continue;
+    }
+
+    // After a file's header, "+++ " is an added line that starts with "++ ".
+    if (!lines && line.startsWith("+++ ")) {
       lines = new Set();
-      touched.set(line.slice("+++ b/".length), lines);
+      touched.set(headerPath(line), lines);
       continue;
     }
 
@@ -180,6 +188,13 @@ function touchedLines(root: string, range: string[]) {
   }
 
   return touched;
+}
+
+/** The path in a "+++ " header, where Git adds a tab after spaces and quotes special characters. */
+function headerPath(line: string) {
+  const name = line.slice("+++ ".length).replace(/\t$/u, "");
+
+  return (name.startsWith('"') ? String(JSON.parse(name)) : name).slice("b/".length);
 }
 
 function overlaps(span: Span, lines: Set<number>) {
@@ -252,30 +267,33 @@ function comments(lines: string[], marker: string, blockComments: boolean) {
 
 /** GraphQL descriptions or Python docstrings, labelled with the line that follows them. */
 function descriptions(lines: string[], singleQuoted: boolean) {
+  // Reading comments and strings in order keeps code between two strings out of the list.
+  const tokens =
+    /#.*|(?<quote>"""|''')(?:\\[\s\S]|(?!\k<quote>)[^\\])*(?:\k<quote>|$)|"(?:[^"\\\n]|\\[\s\S])*"|'(?:[^'\\\n]|\\[\s\S])*'/gu;
+
+  const text = lines.join("\n");
   const spans: Span[] = [];
-  let index = 0;
+  let start = 1;
+  let counted = 0;
 
-  while (index < lines.length) {
-    const trimmed = (lines[index] ?? "").trim();
-    const quote = ['"""', "'''"].find((candidate) => trimmed.startsWith(candidate));
-    let end: number | undefined;
+  for (const { 0: token, groups, index } of text.matchAll(tokens)) {
+    start += countNewlines(text.slice(counted, index));
+    counted = index;
 
-    if (quote) {
-      end = closingLine(lines, index, quote, quote);
-    } else if (singleQuoted && /^"(?:[^"\\]|\\.)*"$/u.test(trimmed)) {
-      end = index;
+    const startsLine = text.slice(text.lastIndexOf("\n", index) + 1, index).trim() === "";
+    const fillsLine = token.startsWith('"') && (lines[start - 1] ?? "").trim() === token;
+
+    if (startsLine && (groups?.quote !== undefined || (singleQuoted && fillsLine))) {
+      const end = start + countNewlines(token);
+      spans.push({ end, label: nextLine(lines, end - 1), start });
     }
-
-    if (end === undefined) {
-      index += 1;
-      continue;
-    }
-
-    spans.push({ end: end + 1, label: nextLine(lines, end), start: index + 1 });
-    index = end + 1;
   }
 
   return spans;
+}
+
+function countNewlines(text: string) {
+  return text.split("\n").length - 1;
 }
 
 /** The 0-based line that closes a delimited block opened on `start`. */

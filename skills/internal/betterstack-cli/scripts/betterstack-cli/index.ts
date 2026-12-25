@@ -1,7 +1,5 @@
 #!/usr/bin/env bun
 
-import { existsSync } from "node:fs";
-
 import { Command, InvalidArgumentError } from "@commander-js/extra-typings";
 import type { OptionValues } from "@commander-js/extra-typings";
 
@@ -136,21 +134,21 @@ function parseIntegerOption(value: string) {
 
 async function initializeEnvironment(envFilePath?: string) {
   if (envFilePath !== undefined && envFilePath !== "") {
-    await loadEnvFileIfPresent(envFilePath);
+    if (!(await loadEnvFileIfPresent(envFilePath))) {
+      fail(`Env file not found: ${envFilePath}`);
+    }
 
     return;
   }
 
-  const defaultEnvFile = process.env.BETTERSTACK_ENV_FILE;
+  const defaultEnvFile = getFirstEnvValue(["BETTERSTACK_ENV_FILE"]);
+  const loaded = await loadEnvFileIfPresent(defaultEnvFile ?? ".env.demo");
 
-  if (defaultEnvFile !== undefined && defaultEnvFile !== "") {
-    await loadEnvFileIfPresent(defaultEnvFile);
-
-    return;
-  }
-
-  if (existsSync(".env.demo")) {
-    await loadEnvFileIfPresent(".env.demo");
+  // A repo script can set this variable in every checkout, including those without the ignored file.
+  if (defaultEnvFile !== undefined && !loaded) {
+    process.stderr.write(
+      `Warning: BETTERSTACK_ENV_FILE not found: ${defaultEnvFile}. Using only options and environment variables.\n`
+    );
   }
 }
 
@@ -239,7 +237,7 @@ async function resolveQueryCredentials(options: QueryRunOptions, context: Resolv
         "BETTERSTACK_QUERY_HOST",
         "BETTERSTACK_SQL_HOST"
       ]) ??
-      (matchingConnection ? formatConnectionEndpoint(matchingConnection) : undefined),
+      (matchingConnection ? `${matchingConnection.host}:${matchingConnection.port}` : undefined),
     `Missing query endpoint. Provide --url or --host, or set BETTERSTACK_QUERY_URL, BETTERSTACK_SQL_URL, BETTERSTACK_QUERY_HOST, or BETTERSTACK_SQL_HOST. Expected ${
       matchingConnection?.host ??
       `a Better Stack connection for ${sourceMetadata ? `team ${sourceMetadata.teamName}` : `source ${context.sourceId}`}`
@@ -388,12 +386,11 @@ function validateQueryEndpointMatchesSource(
   const endpointHost = endpoint.hostname;
   const endpointPort = getEffectiveUrlPort(endpoint);
   const matchingRegionHost = queryHostForRegion(sourceMetadata.dataRegion);
-  const expectedHost = matchingConnection?.host ?? matchingRegionHost;
   const expectedPort = matchingConnection?.port ?? 443;
 
   if (
-    (endpointHost === expectedHost && endpointPort === expectedPort) ||
-    (endpointHost === matchingRegionHost && endpointPort === 443)
+    endpointHost === matchingRegionHost &&
+    (endpointPort === expectedPort || endpointPort === 443)
   ) {
     return;
   }
@@ -427,14 +424,6 @@ function queryHostForRegion(region: string) {
 
 function isAllowedBetterStackQueryHost(hostname: string) {
   return hostname.endsWith(QUERY_HOST_SUFFIX);
-}
-
-function formatConnectionEndpoint(connection: BetterStackConnectionMetadata) {
-  if (/:\d+$/u.test(connection.host)) {
-    return connection.host;
-  }
-
-  return `${connection.host}:${connection.port}`;
 }
 
 function getEffectiveUrlPort(url: URL) {

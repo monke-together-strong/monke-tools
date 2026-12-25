@@ -11,6 +11,7 @@ function unwrapQuotedValue(value: string) {
   return value;
 }
 
+/** Loads an env file without overriding set variables. Returns false when the file is missing. */
 export async function loadEnvFileIfPresent(filePath: string) {
   let content: string;
 
@@ -18,7 +19,7 @@ export async function loadEnvFileIfPresent(filePath: string) {
     content = await Bun.file(filePath).text();
   } catch (cause) {
     if (cause instanceof Error && "code" in cause && cause.code === "ENOENT") {
-      return;
+      return false;
     }
 
     throw cause;
@@ -42,6 +43,8 @@ export async function loadEnvFileIfPresent(filePath: string) {
     const rawValue = trimmed.slice(separatorIndex + 1);
     process.env[normalizedKey] = unwrapQuotedValue(rawValue.trim());
   }
+
+  return true;
 }
 
 export function getFirstEnvValue(names: string[]) {

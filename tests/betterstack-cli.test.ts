@@ -18,6 +18,14 @@ interface MockResponse {
 }
 
 async function runWithResponses(args: string[], ...responses: MockResponse[]) {
+  return await runWithEnv({}, args, ...responses);
+}
+
+async function runWithEnv(
+  env: Record<string, string | undefined>,
+  args: string[],
+  ...responses: MockResponse[]
+) {
   const cwd = makeTempDir("betterstack-responses");
   const preload = path.join(cwd, "fetch.ts");
   await Bun.write(
@@ -31,13 +39,23 @@ async function runWithResponses(args: string[], ...responses: MockResponse[]) {
      };`
   );
 
+  return await runCli(cwd, preload, args, env);
+}
+
+async function runCli(
+  cwd: string,
+  preload: string,
+  args: string[],
+  env: Record<string, string | undefined>
+) {
   const child = Bun.spawn([process.execPath, "--preload", preload, cliPath, ...args], {
     cwd,
     env: {
       ...process.env,
       BETTER_STACK_TOKEN: "",
       BETTERSTACK_API_TOKEN: "",
-      BETTERSTACK_ENV_FILE: undefined
+      BETTERSTACK_ENV_FILE: undefined,
+      ...env
     },
     stderr: "pipe",
     stdout: "pipe"
@@ -110,12 +128,10 @@ describe("Better Stack content I/O", () => {
         )
       ]);
 
-      const child = Bun.spawn(
+      const { exitCode, stderr, stdout } = await runCli(
+        directory,
+        preloadFile,
         [
-          process.execPath,
-          "--preload",
-          preloadFile,
-          cliPath,
           "query",
           "run",
           "--source-id",
@@ -127,31 +143,17 @@ describe("Better Stack content I/O", () => {
           ...(selection === "explicit" ? ["--env-file", envFile] : [])
         ],
         {
-          cwd: directory,
-          env: {
-            ...process.env,
-            BETTER_STACK_TOKEN: "",
-            BETTERSTACK_API_TOKEN: "",
-            BETTERSTACK_ENV_FILE:
-              selection === "variable"
-                ? envFile
-                : selection === "explicit"
-                  ? path.join(directory, "unused.env")
-                  : undefined,
-            BETTERSTACK_QUERY_PASSWORD: undefined,
-            BETTERSTACK_QUERY_URL: undefined,
-            BETTERSTACK_QUERY_USERNAME: "inherited-user"
-          },
-          stderr: "pipe",
-          stdout: "pipe"
+          BETTERSTACK_ENV_FILE:
+            selection === "variable"
+              ? envFile
+              : selection === "explicit"
+                ? path.join(directory, "unused.env")
+                : undefined,
+          BETTERSTACK_QUERY_PASSWORD: undefined,
+          BETTERSTACK_QUERY_URL: undefined,
+          BETTERSTACK_QUERY_USERNAME: "inherited-user"
         }
       );
-
-      const [exitCode, stdout, stderr] = await Promise.all([
-        child.exited,
-        new Response(child.stdout).text(),
-        new Response(child.stderr).text()
-      ]);
 
       expect(stderr).toBe("");
       expect(exitCode).toBe(0);
@@ -190,11 +192,48 @@ describe("Better Stack content I/O", () => {
     expect(result).toStrictEqual(expected);
   });
 
+  it("rejects a missing --env-file instead of using inherited credentials", async () => {
+    const result = await runWithEnv(
+      { BETTER_STACK_TOKEN: "inherited-token" },
+      ["source", "list", "--env-file", "missing.env"],
+      { body: '{"data":[]}' }
+    );
+
+    expect(result).toStrictEqual({
+      exitCode: 1,
+      stderr: "Env file not found: missing.env\n",
+      stdout: ""
+    });
+  });
+
+  it("warns about a missing BETTERSTACK_ENV_FILE and uses the credentials it has", async () => {
+    const result = await runWithEnv(
+      { BETTERSTACK_ENV_FILE: "missing.env" },
+      ["source", "list", "--token", "test-token"],
+      { body: '{"data":[]}' }
+    );
+
+    expect(result).toStrictEqual({
+      exitCode: 0,
+      stderr:
+        "Warning: BETTERSTACK_ENV_FILE not found: missing.env. Using only options and environment variables.\n",
+      stdout: '{"data":[]}\n'
+    });
+  });
+
+  it("reports a query URL without HTTPS as one line", async () => {
+    await expect(
+      runWithResponses([...queryArgs, "--url", "http://test-connect.betterstackdata.com"])
+    ).resolves.toStrictEqual({
+      exitCode: 1,
+      stderr: "Better Stack query URL must use HTTPS.\n",
+      stdout: ""
+    });
+  });
+
   it("ignores missing Better Stack env files and propagates other read errors", async () => {
     const directory = makeTempDir("betterstack-env-read-errors");
-    await expect(
-      loadEnvFileIfPresent(path.join(directory, "missing.env"))
-    ).resolves.toBeUndefined();
+    await expect(loadEnvFileIfPresent(path.join(directory, "missing.env"))).resolves.toBe(false);
     await expect(loadEnvFileIfPresent(directory)).rejects.toMatchObject({ code: "EISDIR" });
   });
 });
