@@ -55,9 +55,7 @@ export function runChop(runtime: Runtime, target: string | undefined, options: C
   const home = getMonkeHome(runtime);
 
   const removed = withGlobalLock(home, () => {
-    const invocation = resolveRepoContext(runtime, runtime.cwd, null, {
-      inferSessionName: false
-    });
+    const invocation = resolveRepoContext(runtime, runtime.cwd, null);
 
     const selected = resolveChopTarget(runtime, home, invocation, target);
 

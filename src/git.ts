@@ -23,13 +23,6 @@ export function describeSessionBranchMismatch(session: string, branch: string | 
   return branch === null ? "is detached" : `is on branch ${branch} instead of ${session}`;
 }
 
-export interface DefaultBranchRef {
-  branch: "main" | "master";
-  /** Full Git ref, such as `refs/remotes/origin/main`. */
-  ref: string;
-  source: "origin" | "local";
-}
-
 /** A checkout supplying commits and edits, distinct from canonical repository identity. */
 export interface CheckoutSource {
   checkoutRoot: string;
@@ -76,13 +69,13 @@ interface ResolveRepoContextOptions {
   /** Allow `sessionName: null` for a linked worktree with no recorded owner. */
   allowOrdinaryWorktree?: boolean;
   allowSessionBranchMismatch?: boolean;
-  inferSessionName?: boolean;
 }
 
+/** Read a checkout's identity. Pass a null `home` to leave `sessionName` null. */
 export function resolveRepoContext(
   runtime: Runtime,
-  cwd: string = runtime.cwd,
-  home?: string | null,
+  cwd: string,
+  home: string | null,
   options: ResolveRepoContextOptions = {}
 ) {
   const [worktreeRoot, gitCommonDir, headRef] = revParse(runtime, cwd, REPO_CONTEXT_QUERIES);
@@ -90,14 +83,9 @@ export function resolveRepoContext(
   const currentBranch = headRef.replace(/^refs\/heads\//u, "");
   const sourceRoot = path.dirname(gitCommonDir);
   const isSourceCheckout = path.normalize(worktreeRoot) === path.normalize(sourceRoot);
-  const shouldInferSessionName = options.inferSessionName ?? true;
   let sessionName: string | null = null;
 
-  if (!isSourceCheckout && shouldInferSessionName) {
-    if (!home) {
-      throw new MonkeError("Unable to infer the current Session without a Monke home");
-    }
-
+  if (!isSourceCheckout && home !== null) {
     sessionName = inferSessionNameForContext(home, sourceRoot, worktreeRoot, currentBranch, {
       allowOrdinaryWorktree: options.allowOrdinaryWorktree ?? false,
       allowSessionBranchMismatch: options.allowSessionBranchMismatch ?? false
@@ -236,17 +224,12 @@ function appendWorktreeEntry(entries: WorktreeEntry[], current: Partial<Worktree
 }
 
 export function branchExists(runtime: Runtime, sourceRoot: string, branch: string) {
-  const result = runtime.exec("git", ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`], {
-    allowFailure: true,
-    cwd: sourceRoot
-  });
-
-  return result.exitCode === 0;
+  return refExists(runtime, sourceRoot, `refs/heads/${branch}`);
 }
 
 /**
- * Resolve main or master for one source repo, preferring origin's refs. With refresh, a failed
- * fetch falls back to local branches only.
+ * Resolve the full ref of main or master for one source repo, preferring origin's refs. With
+ * refresh, a failed fetch falls back to local branches only.
  */
 export function resolveDefaultBranchRef(
   runtime: Runtime,
@@ -254,16 +237,8 @@ export function resolveDefaultBranchRef(
   options: { refresh?: boolean } = {}
 ) {
   const shouldRefresh = options.refresh ?? true;
-
-  const localCandidates: DefaultBranchRef[] = [
-    { branch: "main", ref: "refs/heads/main", source: "local" },
-    { branch: "master", ref: "refs/heads/master", source: "local" }
-  ];
-
-  const originCandidates: DefaultBranchRef[] = [
-    { branch: "main", ref: "refs/remotes/origin/main", source: "origin" },
-    { branch: "master", ref: "refs/remotes/origin/master", source: "origin" }
-  ];
+  const localCandidates = ["refs/heads/main", "refs/heads/master"];
+  const originCandidates = ["refs/remotes/origin/main", "refs/remotes/origin/master"];
 
   let candidates = localCandidates;
 
@@ -280,9 +255,9 @@ export function resolveDefaultBranchRef(
     candidates = [...originCandidates, ...localCandidates];
   }
 
-  for (const candidate of candidates) {
-    if (refExists(runtime, sourceRoot, candidate.ref)) {
-      return candidate;
+  for (const ref of candidates) {
+    if (refExists(runtime, sourceRoot, ref)) {
+      return ref;
     }
   }
 
@@ -380,7 +355,8 @@ function fetchStartCommit(runtime: Runtime, sourceRoot: string, name: string) {
   }
 }
 
-function resolveCommit(runtime: Runtime, sourceRoot: string, revision: string) {
+/** Resolve a revision to its commit SHA, or undefined when it names no commit. */
+export function resolveCommit(runtime: Runtime, sourceRoot: string, revision: string) {
   const commit = runtime.exec(
     "git",
     ["rev-parse", "--verify", "--quiet", "--end-of-options", `${revision}^{commit}`],
@@ -438,7 +414,7 @@ export function validateWorktreeForSession(
     throw new MonkeError(`Expected worktree to exist at ${worktreePath}`);
   }
 
-  const context = resolveRepoContext(runtime, worktreePath, null, { inferSessionName: false });
+  const context = resolveRepoContext(runtime, worktreePath, null);
 
   if (context.isSourceCheckout) {
     throw new MonkeError(`Expected ${worktreePath} to be a linked Session worktree`);
@@ -499,7 +475,7 @@ export function runGit(runtime: Runtime, cwd: string, args: string[]) {
   return runtime.exec("git", args, { cwd }).stdout;
 }
 
-function refExists(runtime: Runtime, sourceRoot: string, ref: string) {
+export function refExists(runtime: Runtime, sourceRoot: string, ref: string) {
   const result = runtime.exec("git", ["show-ref", "--verify", "--quiet", ref], {
     allowFailure: true,
     cwd: sourceRoot

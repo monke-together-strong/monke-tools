@@ -16,8 +16,6 @@ const ACTIVE_THREAD_STATUSES = new Set(["preparing", "queued", "running", "start
 const IGNORABLE_LIST_ERRORS = /no t3 code project matches|no running t3 code server/iu;
 const THREAD_UNAVAILABLE_ERROR = /is no longer available/iu;
 
-const ErrnoErrorSchema = z.object({ code: z.string() });
-
 const ThreadListEntrySchema = z.object({
   status: z.string(),
   threadId: z.string().min(1),
@@ -264,10 +262,6 @@ function listProjectThreads(runtime: Runtime, t3: string, sourceRoot: string) {
       timeoutSeconds: T3_TIMEOUT_SECONDS
     });
   } catch (cause) {
-    if (isMissingExecutableError(cause)) {
-      return null;
-    }
-
     createLogger(runtime).warning(
       `Could not check T3 Code threads for ${sourceRoot} (${errorMessage(ThrownValueSchema.parse(cause))}). Continuing without T3 thread check.`
     );
@@ -343,14 +337,4 @@ function showThread(
 
 function formatThread(thread: { threadId: string; title?: string | null | undefined }) {
   return thread.title ? `"${thread.title}" (${thread.threadId})` : thread.threadId;
-}
-
-function isMissingExecutableError(cause: unknown): boolean {
-  if (!(cause instanceof MonkeError)) {
-    return false;
-  }
-
-  const parsed = ErrnoErrorSchema.safeParse(cause.cause);
-
-  return parsed.success && parsed.data.code === "ENOENT";
 }

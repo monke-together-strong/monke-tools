@@ -160,9 +160,7 @@ function prepareCleanup(runtime: Runtime, options: CleanupOptions) {
     const explicit = sources.includes(candidate);
 
     try {
-      const source = resolveRepoContext(runtime, candidate, null, {
-        inferSessionName: false
-      }).sourceRoot;
+      const source = resolveRepoContext(runtime, candidate, null).sourceRoot;
 
       knownSources.add(source);
 

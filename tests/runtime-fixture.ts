@@ -44,6 +44,9 @@ export function createTestRuntime(options: TestRuntimeOptions = {}): Runtime {
   const runtime = createRuntime({
     cwd: options.cwd,
     env: {
+      // Without these, a test that sets only HOME would write to the host's own agent directories.
+      CLAUDE_CONFIG_DIR: undefined,
+      CODEX_HOME: undefined,
       PATH: [NO_OP_DOCKER_BIN_DIR, NO_OP_T3_BIN_DIR, process.env.PATH ?? ""]
         .filter(Boolean)
         .join(path.delimiter),

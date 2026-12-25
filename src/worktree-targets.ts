@@ -1,7 +1,7 @@
 import { existsSync, statSync } from "node:fs";
 import path from "node:path";
 
-import { listWorktrees, resolveRepoContext } from "./git.ts";
+import { listWorktrees, resolveRepoContext, runGit } from "./git.ts";
 import { samePath } from "./path-identity.ts";
 import {
   getSessionStateFilePath,
@@ -14,7 +14,6 @@ export interface LocalWorktreeTarget {
   kind: "ordinary-worktree" | "session" | "source";
   label: string;
   path: string;
-  session?: string;
   updatedAt: number;
 }
 
@@ -57,7 +56,6 @@ export function listLocalWorktreeTargets(runtime: Runtime, home: string, sourceR
       kind: "session",
       label: state.session,
       path: worktree.path,
-      session: state.session,
       updatedAt: Math.max(
         worktree.branch === null ? 0 : (branchCommitTimes.get(worktree.branch) ?? 0),
         statSync(getSessionStateFilePath(home, state.rootSourceRoot, state.session)).mtimeMs
@@ -112,7 +110,7 @@ export function resolveLocalWorktreeTarget(
   selected: Pick<LocalWorktreeTarget, "branch" | "path">
 ) {
   try {
-    const context = resolveRepoContext(runtime, selected.path, null, { inferSessionName: false });
+    const context = resolveRepoContext(runtime, selected.path, null);
 
     if (
       !samePath(context.gitCommonDir, gitCommonDir) ||
@@ -162,11 +160,7 @@ function listBranchCommitTimes(runtime: Runtime, sourceRoot: string) {
 }
 
 function detachedLabel(runtime: Runtime, worktreePath: string) {
-  const commit = runtime
-    .exec("git", ["rev-parse", "--short=8", "HEAD"], {
-      cwd: worktreePath
-    })
-    .stdout.trim();
+  const commit = runGit(runtime, worktreePath, ["rev-parse", "--short=8", "HEAD"]).trim();
 
   return `detached ${commit}`;
 }

@@ -1,12 +1,4 @@
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  readdirSync,
-  renameSync,
-  rmSync,
-  writeFileSync
-} from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { parseDocument, stringify, visit } from "yaml";
@@ -14,6 +6,7 @@ import * as z from "zod";
 
 import { MonkeError } from "./errors.ts";
 import { resolvePhysicalPath, samePath } from "./path-identity.ts";
+import { replacePrivateFile } from "./private-file.ts";
 import { hashKey, isPortAvailable } from "./runtime.ts";
 import { RepoReservationSchema, SessionStateSchema } from "./state-schema.ts";
 import type { RepoConfig, RepoReservation, SessionRepoState, SessionState } from "./types.ts";
@@ -47,15 +40,7 @@ export function loadSessionState(
 export function saveSessionState(home: string, state: SessionState) {
   const filePath = getSessionStateFilePath(home, state.rootSourceRoot, state.session);
   const parsed = unwrapBoundaryResult(SessionStateSchema.safeParse(state), filePath);
-  mkdirSync(path.dirname(filePath), { recursive: true });
-  const temporaryPath = `${filePath}.${process.pid}.${crypto.randomUUID()}.tmp`;
-
-  try {
-    writeFileSync(temporaryPath, stringify(parsed), { encoding: "utf-8", flag: "wx", mode: 0o600 });
-    renameSync(temporaryPath, filePath);
-  } finally {
-    rmSync(temporaryPath, { force: true });
-  }
+  replacePrivateFile(filePath, stringify(parsed));
 
   return parsed;
 }

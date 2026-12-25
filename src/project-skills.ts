@@ -12,6 +12,7 @@ import path from "node:path";
 
 import { readImportRecipeStore, writeImportRecipeStore } from "../scripts/skill-import-recipes.ts";
 import { MonkeError } from "./errors.ts";
+import { resolveGitRepoRoot } from "./git.ts";
 import {
   expandSkillInstallTargets,
   loadGlobalMonkeConfig,
@@ -40,9 +41,7 @@ interface ProjectSkillRegistry {
 
 /** Keep project registrations local to the clone and shared by its worktrees. */
 export function projectSkillRegistry(runtime: Runtime, cwd = runtime.cwd): ProjectSkillRegistry {
-  const checkoutRoot = runtime
-    .exec("git", ["rev-parse", "--path-format=absolute", "--show-toplevel"], { cwd })
-    .stdout.trim();
+  const checkoutRoot = resolveGitRepoRoot(runtime, cwd);
 
   const gitCommonDir = runtime
     .exec("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd })

@@ -13,6 +13,7 @@ import {
   getSessionWorktreePath,
   listWorktrees,
   resolveRepoContext,
+  runGit,
   validateWorktreeForSession
 } from "./git.ts";
 import { createLogger } from "./logger.ts";
@@ -65,17 +66,6 @@ type SwingHistoryTarget = z.output<typeof SwingHistoryTargetSchema>;
 
 type SwingHistory = z.output<typeof SwingHistorySchema>;
 
-interface ResolveStoredTargetOptions {
-  createIfMissing?: boolean;
-  prepareCreate?: () => void;
-}
-
-interface SwingPickerOption {
-  markers: string[];
-  rawTarget: string;
-  target: SwingHistoryTarget;
-}
-
 interface PullRequestSwingTarget {
   number: number;
   repo?: {
@@ -101,33 +91,15 @@ export async function runSwing(runtime: Runtime, rawTarget?: string, options: Sw
   const selectedTarget =
     rawTarget ?? (await selectSwingTarget(runtime, home, context.sourceRoot, currentTarget));
 
-  await navigateToSwingTarget(
-    runtime,
-    home,
-    context.sourceRoot,
-    currentTarget,
-    selectedTarget,
-    options
-  );
-}
-
-async function navigateToSwingTarget(
-  runtime: Runtime,
-  home: string,
-  rootSourceRoot: string,
-  currentTarget: SwingHistoryTarget,
-  selectedTarget: string,
-  options: SwingOptions
-) {
   let moved = false;
   let targetPath = "";
 
   await withGlobalLockAsync(home, async () => {
-    const resolved = await resolveSwingTarget(runtime, home, rootSourceRoot, selectedTarget);
+    const resolved = await resolveSwingTarget(runtime, home, context.sourceRoot, selectedTarget);
     moved = !isSameSwingTarget(resolved.target, currentTarget);
 
     if (moved) {
-      saveSwingHistory(home, rootSourceRoot, {
+      saveSwingHistory(home, context.sourceRoot, {
         current: resolved.target,
         previous: currentTarget,
         version: 1
@@ -159,10 +131,7 @@ function selectSwingTarget(
   return runtime.select({
     maxItems: Math.min(options.length, 10),
     message: "Swing target",
-    options: options.map((option) => ({
-      label: formatSwingPickerLabel(option),
-      value: option.rawTarget
-    }))
+    options
   });
 }
 
@@ -173,43 +142,35 @@ function listSwingPickerOptions(
   currentTarget: SwingHistoryTarget
 ) {
   const previousTarget = loadSwingHistory(home, rootSourceRoot).previous;
-  const options: SwingPickerOption[] = [];
+  const options: { label: string; value: string }[] = [];
+
+  const addOption = (value: string, target: SwingHistoryTarget) => {
+    const isPrevious = previousTarget !== undefined && isSameSwingTarget(target, previousTarget);
+    options.push({ label: isPrevious ? `${value} [previous]` : value, value });
+  };
 
   for (const candidate of listLocalWorktreeTargets(runtime, home, rootSourceRoot)) {
     if (candidate.kind === "source") {
       if (currentTarget.kind !== "source") {
-        options.push({
-          markers: formatTargetMarkers({ kind: "source" }, previousTarget),
-          rawTarget: "^",
-          target: { kind: "source" }
-        });
+        addOption("^", { kind: "source" });
       }
 
       continue;
     }
 
-    const rawTarget =
-      candidate.kind === "session" ? (candidate.session ?? candidate.label) : candidate.branch;
-
     // A detached Ordinary worktree has no branch name to swing to.
-    if (rawTarget === null) {
+    if (candidate.kind === "ordinary-worktree" && candidate.branch === null) {
       continue;
     }
 
     const target: SwingHistoryTarget =
       candidate.kind === "session"
-        ? { kind: "session", session: rawTarget }
-        : { branch: rawTarget, kind: "ordinary-worktree", path: candidate.path };
+        ? { kind: "session", session: candidate.label }
+        : { branch: candidate.label, kind: "ordinary-worktree", path: candidate.path };
 
-    if (isSameSwingTarget(target, currentTarget)) {
-      continue;
+    if (!isSameSwingTarget(target, currentTarget)) {
+      addOption(candidate.label, target);
     }
-
-    options.push({
-      markers: formatTargetMarkers(target, previousTarget),
-      rawTarget,
-      target
-    });
   }
 
   if (options.length === 0) {
@@ -219,25 +180,6 @@ function listSwingPickerOptions(
   }
 
   return options;
-}
-
-function formatSwingPickerLabel(option: SwingPickerOption) {
-  const markers = option.markers.length > 0 ? ` [${option.markers.join(", ")}]` : "";
-
-  return `${option.rawTarget}${markers}`;
-}
-
-function formatTargetMarkers(
-  target: SwingHistoryTarget,
-  previousTarget: SwingHistoryTarget | undefined
-) {
-  const markers: string[] = [];
-
-  if (previousTarget && isSameSwingTarget(target, previousTarget)) {
-    markers.push("previous");
-  }
-
-  return markers;
 }
 
 function resolveSwingTarget(
@@ -299,20 +241,17 @@ function resolveSwingTarget(
         kind: "session",
         session: pullRequestSession.session
       },
-      {
-        createIfMissing: true,
-        prepareCreate() {
-          assertSpawnSourcePolicy(home, rootSourceRoot, pullRequestSession.session, {
-            mode: "session-branch"
-          });
-          ensurePullRequestSessionBranch(
-            runtime,
-            rootSourceRoot,
-            pullRequestSession.number,
-            pullRequestSession.session,
-            { createIfMissing: true }
-          );
-        }
+      () => {
+        assertSpawnSourcePolicy(home, rootSourceRoot, pullRequestSession.session, {
+          mode: "session-branch"
+        });
+        ensurePullRequestSessionBranch(
+          runtime,
+          rootSourceRoot,
+          pullRequestSession.number,
+          pullRequestSession.session,
+          { createIfMissing: true }
+        );
       }
     );
   }
@@ -323,12 +262,13 @@ function resolveSwingTarget(
   });
 }
 
+/** Pass `prepareCreate` to create a missing Session; it runs just before the spawn. */
 async function resolveStoredTarget(
   runtime: Runtime,
   home: string,
   rootSourceRoot: string,
   target: SwingHistoryTarget,
-  options: ResolveStoredTargetOptions = {}
+  prepareCreate?: () => void
 ) {
   if (target.kind === "source") {
     if (!existsSync(rootSourceRoot)) {
@@ -343,13 +283,10 @@ async function resolveStoredTarget(
     const owner = findRecordedSessionOwner(home, rootSourceRoot, target.path);
 
     if (owner !== null) {
-      return await resolveStoredTarget(
-        runtime,
-        home,
-        rootSourceRoot,
-        { kind: "session", session: owner.session },
-        options
-      );
+      return await resolveStoredTarget(runtime, home, rootSourceRoot, {
+        kind: "session",
+        session: owner.session
+      });
     }
 
     validateOrdinaryWorktreeTarget(runtime, home, rootSourceRoot, target);
@@ -377,8 +314,8 @@ async function resolveStoredTarget(
       return { path: linkedWorktree.path, target: linkedTarget };
     }
 
-    if (options.createIfMissing === true) {
-      options.prepareCreate?.();
+    if (prepareCreate) {
+      prepareCreate();
       await spawnSessionLocked({
         home,
         rootSourceRoot,
@@ -467,18 +404,13 @@ function ensurePullRequestSessionBranch(
       cwd: rootSourceRoot
     });
 
-    const pullRequestHead = runtime
-      .exec("git", ["rev-parse", temporaryRef], {
-        cwd: rootSourceRoot
-      })
-      .stdout.trim();
+    const pullRequestHead = runGit(runtime, rootSourceRoot, ["rev-parse", temporaryRef]).trim();
 
     if (branchExists(runtime, rootSourceRoot, session)) {
-      const localHead = runtime
-        .exec("git", ["rev-parse", `refs/heads/${session}`], {
-          cwd: rootSourceRoot
-        })
-        .stdout.trim();
+      const localHead = runGit(runtime, rootSourceRoot, [
+        "rev-parse",
+        `refs/heads/${session}`
+      ]).trim();
 
       if (localHead !== pullRequestHead) {
         throw new MonkeError(
@@ -621,9 +553,7 @@ function validateOrdinaryWorktreeTarget(
     );
   }
 
-  const sourceContext = resolveRepoContext(runtime, rootSourceRoot, null, {
-    inferSessionName: false
-  });
+  const sourceContext = resolveRepoContext(runtime, rootSourceRoot, null);
 
   const resolved = resolveLocalWorktreeTarget(
     runtime,

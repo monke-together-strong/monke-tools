@@ -1253,7 +1253,7 @@ describe("Diff", () => {
     installFakeCodiff(binDirectory);
     installGitShim(binDirectory, {
       afterCommand: {
-        args: "rev-parse --verify --quiet refs/heads/racy^{commit}",
+        args: "rev-parse --verify --quiet --end-of-options refs/heads/racy^{commit}",
         cwd: sessionWorktree,
         script: `"$MONKE_TEST_REAL_GIT" -C "${repoRoot}" worktree remove --force "${racyWorktree}"
 "$MONKE_TEST_REAL_GIT" -C "${repoRoot}" branch -D racy`

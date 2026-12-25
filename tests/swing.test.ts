@@ -20,13 +20,11 @@ import {
   createRepo as createTestRepo,
   git,
   installCodexUrlOpenShim,
-  installWindowsCmdShim,
   makeTempDir,
   readMtHintArguments,
   runMonke,
   runMonkeAsync,
   runMonkeCapturingFailure,
-  withPlatform,
   write,
   writeExecutable
 } from "./helpers.ts";
@@ -819,36 +817,6 @@ apps:
       })
     ).toThrow(`Local branch "${prBranch}" differs from PR #83 head`);
     expect(existsSync(getExpectedWorktreePath(home, repoRoot, prBranch))).toBe(false);
-  });
-
-  it("escapes percent-encoded URLs for the Windows launcher in swing --codex", () => {
-    const sandbox = makeTempDir("swing-codex-windows");
-    const home = path.join(sandbox, "home");
-    const binDirectory = path.join(sandbox, "bin");
-
-    const repoRoot = createRepo(path.join(sandbox, "root"), {
-      "README.md": "hello\n"
-    });
-
-    const cmdLogPath = installWindowsCmdShim(binDirectory);
-    runMonke({ args: ["spawn", "banana"], cwd: repoRoot, monkeHome: home });
-    const worktreeRoot = getExpectedWorktreePath(home, repoRoot, "banana");
-    const codexWorkspaceUrl = `codex://threads/new?path=${encodeURIComponent(worktreeRoot)}`;
-
-    const result = withPlatform("win32", () =>
-      runMonke({
-        args: ["swing", "banana", "--codex"],
-        binDirectory,
-        cwd: repoRoot,
-        monkeHome: home
-      })
-    );
-
-    expect(result.stdout).toBe(`${worktreeRoot}\n`);
-    expect(result.stderr).toContain(`Requested Codex workspace launch: ${worktreeRoot}`);
-    expect(readFileSync(cmdLogPath, "utf-8")).toBe(
-      `/c\nstart\n\n${codexWorkspaceUrl.replaceAll("%", "^%")}\n`
-    );
   });
 
   it("rejects unsupported PR and target forms clearly during swing", () => {

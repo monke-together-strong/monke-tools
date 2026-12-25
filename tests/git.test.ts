@@ -31,7 +31,7 @@ describe("Git operations", () => {
     const sourceRoot = createRepo(path.join(sandbox, "line one\nline two "), { "a.txt": "a\n" });
     const branch = git(sourceRoot, ["symbolic-ref", "--short", "HEAD"]);
 
-    expect(resolveRepoContext(createRuntime({ cwd: sourceRoot }))).toMatchObject({
+    expect(resolveRepoContext(createRuntime({ cwd: sourceRoot }), sourceRoot, null)).toMatchObject({
       currentBranch: branch,
       gitCommonDir: path.join(sourceRoot, ".git"),
       isSourceCheckout: true,
@@ -46,7 +46,9 @@ describe("Git operations", () => {
 
     git(sourceRoot, ["checkout", "--detach"]);
 
-    expect(resolveRepoContext(createRuntime({ cwd: sourceRoot })).currentBranch).toBe("HEAD");
+    expect(
+      resolveRepoContext(createRuntime({ cwd: sourceRoot }), sourceRoot, null).currentBranch
+    ).toBe("HEAD");
   });
 
   it.each([
@@ -68,6 +70,6 @@ describe("Git operations", () => {
       env: { ...env, GIT_CEILING_DIRECTORIES: path.dirname(root) }
     });
 
-    expect(() => resolveRepoContext(runtime)).toThrow(error);
+    expect(() => resolveRepoContext(runtime, root, null)).toThrow(error);
   });
 });
