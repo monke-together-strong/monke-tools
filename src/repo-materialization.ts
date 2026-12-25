@@ -17,18 +17,11 @@ import {
   toAssignedPorts
 } from "./session-state-store.ts";
 import type { SessionStateStore } from "./session-state-store.ts";
-import type {
-  AssignedPort,
-  RepoConfig,
-  RepoMaterializationResult,
-  ResourceCommandState,
-  Runtime,
-  SessionRepoState
-} from "./types.ts";
+import type { AssignedPort, RepoConfig, Runtime, SessionRepoState } from "./types.ts";
 
 interface MaterializeRepoOptions {
-  dependencyResults: Map<string, RepoMaterializationResult>;
-  existingState: SessionRepoState | undefined;
+  dependencyState: (sourceRoot: string) => SessionRepoState;
+  existingState: SessionRepoState;
   persistRepoState: (repoState: SessionRepoState) => void;
   repoConfig: RepoConfig;
   retryCommand: string;
@@ -40,7 +33,6 @@ interface MaterializeRepoOptions {
 }
 
 interface RepoMaterializationContext extends MaterializeRepoOptions {
-  hasBootstrapCommand: boolean;
   replacementCleanupAuthorityEstablished: boolean;
   resolvedResourceValues: ReturnType<typeof resolveResourceValues>;
   resources: CheckoutResources;
@@ -51,7 +43,6 @@ interface RepoMaterializationAssignments {
   externalAssignments: AssignedPort[];
   externalPathAssignments: { env: string; value: string }[];
   localAssignedPorts: AssignedPort[];
-  localAssignments: Map<string, number>;
 }
 
 interface RepoMaterializationCheckpoint {
@@ -74,17 +65,13 @@ async function materializeRepoLocked(options: MaterializeRepoOptions) {
   const commandsBeforeAssignments = await resolveCommandsBeforeAssignments(context);
   const assignments = resolveRepoAssignments(context);
   await runRepoMaterializationCommands(context, assignments, commandsBeforeAssignments);
-  const crossedExternalEffectCheckpoint = repoHasMaterializationExternalEffect(context);
 
-  return {
-    localAssignments: assignments.localAssignments,
-    state: createRepoMaterializationState(context, {
-      assignedPorts: assignments.localAssignedPorts,
-      cleanupObligated:
-        context.existingState?.cleanupObligated === true || crossedExternalEffectCheckpoint,
-      materializationStatus: "materialized"
-    })
-  };
+  return createRepoMaterializationState(context, {
+    assignedPorts: assignments.localAssignedPorts,
+    cleanupObligated:
+      context.existingState.cleanupObligated || repoHasMaterializationExternalEffect(context),
+    materializationStatus: "materialized"
+  });
 }
 
 function beginRepoMaterialization(options: MaterializeRepoOptions): RepoMaterializationContext {
@@ -96,14 +83,13 @@ function beginRepoMaterialization(options: MaterializeRepoOptions): RepoMaterial
 
   const context = {
     ...options,
-    hasBootstrapCommand: repoHasBootstrapCommand(options.repoConfig),
     replacementCleanupAuthorityEstablished: false,
     resolvedResourceValues: resolveResourceValues({
       env: options.runtime.env,
       existingRepoState: resources,
       preserveValues: Boolean(
         resources.legacyCleanupCommand ||
-        (options.existingState?.cleanupObligated && options.existingState.cleanupCommand)
+        (options.existingState.cleanupObligated && options.existingState.cleanupCommand)
       ),
       repoConfig: options.repoConfig,
       rootSourceRoot: options.rootSourceRoot,
@@ -118,25 +104,25 @@ function beginRepoMaterialization(options: MaterializeRepoOptions): RepoMaterial
   resources.resourceValues = context.resolvedResourceValues.values;
   resourceStore.save(resources);
   persistRepoMaterializationState(context, {
-    assignedPorts: options.existingState?.assignedPorts ?? [],
-    cleanupObligated: options.existingState?.cleanupObligated ?? false
+    assignedPorts: options.existingState.assignedPorts,
+    cleanupObligated: options.existingState.cleanupObligated
   });
 
   return context;
 }
 
 async function resolveCommandsBeforeAssignments(context: RepoMaterializationContext) {
-  if (context.hasBootstrapCommand) {
+  if (context.repoConfig.bootstrapCommand) {
     return;
   }
 
-  return await resolveRepoResourceCommands(context, context.existingState?.assignedPorts ?? []);
+  return await resolveRepoResourceCommands(context, context.existingState.assignedPorts);
 }
 
 function resolveRepoAssignments(
   context: RepoMaterializationContext
 ): RepoMaterializationAssignments {
-  const { dependencyResults, existingState, repoConfig, store } = context;
+  const { dependencyState, existingState, repoConfig, store } = context;
 
   const reservation = getOrCreateReservation(
     store.home,
@@ -154,7 +140,7 @@ function resolveRepoAssignments(
     store
   });
 
-  const externalAssignments = resolveExternalAssignments(repoConfig, dependencyResults);
+  const externalAssignments = resolveExternalAssignments(repoConfig, dependencyState);
   rewriteManagedEnvFiles(repoConfig, context.worktreePath, localAssignments, externalAssignments);
 
   return {
@@ -162,10 +148,9 @@ function resolveRepoAssignments(
     externalPathAssignments: resolveExternalPathAssignments(
       repoConfig,
       context.worktreePath,
-      dependencyResults
+      dependencyState
     ),
-    localAssignedPorts: toAssignedPorts(repoConfig, localAssignments),
-    localAssignments
+    localAssignedPorts: toAssignedPorts(repoConfig, localAssignments)
   };
 }
 
@@ -180,18 +165,18 @@ async function runRepoMaterializationCommands(
   const rootEnvAssignmentsBeforeCommands = [
     ...assignments.externalPathAssignments,
     ...toRootEnvAssignments(assignments.localAssignedPorts),
-    ...toRootEnvAssignments(dedupeAssignedPorts(assignments.externalAssignments)),
+    ...toRootEnvAssignments(assignments.externalAssignments),
     ...resolvedResourceValues.values
   ];
 
   const existingResourceCommandEnvNames = [
-    ...new Set([
-      ...toResourceCommandEnvNames(context.resources.resourceCommandOutputs),
-      ...repoConfig.resourceCommandsInOrder.flatMap((command) => command.outputs)
-    ])
+    ...context.resources.resourceCommandOutputs.flatMap((command) =>
+      command.outputs.map((output) => output.env)
+    ),
+    ...repoConfig.resourceCommandsInOrder.flatMap((command) => command.outputs)
   ];
 
-  if (context.hasBootstrapCommand) {
+  if (repoConfig.bootstrapCommand) {
     syncRootEnvFileWithRemovals(worktreePath, rootEnvAssignmentsBeforeCommands, [
       ...resolvedResourceValues.removedEnvNames,
       ...existingResourceCommandEnvNames
@@ -200,11 +185,9 @@ async function runRepoMaterializationCommands(
     delete context.resources.releasedLegacyCleanup;
     context.resourceStore.save(context.resources);
     await runBootstrapCommand(
-      context.runtime,
-      repoConfig,
-      worktreePath,
+      context,
+      repoConfig.bootstrapCommand,
       assignments.externalPathAssignments,
-      context.retryCommand,
       existingResourceCommandEnvNames
     );
     commands = await resolveRepoResourceCommands(context, assignments.localAssignedPorts);
@@ -214,15 +197,11 @@ async function runRepoMaterializationCommands(
     throw new MonkeError(`Resource commands were not resolved for ${repoConfig.sourceRoot}`);
   }
 
-  syncRootEnvFileWithRemovals(
-    worktreePath,
-    [...rootEnvAssignmentsBeforeCommands],
-    [
-      ...resolvedResourceValues.removedEnvNames,
-      ...commands.removedEnvNames,
-      ...repoConfig.resourceCommandsInOrder.flatMap((command) => command.outputs)
-    ]
-  );
+  syncRootEnvFileWithRemovals(worktreePath, rootEnvAssignmentsBeforeCommands, [
+    ...resolvedResourceValues.removedEnvNames,
+    ...commands.removedEnvNames,
+    ...repoConfig.resourceCommandsInOrder.flatMap((command) => command.outputs)
+  ]);
 }
 
 function resolveRepoResourceCommands(
@@ -290,87 +269,54 @@ function persistRepoMaterializationState(
 
 function createRepoMaterializationState(
   context: RepoMaterializationContext,
-  state: RepoMaterializationCheckpoint & {
-    materializationStatus: SessionRepoState["materializationStatus"];
-  }
+  checkpoint: RepoMaterializationCheckpoint & Pick<SessionRepoState, "materializationStatus">
 ) {
-  const cleanupAuthority = resolveCleanupAuthority(context, state);
-
-  return buildSessionRepoState({
-    ...state,
-    ...cleanupAuthority,
-    existingState: context.existingState,
-    sourceRoot: context.repoConfig.sourceRoot,
-    worktreePath: context.worktreePath
-  });
-}
-
-function resolveCleanupAuthority(
-  context: RepoMaterializationContext,
-  state: RepoMaterializationCheckpoint & {
-    materializationStatus: SessionRepoState["materializationStatus"];
-  }
-) {
-  const retainExistingAuthority =
-    context.existingState?.cleanupObligated === true &&
-    context.existingState.cleanupCommand !== undefined &&
-    !context.replacementCleanupAuthorityEstablished;
-
-  if (retainExistingAuthority) {
-    return {
-      cleanupCommand: context.existingState?.cleanupCommand,
-      cleanupObligated: true
-    };
-  }
+  const { existingState, repoConfig } = context;
 
   const retainExistingCleanupCommand =
-    context.existingState?.cleanupObligated === true &&
-    !context.replacementCleanupAuthorityEstablished;
+    existingState.cleanupObligated && !context.replacementCleanupAuthorityEstablished;
 
-  return {
+  const state: SessionRepoState = {
+    ...existingState,
+    ...checkpoint,
     cleanupCommand: retainExistingCleanupCommand
-      ? context.existingState?.cleanupCommand
-      : (context.repoConfig.cleanupCommand ?? context.existingState?.cleanupCommand),
-    cleanupObligated: state.cleanupObligated
+      ? existingState.cleanupCommand
+      : (repoConfig.cleanupCommand ?? existingState.cleanupCommand)
   };
+
+  // Resource records are authoritative; never copy legacy arrays back into Session state.
+  delete state.resourceValues;
+  delete state.resourceCommandOutputs;
+
+  return state;
 }
 
 function repoHasMaterializationExternalEffect(context: RepoMaterializationContext) {
   return (
-    context.hasBootstrapCommand ||
+    context.repoConfig.bootstrapCommand !== undefined ||
     context.repoConfig.resourceCommandsInOrder.some((command) => command.acquire !== "explicit")
   );
 }
 
-function repoHasBootstrapCommand(repoConfig: RepoConfig) {
-  return Boolean(repoConfig.bootstrapCommand);
-}
-
 function resolveExternalAssignments(
   repoConfig: RepoConfig,
-  dependencyResults: Map<string, RepoMaterializationResult>
+  dependencyState: MaterializeRepoOptions["dependencyState"]
 ) {
   const assignments: AssignedPort[] = [];
 
-  for (const externalRepo of repoConfig.externalInOrder) {
-    const dependency = dependencyResults.get(externalRepo.absoluteRepoRoot);
+  for (const { absoluteRepoRoot, mappings } of repoConfig.externalInOrder) {
+    const { assignedPorts } = dependencyState(absoluteRepoRoot);
 
-    if (!dependency) {
-      throw new MonkeError(
-        `Missing dependency materialization result for ${externalRepo.absoluteRepoRoot}`
-      );
-    }
+    for (const { portKey } of mappings) {
+      const assigned = assignedPorts.find((port) => port.key === portKey);
 
-    for (const mapping of externalRepo.mappings) {
-      const value = dependency.localAssignments.get(mapping.portKey);
-
-      if (value === undefined) {
+      if (assigned === undefined) {
         throw new MonkeError(
-          `Dependency ${externalRepo.absoluteRepoRoot} did not materialize local port ${mapping.portKey}`
+          `Dependency ${absoluteRepoRoot} did not materialize local port ${portKey}`
         );
       }
 
-      assignments.push({ key: mapping.portKey, value });
+      assignments.push(assigned);
     }
   }
 
@@ -380,24 +326,12 @@ function resolveExternalAssignments(
 function resolveExternalPathAssignments(
   repoConfig: RepoConfig,
   worktreePath: string,
-  dependencyResults: Map<string, RepoMaterializationResult>
+  dependencyState: MaterializeRepoOptions["dependencyState"]
 ) {
-  return repoConfig.externalInOrder.map((externalRepo) => {
-    const dependency = dependencyResults.get(externalRepo.absoluteRepoRoot);
-
-    if (!dependency) {
-      throw new MonkeError(
-        `Missing dependency materialization result for ${externalRepo.absoluteRepoRoot}`
-      );
-    }
-
-    const relativePath = path.relative(worktreePath, dependency.state.worktreePath) || ".";
-
-    return {
-      env: externalRepo.pathEnv,
-      value: relativePath
-    };
-  });
+  return repoConfig.externalInOrder.map(({ absoluteRepoRoot, pathEnv }) => ({
+    env: pathEnv,
+    value: path.relative(worktreePath, dependencyState(absoluteRepoRoot).worktreePath) || "."
+  }));
 }
 
 function toRootEnvAssignments(assignments: AssignedPort[]) {
@@ -405,52 +339,6 @@ function toRootEnvAssignments(assignments: AssignedPort[]) {
     env: assignment.key,
     value: String(assignment.value)
   }));
-}
-
-function dedupeAssignedPorts(assignments: AssignedPort[]) {
-  const deduped = new Map<string, AssignedPort>();
-
-  for (const assignment of assignments) {
-    deduped.set(assignment.key, assignment);
-  }
-
-  return [...deduped.values()];
-}
-
-function toResourceCommandEnvNames(commands: ResourceCommandState[]) {
-  return [...new Set(commands.flatMap((command) => command.outputs.map((output) => output.env)))];
-}
-
-function buildSessionRepoState(options: {
-  assignedPorts: AssignedPort[];
-  cleanupCommand?: string;
-  cleanupObligated: boolean;
-  existingState?: SessionRepoState;
-  materializationStatus: SessionRepoState["materializationStatus"];
-  sourceRoot: string;
-  worktreePath: string;
-}) {
-  const state: SessionRepoState = {
-    ...options.existingState,
-    assignedPorts: options.assignedPorts,
-    cleanupObligated: options.cleanupObligated,
-    materializationStatus: options.materializationStatus,
-    preparationStatus: options.existingState?.preparationStatus ?? "prepared",
-    sourceRoot: options.sourceRoot,
-    worktreePath: options.worktreePath
-  };
-
-  if (options.cleanupCommand) {
-    state.cleanupCommand = options.cleanupCommand;
-  } else {
-    delete state.cleanupCommand;
-  }
-
-  // Resource records are authoritative; never copy legacy arrays back into Session state.
-  delete state.resourceValues;
-  delete state.resourceCommandOutputs;
-
-  return state;
 }
 
 export function createInitialRepoLifecycleState(
@@ -472,29 +360,16 @@ export function createInitialRepoLifecycleState(
   };
 }
 
-export function toRepoMaterializationResult(state: SessionRepoState): RepoMaterializationResult {
-  return {
-    localAssignments: new Map(state.assignedPorts.map((entry) => [entry.key, entry.value])),
-    state
-  };
-}
-
 async function runBootstrapCommand(
-  runtime: Runtime,
-  repoConfig: RepoConfig,
-  worktreePath: string,
+  { repoConfig, retryCommand, runtime, worktreePath }: RepoMaterializationContext,
+  bootstrapCommand: string,
   externalPathAssignments: { env: string; value: string }[],
-  retryCommand: string,
   unsetEnvNames: string[]
 ) {
-  if (!repoConfig.bootstrapCommand) {
-    return;
-  }
-
   createLogger(runtime).info(`Bootstrapping ${repoConfig.sourceRoot} in ${worktreePath}`);
 
   try {
-    await runtime.execAsync("sh", ["-c", repoConfig.bootstrapCommand], {
+    await runtime.execAsync("sh", ["-c", bootstrapCommand], {
       cwd: worktreePath,
       env: Object.fromEntries([
         ...externalPathAssignments.map((assignment) => [assignment.env, assignment.value] as const),
@@ -504,7 +379,7 @@ async function runBootstrapCommand(
   } catch (cause) {
     const detail = errorMessage(ThrownValueSchema.parse(cause));
     throw new MonkeError(
-      `Bootstrap command failed for ${repoConfig.sourceRoot}: ${repoConfig.bootstrapCommand}\n${detail}\nPartial Session state was kept; fix the command and re-run ${retryCommand} to resume from this repo.`
+      `Bootstrap command failed for ${repoConfig.sourceRoot}: ${bootstrapCommand}\n${detail}\nPartial Session state was kept; fix the command and re-run ${retryCommand} to resume from this repo.`
     );
   }
 }

@@ -54,10 +54,6 @@ export interface WorktreePlan {
   sourceRoot: string;
 }
 
-export interface PreparedWorktree {
-  worktreePath: string;
-}
-
 /**
  * Resolve each repo's content checkout and capture its permitted dirty state. Throws, before any
  * Session state is written, when `--no-dirty` meets a dirty checkout, a pending carry's checkout or
@@ -213,9 +209,7 @@ export async function prepareWorktree(
     worktree.path
   );
 
-  const value: PreparedWorktree = { worktreePath: worktree.path };
-
-  return { state, value, warnings };
+  return { state, warnings };
 }
 
 function requirePinnedRef(state: SessionRepoState) {
@@ -310,16 +304,8 @@ async function ensureSessionWorktree(
   validateSessionBranchName(runtime, sourceRoot, session);
   const worktrees = listWorktreesForSessionPreparation(runtime, sourceRoot, session, expectedPath);
 
-  const branchMatch = worktrees.find(
-    (entry) => entry.branch === session && !entry.prunable && existsSync(entry.path)
-  );
-
-  const pathMatch = worktrees.find(
-    (entry) =>
-      path.normalize(entry.path) === path.normalize(expectedPath) &&
-      !entry.prunable &&
-      existsSync(entry.path)
-  );
+  const branchMatch = worktrees.find((entry) => entry.branch === session);
+  const pathMatch = worktrees.find((entry) => samePath(entry.path, expectedPath));
 
   if (branchMatch && samePath(branchMatch.path, sourceRoot)) {
     throw new MonkeError(
@@ -343,7 +329,7 @@ async function ensureSessionWorktree(
     return { created: false, path: expectedPath };
   }
 
-  if (existsSync(expectedPath) && !pathMatch) {
+  if (existsSync(expectedPath)) {
     throw new MonkeError(
       `Expected worktree path ${expectedPath} already exists and is not registered. Inspect the directory and move it aside before retrying mt spawn.`
     );
@@ -406,9 +392,7 @@ export function assertFreshSessionWorktreeAvailable(
     );
   }
 
-  const branchMatch = worktrees.find(
-    (entry) => entry.branch === session && !entry.prunable && existsSync(entry.path)
-  );
+  const branchMatch = worktrees.find((entry) => entry.branch === session);
 
   if (branchMatch) {
     throw new MonkeError(
@@ -416,14 +400,7 @@ export function assertFreshSessionWorktreeAvailable(
     );
   }
 
-  const pathMatch = worktrees.find(
-    (entry) =>
-      path.normalize(entry.path) === path.normalize(expectedPath) &&
-      !entry.prunable &&
-      existsSync(entry.path)
-  );
-
-  if (pathMatch || existsSync(expectedPath)) {
+  if (existsSync(expectedPath)) {
     throw new MonkeError(
       `Session worktree path collision at ${expectedPath}; -m and --from require an unused ${path.basename(sourceRoot)}/${session} path. Choose a new Session name, or remove the existing directory first.`
     );
@@ -441,6 +418,7 @@ function validateSessionBranchName(runtime: Runtime, sourceRoot: string, session
   }
 }
 
+/** List registered worktrees, refusing a stale entry for the Session branch or its path. */
 function listWorktreesForSessionPreparation(
   runtime: Runtime,
   sourceRoot: string,

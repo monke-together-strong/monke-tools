@@ -25,11 +25,7 @@ import {
 import { createLogger } from "./logger.ts";
 import { samePath } from "./path-identity.ts";
 import { reconcileProjectSkills } from "./project-skills.ts";
-import {
-  createInitialRepoLifecycleState,
-  materializeRepo,
-  toRepoMaterializationResult
-} from "./repo-materialization.ts";
+import { createInitialRepoLifecycleState, materializeRepo } from "./repo-materialization.ts";
 import { runCheckoutSetup } from "./resource-lifecycle.ts";
 import { getMonkeHome, withGlobalLockAsync } from "./runtime.ts";
 import { formatFailureReceipt, runSessionMaterialization } from "./session-materialization.ts";
@@ -44,19 +40,13 @@ import {
 } from "./session-state-store.ts";
 import { shellQuote } from "./shell-quote.ts";
 import { requestShellDirectory } from "./shell.ts";
-import type {
-  RepoConfig,
-  RepoMaterializationResult,
-  Runtime,
-  SessionRepoState,
-  SessionState
-} from "./types.ts";
+import type { RepoConfig, Runtime, SessionRepoState, SessionState } from "./types.ts";
 import {
   assertFreshSessionWorktreeAvailable,
   planWorktreePreparation,
   prepareWorktree
 } from "./worktree-preparation.ts";
-import type { PreparedWorktree, WorktreePlan } from "./worktree-preparation.ts";
+import type { WorktreePlan } from "./worktree-preparation.ts";
 
 export type SpawnOptions =
   | {
@@ -93,11 +83,6 @@ interface RepoLifecycleNodeContext {
   store: SessionStateStore;
 }
 
-type PrepareRepoLifecycleNode = SessionMaterializationNode<
-  PreparedWorktree,
-  RepoMaterializationResult
->["prepare"];
-
 interface ConfiguredSpawn {
   getStartRef: (sourceRoot: string) => PinnedStartRef;
   home: string;
@@ -122,7 +107,12 @@ export async function runSpawn(
   spawnOptions: SpawnOptions,
   runOptions: SpawnRunOptions = {}
 ) {
-  const { context, home } = resolveSpawnContext(runtime, session);
+  if (!session) {
+    throw new MonkeError("mt spawn requires a Session name");
+  }
+
+  const home = getMonkeHome(runtime);
+  const context = resolveRepoContext(runtime, runtime.cwd, home, { inferSessionName: false });
 
   const rootWorktreePath = await withGlobalLockAsync(home, () =>
     spawnSessionLocked({
@@ -135,26 +125,6 @@ export async function runSpawn(
     })
   );
 
-  finishSpawn(runtime, session, rootWorktreePath, runOptions);
-}
-
-function resolveSpawnContext(runtime: Runtime, session: string) {
-  if (!session) {
-    throw new MonkeError("mt spawn requires a Session name");
-  }
-
-  const home = getMonkeHome(runtime);
-  const context = resolveRepoContext(runtime, runtime.cwd, home, { inferSessionName: false });
-
-  return { context, home };
-}
-
-function finishSpawn(
-  runtime: Runtime,
-  session: string,
-  rootWorktreePath: string,
-  runOptions: SpawnRunOptions
-) {
   createLogger(runtime).success(`Spawned or updated Session ${session}`);
   requestShellDirectory(runtime, rootWorktreePath);
 
@@ -235,7 +205,8 @@ async function prepareSpawn(
   const rootConfigExists = spawnRootConfigExists(runtime, rootSourceRoot, rootConfigRef);
 
   if (!rootConfigExists) {
-    if (retainedState && !isConfiglessPreparedState(retainedState)) {
+    // Only Spawn without a config records a generation that has not started.
+    if (retainedState && retainedState.generation.status !== "not-started") {
       throw new MonkeError(
         [
           `monke.yml is missing for retained configured Session ${session} at ${rootSourceRoot}.`,
@@ -287,26 +258,6 @@ async function prepareSpawn(
     sourcePlan,
     store
   } satisfies ConfiguredSpawn;
-}
-
-function isConfiglessPreparedState(state: SessionState) {
-  const [repo] = state.repos;
-
-  return (
-    state.generation.number === 0 &&
-    state.generation.status === "not-started" &&
-    state.repos.length === 1 &&
-    repo?.sourceRoot === state.rootSourceRoot &&
-    repo.materializationStatus === "pending" &&
-    (repo.preparationStatus === "prepared" ||
-      repo.preparationStatus === "warning" ||
-      repo.preparationStatus === "pending") &&
-    !repo.cleanupObligated &&
-    repo.cleanupCommand === undefined &&
-    repo.assignedPorts.length === 0 &&
-    repo.resourceCommandOutputs === undefined &&
-    repo.resourceValues === undefined
-  );
 }
 
 function createSpawnMaterializationNodes(execution: ConfiguredSpawn) {
@@ -366,7 +317,7 @@ function createSpawnMaterializationNodes(execution: ConfiguredSpawn) {
 function createRepoLifecycleNode(options: {
   context: RepoLifecycleNodeContext;
   initialState: SessionRepoState;
-  prepare: PrepareRepoLifecycleNode;
+  prepare: SessionMaterializationNode["prepare"];
   repoConfig: RepoConfig;
 }) {
   const { context, repoConfig } = options;
@@ -374,9 +325,11 @@ function createRepoLifecycleNode(options: {
   return {
     dependencyRoots: repoConfig.externalInOrder.map((dependency) => dependency.absoluteRepoRoot),
     initialState: options.initialState,
-    async materialize({ checkpoint, dependencyResults, existingState, prepared }) {
-      const result = await materializeRepo({
-        dependencyResults,
+    async materialize({ checkpoint, repoState }) {
+      const existingState = repoState(repoConfig.sourceRoot);
+
+      return await materializeRepo({
+        dependencyState: repoState,
         existingState,
         persistRepoState: checkpoint,
         repoConfig,
@@ -385,10 +338,8 @@ function createRepoLifecycleNode(options: {
         runtime: context.runtime,
         session: context.session,
         store: context.store,
-        worktreePath: prepared.worktreePath
+        worktreePath: existingState.worktreePath
       });
-
-      return { state: result.state, value: result };
     },
     async prepare(existingState, checkpoint) {
       if (existingState.materializationStatus === "materialized") {
@@ -402,9 +353,8 @@ function createRepoLifecycleNode(options: {
 
       return await options.prepare(existingState, checkpoint);
     },
-    reuse: toRepoMaterializationResult,
     sourceRoot: repoConfig.sourceRoot
-  } satisfies SessionMaterializationNode<PreparedWorktree, RepoMaterializationResult>;
+  } satisfies SessionMaterializationNode;
 }
 
 function assertSpawnRequest(
