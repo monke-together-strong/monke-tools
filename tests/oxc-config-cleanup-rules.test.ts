@@ -31,6 +31,9 @@ const detachedCalls = [
   'spawn("sleep", ["1"], { detached: true });',
   'fork("worker.js", [], { detached: true });',
   'childProcess.execFile("sleep", ["1"], { detached: true });',
+  'spawnSync("sh", ["-c", "sleep 1 &"], { detached: true });',
+  'childProcess.execFileSync("sh", ["-c", "sleep 1 &"], { detached: true });',
+  'childProcess.execSync("sleep 1 &", { detached: true });',
   'crossSpawn("sleep", ["1"], { detached: true });',
   'Bun.spawn(["sleep", "1"], { detached: true });',
   'spawn("sleep", ["1"], { detached: process.platform !== "win32" });'
@@ -57,7 +60,7 @@ console.log("d");
 /* eslint-disable-next-line no-console -- Same reason in a block comment. */
 console.log("e");
 `,
-    "tests/detached-spawn.test.ts": `import { spawn, fork } from "node:child_process";
+    "tests/detached-spawn.test.ts": `import { spawn, spawnSync, fork } from "node:child_process";
 import * as childProcess from "child_process";
 import crossSpawn from "cross-spawn";
 
@@ -67,6 +70,7 @@ ${detachedCalls.join("\n")}
 
 spawn("sleep", ["1"], { detached: false });
 spawn("sleep", ["1"], { stdio: "ignore" });
+spawnSync("sleep", ["1"], { stdio: "ignore" });
 fixture({ detached: true });
 `,
     "tests/disposable-using.test.ts": `import { mkdtempDisposableSync, promises } from "node:fs";
