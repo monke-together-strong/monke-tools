@@ -33,6 +33,11 @@ const oid = /^[\da-f]{40}$/u;
 const MAX_PENDING_FILE_BYTES = 32 * 1024 * 1024;
 const MAX_PENDING_PATHS = 1000;
 
+// One Git process follows this many paths through this many commits. Git compares every changed file
+// with every path, so more paths at once would cost quadratic time.
+const WITNESS_BATCH_COMMITS = 1000;
+const WITNESS_BATCH_PATHS = 100;
+
 export function gitBlobOid(bytes: Uint8Array) {
   return new Bun.CryptoHasher("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
 }
@@ -262,6 +267,109 @@ export function inspectPendingWork(
 }
 
 /**
+ * Find the commits whose trees hold every pending disk entry. Each commit is diffed against the one
+ * before it, starting from HEAD's known entries, so one Git process covers them all. Reads trees
+ * but never blobs, which a partial clone may lack. Incomplete results cover only the first
+ * commits.
+ */
+function commitsHolding(
+  runtime: Runtime,
+  source: string,
+  head: string,
+  commits: string[],
+  pending: PendingPath[]
+) {
+  const entries = new Map(pending.map((p) => [p.path, p.head]));
+
+  const result = runtime.exec(
+    "git",
+    [
+      "--literal-pathspecs",
+      "diff-tree",
+      "--stdin",
+      "--always",
+      "--raw",
+      "-r",
+      "-z",
+      "--no-renames",
+      "--ignore-submodules=none",
+      "--",
+      ...entries.keys()
+    ],
+    {
+      allowFailure: true,
+      cwd: source,
+      stdin: commits.map((commit, i) => `${commit} ${commits[i - 1] ?? head}\n`).join("")
+    }
+  );
+
+  // Each commit ID is followed by its changes: ":<modes> <oids> <status>", then the path.
+  const tokens = result.stdout.split("\0").values();
+  const holding: string[] = [];
+  let read = 0;
+
+  for (const token of tokens) {
+    if (token.startsWith(":")) {
+      const [, mode = "", , object = ""] = token.split(" ");
+      const name = tokens.next().value;
+
+      if (name !== undefined && entries.has(name)) {
+        entries.set(name, mode === "000000" ? null : { mode, oid: object });
+      }
+
+      continue;
+    }
+
+    const commit = commits[read - 1];
+
+    if (commit && pending.every((p) => equal(p.disk, entries.get(p.path) ?? null))) {
+      holding.push(commit);
+    }
+
+    // Git skips a commit it cannot load, which would leave the entries stale.
+    if (token !== commits[read]) {
+      break;
+    }
+
+    read += 1;
+  }
+
+  return { complete: result.exitCode === 0 && read === commits.length, holding };
+}
+
+/**
+ * Narrow the witnesses to those that appear to preserve all pending work.
+ *
+ * @yields {string} Matching commit IDs, in the order given.
+ */
+function* narrowWitnesses(
+  runtime: Runtime,
+  source: string,
+  head: string,
+  witnesses: string[],
+  pending: PendingPath[]
+) {
+  for (let start = 0; start < witnesses.length; start += WITNESS_BATCH_COMMITS) {
+    let commits = witnesses.slice(start, start + WITNESS_BATCH_COMMITS);
+    let complete = true;
+
+    for (let i = 0; i < pending.length && commits.length > 0; i += WITNESS_BATCH_PATHS) {
+      const paths = pending.slice(i, i + WITNESS_BATCH_PATHS);
+      const result = commitsHolding(runtime, source, head, commits, paths);
+      commits = result.holding;
+      complete &&= result.complete;
+    }
+
+    yield* commits;
+
+    // Commits read before a failure still count; the rest are unknown, not disproven.
+    if (!complete) {
+      throw new Error("Unreadable default history");
+    }
+  }
+}
+
+/**
  * Prove that discarding the pending changes loses no work. False means disproven; null means the
  * evidence is unavailable. Runs no package manager, fetch, or Git object writes.
  */
@@ -323,6 +431,10 @@ export function provePendingWork(
       return ancestry.exitCode === 1 ? false : null;
     }
 
+    if (pending.paths.length === 0) {
+      return false;
+    }
+
     const witnesses = git(runtime, source, [
       "rev-list",
       "--ancestry-path",
@@ -334,13 +446,10 @@ export function provePendingWork(
 
     const pendingPaths = pending.paths.map((entry) => entry.path);
 
-    for (const witness of witnesses) {
+    for (const witness of narrowWitnesses(runtime, source, head, witnesses, pending.paths)) {
       const entries = tree(runtime, source, witness, pendingPaths);
 
-      if (
-        pending.paths.length > 0 &&
-        pending.paths.every((p) => equal(p.disk, entries.get(p.path) ?? null))
-      ) {
+      if (pending.paths.every((p) => equal(p.disk, entries.get(p.path) ?? null))) {
         return {
           fingerprint: pending.fingerprint,
           kind: "forward-bundle",
