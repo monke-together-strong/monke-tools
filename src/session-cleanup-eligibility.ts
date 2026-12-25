@@ -303,10 +303,15 @@ export async function inspectSessionCleanup(
     targets?: string[];
   } = {}
 ) {
-  // Collection shares per-Source-checkout structure; revalidation and discovery below read fresh.
-  const collector = shareStructureReads(runtime);
   const scan = scanSessionStates(home);
   const states = scan.records.flatMap((record) => (record.state ? [record.state] : []));
+
+  const recordedSources = new Set(
+    states.flatMap((state) => state.repos.map((repo) => repo.sourceRoot))
+  );
+
+  // Collection shares per-Source-checkout structure; revalidation and discovery below read fresh.
+  const collector = shareStructureReads(runtime, recordedSources);
   const cache = createCleanupEvidenceCache();
   const limit = pLimit(MAX_CONCURRENT_MEMBERS);
 
@@ -447,7 +452,7 @@ export async function inspectSessionCleanup(
 
   // A dependency can change while a later member waits for GitHub. Once no member waits any more,
   // recheck all of them against fresh reads. Removal still reads Git directly before each effect.
-  const recheck = shareStructureReads(runtime);
+  const recheck = shareStructureReads(runtime, recordedSources);
 
   const rechecked = await Promise.all(
     snapshots.map(async (snapshot) => {
@@ -681,7 +686,7 @@ export function revalidateSessionMember(
 
   if (
     current.mode === "stale" &&
-    inspectStaleRegistration(readOnly, repo.sourceRoot, repo.worktreePath) !==
+    inspectStaleRegistration(runtime, repo.sourceRoot, repo.worktreePath) !==
       member.staleRegistration
   ) {
     throw new Error("Stale registration changed after inspection");

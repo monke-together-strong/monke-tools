@@ -108,10 +108,11 @@ export async function prefetchGitReads(runtime: Runtime, reads: GitRead[]): Prom
 }
 
 /**
- * Share `reads` of repository structure among all members of one inspection pass. Everything else,
- * including branch, HEAD, status, and index reads, stays live. Start a new pass for revalidation.
+ * Share reads of the Source checkouts' identity and worktree lists among all members of one
+ * inspection pass. Every read in a worktree stays live, because its directory can be replaced while
+ * a member waits for GitHub. Start a new pass for revalidation.
  */
-export function shareStructureReads(runtime: Runtime): Runtime {
+export function shareStructureReads(runtime: Runtime, sourceRoots: Set<string>): Runtime {
   const shared = new Map<string, Promise<ExecResult>>();
 
   return {
@@ -120,6 +121,8 @@ export function shareStructureReads(runtime: Runtime): Runtime {
       const structural =
         command === "git" &&
         args !== undefined &&
+        options?.cwd !== undefined &&
+        sourceRoots.has(options.cwd) &&
         (args.includes("--show-toplevel") || (args.includes("worktree") && args.includes("list")));
 
       if (!structural) {

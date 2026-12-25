@@ -907,6 +907,22 @@ describe("cleanup evidence from real Git worktrees", () => {
     expect(existsSync(filterLog)).toBe(true);
   });
 
+  it("rejects grafted history before a read that can run filters", async () => {
+    const fixture = createFixture();
+    const { sourceRoot, worktreePath } = fixture.candidate;
+    const filterLog = path.join(fixture.sandbox, "filter.log");
+    write(sourceRoot, ".git/info/attributes", "*.txt filter=log\n");
+    write(sourceRoot, ".git/info/grafts", "");
+    git(sourceRoot, ["config", "filter.log.clean", `echo ran >> ${shellQuote(filterLog)}; cat`]);
+    write(worktreePath, "tracked.txt", "modified\n");
+
+    const collected = await collectCleanupEvidence(fixture.runtime, fixture.candidate);
+    expect(collected.localBlock?.code).toBe("local-evidence-unavailable");
+    expect(existsSync(filterLog)).toBe(false);
+    git(worktreePath, ["status"]);
+    expect(existsSync(filterLog)).toBe(true);
+  });
+
   it.each(["offline", "malformed"])(
     "classifies %s provider evidence as unknown",
     async (failure) => {

@@ -12,6 +12,7 @@ import {
   formatSessionCleanupReport
 } from "../src/session-cleanup-report.ts";
 import { getSessionStateFilePath, saveSessionState } from "../src/session-state-store.ts";
+import { shellQuote } from "../src/shell-quote.ts";
 import type { Runtime, SessionState } from "../src/types.ts";
 import { preflightWorktreeRemoval } from "../src/worktree-safety.ts";
 import { ageWorktree, createRepo, git, makeTempDir, write } from "./helpers.ts";
@@ -457,6 +458,41 @@ describe("whole-Session read-only eligibility", () => {
     const report = createSessionCleanupReport(result);
     expect(report.members[0]?.checks.local.status).toBe("unknown");
     expect(report.members[0]?.checks.committedWork.status).toBe("unknown");
+  });
+
+  it("does not run the filters of a repository that replaces a member during a GitHub lookup", async () => {
+    const f = fixture();
+    const { execAsync } = f.runtime;
+    const filterLog = path.join(f.sandbox, "filter.log");
+
+    f.runtime.execAsync = async (command, args, options) => {
+      const result = await execAsync(command, args, options);
+
+      if (args?.[1]?.includes("owner/dependency/pulls?")) {
+        renameSync(f.dependencyPath, path.join(f.sandbox, "moved"));
+        createRepo(f.dependencyPath, {
+          ".gitattributes": "*.txt filter=log\n",
+          "file.txt": "before\n"
+        });
+        git(f.dependencyPath, [
+          "config",
+          "filter.log.clean",
+          `echo ran >> ${shellQuote(filterLog)}; cat`
+        ]);
+        write(f.dependencyPath, "file.txt", "after!\n");
+      }
+
+      return result;
+    };
+
+    const result = await decisionFor(f);
+    expect(result.decision.eligible).toBe(false);
+    expect(result.decision.reasons).toContain("member-changed-during-inspection");
+    expect(existsSync(filterLog)).toBe(false);
+
+    // Status in that repository does run the filter.
+    git(f.dependencyPath, ["status"]);
+    expect(existsSync(filterLog)).toBe(true);
   });
 
   it("inspects members at the same time, without a synchronous Git read", async () => {

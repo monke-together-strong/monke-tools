@@ -746,7 +746,7 @@ export function sourceReads(sourceRoot: string): GitRead[] {
 
 /**
  * Take the Git reads of one local inspection concurrently, in two steps. Status can run a
- * repository's filters, so first confirm that the path still holds the registered checkout.
+ * repository's filters, so first make every check that comes before it.
  */
 async function prefetchLocalReads(
   runtime: Runtime,
@@ -762,7 +762,7 @@ async function prefetchLocalReads(
     { args: ORIGIN_URL, cwd: sourceRoot }
   ]);
 
-  if (checkIdentity(readOnlyCleanupRuntime(identified), candidate) !== null) {
+  if (inspectCheckout(readOnlyCleanupRuntime(identified), candidate).localBlock !== null) {
     return identified;
   }
 
@@ -865,8 +865,11 @@ function checkIdentity(runtime: Runtime, candidate: CleanupCandidate) {
   return null;
 }
 
-function inspectLocal(runtime: Runtime, candidate: CleanupCandidate) {
-  const local: Pick<CleanupEvidence, "branch" | "head" | "localBlock"> = {
+type LocalInspection = Pick<CleanupEvidence, "branch" | "head" | "localBlock">;
+
+/** Everything a local inspection must establish before it may run status. */
+function inspectCheckout(runtime: Runtime, candidate: CleanupCandidate) {
+  const local: LocalInspection = {
     branch: null,
     head: null,
     localBlock: checkIdentity(runtime, candidate)
@@ -892,18 +895,32 @@ function inspectLocal(runtime: Runtime, candidate: CleanupCandidate) {
 
     if (!local.branch && !allowsDetached(candidate)) {
       local.localBlock = decision("ineligible", "detached-head");
-    } else {
-      // Keep leading status columns; trimming would corrupt " M path" entries.
-      const changes = runtime
-        .exec("git", LOCAL_STATUS, { cwd: candidate.worktreePath })
-        .stdout.split("\n")
-        .filter(Boolean);
+    }
+  } catch {
+    local.localBlock = decision("unknown", "local-evidence-unavailable");
+  }
 
-      if (hasHiddenWorktreeIndexEntries(runtime, candidate.worktreePath)) {
-        local.localBlock = decision("unknown", "hidden-index-entries");
-      } else if (changes.length > 0) {
-        local.localBlock = decision("ineligible", "dirty-worktree", summarizeChanges(changes));
-      }
+  return local;
+}
+
+function inspectLocal(runtime: Runtime, candidate: CleanupCandidate) {
+  const local = inspectCheckout(runtime, candidate);
+
+  if (local.localBlock) {
+    return local;
+  }
+
+  try {
+    // Keep leading status columns; trimming would corrupt " M path" entries.
+    const changes = runtime
+      .exec("git", LOCAL_STATUS, { cwd: candidate.worktreePath })
+      .stdout.split("\n")
+      .filter(Boolean);
+
+    if (hasHiddenWorktreeIndexEntries(runtime, candidate.worktreePath)) {
+      local.localBlock = decision("unknown", "hidden-index-entries");
+    } else if (changes.length > 0) {
+      local.localBlock = decision("ineligible", "dirty-worktree", summarizeChanges(changes));
     }
   } catch {
     local.localBlock = decision("unknown", "local-evidence-unavailable");
