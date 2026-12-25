@@ -13,13 +13,13 @@ import {
 } from "./comparison-plan.ts";
 import type { ComparisonPlan } from "./comparison-plan.ts";
 import { MonkeError } from "./errors.ts";
-import { describeSessionBranchMismatch, resolveRepoContext } from "./git.ts";
+import { describeSessionBranchMismatch, resolveCommit, resolveRepoContext } from "./git.ts";
 import { loadGlobalMonkeConfig, saveGlobalMonkeConfig } from "./global-config.ts";
 import { launchMs, resolveMs } from "./ms.ts";
 import { samePath } from "./path-identity.ts";
 import { getMonkeHome, withGlobalLock } from "./runtime.ts";
 import { listSessionStates, loadSessionState, saveSessionState } from "./session-state-store.ts";
-import type { RepoContext, Runtime } from "./types.ts";
+import type { RepoContext, Runtime, SessionRepoState } from "./types.ts";
 import {
   listLocalWorktreeTargets,
   resolveLocalWorktreeTarget,
@@ -155,11 +155,7 @@ function isValidRevision(runtime: Runtime, context: RepoContext, ref: string) {
   return (
     Boolean(ref) &&
     !ref.startsWith("-") &&
-    runtime.exec(
-      "git",
-      ["rev-parse", "--verify", "--quiet", "--end-of-options", `${ref}^{commit}`],
-      { allowFailure: true, cwd: context.worktreeRoot }
-    ).exitCode === 0
+    resolveCommit(runtime, context.worktreeRoot, ref) !== undefined
   );
 }
 
@@ -583,21 +579,13 @@ async function launchLocalChanges(runtime: Runtime, present: DiffPresenter, cont
 function resolveRememberedDiff(runtime: Runtime) {
   const home = getMonkeHome(runtime);
   const context = resolveRepoContext(runtime, runtime.cwd, null, { inferSessionName: false });
-  const normalizedWorktree = path.normalize(context.worktreeRoot);
 
-  const sessionState = listSessionStates(home).find((state) =>
-    state.repos.some(
-      (repo) =>
-        samePath(repo.sourceRoot, context.sourceRoot) &&
-        path.normalize(repo.worktreePath) === normalizedWorktree
-    )
-  );
+  const isCurrentCheckout = (repo: SessionRepoState) =>
+    samePath(repo.sourceRoot, context.sourceRoot) &&
+    samePath(repo.worktreePath, context.worktreeRoot);
 
-  const repoState = sessionState?.repos.find(
-    (repo) =>
-      samePath(repo.sourceRoot, context.sourceRoot) &&
-      path.normalize(repo.worktreePath) === normalizedWorktree
-  );
+  const sessionState = listSessionStates(home).find((state) => state.repos.some(isCurrentCheckout));
+  const repoState = sessionState?.repos.find(isCurrentCheckout);
 
   let targets: LocalWorktreeTarget[] | undefined;
 

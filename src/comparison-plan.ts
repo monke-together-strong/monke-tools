@@ -1,4 +1,4 @@
-import { resolveDefaultBranchRef } from "./git.ts";
+import { resolveCommit, resolveDefaultBranchRef } from "./git.ts";
 import type { RepoContext, Runtime } from "./types.ts";
 
 const LOCAL_DEFAULT_BRANCH_REF_PATTERN = /^refs\/heads\/(?:main|master)$/u;
@@ -66,24 +66,9 @@ export function planBranchComparison(
   context: RepoContext,
   baseRef: string
 ): BranchComparisonPlan | undefined {
-  const resolved = runtime.exec(
-    "git",
-    ["rev-parse", "--verify", "--quiet", `${baseRef}^{commit}`],
-    {
-      allowFailure: true,
-      cwd: context.worktreeRoot
-    }
-  );
-
-  if (resolved.exitCode !== 0) {
-    return;
-  }
-
   if (
-    runtime.exec("git", ["merge-base", baseRef, "HEAD"], {
-      allowFailure: true,
-      cwd: context.worktreeRoot
-    }).exitCode !== 0
+    resolveCommit(runtime, context.worktreeRoot, baseRef) === undefined ||
+    resolveMergeBases(runtime, context, baseRef) === undefined
   ) {
     return;
   }
@@ -97,7 +82,7 @@ export function findInitialDefaultBranchBase(runtime: Runtime, context: RepoCont
     return;
   }
 
-  const head = resolveCommit(runtime, context, "HEAD");
+  const head = resolveCommit(runtime, context.worktreeRoot, "HEAD");
 
   if (head === undefined) {
     return;
@@ -106,7 +91,7 @@ export function findInitialDefaultBranchBase(runtime: Runtime, context: RepoCont
   const candidates: DefaultBranchCandidate[] = [];
 
   for (const ref of listDefaultBranchRefs(runtime, context)) {
-    const commit = resolveCommit(runtime, context, ref);
+    const commit = resolveCommit(runtime, context.worktreeRoot, ref);
 
     if (commit === undefined) {
       continue;
@@ -147,12 +132,12 @@ export function isDefaultBranchCheckout(runtime: Runtime, context: RepoContext) 
     return true;
   }
 
-  const head = resolveCommit(runtime, context, "HEAD");
+  const head = resolveCommit(runtime, context.worktreeRoot, "HEAD");
 
   return (
     head !== undefined &&
     listDefaultBranchRefs(runtime, context).some(
-      (ref) => resolveCommit(runtime, context, ref) === head
+      (ref) => resolveCommit(runtime, context.worktreeRoot, ref) === head
     ) &&
     findInitialDefaultBranchBase(runtime, context) !== undefined
   );
@@ -258,15 +243,6 @@ function resolveMergeBases(runtime: Runtime, context: RepoContext, baseRef: stri
   });
 
   return result.exitCode === 0 ? result.stdout.trim().split("\n").filter(Boolean) : undefined;
-}
-
-function resolveCommit(runtime: Runtime, context: RepoContext, ref: string) {
-  const result = runtime.exec("git", ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`], {
-    allowFailure: true,
-    cwd: context.worktreeRoot
-  });
-
-  return result.exitCode === 0 ? result.stdout.trim() : undefined;
 }
 
 function listBranchRefs(runtime: Runtime, context: RepoContext) {

@@ -9,8 +9,7 @@ import { addInstallGuidance } from "./install-guidance.ts";
 import { findExecutable } from "./runtime.ts";
 import type { ExecResult, Runtime } from "./types.ts";
 
-const MINIMUM_CODIFF_VERSION = [1, 14, 0] as const;
-export const MINIMUM_CODIFF_VERSION_TEXT = MINIMUM_CODIFF_VERSION.join(".");
+export const MINIMUM_CODIFF_VERSION_TEXT = "1.14.0";
 const CODIFF_CASK = "nkzw-tech/tap/codiff";
 const INSTALL_CODIFF = `brew install --cask --require-sha ${CODIFF_CASK}`;
 
@@ -64,11 +63,10 @@ export function reconcileCodiff(
     return;
   }
 
-  const minimumVersion = parseVersionText(minimumVersionText);
   const executable = findExecutable("codiff", runtime.env);
   const inspected = executable === null ? null : inspectCodiff(runtime, executable);
 
-  if (inspected !== null && compareVersions(inspected, minimumVersion) >= 0) {
+  if (inspected !== null && Bun.semver.order(inspected, minimumVersionText) >= 0) {
     return;
   }
 
@@ -87,20 +85,10 @@ export function reconcileCodiff(
       allowFailure: true
     });
 
-    if (ownership.exitCode !== 0) {
-      throw new MonkeError(
-        `Could not verify that Homebrew manages Codiff at ${executable}. Install Codiff ${minimumVersionText} or newer manually, then rerun mt install-dependencies.`
-      );
-    }
+    const homebrewCodiff =
+      ownership.exitCode === 0 ? resolveInstalledHomebrewCodiff(runtime, brew) : null;
 
-    const prefix = runtime.exec(brew, ["--prefix"], { allowFailure: true });
-    const homebrewCodiff = path.join(prefix.stdout.trim(), "bin", "codiff");
-
-    if (
-      prefix.exitCode !== 0 ||
-      !prefix.stdout.trim() ||
-      !sameExecutable(executable, homebrewCodiff)
-    ) {
+    if (homebrewCodiff === null || !sameExecutable(executable, homebrewCodiff)) {
       throw new MonkeError(
         `Could not verify that Homebrew manages Codiff at ${executable}. Install Codiff ${minimumVersionText} or newer manually, then rerun mt install-dependencies.`
       );
@@ -118,7 +106,7 @@ export function reconcileCodiff(
 
   const installedVersion = inspectCodiff(runtime, installed);
 
-  if (installedVersion === null || compareVersions(installedVersion, minimumVersion) < 0) {
+  if (installedVersion === null || Bun.semver.order(installedVersion, minimumVersionText) < 0) {
     throw new MonkeError(
       `Homebrew finished, but mt could not verify Codiff ${minimumVersionText} or newer. Check which codiff is on PATH, then run mt install-dependencies again.`
     );
@@ -197,44 +185,22 @@ function validateCodiffVersion(runtime: Runtime, result: ExecResult) {
     throwCodiffInstallError(runtime);
   }
 
-  if (compareVersions(version, MINIMUM_CODIFF_VERSION) < 0) {
+  if (Bun.semver.order(version, MINIMUM_CODIFF_VERSION_TEXT) < 0) {
     throw addInstallGuidance(
       runtime,
       new MonkeError(
-        `Codiff ${MINIMUM_CODIFF_VERSION_TEXT} or newer is required. Found ${version.join(".")}. On Apple silicon Macs with the Homebrew cask, run brew upgrade --cask ${CODIFF_CASK}`
+        `Codiff ${MINIMUM_CODIFF_VERSION_TEXT} or newer is required. Found ${version}. On Apple silicon Macs with the Homebrew cask, run brew upgrade --cask ${CODIFF_CASK}`
       )
     );
   }
 }
 
 function parseCodiffResult(result: ExecResult) {
-  const plainOutput = `${result.stdout}\n${result.stderr}`.replaceAll(
-    // oxlint-disable-next-line no-control-regex -- Strip ANSI color codes before parsing the Codiff version.
-    /\u001B\[[0-?]*[ -/]*[@-~]/gu,
-    ""
+  const match = /(?:^|\s)codiff v(?<version>\d+\.\d+\.\d+)(?:\s|$)/u.exec(
+    Bun.stripANSI(`${result.stdout}\n${result.stderr}`)
   );
 
-  const match = /(?:^|\s)codiff v(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)(?:\s|$)/u.exec(
-    plainOutput
-  );
-
-  if (result.exitCode !== 0 || match?.groups === undefined) {
-    return null;
-  }
-
-  return [Number(match.groups.major), Number(match.groups.minor), Number(match.groups.patch)];
-}
-
-function compareVersions(left: readonly number[], right: readonly number[]) {
-  for (const [index, expected] of right.entries()) {
-    const difference = (left[index] ?? 0) - expected;
-
-    if (difference !== 0) {
-      return difference;
-    }
-  }
-
-  return 0;
+  return result.exitCode === 0 ? (match?.groups?.version ?? null) : null;
 }
 
 function throwCodiffInstallError(runtime: Runtime): never {
@@ -248,16 +214,6 @@ function throwCodiffInstallError(runtime: Runtime): never {
 
 function inspectCodiff(runtime: Runtime, executable: string) {
   return parseCodiffResult(runtime.exec(executable, ["--version"], { allowFailure: true }));
-}
-
-function parseVersionText(value: string) {
-  const match = /^(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)$/u.exec(value);
-
-  if (match?.groups === undefined) {
-    throw new MonkeError(`Invalid minimum Codiff version: ${value}`);
-  }
-
-  return [Number(match.groups.major), Number(match.groups.minor), Number(match.groups.patch)];
 }
 
 function runBrew(runtime: Runtime, brew: string, args: string[]) {

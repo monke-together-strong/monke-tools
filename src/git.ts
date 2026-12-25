@@ -380,7 +380,8 @@ function fetchStartCommit(runtime: Runtime, sourceRoot: string, name: string) {
   }
 }
 
-function resolveCommit(runtime: Runtime, sourceRoot: string, revision: string) {
+/** Resolve a revision to its commit SHA, or undefined when it names no commit. */
+export function resolveCommit(runtime: Runtime, sourceRoot: string, revision: string) {
   const commit = runtime.exec(
     "git",
     ["rev-parse", "--verify", "--quiet", "--end-of-options", `${revision}^{commit}`],
