@@ -441,4 +441,69 @@ describe("Mainline Release selection", () => {
     expect(result.status).toBe(0);
     expect(result.stdout.trim()).toBe(String(relevant));
   });
+
+  describe("since the last Release", () => {
+    function commitFile(repo: string, file: string) {
+      createFiles(repo, { [file]: "changed" });
+      git(repo, ["add", "."]);
+      git(repo, ["commit", "-m", `change ${file}`]);
+
+      return git(repo, ["rev-parse", "HEAD"]);
+    }
+
+    function isRelevant(repo: string, after: string) {
+      const result = spawnSync(
+        "bun",
+        ["run", "scripts/release-bundle.ts", "relevant", "--after", after],
+        {
+          cwd: path.resolve(import.meta.dirname, ".."),
+          encoding: "utf-8",
+          env: { ...process.env, GIT_DIR: path.join(repo, ".git") }
+        }
+      );
+
+      expect(result).toMatchObject({ status: 0, stderr: "" });
+
+      return result.stdout.trim();
+    }
+
+    it("selects a Release until the last one contains every release input change", () => {
+      const repo = createRepo(makeTempDir("release-catch-up"), { "initial.txt": "initial" });
+      const initial = git(repo, ["rev-parse", "HEAD"]);
+      const source = commitFile(repo, "src/index.ts");
+      const after = commitFile(repo, "README.md");
+
+      expect(isRelevant(repo, after)).toBe("true");
+
+      git(repo, ["tag", "monke-tools-v0.0.9", initial]);
+      expect(isRelevant(repo, after)).toBe("true");
+
+      git(repo, ["tag", "monke-tools-v0.0.10-rc.1", source]);
+      expect(isRelevant(repo, after)).toBe("true");
+
+      git(repo, ["tag", "monke-tools-v0.0.10", source]);
+      expect(isRelevant(repo, after)).toBe("false");
+    });
+
+    it("selects a lockfile change that follows an unreleased package change", () => {
+      const repo = createRepo(makeTempDir("release-lockfile"), { "initial.txt": "initial" });
+      git(repo, ["tag", "monke-tools-v0.0.9"]);
+
+      const packageChange = commitFile(repo, "packages/oxc-config/src/oxlint.ts");
+      expect(isRelevant(repo, packageChange)).toBe("false");
+
+      const lockfileChange = commitFile(repo, "bun.lock");
+      expect(isRelevant(repo, lockfileChange)).toBe("true");
+    });
+
+    it("selects a released commit again so a full re-run can recover a failed catalog update", () => {
+      const repo = createRepo(makeTempDir("release-rerun"), { "initial.txt": "initial" });
+      git(repo, ["tag", "monke-tools-v0.0.9"]);
+
+      const source = commitFile(repo, "src/index.ts");
+      git(repo, ["tag", "monke-tools-v0.0.10"]);
+
+      expect(isRelevant(repo, source)).toBe("true");
+    });
+  });
 });

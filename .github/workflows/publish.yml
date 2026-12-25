@@ -37,17 +37,10 @@ jobs:
         id: release
         env:
           AFTER_SHA: ${{ github.sha }}
-          BEFORE_SHA: ${{ github.event.before }}
         run: |
-          if [ -z "$BEFORE_SHA" ] ||
-            [ "$BEFORE_SHA" = 0000000000000000000000000000000000000000 ] ||
-            ! git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
-            relevant=true
-          else
-            relevant="$(bun run scripts/release-bundle.ts relevant \
-              --before "$BEFORE_SHA" \
-              --after "$AFTER_SHA")"
-          fi
+          # Compare with the last Release, not the previous push. The run for that push may have
+          # failed or been cancelled before it published.
+          relevant="$(bun run scripts/release-bundle.ts relevant --after "$AFTER_SHA")"
           printf 'relevant=%s\n' "$relevant" >> "$GITHUB_OUTPUT"
           if [ "$relevant" != true ]; then
             exit 0
