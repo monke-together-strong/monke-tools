@@ -7,6 +7,7 @@ import { RepoImportRecipesSchema } from "../scripts/skill-import-recipes.ts";
 import { MonkeError } from "./errors.ts";
 import { resolveGitRepoRoot } from "./git.ts";
 import { containsPath } from "./path-identity.ts";
+import { PortKeySchema } from "./state-schema.ts";
 import type {
   AppConfig,
   ExternalMapping,
@@ -21,7 +22,6 @@ import { parseOwnedYamlText } from "./validation.ts";
 
 const LABEL_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
 const ENV_RE = /^[A-Z][A-Z0-9_]*$/u;
-const PORT_RE = /^[A-Z][A-Z0-9_]*_PORT$/u;
 const RUN_MODULE_EXTENSION_RE = /\.(?:[cm]?[jt]s|jsx|tsx)$/u;
 const DEFAULT_ENV_FILE = ".env";
 const DEFAULT_RESOURCE_COMMAND_TIMEOUT_SECONDS = 60;
@@ -34,17 +34,13 @@ const EnvNameSchema = z
   .string({ error: "must be an uppercase env name" })
   .regex(ENV_RE, { error: "must be an uppercase env name" });
 
-const PortNameSchema = z
-  .string({ error: "must be an uppercase env name ending in _PORT" })
-  .regex(PORT_RE, { error: "must be an uppercase env name ending in _PORT" });
-
 const LabelSchema = z.string({ error: "must be a string" }).regex(LABEL_RE, {
   error: "use groups of lowercase letters or digits separated by single hyphens"
 });
 
 const LocalMappingSchema = z.strictObject({
   env: EnvNameSchema,
-  port: PortNameSchema
+  port: PortKeySchema
 });
 
 const AppSchema = z.strictObject({
@@ -56,7 +52,7 @@ const AppSchema = z.strictObject({
 const ExternalMappingSchema = z.strictObject({
   app: LabelSchema,
   env: EnvNameSchema,
-  port: PortNameSchema
+  port: PortKeySchema
 });
 
 const ExternalRepoSchema = z.strictObject({
@@ -129,37 +125,14 @@ export function loadResolvedGraph(
 ) {
   const readRepoConfig = options.readRepoConfig ?? readRepoConfigFromFilesystem;
   const pathExists = options.pathExists ?? pathExistsOnFilesystem;
-  const configCache = new Map<string, RepoConfig>();
-  const visiting = new Set<string>();
-  const reposInOrder: RepoConfig[] = [];
-  const visited = new Set<string>();
+  // A repo enters the map after its dependencies, so the map is in materialization order.
+  const reposByRoot = new Map<string, RepoConfig>();
+  loadRepoConfig(runtime, rootSourceRoot, reposByRoot, new Set(), { pathExists, readRepoConfig });
 
-  function visit(sourceRoot: string) {
-    const config = loadRepoConfig(runtime, sourceRoot, configCache, visiting, {
-      pathExists,
-      readRepoConfig
-    });
-
-    if (visited.has(sourceRoot)) {
-      return config;
-    }
-
-    visited.add(sourceRoot);
-
-    for (const externalRepo of config.externalInOrder) {
-      visit(externalRepo.absoluteRepoRoot);
-    }
-
-    reposInOrder.push(config);
-
-    return config;
-  }
-
-  visit(rootSourceRoot);
-
+  const reposInMaterializationOrder = [...reposByRoot.values()];
   const ownerByPortKey = new Map<string, string>();
 
-  for (const repo of reposInOrder) {
+  for (const repo of reposInMaterializationOrder) {
     for (const portKey of repo.localPortOrder) {
       const existingOwner = ownerByPortKey.get(portKey);
 
@@ -173,11 +146,7 @@ export function loadResolvedGraph(
     }
   }
 
-  return {
-    reposByRoot: new Map(reposInOrder.map((repo) => [repo.sourceRoot, repo])),
-    reposInMaterializationOrder: reposInOrder,
-    rootSourceRoot
-  };
+  return { reposByRoot, reposInMaterializationOrder };
 }
 
 function loadRepoConfig(
@@ -496,17 +465,14 @@ function parseResources(resources: RawResources | undefined, configPath: string)
 
   if (resources.commands !== undefined) {
     for (const [name, commandValue] of Object.entries(resources.commands)) {
-      const outputs = requireResourceCommandOutputs(
-        commandValue.outputs,
-        `${configPath}#resources.commands.${name}.outputs`,
-        seenEnvNames,
-        configPath
-      );
+      for (const env of commandValue.outputs) {
+        claimResourceEnvName(seenEnvNames, env, configPath);
+      }
 
       resourceCommandsInOrder.push({
         ...(commandValue.acquire ? { acquire: commandValue.acquire } : {}),
         name,
-        outputs,
+        outputs: commandValue.outputs,
         run: requireResourceCommandRunPath(
           commandValue.run,
           `${configPath}#resources.commands.${name}.run`
@@ -525,28 +491,6 @@ function claimResourceEnvName(seenEnvNames: Set<string>, env: string, configPath
   }
 
   seenEnvNames.add(env);
-}
-
-function requireResourceCommandOutputs(
-  value: string[],
-  location: string,
-  seenEnvNames: Set<string>,
-  configPath: string
-) {
-  const outputs: string[] = [];
-  const seenOutputs = new Set<string>();
-
-  for (const env of value) {
-    if (seenOutputs.has(env)) {
-      throw new MonkeError(`Duplicate resource command output ${env} at ${location}`);
-    }
-
-    seenOutputs.add(env);
-    claimResourceEnvName(seenEnvNames, env, configPath);
-    outputs.push(env);
-  }
-
-  return outputs;
 }
 
 function requireResourceCommandRunPath(relativePath: string, location: string) {

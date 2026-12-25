@@ -21,7 +21,7 @@ import {
   withGlobalLockAsync
 } from "./runtime.ts";
 import { SessionStateStore } from "./session-state-store.ts";
-import type { Runtime } from "./types.ts";
+import type { RepoConfig, Runtime } from "./types.ts";
 
 function resolveCheckout(runtime: Runtime) {
   const home = getMonkeHome(runtime);
@@ -53,8 +53,8 @@ function resolveCheckout(runtime: Runtime) {
   const configRoot = (sourceRoot: string) =>
     samePath(sourceRoot, context.sourceRoot) ? context.worktreeRoot : sourceRoot;
 
-  const loadConfig = () =>
-    loadResolvedGraph(runtime, context.sourceRoot, {
+  const loadConfig = () => {
+    const config = loadResolvedGraph(runtime, context.sourceRoot, {
       pathExists(sourceRoot, relativePath) {
         return existsSync(path.join(configRoot(sourceRoot), relativePath));
       },
@@ -63,6 +63,13 @@ function resolveCheckout(runtime: Runtime) {
       }
     }).reposByRoot.get(context.sourceRoot);
 
+    if (!config) {
+      throw new MonkeError("Missing repository resource configuration");
+    }
+
+    return config;
+  };
+
   const sessionRepo = session?.repos.find((repo) =>
     samePath(repo.worktreePath, owner.checkoutPath)
   );
@@ -70,6 +77,17 @@ function resolveCheckout(runtime: Runtime) {
   const pendingInfrastructureCleanup = Boolean(
     sessionRepo?.cleanupObligated && sessionRepo.cleanupCommand
   );
+
+  const resolveValues = (record: CheckoutResources, repoConfig: RepoConfig) =>
+    resolveResourceValues({
+      env: runtime.env,
+      existingRepoState: record,
+      preserveValues: Boolean(record.legacyCleanupCommand || pendingInfrastructureCleanup),
+      repoConfig,
+      session: owner.session ?? "",
+      store,
+      worktreePath: owner.checkoutPath
+    });
 
   const dependencyCheckout = (sourceRoot: string) => {
     if (!session) {
@@ -85,36 +103,21 @@ function resolveCheckout(runtime: Runtime) {
     return dependency.worktreePath;
   };
 
-  return { dependencyCheckout, home, loadConfig, owner, pendingInfrastructureCleanup, store };
+  return { dependencyCheckout, home, loadConfig, owner, resolveValues, store };
 }
 
 /** Prepare static checkout wiring before local infrastructure; never run acquisition modules. */
 export function runCheckoutSetup(runtime: Runtime) {
   withGlobalLock(getMonkeHome(runtime), () => {
-    const { dependencyCheckout, home, loadConfig, owner, pendingInfrastructureCleanup, store } =
+    const { dependencyCheckout, home, loadConfig, owner, resolveValues, store } =
       resolveCheckout(runtime);
 
     const unlock = acquireCheckoutResourceLock(home, owner.checkoutPath);
 
     try {
       const config = loadConfig();
-
-      if (!config) {
-        throw new MonkeError("Missing repository resource configuration");
-      }
-
       const record = store.get(owner);
-
-      const values = resolveResourceValues({
-        env: runtime.env,
-        existingRepoState: record,
-        preserveValues: Boolean(record.legacyCleanupCommand || pendingInfrastructureCleanup),
-        repoConfig: config,
-        rootSourceRoot: owner.sourceRoot,
-        session: owner.session ?? "",
-        store,
-        worktreePath: owner.checkoutPath
-      });
+      const values = resolveValues(record, config);
 
       const paths = config.externalInOrder.map((dependency) => ({
         env: dependency.pathEnv,
@@ -144,8 +147,7 @@ export function runCheckoutSetup(runtime: Runtime) {
 /** A legacy release hook may also stop infrastructure. */
 export async function runResources(runtime: Runtime, operation: "acquire" | "release") {
   await withGlobalLockAsync(getMonkeHome(runtime), async () => {
-    const { home, loadConfig, owner, pendingInfrastructureCleanup, store } =
-      resolveCheckout(runtime);
+    const { home, loadConfig, owner, resolveValues, store } = resolveCheckout(runtime);
 
     const unlock = acquireCheckoutResourceLock(home, owner.checkoutPath);
 
@@ -160,21 +162,7 @@ export async function runResources(runtime: Runtime, operation: "acquire" | "rel
       }
 
       const config = loadConfig();
-
-      if (!config) {
-        throw new MonkeError("Missing repository resource configuration");
-      }
-
-      const values = resolveResourceValues({
-        env: runtime.env,
-        existingRepoState: record,
-        preserveValues: Boolean(record.legacyCleanupCommand || pendingInfrastructureCleanup),
-        repoConfig: config,
-        rootSourceRoot: owner.sourceRoot,
-        session: owner.session ?? "",
-        store,
-        worktreePath: owner.checkoutPath
-      });
+      const values = resolveValues(record, config);
 
       const persist = (commands: CheckoutResources["resourceCommandOutputs"]) => {
         record.resourceValues = values.values;
@@ -194,7 +182,6 @@ export async function runResources(runtime: Runtime, operation: "acquire" | "rel
         onResolvedCommandOutputs: persist,
         repoConfig: config,
         resourceValues: values.values,
-        rootSourceRoot: owner.sourceRoot,
         runtime,
         session: owner.session ?? "",
         store,
@@ -222,10 +209,6 @@ export async function runResourcesExec(runtime: Runtime, command: string, args: 
     try {
       const record = store.get(owner);
       const config = loadConfig();
-
-      if (!config) {
-        throw new MonkeError("Missing repository resource configuration");
-      }
 
       const outputs = new Map(
         record.resourceCommandOutputs.map((entry) => [

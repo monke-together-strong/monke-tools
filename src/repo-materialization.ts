@@ -92,7 +92,6 @@ function beginRepoMaterialization(options: MaterializeRepoOptions): RepoMaterial
         (options.existingState.cleanupObligated && options.existingState.cleanupCommand)
       ),
       repoConfig: options.repoConfig,
-      rootSourceRoot: options.rootSourceRoot,
       session: options.session,
       store: resourceStore,
       worktreePath: options.worktreePath
@@ -232,7 +231,6 @@ function resolveRepoResourceCommands(
     },
     repoConfig: context.repoConfig,
     resourceValues: context.resolvedResourceValues.values,
-    rootSourceRoot: context.rootSourceRoot,
     runtime: context.runtime,
     session: context.session,
     store: context.resourceStore,

@@ -20,17 +20,15 @@ import type {
 
 type ResourceCommandInput = Record<string, string[]>;
 
+// Fills argv[1], so a module that compares argv[1] with its own path does not run as a script.
 const RESOURCE_COMMAND_RUNNER_ARGV = "monke-resource-command-runner";
 
 // Runs in the repo's Bun process. Keep inputs in argv/stdin and results separate from logs.
 const RESOURCE_COMMAND_MODULE_RUNNER = String.raw`
 import { pathToFileURL } from "node:url";
 
-const [, runnerArgv, modulePath, outputPath] = process.argv;
+const [, , modulePath, outputPath] = process.argv;
 try {
-  if (runnerArgv !== "monke-resource-command-runner" || !modulePath || !outputPath) {
-    throw new Error("Missing resource command runner arguments");
-  }
   const previousText = await Bun.stdin.text();
   const input = previousText.trim() ? JSON.parse(previousText) : {};
   const resourceModule = await import(pathToFileURL(modulePath).href);
@@ -59,7 +57,6 @@ export function resolveResourceValues(options: {
   existingRepoState: Pick<CheckoutResources, "resourceCommandOutputs" | "resourceValues">;
   preserveValues?: boolean;
   repoConfig: RepoConfig;
-  rootSourceRoot: string;
   session: string;
   store: CheckoutResourceStore;
   worktreePath: string;
@@ -128,7 +125,6 @@ export async function resolveResourceCommands(options: {
   onResolvedCommandOutputs: (commands: ResourceCommandState[]) => void;
   repoConfig: RepoConfig;
   resourceValues: ResourceValueState[];
-  rootSourceRoot: string;
   runtime: Runtime;
   session: string;
   store: CheckoutResourceStore;
@@ -387,6 +383,10 @@ function resolveResourceCommandRunner(worktreePath: string) {
   };
 }
 
+/**
+ * The global lock is not enough: when one repo's state cannot be saved, Spawn releases it while
+ * another repo can still be acquiring.
+ */
 function withResourceCommandLock<T>(
   home: string,
   sourceRoot: string,
@@ -406,10 +406,11 @@ async function readResourceCommandRunnerOutput(options: {
   stderr: string;
   stdout: string;
 }) {
-  let outputText: string;
+  let envelope: z.output<typeof ResourceCommandRunnerEnvelopeSchema>;
 
   try {
-    outputText = Buffer.from(await Bun.file(options.outputPath).bytes()).toString("utf-8");
+    const text = Buffer.from(await Bun.file(options.outputPath).bytes()).toString("utf-8");
+    envelope = ResourceCommandRunnerEnvelopeSchema.parse(JSON.parse(text));
   } catch {
     throw resourceCommandFailure({
       command: options.command,
@@ -419,31 +420,7 @@ async function readResourceCommandRunnerOutput(options: {
     });
   }
 
-  let parsed: unknown;
-
-  try {
-    parsed = JSON.parse(outputText);
-  } catch {
-    throw resourceCommandFailure({
-      command: options.command,
-      kind: "runner protocol violation",
-      stderr: options.stderr,
-      stdout: options.stdout
-    });
-  }
-
-  const envelope = ResourceCommandRunnerEnvelopeSchema.safeParse(parsed);
-
-  if (!envelope.success) {
-    throw resourceCommandFailure({
-      command: options.command,
-      kind: "runner protocol violation",
-      stderr: options.stderr,
-      stdout: options.stdout
-    });
-  }
-
-  const value = ResourceCommandReturnSchema.safeParse(envelope.data.value);
+  const value = ResourceCommandReturnSchema.safeParse(envelope.value);
 
   if (!value.success) {
     throw resourceCommandFailure({
@@ -454,7 +431,7 @@ async function readResourceCommandRunnerOutput(options: {
     });
   }
 
-  return { legacy: envelope.data.legacy, outputs: value.data };
+  return { legacy: envelope.legacy, outputs: value.data };
 }
 
 function validateResourceCommandReturn(

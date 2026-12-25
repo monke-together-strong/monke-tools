@@ -10,8 +10,8 @@ const GitObjectIdSchema = z.string().regex(/^(?:[\da-f]{40}|[\da-f]{64})$/iu, {
 
 const PortSchema = z.number().int().min(1).max(65_535);
 
-const PortKeySchema = z
-  .string()
+export const PortKeySchema = z
+  .string({ error: "must be an uppercase env name ending in _PORT" })
   .regex(/^[A-Z][A-Z0-9_]*_PORT$/u, { error: "must be an uppercase env name ending in _PORT" });
 
 const AssignedPortSchema = z.strictObject({
@@ -24,15 +24,10 @@ export const ResourceValueStateSchema = z.strictObject({
   value: NonEmptyStringSchema
 });
 
-const ResourceCommandOutputStateSchema = z.strictObject({
-  env: NonEmptyStringSchema,
-  value: NonEmptyStringSchema
-});
-
 export const ResourceCommandStateSchema = z.strictObject({
   legacy: z.boolean().optional(),
   name: NonEmptyStringSchema,
-  outputs: z.array(ResourceCommandOutputStateSchema),
+  outputs: z.array(ResourceValueStateSchema),
   run: NonEmptyStringSchema.optional(),
   timeoutSeconds: z.number().positive().optional()
 });

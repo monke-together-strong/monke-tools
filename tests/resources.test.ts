@@ -22,7 +22,6 @@ describe("resources", () => {
           { name: "example", outputs: ["VALUE"], run: "example.ts", timeoutSeconds: 60 }
         ]),
         resourceValues: [],
-        rootSourceRoot: sourceRoot,
         runtime: createRuntime({ cwd: sourceRoot }),
         session: "",
         store: new CheckoutResourceStore(path.join(sourceRoot, "home")),
@@ -92,7 +91,6 @@ export default function ({ previous }) {
       },
       repoConfig,
       resourceValues: [{ env: "E2E_CHANNEL_NAME", value: "banana" }],
-      rootSourceRoot: sourceRoot,
       runtime: createRuntime({ cwd: sourceRoot }),
       session: "banana",
       store: new CheckoutResourceStore(home),
