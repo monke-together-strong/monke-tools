@@ -25,4 +25,49 @@ describe("Git operations", () => {
       validateWorktreeForSession(runtime, otherRoot, worktreePath, "feature/foo");
     }).toThrow(/Expected worktree .* to belong to /u);
   });
+
+  it("reads the roots and branch of a checkout whose path contains a newline", () => {
+    const sandbox = makeTempDir("git-newline-path");
+    const sourceRoot = createRepo(path.join(sandbox, "line one\nline two "), { "a.txt": "a\n" });
+    const branch = git(sourceRoot, ["symbolic-ref", "--short", "HEAD"]);
+
+    expect(resolveRepoContext(createRuntime({ cwd: sourceRoot }))).toMatchObject({
+      currentBranch: branch,
+      gitCommonDir: path.join(sourceRoot, ".git"),
+      isSourceCheckout: true,
+      worktreeRoot: sourceRoot
+    });
+  });
+
+  it("reports a detached checkout as HEAD", () => {
+    const sourceRoot = createRepo(path.join(makeTempDir("git-detached"), "root"), {
+      "a.txt": "a\n"
+    });
+
+    git(sourceRoot, ["checkout", "--detach"]);
+
+    expect(resolveRepoContext(createRuntime({ cwd: sourceRoot })).currentBranch).toBe("HEAD");
+  });
+
+  it.each([
+    { error: /unknown revision/u, kind: "without commits", setup: ["init"] },
+    { error: /must be run in a work tree/u, kind: "that is bare", setup: ["init", "--bare"] },
+    { error: /not a git repository/u, kind: "that Git does not recognize", setup: ["--version"] },
+    {
+      env: { GIT_TEST_ASSUME_DIFFERENT_OWNER: "1" },
+      error: /dubious ownership[\s\S]*safe\.directory/u,
+      kind: "owned by another user",
+      setup: ["init"]
+    }
+  ])("passes on Git's explanation for a repository $kind", ({ env, error, setup }) => {
+    const root = makeTempDir("git-unreadable");
+    git(root, setup);
+
+    const runtime = createRuntime({
+      cwd: root,
+      env: { ...env, GIT_CEILING_DIRECTORIES: path.dirname(root) }
+    });
+
+    expect(() => resolveRepoContext(runtime)).toThrow(error);
+  });
 });
