@@ -79,6 +79,8 @@ describe("global Session cleanup stale registrations and preview", () => {
     git(detached, ["checkout", "--detach"]);
     const operation = checkout("operation");
     const missing = checkout("missing");
+    const busy = checkout("busy");
+    processIn(busy, false);
 
     const blockers = new Map([
       [staged, `Stale registration has staged changes: ${staged}`],
@@ -87,7 +89,8 @@ describe("global Session cleanup stale registrations and preview", () => {
       [locked, "preserved branch"],
       [detached, "preserved branch"],
       [operation, "recovery metadata"],
-      [missing, "/index"]
+      [missing, "/index"],
+      [busy, "Stale registration still has running processes"]
     ]);
 
     const admin = (dir: string) => git(dir, ["rev-parse", "--absolute-git-dir"]);
