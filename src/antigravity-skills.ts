@@ -1,4 +1,4 @@
-import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
@@ -6,7 +6,8 @@ import * as z from "zod";
 
 import { MonkeError } from "./errors.ts";
 import { assertDirectoryMutationAccess } from "./path-boundary.ts";
-import { unwrapBoundaryResult } from "./validation.ts";
+import { replaceFile } from "./replace-file.ts";
+import { parseOwnedJsonFile } from "./validation.ts";
 
 const OWNER = "monke-tools";
 
@@ -22,18 +23,6 @@ const SkillsConfig = z.looseObject({
   inherits: z.array(Entry).optional()
 });
 
-function readConfig(file: string) {
-  let raw: unknown;
-
-  try {
-    raw = JSON.parse(readFileSync(file, "utf-8"));
-  } catch (cause) {
-    throw new MonkeError(`Cannot read Antigravity skill configuration at ${file}`, { cause });
-  }
-
-  return unwrapBoundaryResult(SkillsConfig.safeParse(raw), file);
-}
-
 export function prepareAntigravityConfig(file: string, folders: string[]) {
   const stat = lstatSync(file, { throwIfNoEntry: false });
 
@@ -43,7 +32,10 @@ export function prepareAntigravityConfig(file: string, folders: string[]) {
     );
   }
 
-  const config = stat ? readConfig(file) : {};
+  const config = stat
+    ? parseOwnedJsonFile(file, "Antigravity skill configuration", SkillsConfig)
+    : {};
+
   const previous = config.entries ?? [];
   const entries = previous.filter((entry) => entry.managedBy !== OWNER);
 
@@ -66,16 +58,6 @@ export function prepareAntigravityConfig(file: string, folders: string[]) {
     }
 
     mkdirSync(directory, { recursive: true });
-    const temporary = `${file}.${crypto.randomUUID()}.tmp`;
-
-    try {
-      writeFileSync(temporary, `${JSON.stringify({ ...config, entries }, null, 2)}\n`, {
-        flag: "wx",
-        mode: stat?.mode ?? 0o600
-      });
-      renameSync(temporary, file);
-    } finally {
-      rmSync(temporary, { force: true });
-    }
+    replaceFile(file, `${JSON.stringify({ ...config, entries }, null, 2)}\n`, stat?.mode ?? 0o600);
   };
 }

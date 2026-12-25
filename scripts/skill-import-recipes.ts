@@ -8,8 +8,8 @@ import type { YAMLMap } from "yaml";
 import * as z from "zod";
 
 import { MonkeError } from "../src/errors.ts";
+import { replaceFile } from "../src/replace-file.ts";
 import { unwrapBoundaryResult } from "../src/validation.ts";
-import { writeSkillImportState } from "./skill-import-state.ts";
 
 export const SKILL_LOCK_PATH = "skills.lock.json";
 const SKILL_IMPORT_RECIPE_STORE_VERSION = 4 as const;
@@ -318,7 +318,7 @@ export function writeImportRecipeStore(repoRoot: string, store: SkillImportRecip
   const normalized = normalizeImportRecipeStore(store);
   const storePath = path.join(repoRoot, SKILL_LOCK_PATH);
   mkdirSync(path.dirname(storePath), { recursive: true });
-  writeSkillImportState(
+  replaceFile(
     storePath,
     `${JSON.stringify({ ...normalized, recipes: normalized.recipes.map(compactRecipe) }, null, 2)}\n`
   );
@@ -374,7 +374,7 @@ export function writeRepoImportRecipeStore(repoRoot: string, store: SkillImportR
     );
   }
 
-  writeSkillImportState(file, updated);
+  replaceFile(file, updated);
 }
 
 function repoConfigWithoutSkills(document: Document.Parsed) {

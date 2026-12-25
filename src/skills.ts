@@ -3,14 +3,11 @@ import {
   lstatSync,
   mkdirSync,
   readdirSync,
-  readFileSync,
   readlinkSync,
   realpathSync,
-  renameSync,
   rmSync,
   rmdirSync,
-  symlinkSync,
-  writeFileSync
+  symlinkSync
 } from "node:fs";
 import path from "node:path";
 
@@ -42,10 +39,11 @@ import {
 import { loadToolInstall } from "./install-manifest.ts";
 import { assertDirectoryMutationAccess } from "./path-boundary.ts";
 import { containsPath } from "./path-identity.ts";
+import { replaceFile } from "./replace-file.ts";
 import { getHomeDirectory, getMonkeHome } from "./runtime.ts";
 import { resolveSkillPath } from "./skill-path.ts";
 import type { Runtime } from "./types.ts";
-import { unwrapBoundaryResult } from "./validation.ts";
+import { parseOwnedJsonFile, unwrapBoundaryResult } from "./validation.ts";
 
 const SKILL_NAMESPACE = "monke-tools";
 const FLAT_SKILL_MANIFEST = ".monke-tools-flat-skills.json";
@@ -445,17 +443,10 @@ const readNamespaceManifest = (target: ResolvedSkillInstallTarget) => {
     throw new MonkeError(`Invalid monke-tools Skill namespace manifest at ${manifestPath}`);
   }
 
-  let rawManifest: unknown;
-
-  try {
-    rawManifest = JSON.parse(readFileSync(manifestPath, "utf-8"));
-  } catch {
-    throw new MonkeError(`Invalid monke-tools Skill namespace manifest at ${manifestPath}`);
-  }
-
-  return unwrapBoundaryResult(
-    NamespaceManifestSchema.safeParse(rawManifest),
-    `monke-tools Skill namespace manifest at ${manifestPath}`
+  return parseOwnedJsonFile(
+    manifestPath,
+    "monke-tools Skill namespace manifest",
+    NamespaceManifestSchema
   );
 };
 
@@ -469,10 +460,7 @@ const writeNamespaceManifest = (
     version: 1
   };
 
-  const manifestPath = namespaceManifestPath(target);
-
-  writeFileSync(`${manifestPath}.tmp`, `${JSON.stringify(manifest, null, 2)}\n`);
-  renameSync(`${manifestPath}.tmp`, manifestPath);
+  replaceFile(namespaceManifestPath(target), `${JSON.stringify(manifest, null, 2)}\n`);
 };
 
 const knownLocalSourceCheckouts = (monkeHome: string) => {
@@ -1593,25 +1581,24 @@ function readFlatManifest(target: ResolvedSkillInstallTarget) {
     return null;
   }
 
-  let rawManifest: unknown;
-
-  try {
-    rawManifest = JSON.parse(readFileSync(manifestPath, "utf-8"));
-  } catch {
-    throw new MonkeError(`Invalid monke-tools flat Skill manifest at ${manifestPath}`);
-  }
-
   const allowedSupportingTargets = new Set(flatSupportingLinkPaths(target));
 
-  return unwrapBoundaryResult(
-    FlatSkillManifestSchema.refine(
-      (manifest) =>
-        (manifest.supportingLinks ?? []).every((link) =>
-          allowedSupportingTargets.has(link.targetPath)
-        ),
-      "Supporting links must target Agent skill root sibling source folders"
-    ).safeParse(rawManifest),
-    `monke-tools flat Skill manifest at ${manifestPath}`
+  return parseOwnedJsonFile(
+    manifestPath,
+    "monke-tools flat Skill manifest",
+    FlatSkillManifestSchema.refine((manifest) => {
+      const seen = new Set<string>();
+
+      for (const link of manifest.supportingLinks ?? []) {
+        if (!allowedSupportingTargets.has(link.targetPath) || seen.has(link.targetPath)) {
+          return false;
+        }
+
+        seen.add(link.targetPath);
+      }
+
+      return true;
+    }, "Supporting links must target distinct Agent skill root sibling source folders")
   );
 }
 
@@ -1627,10 +1614,7 @@ function writeFlatManifest(
     version: 1
   };
 
-  const manifestPath = flatManifestPath(target);
-
-  writeFileSync(`${manifestPath}.tmp`, `${JSON.stringify(manifest, null, 2)}\n`);
-  renameSync(`${manifestPath}.tmp`, manifestPath);
+  replaceFile(flatManifestPath(target), `${JSON.stringify(manifest, null, 2)}\n`);
 }
 
 function flatManifestPath(target: ResolvedSkillInstallTarget) {

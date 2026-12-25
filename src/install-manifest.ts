@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, realpathSync } from "node:fs";
 import path from "node:path";
 
 import {
@@ -16,7 +16,7 @@ import type { output } from "zod";
 
 import { MonkeError } from "./errors.ts";
 import { assertDirectChildPath, resolveManagedDirectory } from "./path-boundary.ts";
-import { unwrapBoundaryResult } from "./validation.ts";
+import { parseOwnedJsonFile } from "./validation.ts";
 
 export const INSTALL_MANIFEST_FILENAME = "install-manifest.json";
 
@@ -126,20 +126,9 @@ export function loadToolInstall(installRoot: string) {
     throw new MonkeError(`Tool Install manifest is missing: ${manifestPath}`);
   }
 
-  let value: unknown;
-
-  try {
-    value = JSON.parse(readFileSync(manifestPath, "utf-8"));
-  } catch {
-    throw new MonkeError(`Invalid Tool Install manifest: ${manifestPath}`);
-  }
-
   return {
     installRoot: path.resolve(installRoot),
-    manifest: unwrapBoundaryResult(
-      ToolInstallManifestSchema.safeParse(value),
-      "Tool Install manifest"
-    )
+    manifest: parseOwnedJsonFile(manifestPath, "Tool Install manifest", ToolInstallManifestSchema)
   };
 }
 

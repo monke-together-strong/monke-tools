@@ -27,6 +27,23 @@ export function parseOwnedYamlText<T extends z.ZodType>(text: string, label: str
   return unwrapBoundaryResult(schema.safeParse(value), label);
 }
 
+export function parseOwnedJsonFile<T extends z.ZodType>(
+  filePath: string,
+  description: string,
+  schema: T
+) {
+  const label = `${description} at ${filePath}`;
+  let value: unknown;
+
+  try {
+    value = JSON.parse(readFileSync(filePath, "utf-8"));
+  } catch (cause) {
+    throw new MonkeError(`Invalid ${label}`, { cause });
+  }
+
+  return unwrapBoundaryResult(schema.safeParse(value), label);
+}
+
 export function unwrapBoundaryResult<T>(result: z.ZodSafeParseResult<T>, label: string) {
   if (result.success) {
     return result.data;

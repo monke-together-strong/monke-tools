@@ -18,6 +18,7 @@ import * as z from "zod";
 import { MonkeError } from "../src/errors.ts";
 import { assertDirectoryMutationAccess } from "../src/path-boundary.ts";
 import { containsPath } from "../src/path-identity.ts";
+import { replaceFile } from "../src/replace-file.ts";
 import { createRuntime, formatCommand, getMonkeHome, withScopedLockAsync } from "../src/runtime.ts";
 import { parseSkillFrontmatterDocument } from "../src/skill-metadata.ts";
 import { resolveSkillPath } from "../src/skill-path.ts";
@@ -44,7 +45,6 @@ import type {
   SkillImportRecipeSkill,
   SkillImportRecipeStore
 } from "./skill-import-recipes.ts";
-import { writeSkillImportState } from "./skill-import-state.ts";
 import { readJsonSecurityRiskAssessments, sanitizeSkillMetadata } from "./skill-import.ts";
 import type { SecurityRiskAssessment } from "./skill-import.ts";
 import {
@@ -158,7 +158,7 @@ export function rememberRestoredRecipe(repoRoot: string, recipe: SkillImportReci
     tooling: `${SKILLS_CLI_VERSION}/${MATERIALIZER_VERSION}`
   };
   mkdirSync(path.dirname(file), { recursive: true });
-  writeSkillImportState(file, `${JSON.stringify(markers)}\n`);
+  replaceFile(file, `${JSON.stringify(markers)}\n`);
 }
 
 /** Ignore updates must not mutate another file through a symlink or hard link. */

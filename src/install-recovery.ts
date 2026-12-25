@@ -23,7 +23,7 @@ import {
 } from "./install-manifest.ts";
 import { assertDirectChildPath, resolveManagedDirectory } from "./path-boundary.ts";
 import { withInstallationLockAsync } from "./runtime.ts";
-import { unwrapBoundaryResult } from "./validation.ts";
+import { parseOwnedJsonFile } from "./validation.ts";
 
 export const COLLISION_RECOVERY_FILENAME = ".monke-tools-collision.json";
 
@@ -70,7 +70,12 @@ export function reconcilePendingInstallBackups(monkeHome: string) {
     const backupRoot = path.join(backupsRoot, entry.name);
     assertDirectChildPath(backupRoot, backupsRoot, "collision backup");
     assertManagedInstallRoot(backupRoot, entry.name);
-    const recovery = loadCollisionRecovery(backupRoot);
+
+    const recovery = parseOwnedJsonFile(
+      path.join(backupRoot, COLLISION_RECOVERY_FILENAME),
+      "collision recovery metadata",
+      CollisionRecoverySchema
+    );
 
     const installRoot = path.join(monkeHome, "installs", entry.name);
     const installStat = lstatSync(installRoot, { throwIfNoEntry: false });
@@ -123,19 +128,6 @@ export function writeCollisionRecovery(installRoot: string, predecessorInstallRo
     })}\n`,
     "utf-8"
   );
-}
-
-function loadCollisionRecovery(backupRoot: string) {
-  const recoveryPath = path.join(backupRoot, COLLISION_RECOVERY_FILENAME);
-
-  try {
-    return unwrapBoundaryResult(
-      CollisionRecoverySchema.safeParse(JSON.parse(readFileSync(recoveryPath, "utf-8"))),
-      "collision recovery metadata"
-    );
-  } catch {
-    throw new MonkeError(`Collision recovery metadata is invalid: ${recoveryPath}`);
-  }
 }
 
 export function assertManagedInstallRoot(installRoot: string, installId: string) {
