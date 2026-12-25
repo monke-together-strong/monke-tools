@@ -159,7 +159,6 @@ export async function runActivateReleaseInstall(
 
     const predecessor = resolveActiveInstallRoot(monkeHome);
     const collision = prepareValidatedInactiveInstallCollision(monkeHome, installId, predecessor);
-    const candidateRoot = path.join(monkeHome, "installs", installId);
     let installRoot: string;
 
     try {
@@ -171,22 +170,7 @@ export async function runActivateReleaseInstall(
         stagedInstall
       });
     } catch (cause) {
-      const candidateStat = lstatSync(candidateRoot, { throwIfNoEntry: false });
-
-      const activeCandidateRoot =
-        candidateStat?.isDirectory() && !candidateStat.isSymbolicLink()
-          ? realpathSync.native(candidateRoot)
-          : null;
-
-      if (
-        activeCandidateRoot !== null &&
-        resolveActiveInstallRoot(monkeHome) === activeCandidateRoot
-      ) {
-        collision?.discard();
-      } else {
-        collision?.restore();
-      }
-
+      collision?.restore();
       throw cause;
     }
 

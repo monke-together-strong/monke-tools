@@ -13,8 +13,7 @@ const SOURCE_COMMIT = "0123456789abcdef0123456789abcdef01234567";
 function prepareBootstrapFixture(
   options: {
     catalogTag?: string;
-    corruptCatalogDigest?: "archive" | "checksums";
-    corruptChecksum?: boolean;
+    corruptCatalogDigest?: boolean;
     failDownload?: boolean;
     failLookup?: boolean;
     invalidArchive?: boolean;
@@ -33,9 +32,7 @@ function prepareBootstrapFixture(
   const selectedVersion = options.selectedVersion ?? "1.2.3";
   const selectedTag = `monke-tools-v${selectedVersion}`;
   const archiveName = `${selectedTag}-${platform}.tar.gz`;
-  const checksumName = `${selectedTag}-checksums.txt`;
   const archivePath = path.join(responses, archiveName);
-  const checksumPath = path.join(responses, checksumName);
   const installLog = path.join(sandbox, "install.log");
   const bundlePathLog = path.join(sandbox, "bundle-path.log");
   const bootstrapOwnerLog = path.join(sandbox, "bootstrap-owner.log");
@@ -69,29 +66,16 @@ printf '%s\n' "$@" > "$MONKE_BOOTSTRAP_TEST_INSTALL_LOG"
   }
 
   const archiveHash = hash("sha256", readFileSync(archivePath), "hex");
-  write(
-    responses,
-    checksumName,
-    `${options.corruptChecksum ? "0".repeat(64) : archiveHash}  ${archiveName}\n`
-  );
-
-  const catalogArchiveHash =
-    options.corruptCatalogDigest === "archive" ? "0".repeat(64) : archiveHash;
-
+  const catalogArchiveHash = options.corruptCatalogDigest ? "0".repeat(64) : archiveHash;
   const assetDigest = options.missingAsset ? "-" : `sha256:${catalogArchiveHash}`;
   const otherPlatformDigest = `sha256:${"0".repeat(64)}`;
   const macosDigest = platform === "macos-arm64" ? assetDigest : otherPlatformDigest;
   const linuxDigest = platform === "linux-x64" ? assetDigest : otherPlatformDigest;
 
-  const checksumsDigest =
-    options.corruptCatalogDigest === "checksums"
-      ? "0".repeat(64)
-      : hash("sha256", readFileSync(checksumPath), "hex");
-
   write(
     responses,
     "stable.tsv",
-    `1\t${selectedVersion}\t${options.catalogTag ?? selectedTag}\t${options.sourceCommit ?? SOURCE_COMMIT}\t${macosDigest}\t${linuxDigest}\tsha256:${checksumsDigest}\n`
+    `1\t${selectedVersion}\t${options.catalogTag ?? selectedTag}\t${options.sourceCommit ?? SOURCE_COMMIT}\t${macosDigest}\t${linuxDigest}\tsha256:${"0".repeat(64)}\n`
   );
   writeExecutable(
     path.join(bin, "uname"),
@@ -126,7 +110,6 @@ ${options.failDownload ? `case "$url" in *${archiveName}) exit 89 ;; esac` : ""}
 case "$url" in
   https://raw.githubusercontent.com/monke-together-strong/monke-tools/monke-tools-release-catalog/stable.tsv) source=${JSON.stringify(path.join(responses, "stable.tsv"))} ;;
   https://github.com/monke-together-strong/monke-tools/releases/download/${selectedTag}/${archiveName}) source=${JSON.stringify(archivePath)} ;;
-  https://github.com/monke-together-strong/monke-tools/releases/download/${selectedTag}/${checksumName}) source=${JSON.stringify(checksumPath)} ;;
   *) printf 'unexpected URL: %s\n' "$url" >&2; exit 91 ;;
 esac
 if [ -n "$output" ]; then cp "$source" "$output"; else cat "$source"; fi
@@ -250,16 +233,8 @@ describe("public Release bootstrap", () => {
 
   it.each([
     {
-      expected: "Release archive checksum does not match the published checksums",
-      options: { corruptChecksum: true }
-    },
-    {
-      expected: "Release checksums do not match stable catalog digest metadata",
-      options: { corruptCatalogDigest: "checksums" as const }
-    },
-    {
       expected: "Release archive checksum does not match stable catalog digest metadata",
-      options: { corruptCatalogDigest: "archive" as const }
+      options: { corruptCatalogDigest: true }
     },
     { expected: "commit metadata is invalid", options: { sourceCommit: "abc" } },
     { expected: "commit metadata is invalid", options: { sourceCommit: "g".repeat(40) } },
