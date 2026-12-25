@@ -323,7 +323,16 @@ interface Rule {
 const FS_MODULES = new Set(["fs", "fs/promises", "node:fs", "node:fs/promises"]);
 const CHILD_PROCESS_MODULES = new Set(["child_process", "node:child_process"]);
 const RAW_TEMP_DIR_FUNCTIONS = new Set(["mkdtemp", "mkdtempSync"]);
-const SPAWN_FUNCTIONS = new Set(["execFile", "fork", "spawn"]);
+
+const SPAWN_FUNCTIONS = new Set([
+  "execFile",
+  "execFileSync",
+  "execSync",
+  "fork",
+  "spawn",
+  "spawnSync"
+]);
+
 const BUN_SPAWN_FUNCTIONS = new Set(["spawn", "spawnSync"]);
 const DISPOSABLE_STACK_METHODS = new Set(["adopt", "use"]);
 
@@ -626,8 +635,9 @@ function collectModuleBindings(
 }
 
 /**
- * Resolve the imported function name a call targets, for `name()`, `ns.name()`, and
- * `ns.promises.name()` shapes. Returns `undefined` when the callee is not bound to the module.
+ * Resolve the imported function name a call targets, for `name()`, `ns.name()`,
+ * `ns.promises.name()`, and `promises.name()` shapes, where `promises` is a named import. Returns
+ * `undefined` when the callee is not bound to the module.
  */
 function resolveImportedCallee(callee: AstNode, bindings: ModuleBindings): string | undefined {
   if (isIdentifier(callee)) {
@@ -645,7 +655,10 @@ function resolveImportedCallee(callee: AstNode, bindings: ModuleBindings): strin
     ({ object } = object);
   }
 
-  if (isIdentifier(object) && bindings.namespaces.has(object.name)) {
+  if (
+    isIdentifier(object) &&
+    (bindings.namespaces.has(object.name) || bindings.named.get(object.name) === "promises")
+  ) {
     return propertyName;
   }
 
@@ -1676,7 +1689,7 @@ function setupHookEnablesFakeSetTimeout(statement: AstNode): boolean {
     return false;
   }
 
-  const name = rootCalleeName(expression.callee);
+  const name = calleeName(expression.callee);
 
   if (name === undefined || !SETUP_HOOK_NAMES.has(name)) {
     return false;
