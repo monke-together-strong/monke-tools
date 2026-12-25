@@ -1004,5 +1004,25 @@ process.exit(2);
       expect(existsSync(fixture.worktreePath)).toBe(false);
       expect(result.stderr.trim()).toBe(`Chopped Ordinary worktree ${fixture.worktreePath}`);
     });
+
+    it("warns and proceeds when the installed T3 cannot start", () => {
+      const fixture = createOrdinaryFixture("chop-t3-cannot-start");
+      const binDirectory = path.join(fixture.sandbox, "bin");
+      mkdirSync(binDirectory, { recursive: true });
+      writeExecutable(
+        path.join(binDirectory, "t3"),
+        `#!${path.join(fixture.sandbox, "missing-interpreter")}\n`
+      );
+
+      const result = runMonke({
+        args: ["chop", fixture.worktreePath],
+        binDirectory,
+        cwd: fixture.sourceRoot,
+        monkeHome: fixture.home
+      });
+
+      expect(result.stderr).toContain(`Could not check T3 Code threads for ${fixture.sourceRoot}`);
+      expect(existsSync(fixture.worktreePath)).toBe(false);
+    });
   });
 });

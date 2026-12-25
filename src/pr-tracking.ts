@@ -1,5 +1,5 @@
 import { ok } from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
@@ -10,6 +10,7 @@ import { errorMessage, MonkeError, ThrownValueSchema } from "./errors.ts";
 import type { ModelPreference } from "./global-config.ts";
 import { modelPreferences } from "./model-roles.ts";
 import { schedulePoll, unschedulePoll } from "./poll-scheduler.ts";
+import { replacePrivateFile } from "./private-file.ts";
 import { cleanMergedPr, isRoutinePr, MergedPrSchema } from "./routine-pr.ts";
 import {
   getHomeDirectory,
@@ -711,17 +712,7 @@ function readTrackedPrs(file: string): TrackedPr[] {
 }
 
 function writeTrackedPrs(file: string, prs: TrackedPr[]) {
-  const temporary = `${file}.${process.pid}.tmp`;
-  mkdirSync(path.dirname(file), { recursive: true });
-
-  try {
-    writeFileSync(temporary, JSON.stringify(TrackedPrsFileSchema.parse({ prs, version: 1 })), {
-      mode: 0o600
-    });
-    renameSync(temporary, file);
-  } finally {
-    rmSync(temporary, { force: true });
-  }
+  replacePrivateFile(file, JSON.stringify(TrackedPrsFileSchema.parse({ prs, version: 1 })));
 }
 
 function withTrackedPrs<T>(runtime: Runtime, action: (prs: TrackedPr[], file: string) => T) {

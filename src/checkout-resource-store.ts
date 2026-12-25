@@ -1,18 +1,11 @@
-import {
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeFileSync
-} from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 
 import * as z from "zod";
 
 import { MonkeError } from "./errors.ts";
 import { samePath } from "./path-identity.ts";
+import { replacePrivateFile } from "./private-file.ts";
 import { hashKey } from "./runtime.ts";
 import { ResourceCommandStateSchema, ResourceValueStateSchema } from "./state-schema.ts";
 import type { ResourceCommandConfig, ResourceValueState } from "./types.ts";
@@ -92,16 +85,7 @@ export class CheckoutResourceStore {
 
   save(record: CheckoutResources) {
     const parsed = CheckoutResourcesSchema.parse(record);
-    const file = this.file(parsed.owner);
-    mkdirSync(path.dirname(file), { recursive: true });
-    const temporary = `${file}.${process.pid}.tmp`;
-
-    try {
-      writeFileSync(temporary, JSON.stringify(parsed), { mode: 0o600 });
-      renameSync(temporary, file);
-    } finally {
-      rmSync(temporary, { force: true });
-    }
+    replacePrivateFile(this.file(parsed.owner), JSON.stringify(parsed));
   }
 
   remove(owner: ResourceOwner) {
