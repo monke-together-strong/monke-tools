@@ -12,6 +12,7 @@ import {
   buildReleaseBundle,
   deriveNextReleaseVersion,
   hasReleaseOwnedChangesBetween,
+  hasUnreleasedChanges,
   listReleaseTags,
   verifyReleaseAssets,
   writeReleaseChecksums,
@@ -74,11 +75,14 @@ program.command("next-version").action(() => {
 program
   .command("relevant")
   .requiredOption("--after <sha>")
-  .requiredOption("--before <sha>")
+  .option("--before <sha>", "Start of the range (default: the last Release before --after)")
   .action((options) => {
-    process.stdout.write(
-      `${String(hasReleaseOwnedChangesBetween(options.before, options.after))}\n`
-    );
+    const relevant =
+      options.before === undefined
+        ? hasUnreleasedChanges(options.after)
+        : hasReleaseOwnedChangesBetween(options.before, options.after);
+
+    process.stdout.write(`${String(relevant)}\n`);
   });
 
 program

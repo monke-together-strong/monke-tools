@@ -668,7 +668,7 @@ export async function acquireManagedSkillSource(options: {
   const source =
     request.action === "adopt"
       ? request.source.startsWith("~/")
-        ? path.join(getHomeDirectory(runtime), request.source.slice(2))
+        ? path.resolve(path.join(getHomeDirectory(runtime), request.source.slice(2)))
         : path.resolve(runtime.cwd, request.source)
       : request.name;
 

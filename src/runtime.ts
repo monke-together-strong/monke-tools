@@ -15,6 +15,7 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
+import { isatty } from "node:tty";
 
 import { autocomplete, autocompleteMultiselect, isCancel } from "@clack/prompts";
 import * as z from "zod";
@@ -118,6 +119,7 @@ export function createRuntime(options: RuntimeOptions = {}): Runtime {
       return selected;
     },
     stderrIsTTY: process.stderr.isTTY,
+    stdinIsTTY: isatty(0),
     toolBuildIdentity: DEFAULT_TOOL_BUILD_IDENTITY,
     toolInstallRoot: resolveRunningToolInstallRoot(),
     writeStderr(text) {

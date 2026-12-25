@@ -254,6 +254,41 @@ setTimeout(() => {}, 100);
   );
 
   it.each(RUNTIMES)(
+    "exits a watchOwnerPipe child that its own group signal spares ($label)",
+    async ({ runtime }) => {
+      await using dir = await createTempDir("kit-owner-pipe-spared");
+      const childScriptPath = path.join(dir.path, "child.mjs");
+
+      // Leading its group as PID 1, a process signals group -1. Linux delivers that to every other
+      // process and reports success, so the sender survives its own SIGKILL.
+      writeFileSync(
+        childScriptPath,
+        `import { watchOwnerPipe } from ${JSON.stringify(PROCESS_MODULE_PATH)};
+
+process.kill = () => true;
+watchOwnerPipe({ exitCode: 7 });
+setInterval(() => {}, 60_000);
+`,
+        "utf-8"
+      );
+
+      await using child = spawnManagedProcess(runtime, [childScriptPath], {
+        ownerPipe: true,
+        stdio: "ignore"
+      });
+
+      child.child.stdio[3]?.destroy();
+
+      const outcome = await Promise.race([
+        child.exited.then((exit) => exit.code),
+        delay(3000).then(() => "still running")
+      ]);
+
+      expect(outcome).toBe(7);
+    }
+  );
+
+  it.each(RUNTIMES)(
     "leaves FD 3 alone when no owner pipe was attached ($label)",
     async ({ runtime }) => {
       await using dir = await createTempDir("kit-owner-pipe-none");

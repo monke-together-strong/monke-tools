@@ -443,6 +443,8 @@ function workspaceDirectories(root: string, manifest: Manifest): string[] {
   return [...expand(patterns.filter((pattern) => !pattern.startsWith("!")))].filter(
     (directory) =>
       directory !== "." &&
+      // Package managers skip node_modules when they expand workspace globs.
+      !directory.split("/").includes("node_modules") &&
       !excluded.has(directory) &&
       existsSync(path.join(root, directory, "package.json"))
   );

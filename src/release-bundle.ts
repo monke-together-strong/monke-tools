@@ -56,12 +56,14 @@ const RELEASE_INPUTS = [
   "scripts/install-local.sh",
   "scripts/install-release.sh",
   "scripts/release-bundle.ts",
+  "scripts/check-skill-links.ts",
   "scripts/import-guidance.ts",
   "scripts/skill-import.ts",
   "scripts/skill-lock.ts",
   "scripts/skill-import-recipes.ts",
   "scripts/skill-import-state.ts",
   "scripts/skill-review.ts",
+  "scripts/skill-summary.ts",
   "scripts/update-skills.ts",
   "scripts/skills-cli.ts",
   "monke.yml",
@@ -100,6 +102,62 @@ export function hasReleaseOwnedChangesBetween(before: string, after: string) {
     filePaths.includes("bun.lock") &&
     !filePaths.some((filePath) => filePath.startsWith("packages/"))
   );
+}
+
+/**
+ * Whether a release input changed after the last Release before `commit`, up to and including it.
+ *
+ * A Release of `commit` itself does not count. If its run failed before it updated the stable
+ * catalog, a full re-run can then publish the next version.
+ */
+export function hasUnreleasedChanges(commit: string) {
+  const after = FullCommitSchema.parse(commit);
+
+  const releasedTag = runReleaseCommand(
+    "git",
+    [
+      "for-each-ref",
+      "--format=%(refname:strip=2)",
+      `--merged=${after}`,
+      `--no-contains=${after}`,
+      "--sort=-version:refname",
+      `refs/tags/${RELEASE_TAG_PREFIX}*`
+    ],
+    { cwd: repositoryRoot }
+  )
+    .split("\n")
+    .find((tag) => validate(ReleaseTagSchema, tag));
+
+  if (releasedTag === undefined) {
+    return true;
+  }
+
+  const releasedCommit = runReleaseCommand(
+    "git",
+    ["rev-parse", `refs/tags/${releasedTag}^{commit}`],
+    { cwd: repositoryRoot }
+  ).trim();
+
+  const commits = runReleaseCommand(
+    "git",
+    ["rev-list", "--first-parent", "--reverse", `${releasedCommit}..${after}`],
+    { cwd: repositoryRoot }
+  )
+    .trim()
+    .split("\n");
+
+  // Check each commit alone. Over the whole range, a packages/ change would hide a later bun.lock one.
+  let before = releasedCommit;
+
+  for (const next of commits) {
+    if (hasReleaseOwnedChangesBetween(before, next)) {
+      return true;
+    }
+
+    before = next;
+  }
+
+  return false;
 }
 
 export function deriveNextReleaseVersion(tags: string[]) {
@@ -287,7 +345,9 @@ async function compileExecutable(
       "process.env.MONKE_TOOLS_BUILD_IDENTITY": JSON.stringify(version)
     },
     entrypoints: [path.join(repositoryRoot, "src", "index.ts")],
-    root: repositoryRoot
+    root: repositoryRoot,
+    // Bun otherwise rejects with "Bundle failed" and leaves the reason out of the message.
+    throw: false
   };
 
   const result = await Bun.build(buildConfig);

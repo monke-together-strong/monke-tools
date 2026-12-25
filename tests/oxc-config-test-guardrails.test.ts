@@ -176,7 +176,7 @@ it("re-imports once", () => {
 `,
     "tests/e2e/live-exchange-script.ts": nonTestSleepSource,
     "tests/fake-timers.test.ts": `import { setTimeout as schedule } from "node:timers";
-import { beforeEach, describe, it, vi } from "vitest";
+import { beforeEach, describe, it, test, vi } from "vitest";
 declare const Bun: { sleep(ms: number): Promise<void> };
 declare const page: { waitForTimeout(ms: number): Promise<void> };
 
@@ -221,6 +221,16 @@ describe("suite with fake timers in beforeEach", () => {
 
   it("allows global setTimeout latency stubs", async () => {
     await new Promise((resolve) => setTimeout(resolve, 3_000));
+  });
+});
+
+describe("suite with fake timers in test.beforeEach", () => {
+  test.beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  it("allows global setTimeout latency stubs", async () => {
+    await new Promise((resolve) => setTimeout(resolve, 4_000));
   });
 });
 `,

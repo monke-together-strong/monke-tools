@@ -8,6 +8,7 @@ import { configureCliParser, reportCliFailure } from "./cli-errors.ts";
 import { createWaitForGateCommand } from "./deployment-gate.ts";
 import { runDiffConfigure, runDiffInteractive } from "./diff.ts";
 import { MonkeError, ThrownValueSchema } from "./errors.ts";
+import { runForegroundLauncher } from "./foreground-command.ts";
 import { MODEL_PRESETS, MODEL_ROLES } from "./global-config.ts";
 import { runLocalInstallSkills, runSkillsConfigure } from "./guidance-installation.ts";
 import { addInstallGuidance } from "./install-guidance.ts";
@@ -619,6 +620,10 @@ function explicitSkillTargets(
 
 async function main() {
   try {
+    if (await runForegroundLauncher()) {
+      return;
+    }
+
     await runCliAsync(Bun.argv.slice(2));
   } catch (cause) {
     reportCliFailure(ThrownValueSchema.parse(cause));

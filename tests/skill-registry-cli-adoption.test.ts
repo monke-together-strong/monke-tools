@@ -137,6 +137,20 @@ describe("Skill import registry CLI adoption", () => {
     }
   );
 
+  it("restores the only copy when adoption from a home path with a trailing slash fails", async () => {
+    const fixture = registryFixture();
+    await runCliAsync(["skills", "list"], fixture.runtime);
+    const baseline = path.join(fixture.registry, ".monke-skill-baseline");
+    rmSync(baseline, { recursive: true });
+    writeFileSync(baseline, "Existing baseline obstruction.\n");
+    writeSkill(fixture.installed.claude, "mine", "Only copy.\n");
+
+    await expect(
+      runCliAsync(["skills", "adopt", "~/.claude/skills/mine/"], fixture.runtime)
+    ).rejects.toThrow(/ENOTDIR/u);
+    expect(read(fixture.installed.claude, "mine/SKILL.md")).toContain("Only copy.");
+  });
+
   it("does not report the registered slug unchanged for an independent protected copy in active guidance", async () => {
     const fixture = registryFixture("local");
     await runCliAsync(["skills", "create", "registered"], fixture.runtime);
