@@ -46,6 +46,7 @@ import {
 import { validateReleaseBundleRoot } from "./release-contract.ts";
 import type { ExpectedReleaseIdentity } from "./release-contract.ts";
 import { getHomeDirectory, getMonkeHome, isProcessRunning } from "./runtime.ts";
+import { shellQuote } from "./shell-quote.ts";
 import { runShellInstall } from "./shell.ts";
 import { preflightSkillRegistryInstall } from "./skill-registry-publication.ts";
 import type { ExplicitSkillTargetSelection } from "./skills.ts";
@@ -376,14 +377,13 @@ async function finishInstallActivation(
   }
 ) {
   const failures: string[] = [];
+  const stableMt = path.join(getHomeDirectory(runtime), ".local", "bin", "mt");
 
   try {
-    runShellInstall(runtime, {
-      binary: path.join(getHomeDirectory(runtime), ".local", "bin", "mt")
-    });
+    runShellInstall(runtime, { binary: stableMt });
   } catch (cause) {
     failures.push(
-      `Shell integration is incomplete. Retry with: mt shell install\n${errorMessage(ThrownValueSchema.parse(cause))}`
+      `Shell integration is incomplete. Retry with: ${shellQuote(stableMt)} shell install --binary ${shellQuote(stableMt)}\n${errorMessage(ThrownValueSchema.parse(cause))}`
     );
   }
 

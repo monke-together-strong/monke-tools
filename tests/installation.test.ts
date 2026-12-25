@@ -1564,7 +1564,7 @@ describe("versioned installation lifecycle", () => {
         })
       )
     ).rejects.toThrow(
-      /Local tool install is active[\s\S]*Retry with: mt shell install[\s\S]*Retry with: mt install-dependencies/u
+      /Local tool install is active[\s\S]*Retry with: '[^']+\/\.local\/bin\/mt' shell install --binary '[^']+\/\.local\/bin\/mt'[\s\S]*Retry with: mt install-dependencies/u
     );
 
     expect(readlinkSync(path.join(monkeHome, "current"))).toBe(path.join("installs", installId));
