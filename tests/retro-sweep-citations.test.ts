@@ -290,7 +290,7 @@ describe("retro-sweep citation verifier", () => {
       "thread-local": [{ ordinal: 1_000_001, payload: { text: "local evidence quote" } }]
     });
 
-    const remoteDb = createStateDb(path.join(remoteHome, ".t3", "userdata"), "env-remote", {
+    const remoteDb = createStateDb(path.join(remoteHome, ".t3", "userdata"), "env-rémote", {
       [injectedThreadId]: [
         { ordinal: 1_000_001, payload: { text: "Setup" } },
         { ordinal: 2_000_001, payload: { text: "use the configured cli" } }
@@ -303,7 +303,7 @@ describe("retro-sweep citation verifier", () => {
       "cross-host.md",
       [
         `Evidence: [Local](t3-thread://v2/env-local/thread-local) @0: "local evidence quote".`,
-        `Evidence: [Remote](t3-thread://v2/env-remote/${encodeURIComponent(injectedThreadId)}) @1: "use the configured cli".`
+        `Evidence: [Remote](t3-thread://v2/${encodeURIComponent("env-rémote")}/${encodeURIComponent(injectedThreadId)}) @1: "use the configured cli".`
       ].join("\n")
     );
 
@@ -314,10 +314,10 @@ describe("retro-sweep citation verifier", () => {
     const allowedUnmapped = await runCli([reportPath, "--allow-unmapped"], { home: localHome });
     expect(allowedUnmapped.exitCode).toBe(0);
     expect(allowedUnmapped.stdout).toContain(
-      "Verified 1 citation(s) across 1 environment(s); skipped 1 unmapped citation(s) (env-remote)."
+      "Verified 1 citation(s) across 1 environment(s); skipped 1 unmapped citation(s) (env-rémote)."
     );
 
-    const withRemoteDb = await runCli([reportPath, "--db", `env-remote=${remoteDb}`], {
+    const withRemoteDb = await runCli([reportPath, "--db", `env-rémote=${remoteDb}`], {
       home: localHome
     });
 
@@ -327,7 +327,7 @@ describe("retro-sweep citation verifier", () => {
     const argsLog = path.join(workDir, "ssh-args.txt");
     const shimDir = createSshShim();
 
-    const viaSsh = await runCli([reportPath, "--ssh", "env-remote=remote-host"], {
+    const viaSsh = await runCli([reportPath, "--ssh", "env-rémote=remote-host"], {
       home: localHome,
       pathPrefix: shimDir,
       sshArgsLog: argsLog,
@@ -365,7 +365,7 @@ describe("retro-sweep citation verifier", () => {
     });
 
     expect(envMismatch.exitCode).toBe(1);
-    expect(envMismatch.stderr).toContain("expected env-expected, got env-remote");
+    expect(envMismatch.stderr).toContain("expected env-expected, got env-rémote");
   });
 
   it("validates CLI flags and operands and reports runtime errors without stack traces", async () => {

@@ -904,7 +904,7 @@ if not env_id_path.is_file():
 actual_env_id = env_id_path.read_text(encoding="utf-8").strip()
 if actual_env_id != expected_env_id:
     raise SystemExit(f"Remote environment-id mismatch: expected {expected_env_id}, got {actual_env_id or '<empty>'}")
-print(json.dumps(actual_env_id))
+print(json.dumps(actual_env_id, ensure_ascii=False))
 db_path = userdata_dir / "statev2.sqlite"
 conn = sqlite3.connect(db_path.as_uri() + "?mode=ro", uri=True)
 query = """${TURN_ITEMS_SQL}"""
@@ -1180,9 +1180,14 @@ function registerImplicitLocalDb(
   sshByEnv: ReadonlyMap<string, string>
 ) {
   const defaultDb = path.join(os.homedir(), ".t3", "userdata", "statev2.sqlite");
+
+  if (!existsSync(defaultDb)) {
+    return;
+  }
+
   const envId = readSiblingEnvId(defaultDb);
 
-  if (envId === "" || !existsSync(defaultDb) || dbByEnv.has(envId) || sshByEnv.has(envId)) {
+  if (envId === "" || dbByEnv.has(envId) || sshByEnv.has(envId)) {
     return;
   }
 
