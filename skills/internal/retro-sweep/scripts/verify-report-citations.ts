@@ -282,10 +282,25 @@ function parseReport(markdown: string) {
 }
 
 function splitTopLevelBr(text: string) {
+  return splitTopLevel(text, (index) => BR_TAG_AT_START.exec(text.slice(index))?.[0].length ?? 0);
+}
+
+function splitOnTopLevelSemicolon(segment: string) {
+  return splitTopLevel(segment, (index, parenDepth) =>
+    segment[index] === ";" && parenDepth === 0 ? 1 : 0
+  );
+}
+
+/** Splits text at separators outside quotes and code spans. A separator length of 0 means none. */
+function splitTopLevel(
+  text: string,
+  separatorLengthAt: (index: number, parenDepth: number) => number
+) {
   const parts: string[] = [];
   let start = 0;
   let inStraightQuote = false;
   let curlyDepth = 0;
+  let parenDepth = 0;
   let index = 0;
 
   while (index < text.length) {
@@ -307,15 +322,19 @@ function splitTopLevelBr(text: string) {
         }
       }
 
-      if (char === "<") {
-        const brMatch = BR_TAG_AT_START.exec(text.slice(index));
+      const separatorLength = separatorLengthAt(index, parenDepth);
 
-        if (brMatch !== null) {
-          parts.push(text.slice(start, index));
-          index += brMatch[0].length;
-          start = index;
-          continue;
-        }
+      if (separatorLength > 0) {
+        parts.push(text.slice(start, index));
+        index += separatorLength;
+        start = index;
+        continue;
+      }
+
+      if (char === "(") {
+        parenDepth += 1;
+      } else if (char === ")" && parenDepth > 0) {
+        parenDepth -= 1;
       }
     }
 
@@ -323,51 +342,6 @@ function splitTopLevelBr(text: string) {
   }
 
   parts.push(text.slice(start));
-
-  return parts;
-}
-
-function splitOnTopLevelSemicolon(segment: string) {
-  const parts: string[] = [];
-  let start = 0;
-  let inStraightQuote = false;
-  let curlyDepth = 0;
-  let parenDepth = 0;
-  let index = 0;
-
-  while (index < segment.length) {
-    const char = segment[index];
-
-    if (char === '"' && curlyDepth === 0) {
-      inStraightQuote = !inStraightQuote;
-    } else if (char === "“" && !inStraightQuote) {
-      curlyDepth += 1;
-    } else if (char === "”" && !inStraightQuote && curlyDepth > 0) {
-      curlyDepth -= 1;
-    } else if (!inStraightQuote && curlyDepth === 0) {
-      if (char === "`") {
-        const spanEnd = findCodeSpanEnd(segment, index);
-
-        if (spanEnd !== -1) {
-          index = spanEnd;
-          continue;
-        }
-      }
-
-      if (char === "(") {
-        parenDepth += 1;
-      } else if (char === ")" && parenDepth > 0) {
-        parenDepth -= 1;
-      } else if (char === ";" && parenDepth === 0) {
-        parts.push(segment.slice(start, index));
-        start = index + 1;
-      }
-    }
-
-    index += 1;
-  }
-
-  parts.push(segment.slice(start));
 
   return parts;
 }
@@ -863,10 +837,6 @@ function buildContiguousRuns(matchedItems: ThreadRow[]) {
   let previousPosition: number | undefined;
 
   for (const item of sorted) {
-    if (previousPosition !== undefined && item.densePosition === previousPosition) {
-      continue;
-    }
-
     if (previousPosition !== undefined && item.densePosition !== previousPosition + 1) {
       runs.push(normalizeForMatch(currentParts.join(" ")));
       currentParts = [];
@@ -876,9 +846,7 @@ function buildContiguousRuns(matchedItems: ThreadRow[]) {
     previousPosition = item.densePosition;
   }
 
-  if (currentParts.length > 0) {
-    runs.push(normalizeForMatch(currentParts.join(" ")));
-  }
+  runs.push(normalizeForMatch(currentParts.join(" ")));
 
   return runs;
 }
@@ -946,24 +914,6 @@ for thread_id in thread_ids:
 `;
 }
 
-function parseRemoteHeader(host: string, line: string, expectedEnvId: string) {
-  let raw: unknown;
-
-  try {
-    raw = JSON.parse(line);
-  } catch {
-    throw new Error(`Malformed JSON header from ${host}.`);
-  }
-
-  const actualEnvId = String(raw);
-
-  if (raw !== actualEnvId || actualEnvId !== expectedEnvId) {
-    throw new Error(
-      `Remote environment-id mismatch on ${host}: expected ${expectedEnvId}, got ${actualEnvId || "<empty>"}.`
-    );
-  }
-}
-
 function parseRemoteRowLine(host: string, line: string) {
   let raw: unknown;
 
@@ -1008,11 +958,9 @@ function parseRemoteJson(host: string, stdout: string, expectedEnvId: string) {
   const lines = stdout.split(/\r?\n/u).filter((line) => line.length > 0);
   const [headerLine, ...rowLines] = lines;
 
-  if (headerLine === undefined) {
+  if (headerLine !== JSON.stringify(expectedEnvId)) {
     throw new Error(`Malformed remote payload from ${host}: missing environment-id header.`);
   }
-
-  parseRemoteHeader(host, headerLine, expectedEnvId);
 
   const rowsByThread = new Map<string, ThreadRow[]>();
 
@@ -1231,21 +1179,21 @@ function registerImplicitLocalDb(
   dbByEnv: Map<string, string>,
   sshByEnv: ReadonlyMap<string, string>
 ) {
-  const userdataDir = path.join(os.homedir(), ".t3", "userdata");
-  const defaultDb = path.join(userdataDir, "statev2.sqlite");
-  const envIdFile = path.join(userdataDir, "environment-id");
+  const defaultDb = path.join(os.homedir(), ".t3", "userdata", "statev2.sqlite");
+  const envId = readSiblingEnvId(defaultDb);
 
-  if (!existsSync(defaultDb) || !existsSync(envIdFile)) {
-    return;
-  }
-
-  const envId = readFileSync(envIdFile, "utf-8").trim();
-
-  if (envId.length === 0 || dbByEnv.has(envId) || sshByEnv.has(envId)) {
+  if (envId === "" || !existsSync(defaultDb) || dbByEnv.has(envId) || sshByEnv.has(envId)) {
     return;
   }
 
   dbByEnv.set(envId, defaultDb);
+}
+
+/** The environment ID stored next to a local store, or "" when the file is absent or empty. */
+function readSiblingEnvId(dbPath: string) {
+  const envIdFile = path.join(path.dirname(dbPath), "environment-id");
+
+  return existsSync(envIdFile) ? readFileSync(envIdFile, "utf-8").trim() : "";
 }
 
 function registerDbMapping(dbByEnv: Map<string, string>, spec: string) {
@@ -1256,46 +1204,27 @@ function registerDbMapping(dbByEnv: Map<string, string>, spec: string) {
   }
 
   const separator = spec.indexOf("=");
+  const explicitEnvId = separator === -1 ? undefined : spec.slice(0, separator).trim();
+  const rawPath = spec.slice(separator + 1).trim();
 
-  if (separator !== -1) {
-    const envId = spec.slice(0, separator).trim();
-    const rawPath = spec.slice(separator + 1).trim();
-
-    if (envId.length === 0 || rawPath.length === 0) {
-      return false;
-    }
-
-    const dbPath = path.resolve(rawPath);
-    const envIdFile = path.join(path.dirname(dbPath), "environment-id");
-
-    if (existsSync(envIdFile)) {
-      const siblingEnvId = readFileSync(envIdFile, "utf-8").trim();
-
-      if (siblingEnvId.length > 0 && siblingEnvId !== envId) {
-        throw new Error(
-          `Local store environment-id mismatch for ${dbPath}: expected ${envId}, got ${siblingEnvId}.`
-        );
-      }
-    }
-
-    dbByEnv.set(envId, dbPath);
-
-    return true;
+  if (explicitEnvId === "" || rawPath === "") {
+    return false;
   }
 
-  const dbPath = path.resolve(trimmed);
-  const envIdFile = path.join(path.dirname(dbPath), "environment-id");
+  const dbPath = path.resolve(rawPath);
+  const siblingEnvId = readSiblingEnvId(dbPath);
+  const envId = explicitEnvId ?? siblingEnvId;
 
-  if (!existsSync(envIdFile)) {
+  if (envId === "") {
     throw new Error(
-      `Cannot infer environment ID for ${dbPath}: pass --db <envId>=${dbPath} when sibling environment-id is absent.`
+      `Cannot infer environment ID for ${dbPath}: pass --db <envId>=${dbPath} when sibling environment-id is absent or empty.`
     );
   }
 
-  const envId = readFileSync(envIdFile, "utf-8").trim();
-
-  if (envId.length === 0) {
-    throw new Error(`Sibling environment-id for ${dbPath} is empty.`);
+  if (siblingEnvId !== "" && siblingEnvId !== envId) {
+    throw new Error(
+      `Local store environment-id mismatch for ${dbPath}: expected ${envId}, got ${siblingEnvId}.`
+    );
   }
 
   dbByEnv.set(envId, dbPath);
