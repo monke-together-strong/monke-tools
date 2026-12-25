@@ -383,10 +383,7 @@ function resolveResourceCommandRunner(worktreePath: string) {
   };
 }
 
-/**
- * The global lock is not enough: when one repo's state cannot be saved, Spawn releases it while
- * another repo can still be acquiring.
- */
+/** Runs of one command must not overlap: each receives the outputs that the others recorded. */
 function withResourceCommandLock<T>(
   home: string,
   sourceRoot: string,
