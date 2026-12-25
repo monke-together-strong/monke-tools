@@ -388,10 +388,7 @@ function createProgram(runtime: Runtime) {
     .command("activate-local-install", { hidden: true })
     .argument("<staged-install>")
     .argument("<source-checkout>")
-    .requiredOption("--install-id <identity>")
     .requiredOption("--source-commit <sha>")
-    .requiredOption("--created-at <timestamp>")
-    .requiredOption("--platform <platform>")
     .option("--custom-target <path>", "Add a custom Agent skill root")
     .option("--dirty")
     .option("--installation-lock-held")
@@ -403,12 +400,9 @@ function createProgram(runtime: Runtime) {
     )
     .action((stagedInstall, sourceCheckout, options) =>
       runActivateLocalInstall(runtime, {
-        createdAt: options.createdAt,
         dirty: options.dirty === true,
         explicitTargets: explicitSkillTargets(options.targets, options.customTarget),
         installationLockHeld: options.installationLockHeld === true,
-        installId: options.installId,
-        platform: options.platform,
         sourceCheckout,
         sourceCommit: options.sourceCommit,
         stagedInstall

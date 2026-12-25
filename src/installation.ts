@@ -64,12 +64,9 @@ const PUBLIC_BOOTSTRAP_PID_FILENAME = ".monke-tools-bootstrap-pid";
 const PUBLIC_BOOTSTRAP_CREATION_GRACE_MS = 5 * 60 * 1000;
 
 export interface ActivateLocalInstallOptions {
-  createdAt: string;
   dirty: boolean;
   explicitTargets?: ExplicitSkillTargetSelection;
   installationLockHeld?: boolean;
-  installId: string;
-  platform: string;
   sourceCheckout: string;
   sourceCommit: string;
   stagedInstall: string;
@@ -289,12 +286,12 @@ export async function runActivateLocalInstall(
 
     const manifest = unwrapBoundaryResult(
       LocalInstallManifestSchema.safeParse({
-        createdAt: options.createdAt,
+        createdAt: new Date().toISOString(),
         createdBy: "bun run install:local",
-        installId: options.installId,
+        installId: path.basename(stagedInstall),
         installKind: "local",
         minimumCodiffVersion: MINIMUM_CODIFF_VERSION_TEXT,
-        platform: options.platform,
+        platform: `${runtime.platform}-${runtime.architecture}`,
         schemaVersion: 1,
         sourceCheckout,
         sourceCommit: options.sourceCommit,
@@ -303,10 +300,6 @@ export async function runActivateLocalInstall(
       }),
       "Local Install manifest"
     );
-
-    if (path.basename(stagedInstall) !== manifest.installId) {
-      throw new MonkeError("Staged Local tool install identity does not match --install-id");
-    }
 
     if (!existsSync(path.join(sourceCheckout, "skills"))) {
       throw new MonkeError(`Skill source tree is missing: ${path.join(sourceCheckout, "skills")}`);

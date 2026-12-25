@@ -28,7 +28,11 @@ import { errorMessage, ThrownValueSchema } from "../src/errors.ts";
 import { loadGlobalMonkeConfig, saveGlobalMonkeConfig } from "../src/global-config.ts";
 import { runInstallSkillsLocked } from "../src/guidance-installation.ts";
 import { runCliAsync } from "../src/index.ts";
-import { loadToolInstall, ReleaseInstallManifestSchema } from "../src/install-manifest.ts";
+import {
+  LocalInstallManifestSchema,
+  loadToolInstall,
+  ReleaseInstallManifestSchema
+} from "../src/install-manifest.ts";
 import { writeCollisionRecovery } from "../src/install-recovery.ts";
 import { followBundledImports } from "../src/skill-registry-publication.ts";
 import { createRepo, git, makeTempDir, write } from "./helpers.ts";
@@ -544,15 +548,17 @@ describe("versioned installation lifecycle", () => {
     expect(readlinkSync(stableCommand)).toBe(path.join(monkeHome, "current", "mt"));
     expect(realpathSync(stableCommand)).toBe(path.join(installRoot, "mt"));
 
-    expect(
+    const { createdAt, ...manifest } = LocalInstallManifestSchema.parse(
       JSON.parse(readFileSync(path.join(installRoot, "install-manifest.json"), "utf-8"))
-    ).toStrictEqual({
-      createdAt: "2026-08-20T12:34:56.000Z",
+    );
+
+    expect(Date.parse(createdAt)).not.toBeNaN();
+    expect(manifest).toStrictEqual({
       createdBy: "bun run install:local",
       installId: "local-first",
       installKind: "local",
       minimumCodiffVersion: "1.14.0",
-      platform: "darwin-arm64",
+      platform: "linux-x64",
       schemaVersion: 1,
       sourceCheckout,
       sourceCommit: "0123456789abcdef0123456789abcdef01234567",
@@ -806,14 +812,8 @@ describe("versioned installation lifecycle", () => {
           "activate-local-install",
           missingStage,
           sourceCheckout,
-          "--install-id",
-          "local-missing",
           "--source-commit",
           "0123456789abcdef0123456789abcdef01234567",
-          "--created-at",
-          "2026-08-20T12:34:56.000Z",
-          "--platform",
-          "darwin-arm64",
           "--targets",
           "codex"
         ],
@@ -1477,14 +1477,8 @@ describe("versioned installation lifecycle", () => {
           "activate-local-install",
           stagedInstall,
           sourceCheckout,
-          "--install-id",
-          installId,
           "--source-commit",
           "0123456789abcdef0123456789abcdef01234567",
-          "--created-at",
-          "2026-08-20T12:34:56.000Z",
-          "--platform",
-          "darwin-arm64",
           "--targets",
           "codex"
         ],

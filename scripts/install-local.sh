@@ -94,15 +94,6 @@ capture_source_state() {
   )
 }
 
-SYSTEM=$(uname -s | tr '[:upper:]' '[:lower:]')
-MACHINE=$(uname -m)
-case "$MACHINE" in
-  x86_64) MACHINE=x64 ;;
-  aarch64) MACHINE=arm64 ;;
-esac
-PLATFORM="$SYSTEM-$MACHINE"
-CREATED_AT=$(date -u '+%Y-%m-%dT%H:%M:%S.000Z')
-
 mkdir -p "$BUILD_DIR"
 trap release_installation_lock 0
 trap 'exit 1' 1 2 15
@@ -137,7 +128,6 @@ mkdir -p "$MONKE_HOME/install-staging"
 STAGED_INSTALL=$(mktemp -d "$MONKE_HOME/install-staging/local-$SHORT_COMMIT-XXXXXX")
 # Activation moves the staged install out, so only a failure leaves a copy to remove.
 trap 'rm -rf -- "$STAGED_INSTALL"; rm -f -- "$untracked_names"; release_installation_lock' 0
-INSTALL_ID=$(basename "$STAGED_INSTALL")
 STAGED_MT="$STAGED_INSTALL/mt"
 
 cd "$BUILD_DIR"
@@ -166,10 +156,7 @@ fi
 "$STAGED_MT" activate-local-install \
   "$STAGED_INSTALL" \
   "$ROOT_DIR" \
-  --install-id "$INSTALL_ID" \
   --source-commit "$SOURCE_COMMIT" \
-  --created-at "$CREATED_AT" \
-  --platform "$PLATFORM" \
   ${DIRTY_ARGUMENT:+"$DIRTY_ARGUMENT"} \
   --installation-lock-held \
   "$@"
