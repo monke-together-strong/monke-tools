@@ -131,33 +131,6 @@ apps: {}
     expect(existsSync(cleanupMarker)).toBe(true);
   });
 
-  it("removes the current single-repo Session and preserves its branch", () => {
-    const sandbox = makeTempDir("chop-current-session");
-    const home = path.join(sandbox, "home");
-
-    const root = createRepo(path.join(sandbox, "root"), {
-      ".gitignore": "ignored/\n",
-      "README.md": "source\n"
-    });
-
-    runMonke({ args: ["spawn", "banana"], cwd: root, monkeHome: home });
-    const worktree = getExpectedWorktreePath(home, root, "banana");
-
-    write(worktree, "ignored/artifact.txt", "generated\n");
-
-    const result = runMonke({
-      args: ["chop"],
-      cwd: worktree,
-      monkeHome: home
-    });
-
-    expect(existsSync(worktree)).toBe(false);
-    expect(existsSync(getSessionStateFilePath(home, root, "banana"))).toBe(false);
-    expect(git(root, ["rev-parse", "--verify", "refs/heads/banana"])).not.toBe("");
-    expect(result.stdout).toBe(`${root}\n`);
-    expect(result.stderr).toContain("Chopped Session banana");
-  });
-
   it("requires --force for modified files under the current Session and preserves its branch", () => {
     const sandbox = makeTempDir("chop-dirty-session");
     const home = path.join(sandbox, "home");
@@ -684,6 +657,7 @@ apps: {}
       `Session banana worktree ${worktree} is on branch unexpected instead of banana; removing it anyway`
     );
     expect(result.stdout).toBe(`${root}\n`);
+    expect(result.stderr).toContain("Chopped Session banana");
     expect(existsSync(worktree)).toBe(false);
     expect(existsSync(getSessionStateFilePath(home, root, "banana"))).toBe(false);
     expect(git(root, ["rev-parse", "--verify", "refs/heads/unexpected"])).not.toBe("");
@@ -853,40 +827,10 @@ external:
     expect(readFileSync(attempts, "utf-8")).toBe("retry\nretry\n");
   });
 
-  it("restarts a Cleanup retry at the Root repo and keeps it fail-fast", () => {
-    const fixture = createMultiRepoSessionFixture("chop-cleanup-restart");
-    const attempts = path.join(fixture.sandbox, "attempts.log");
-    const allow = path.join(fixture.sandbox, "allow-cleanup");
-    fixture.recordCleanup({
-      dep: `printf "dep\\n" >> "${attempts}"`,
-      root: `printf "root\\n" >> "${attempts}"; test -f "${allow}"`
-    });
-
-    expect(() => {
-      runMonke({
-        args: ["chop", fixture.session],
-        cwd: fixture.root,
-        monkeHome: fixture.home
-      });
-    }).toThrow(/Resource release failed/u);
-    expect(readFileSync(attempts, "utf-8")).toBe("root\n");
-    expect(existsSync(fixture.depWorktree)).toBe(true);
-    expect(existsSync(fixture.rootWorktree)).toBe(true);
-    expect(existsSync(fixture.statePath)).toBe(true);
-
-    writeFileSync(allow, "", "utf-8");
-    runMonke({
-      args: ["chop", fixture.session],
-      cwd: fixture.root,
-      monkeHome: fixture.home
-    });
-
-    expect(readFileSync(attempts, "utf-8")).toBe("root\nroot\ndep\n");
-    expect(existsSync(fixture.statePath)).toBe(false);
-  });
-
   it("retries retained Session finalization from a dependency Source checkout", () => {
     const fixture = createMultiRepoSessionFixture("chop-dependency-source-retry");
+    const directivePath = path.join(fixture.sandbox, "directive");
+    writeFileSync(directivePath, "", "utf-8");
     const attempts = path.join(fixture.sandbox, "attempts.log");
     const allow = path.join(fixture.sandbox, "allow-cleanup");
     fixture.recordCleanup({
@@ -898,10 +842,12 @@ external:
       runMonke({
         args: ["chop"],
         cwd: fixture.depWorktree,
+        extraEnv: { MONKE_SHELL_DIR_DIRECTIVE: directivePath },
         monkeHome: fixture.home
       });
     }).toThrow(/Resource release failed/u);
 
+    expect(readFileSync(directivePath, "utf-8")).toBe("");
     expect(existsSync(fixture.depWorktree)).toBe(true);
     expect(existsSync(fixture.rootWorktree)).toBe(true);
     expect(existsSync(fixture.statePath)).toBe(true);
@@ -918,27 +864,6 @@ external:
 
     expect(readFileSync(attempts, "utf-8")).toBe("root\nroot\ndep\n");
     expect(existsSync(fixture.statePath)).toBe(false);
-  });
-
-  it("leaves the invoking worktree and shell location intact after Cleanup failure", () => {
-    const fixture = createFailingCleanupSessionFixture("chop-cleanup-failure-shell");
-    const directivePath = path.join(fixture.sandbox, "directive");
-    writeFileSync(directivePath, "", "utf-8");
-
-    expect(() => {
-      runMonke({
-        args: ["chop"],
-        cwd: fixture.worktree,
-        extraEnv: {
-          MONKE_SHELL_DIR_DIRECTIVE: directivePath
-        },
-        monkeHome: fixture.home
-      });
-    }).toThrow(/Cleanup command failed/u);
-
-    expect(existsSync(fixture.worktree)).toBe(true);
-    expect(existsSync(fixture.statePath)).toBe(true);
-    expect(readFileSync(directivePath, "utf-8")).toBe("");
   });
 
   it("does not request shell relocation after Cleanup command failure without an adapter", () => {

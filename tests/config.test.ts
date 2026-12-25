@@ -142,10 +142,24 @@ external:
       expected: /Seed path "." is not allowed/u,
       name: "seedPaths normalizing to the repo root",
       prefix: "seedPaths:\n  - apps/.."
+    },
+    {
+      expected: /App consumer has no Local mappings/u,
+      name: "unused zero-port apps",
+      prefix:
+        "apps:\n  api:\n    path: .\n    mappings: [{ port: API_PORT, env: PORT }]\n  consumer:\n    path: .\n    mappings: []"
+    },
+    {
+      // Inside the repo but outside the app directory, which is the boundary under test.
+      expected: /apps\.api\.envFile must resolve inside/u,
+      name: "envFile paths that escape the app directory",
+      prefix: "apps:\n  api:\n    path: apps/api\n    envFile: ../../.env.root"
     }
   ])("rejects $name in loadResolvedGraph", ({ expected, prefix }) => {
     const root = makeTempDir("config-invalid-repo");
     write(root, "monke.yml", prefix);
+    // An existing file outside the app must not make its envFile path acceptable.
+    write(root, ".env.root", "PORT=3000\n");
     expect(() => loadResolvedGraph(createRuntime(), root)).toThrow(expected);
   });
 
@@ -303,31 +317,6 @@ external:
     );
   });
 
-  it("rejects unused zero-port apps in loadResolvedGraph", () => {
-    const sandbox = makeTempDir("config-unused-zero-port");
-
-    const root = createFiles(path.join(sandbox, "root"), {
-      "apps/api/.env.local": "PORT=3000\n",
-      "apps/consumer/.env.local": "DATABASE_URL=postgres://localhost:5432/app\n",
-      "monke.yml": `apps:
-  api:
-    path: apps/api
-    envFile: .env.local
-    mappings:
-      - port: API_PORT
-        env: PORT
-  consumer:
-    path: apps/consumer
-    envFile: .env.local
-    mappings: []
-`
-    });
-
-    expect(() => loadResolvedGraph(createRuntime({ cwd: root }), root)).toThrow(
-      /has no Local mappings/u
-    );
-  });
-
   it("rejects duplicate local port keys across the resolved session graph in loadResolvedGraph", () => {
     const sandbox = makeTempDir("config-duplicate-port-keys");
     createRepo(path.join(sandbox, "dep"), {
@@ -417,27 +406,6 @@ external:
 
     expect(() => loadResolvedGraph(createRuntime({ cwd: root }), root)).toThrow(
       /Dependency cycle includes.*Update the external declarations in monke.yml/u
-    );
-  });
-
-  it("rejects envFile paths that escape the app directory in loadResolvedGraph", () => {
-    const sandbox = makeTempDir("config-envfile-escape");
-
-    const root = createFiles(path.join(sandbox, "root"), {
-      ".env.root": "DATABASE_URL=postgres://localhost:5432/root\n",
-      "apps/api/.env.local": "PORT=3000\n",
-      "monke.yml": `apps:
-  api:
-    path: apps/api
-    envFile: ../../.env.root
-    mappings:
-      - port: DB_PORT
-        env: DATABASE_URL
-`
-    });
-
-    expect(() => loadResolvedGraph(createRuntime({ cwd: root }), root)).toThrow(
-      /envFile.*must resolve inside/u
     );
   });
 });

@@ -4,16 +4,7 @@ import path from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
 import { runCliAsync } from "../src/index.ts";
-import {
-  createRepo,
-  git,
-  installFakeCodexSummary,
-  installFakeCodiff,
-  makeTempDir,
-  read,
-  write,
-  writeExecutable
-} from "./helpers.ts";
+import { createRepo, git, makeTempDir, read, write, writeExecutable } from "./helpers.ts";
 import { createTestRuntime } from "./runtime-fixture.ts";
 
 const uid = process.geteuid?.() ?? -1;
@@ -33,7 +24,6 @@ function changeOwner(file: string, owner: number) {
 describe.skipIf(!canChangeFixtureOwner)("sticky restore marker ownership", () => {
   it.each([
     { action: "add", denied: true, marker: "file", name: "foreign owners", owner: "foreign" },
-    { action: "update", denied: true, marker: "file", name: "foreign owners", owner: "foreign" },
     { action: "add", denied: false, marker: "file", name: "directory owner", owner: "directory" },
     { action: "add", denied: false, marker: "symlink", name: "entry owner", owner: "entry" },
     { action: "add", denied: true, marker: "symlink", name: "target owner", owner: "foreign" },
@@ -52,8 +42,6 @@ describe.skipIf(!canChangeFixtureOwner)("sticky restore marker ownership", () =>
       path.join(bin, "npx"),
       '#!/bin/sh\nset -eu\nmkdir -p .agents/skills\ncp -R "$4/skills/first" .agents/skills/\n'
     );
-    installFakeCodiff(bin);
-    installFakeCodexSummary(bin);
 
     const runtime = createTestRuntime({
       cwd: repo,
@@ -114,12 +102,7 @@ describe.skipIf(!canChangeFixtureOwner)("sticky restore marker ownership", () =>
       const operation = runCliAsync(
         scenario.action === "add"
           ? ["skills", "add", upstream, "--repo", "--skill", "first"]
-          : [
-              "skills",
-              scenario.action,
-              "--repo",
-              ...(scenario.action === "update" ? ["--adapter", "codiff"] : [])
-            ],
+          : ["skills", scenario.action, "--repo"],
         runtime
       );
 

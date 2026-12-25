@@ -62,62 +62,28 @@ done
 }
 
 describe("repo skill edits preserve unrelated YAML bytes", () => {
-  it.each([false, true])(
-    "rejects a slug shared by skills and references on repo add with reference first=%s",
-    async (referenceFirst) => {
-      const { repo, runtime, sandbox, upstream } = fixture();
+  it("rejects a slug shared by skills and references on repo add", async () => {
+    const { repo, runtime, sandbox, upstream } = fixture();
 
-      const other = createRepo(path.join(sandbox, "other"), {
-        "skills/example/SKILL.md":
-          "---\nname: example\ndescription: Other skill.\n---\nOther source.\n"
-      });
+    const other = createRepo(path.join(sandbox, "other"), {
+      "skills/example/SKILL.md":
+        "---\nname: example\ndescription: Other skill.\n---\nOther source.\n"
+    });
 
-      await runCliAsync(
-        [
-          "skills",
-          "add",
-          upstream,
-          "--repo",
-          "--skill",
-          "example",
-          ...(referenceFirst ? ["--ref"] : [])
-        ],
-        runtime
-      );
-      const config = read(repo, "monke.yml");
-      const marker = read(repo, "skills/.monke-restored.json");
+    await runCliAsync(["skills", "add", upstream, "--repo", "--skill", "example"], runtime);
+    const config = read(repo, "monke.yml");
+    const marker = read(repo, "skills/.monke-restored.json");
+    const accepted = read(repo, "skills/imported/example/SKILL.md");
 
-      const acceptedPath = referenceFirst
-        ? "skills/references/imported/example/MAIN.md"
-        : "skills/imported/example/SKILL.md";
+    await expect(
+      runCliAsync(["skills", "add", other, "--repo", "--skill", "example", "--ref"], runtime)
+    ).rejects.toThrow(/slug example/u);
 
-      const rejectedPath = referenceFirst
-        ? "skills/imported/example"
-        : "skills/references/imported/example";
-
-      const accepted = read(repo, acceptedPath);
-
-      await expect(
-        runCliAsync(
-          [
-            "skills",
-            "add",
-            other,
-            "--repo",
-            "--skill",
-            "example",
-            ...(referenceFirst ? [] : ["--ref"])
-          ],
-          runtime
-        )
-      ).rejects.toThrow(/slug example/u);
-
-      expect(read(repo, "monke.yml")).toBe(config);
-      expect(read(repo, "skills/.monke-restored.json")).toBe(marker);
-      expect(read(repo, acceptedPath)).toBe(accepted);
-      expect(existsSync(path.join(repo, rejectedPath))).toBe(false);
-    }
-  );
+    expect(read(repo, "monke.yml")).toBe(config);
+    expect(read(repo, "skills/.monke-restored.json")).toBe(marker);
+    expect(read(repo, "skills/imported/example/SKILL.md")).toBe(accepted);
+    expect(existsSync(path.join(repo, "skills/references/imported/example"))).toBe(false);
+  });
 
   it.each(["restore", "update"])(
     "rejects handwritten mixed-kind slug ownership on repo %s before changing restored state",

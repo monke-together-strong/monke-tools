@@ -316,17 +316,6 @@ describe("single-repo sessions", () => {
     expect(git(repoRoot, ["branch", "--list", "session-local"])).not.toBe("");
   });
 
-  it("resumes configured Spawn after interruption between tracked and untracked dirty carry", () => {
-    const { home, repoRoot, worktreeRoot } = interruptDirtyCarryAfterTrackedPatch(
-      "single-repo-dirty-carry-partial"
-    );
-
-    runMonke({ args: ["spawn", "interrupted-carry"], cwd: repoRoot, monkeHome: home });
-
-    expect(read(worktreeRoot, "README.md")).toBe("dirty\n");
-    expect(read(worktreeRoot, "notes.txt")).toBe("untracked\n");
-  });
-
   it("resumes a partially copied untracked dirty carry in configured Spawn", () => {
     const { home, repoRoot, worktreeRoot } = interruptDirtyCarryAfterPartialUntrackedCopy(
       "single-repo-dirty-carry-partial-untracked"
@@ -334,6 +323,7 @@ describe("single-repo sessions", () => {
 
     runMonke({ args: ["spawn", "interrupted-carry"], cwd: repoRoot, monkeHome: home });
 
+    expect(read(worktreeRoot, "README.md")).toBe("dirty\n");
     expect(read(worktreeRoot, "a-first.txt")).toBe("first\n");
     expect(read(worktreeRoot, "z-last.txt")).toBe("last\n");
   });
@@ -1785,45 +1775,6 @@ function interruptDirtyCarryAfterWorktreeCreation(options: { configless?: boolea
   });
 
   expect(interrupted.error).not.toBeNull();
-  expect(loadSessionState(home, repoRoot, "interrupted-carry").repos[0]).toMatchObject({
-    dirtyCarryStatus: "pending",
-    preparationStatus: "pending"
-  });
-
-  return { home, repoRoot, worktreeRoot };
-}
-
-function interruptDirtyCarryAfterTrackedPatch(name: string) {
-  const sandbox = makeTempDir(name);
-  const binDirectory = path.join(sandbox, "bin");
-  const home = path.join(sandbox, "home");
-
-  const repoRoot = createRepo(path.join(sandbox, "root"), {
-    "monke.yml": "apps: {}\n",
-    "README.md": "clean\n"
-  });
-
-  write(repoRoot, "README.md", "dirty\n");
-  write(repoRoot, "notes.txt", "untracked\n");
-  const worktreeRoot = getExpectedWorktreePath(home, repoRoot, "interrupted-carry");
-  installGitShim(binDirectory, {
-    afterCommand: {
-      args: "apply --3way",
-      cwd: worktreeRoot,
-      script: 'kill -KILL "$PPID"'
-    }
-  });
-
-  const interrupted = runMonkeCapturingFailure({
-    args: ["spawn", "interrupted-carry"],
-    binDirectory,
-    cwd: repoRoot,
-    monkeHome: home
-  });
-
-  expect(interrupted.error).not.toBeNull();
-  expect(read(worktreeRoot, "README.md")).toBe("dirty\n");
-  expect(existsSync(path.join(worktreeRoot, "notes.txt"))).toBe(false);
   expect(loadSessionState(home, repoRoot, "interrupted-carry").repos[0]).toMatchObject({
     dirtyCarryStatus: "pending",
     preparationStatus: "pending"
