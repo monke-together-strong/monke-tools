@@ -105,6 +105,9 @@ describe("spawn from worktrees", () => {
   it("resumes an interrupted dirty carry from the retained donor", () => {
     const { donor, home, root, target } = interruptDirtyCarry();
     expect(read(target, "tracked.txt")).toBe("base\n");
+    expect(() => runMonke({ args: ["materialize"], cwd: target, monkeHome: home })).toThrow(
+      `retry mt spawn 'interrupted' from ${donor} instead of mt materialize`
+    );
 
     const resumed = runMonke({ args: ["spawn", "interrupted"], cwd: donor, monkeHome: home });
 
