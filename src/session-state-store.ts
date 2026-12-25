@@ -24,11 +24,6 @@ const GLOBAL_PORT_FLOOR = 10_000;
 // Allow each repo to assign ports for concurrent Sessions without resizing its reservation.
 const MIN_REPO_RESERVATION_SIZE = 1000;
 
-const SessionStateIdentitySchema = z.object({
-  rootSourceRoot: z.string(),
-  session: z.string()
-});
-
 const SessionStateWorktreePathsSchema = z.object({
   repos: z.array(z.object({ worktreePath: z.string() }))
 });
@@ -50,14 +45,8 @@ export function loadSessionState(
 }
 
 export function saveSessionState(home: string, state: SessionState) {
-  const identity = SessionStateIdentitySchema.safeParse(state);
-
-  const label = identity.success
-    ? getSessionStateFilePath(home, identity.data.rootSourceRoot, identity.data.session)
-    : "session state";
-
-  const parsed = unwrapBoundaryResult(SessionStateSchema.safeParse(state), label);
-  const filePath = getSessionStateFilePath(home, parsed.rootSourceRoot, parsed.session);
+  const filePath = getSessionStateFilePath(home, state.rootSourceRoot, state.session);
+  const parsed = unwrapBoundaryResult(SessionStateSchema.safeParse(state), filePath);
   mkdirSync(path.dirname(filePath), { recursive: true });
   const temporaryPath = `${filePath}.${process.pid}.${crypto.randomUUID()}.tmp`;
 
