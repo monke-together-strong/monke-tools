@@ -1,6 +1,18 @@
-import { describe, expect, it } from "vite-plus/test";
+import { createRequire } from "node:module";
+import path from "node:path";
+
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import { lintFiles } from "./oxlint-fixtures.ts";
+
+interface EslintConfig {
+  readonly plugins: { readonly "jsdoc-js": { readonly rules: object } };
+  readonly rules: { readonly "jsdoc-js/no-undefined-types": "error" };
+}
+
+interface EslintLinter {
+  readonly verify: (source: string, config: EslintConfig) => readonly object[];
+}
 
 function undefinedTypes(lint: ReturnType<typeof lintFiles>, file: string) {
   return lint
@@ -29,6 +41,26 @@ export const tag = (value: number) => value;
     ]);
     expect(undefinedTypes(lint, "src/tag.ts")).toStrictEqual([
       "The type 'MissingTag' is undefined."
+    ]);
+  });
+
+  it("does not carry a typedef from one file into the next", () => {
+    const lint = lintFiles({
+      "src/first.ts": `/** @typedef {number} Shared */
+
+/** @param {Shared} value */
+export const first = (value: number) => value;
+`,
+      "src/second.ts": `/** @typedef {number} Other */
+
+/** @param {Shared} value */
+export const second = (value: number) => value;
+`
+    });
+
+    expect(undefinedTypes(lint, "src/first.ts")).toStrictEqual([]);
+    expect(undefinedTypes(lint, "src/second.ts")).toStrictEqual([
+      "The type 'Shared' is undefined."
     ]);
   });
 
@@ -88,5 +120,35 @@ export const read = (input: ${name}) => input.value;
     for (const name of names) {
       expect(undefinedTypes(lint, `src/${name.toLowerCase()}.ts`)).toStrictEqual([]);
     }
+  });
+
+  it("parses each JSDoc comment once per file", async () => {
+    const presetRequire = createRequire(
+      path.resolve(import.meta.dirname, "../packages/oxc-config/package.json")
+    );
+
+    const pluginRequire = createRequire(presetRequire.resolve("eslint-plugin-jsdoc"));
+
+    const requireParser: (id: "@es-joy/jsdoccomment") => { parseComment: () => object } =
+      pluginRequire;
+
+    const requireEslint: (id: "eslint") => { Linter: new () => EslintLinter } = pluginRequire;
+
+    // Spy before the wrapper loads, so that it wraps the spy.
+    const parseComment = vi.spyOn(requireParser("@es-joy/jsdoccomment"), "parseComment");
+    const { default: plugin } = await import("../packages/oxc-config/src/jsdoc-plugin.ts");
+    const { Linter } = requireEslint("eslint");
+
+    const source = [1, 2, 3, 4]
+      .map((id) => `/** @param {Missing${id}} value */\nfunction read${id}(value) {}\n`)
+      .join("");
+
+    const messages = new Linter().verify(source, {
+      plugins: { "jsdoc-js": plugin },
+      rules: { "jsdoc-js/no-undefined-types": "error" }
+    });
+
+    expect(messages).toHaveLength(4);
+    expect(parseComment).toHaveBeenCalledTimes(4);
   });
 });
