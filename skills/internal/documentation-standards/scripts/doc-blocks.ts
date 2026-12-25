@@ -267,50 +267,33 @@ function comments(lines: string[], marker: string, blockComments: boolean) {
 
 /** GraphQL descriptions or Python docstrings, labelled with the line that follows them. */
 function descriptions(lines: string[], singleQuoted: boolean) {
+  // Reading comments and strings in order keeps code between two strings out of the list.
+  const tokens =
+    /#.*|(?<quote>"""|''')(?:\\[\s\S]|(?!\k<quote>)[^\\])*(?:\k<quote>|$)|"(?:[^"\\\n]|\\[\s\S])*"|'(?:[^'\\\n]|\\[\s\S])*'/gu;
+
+  const text = lines.join("\n");
   const spans: Span[] = [];
-  let index = 0;
+  let start = 1;
+  let counted = 0;
 
-  while (index < lines.length) {
-    const trimmed = (lines[index] ?? "").trim();
-    const quote = ['"""', "'''"].find((candidate) => trimmed.startsWith(candidate));
-    let end: number | undefined;
+  for (const { 0: token, groups, index } of text.matchAll(tokens)) {
+    start += countNewlines(text.slice(counted, index));
+    counted = index;
 
-    if (quote) {
-      end = closingLine(lines, index, quote, quote);
-    } else if (singleQuoted && /^"(?:[^"\\]|\\.)*"$/u.test(trimmed)) {
-      end = index;
+    const startsLine = text.slice(text.lastIndexOf("\n", index) + 1, index).trim() === "";
+    const fillsLine = token.startsWith('"') && (lines[start - 1] ?? "").trim() === token;
+
+    if (startsLine && (groups?.quote !== undefined || (singleQuoted && fillsLine))) {
+      const end = start + countNewlines(token);
+      spans.push({ end, label: nextLine(lines, end - 1), start });
     }
-
-    if (end === undefined) {
-      index = lineAfterString(lines, index);
-      continue;
-    }
-
-    spans.push({ end: end + 1, label: nextLine(lines, end), start: index + 1 });
-    index = end + 1;
   }
 
   return spans;
 }
 
-/** The next 0-based line to read, past any triple-quoted string that `line` leaves open. */
-function lineAfterString(lines: string[], line: number) {
-  const tokens =
-    /#.*|(?<open>"""|''').*?(?<close>\k<open>|$)|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/gu;
-
-  const unclosed = [...(lines[line] ?? "").trim().matchAll(tokens)].find(
-    (token) => token.groups?.close === ""
-  );
-
-  const open = unclosed?.groups?.open;
-
-  if (open === undefined) {
-    return line + 1;
-  }
-
-  const close = lines.findIndex((text, index) => index > line && text.includes(open));
-
-  return close === -1 ? lines.length : close + 1;
+function countNewlines(text: string) {
+  return text.split("\n").length - 1;
 }
 
 /** The 0-based line that closes a delimited block opened on `start`. */

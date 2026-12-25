@@ -57,7 +57,34 @@ describe("Doc block listing", () => {
     });
   });
 
-  it("lists Python docstrings but not other triple-quoted strings", () => {
+  it("finds the docstring after a Python string that closes and reopens on one line", () => {
+    const root = createRepo(makeTempDir("doc-blocks"), { "README.md": "Kept.\n" });
+
+    write(
+      root,
+      "store.py",
+      [
+        'QUERY = """',
+        "SELECT * FROM t",
+        '""" + where + """',
+        "ORDER BY dt",
+        '"""',
+        "",
+        "def run():",
+        '    """Run it."""',
+        "    return QUERY",
+        ""
+      ].join("\n")
+    );
+
+    expect(docBlocks(root, "HEAD")).toStrictEqual({
+      exitCode: 0,
+      stderr: "",
+      stdout: "    2  store.py:8  return QUERY\n1 blocks, 2 words\n"
+    });
+  });
+
+  it("lists Python docstrings but not triple-quoted strings that start after code", () => {
     const root = createRepo(makeTempDir("doc-blocks"), { "README.md": "Kept.\n" });
 
     write(
