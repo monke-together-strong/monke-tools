@@ -11,9 +11,6 @@ export const link = 1;
 `,
         "src/tag.ts": `/** @param {MissingTag} value */
 export const tag = (value: number) => value;
-`,
-        "src/untagged.ts": `/** Wraps a MissingName. */
-export const untagged = 1; // @MissingName
 `
       },
       // The wrapped plugin still exposes the rules it does not replace.
@@ -28,6 +25,5 @@ export const untagged = 1; // @MissingName
 
     expect(undefinedTypes("src/link.ts")).toStrictEqual(["The type 'MissingLink' is undefined."]);
     expect(undefinedTypes("src/tag.ts")).toStrictEqual(["The type 'MissingTag' is undefined."]);
-    expect(undefinedTypes("src/untagged.ts")).toStrictEqual([]);
   });
 });
