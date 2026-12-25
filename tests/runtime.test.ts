@@ -50,6 +50,19 @@ describe("runtime", () => {
     expect(result.stdout).toBe("selected\n");
   });
 
+  it("keeps the git that a relative PATH entry selects in the command's directory", async () => {
+    const checkout = makeTempDir("runtime-relative-git");
+    writeExecutable(path.join(checkout, "bin", "git"), "#!/bin/sh\necho selected\n");
+    const runtime = createRuntime({ env: { PATH: `bin${path.delimiter}/usr/bin:/bin` } });
+
+    const result = await runtime.execAsync("git", ["--version"], {
+      cwd: checkout,
+      skipGitLauncher: true
+    });
+
+    expect(result.stdout).toBe("selected\n");
+  });
+
   it.runIf(process.platform === "darwin")(
     "reports Apple's launcher error when it cannot find developer tools",
     async () => {

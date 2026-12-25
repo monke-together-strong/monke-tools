@@ -149,6 +149,8 @@ function findLaunchedGit(env: Record<string, string | undefined>) {
   if (
     process.platform !== "darwin" ||
     env.GIT_EXEC_PATH !== undefined ||
+    // A relative entry can select another git in each working directory.
+    !(env.PATH ?? "").split(path.delimiter).every((entry) => path.isAbsolute(entry)) ||
     findExecutable("git", env) !== APPLE_GIT_LAUNCHER
   ) {
     return "git";
