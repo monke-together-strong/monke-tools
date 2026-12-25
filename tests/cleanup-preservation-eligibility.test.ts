@@ -52,7 +52,11 @@ describe("cleanup preservation collection", () => {
 
     const runtime: Runtime = {
       ...baseRuntime,
-      async execAsync(command, args) {
+      async execAsync(command, args, execOptions) {
+        if (command === "git") {
+          return await baseRuntime.execAsync(command, args, execOptions);
+        }
+
         expect(command).toBe("gh");
         const endpoint = args?.[1];
 
@@ -172,10 +176,12 @@ describe("cleanup preservation collection", () => {
       landPending(item);
       const status = git(item.worktreePath, ["status", "--porcelain=v1"]);
       const original = item.runtime.execAsync;
-      item.runtime.execAsync = async (...args) => {
-        write(item.worktreePath, "tracked.txt", "unique!\n");
+      item.runtime.execAsync = async (command, ...rest) => {
+        if (command === "gh") {
+          write(item.worktreePath, "tracked.txt", "unique!\n");
+        }
 
-        return await original(...args);
+        return await original(command, ...rest);
       };
 
       const snapshot = await collectCleanupEvidence(item.runtime, item.candidate);

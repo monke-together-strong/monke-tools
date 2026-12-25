@@ -2,6 +2,7 @@ import { lstatSync, readFileSync, readlinkSync } from "node:fs";
 import path from "node:path";
 
 import { isPnpmBootstrapDeletion, pnpmBootstrapManifestSchema } from "./cleanup-pnpm-bootstrap.ts";
+import type { GitRead } from "./git.ts";
 import { sha256 } from "./sha256.ts";
 import type { Runtime } from "./types.ts";
 
@@ -42,8 +43,35 @@ export function gitBlobOid(bytes: Uint8Array) {
   return new Bun.CryptoHasher("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
 }
 
+const PENDING_STATUS = [
+  "status",
+  "--porcelain=v1",
+  "-z",
+  "--untracked-files=all",
+  "--ignore-submodules=none"
+];
+
+const PENDING_INDEX = ["ls-files", "--stage", "-z"];
+const PENDING_FLAGS = ["ls-files", "-v", "-z"];
+
+/** The Git reads behind {@link inspectPendingWork}. */
+export function pendingWorkReads(root: string, head: string): GitRead[] {
+  return [PENDING_STATUS, PENDING_INDEX, PENDING_FLAGS, treeArgs(head)].map((args) => ({
+    args: gitArgs(args),
+    cwd: root
+  }));
+}
+
+function gitArgs(args: string[]) {
+  return ["-c", "core.fileMode=true", ...args];
+}
+
+function treeArgs(ref: string, paths: string[] = []) {
+  return ["--literal-pathspecs", "ls-tree", "-r", "-z", ref, "--", ...paths];
+}
+
 function git(runtime: Runtime, cwd: string, args: string[]) {
-  const result = runtime.exec("git", ["-c", "core.fileMode=true", ...args], { cwd }).stdout;
+  const result = runtime.exec("git", gitArgs(args), { cwd }).stdout;
 
   // Runtime decodes UTF-8: reject replacement characters rather than conflate path bytes.
   if (result.includes("\uFFFD")) {
@@ -56,15 +84,7 @@ function git(runtime: Runtime, cwd: string, args: string[]) {
 function tree(runtime: Runtime, cwd: string, ref: string, paths: string[] = []) {
   const entries = new Map<string, Entry>();
 
-  for (const line of git(runtime, cwd, [
-    "--literal-pathspecs",
-    "ls-tree",
-    "-r",
-    "-z",
-    ref,
-    "--",
-    ...paths
-  ]).split("\0")) {
+  for (const line of git(runtime, cwd, treeArgs(ref, paths)).split("\0")) {
     if (!line) {
       continue;
     }
@@ -182,16 +202,9 @@ export function inspectPendingWork(
   }
 
   try {
-    const status = git(runtime, root, [
-      "status",
-      "--porcelain=v1",
-      "-z",
-      "--untracked-files=all",
-      "--ignore-submodules=none"
-    ]);
-
-    const rawIndex = git(runtime, root, ["ls-files", "--stage", "-z"]);
-    const flags = git(runtime, root, ["ls-files", "-v", "-z"]);
+    const status = git(runtime, root, PENDING_STATUS);
+    const rawIndex = git(runtime, root, PENDING_INDEX);
+    const flags = git(runtime, root, PENDING_FLAGS);
 
     if (flags.split("\0").some((line) => line.length > 0 && !line.startsWith("H"))) {
       return null;
@@ -465,40 +478,78 @@ export function provePendingWork(
   }
 }
 
-/**
- * Match the complete tree against reachable default history, never a loose blob or normalized
- * patch.
- */
-export function inspectDefaultTree(
+/** A shallow repository can hide ancestry, so an absent commit there proves nothing. */
+export async function hasCompleteHistory(runtime: Runtime, source: string) {
+  const shallow = await runtime.execAsync("git", ["rev-parse", "--is-shallow-repository"], {
+    cwd: source
+  });
+
+  return shallow.stdout.trim() === "false";
+}
+
+/** Each tree reachable from a default HEAD, with the newest commit that has it. */
+export type DefaultHistory = Map<string, string>;
+
+/** Read once per default HEAD: commits and their trees never change. Null means incomplete history. */
+export async function readDefaultHistory(
   runtime: Runtime,
   source: string,
-  head: string,
   defaultHead: string
-): { tree: string; witness: string } | false | null {
-  if (!oid.test(head) || !oid.test(defaultHead)) {
+): Promise<DefaultHistory | null> {
+  if (!oid.test(defaultHead)) {
     return null;
   }
 
   try {
-    if (git(runtime, source, ["rev-parse", "--is-shallow-repository"]).trim() !== "false") {
+    if (!(await hasCompleteHistory(runtime, source))) {
       return null;
     }
 
-    const target = git(runtime, source, ["rev-parse", `${head}^{tree}`]).trim();
+    const history: DefaultHistory = new Map();
+
+    const log = await runtime.execAsync("git", ["log", "--format=%H %T", defaultHead], {
+      cwd: source
+    });
+
+    for (const line of log.stdout.split("\n")) {
+      const [commit, treeId] = line.split(" ");
+
+      if (commit && treeId && oid.test(commit) && !history.has(treeId)) {
+        history.set(treeId, commit);
+      }
+    }
+
+    return history;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Match the complete tree against reachable default history, never a loose blob or normalized
+ * patch.
+ */
+export async function inspectDefaultTree(
+  runtime: Runtime,
+  source: string,
+  head: string,
+  history: DefaultHistory | null
+): Promise<{ tree: string; witness: string } | false | null> {
+  if (!oid.test(head) || !history) {
+    return null;
+  }
+
+  try {
+    const read = await runtime.execAsync("git", ["rev-parse", `${head}^{tree}`], { cwd: source });
+    const target = read.stdout.trim();
 
     if (!oid.test(target)) {
       return null;
     }
 
-    for (const line of git(runtime, source, ["log", "--format=%H %T", defaultHead]).split("\n")) {
-      const [commit, treeId] = line.split(" ");
+    const witness = history.get(target);
 
-      if (treeId === target && commit && oid.test(commit)) {
-        return { tree: target, witness: commit };
-      }
-    }
-
-    return false;
+    return witness === undefined ? false : { tree: target, witness };
   } catch {
     return null;
   }

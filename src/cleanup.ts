@@ -1,8 +1,9 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 
-import { RECENT_WORKTREE_MS, readOnlyCleanupRuntime } from "./cleanup-eligibility.ts";
+import { RECENT_WORKTREE_MS } from "./cleanup-eligibility.ts";
 import { cleanupOrdinaryWorktrees } from "./cleanup-ordinary.ts";
+import { readOnlyCleanupRuntime } from "./cleanup-reads.ts";
 import { errorMessage, MonkeError, ThrownValueSchema } from "./errors.ts";
 import { resolveRepoContext } from "./git.ts";
 import { containsPath, samePath } from "./path-identity.ts";

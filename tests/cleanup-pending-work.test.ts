@@ -4,13 +4,14 @@ import path from "node:path";
 
 import { describe, expect, it } from "vite-plus/test";
 
-import { readOnlyCleanupRuntime } from "../src/cleanup-eligibility.ts";
 import {
   inspectDefaultTree,
   inspectPendingWork,
-  provePendingWork
+  provePendingWork,
+  readDefaultHistory
 } from "../src/cleanup-pending-work.ts";
 import { isPnpmBootstrapDeletion } from "../src/cleanup-pnpm-bootstrap.ts";
+import { readOnlyCleanupRuntime } from "../src/cleanup-reads.ts";
 import type { Runtime } from "../src/types.ts";
 import { createRepo, git, makeTempDir, write } from "./helpers.ts";
 import { createTestRuntime } from "./runtime-fixture.ts";
@@ -359,7 +360,7 @@ describe("cleanup preservation proofs", () => {
     });
   });
 
-  it("prevents replacement objects from making a unique HEAD tree equal default history", () => {
+  it("prevents replacement objects from making a unique HEAD tree equal default history", async () => {
     const f = fixture();
     write(f.root, "a.txt", "unique committed work\n");
     git(f.root, ["add", "."]);
@@ -369,24 +370,27 @@ describe("cleanup preservation proofs", () => {
     expect(git(f.source, ["rev-parse", `${head}^{tree}`])).toBe(
       git(f.source, ["rev-parse", `${f.head}^{tree}`])
     );
-    expect(inspectDefaultTree(f.runtime, f.source, head, f.head)).toBe(false);
+    const history = await readDefaultHistory(f.runtime, f.source, f.head);
+    expect(history).not.toBeNull();
+    await expect(inspectDefaultTree(f.runtime, f.source, head, history)).resolves.toBe(false);
   });
 
-  it("includes path and mode in whole tree equality and records the historical witness", () => {
+  it("includes path and mode in whole tree equality and records the historical witness", async () => {
     const f = fixture();
     git(f.root, ["commit", "--allow-empty", "-m", "different commit same tree"]);
     const head = git(f.root, ["rev-parse", "HEAD"]);
     write(f.source, "a.txt", "later change\n");
     const latest = f.commit();
-    expect(inspectDefaultTree(f.runtime, f.source, head, latest)).toStrictEqual({
+    const history = await readDefaultHistory(f.runtime, f.source, latest);
+    await expect(inspectDefaultTree(f.runtime, f.source, head, history)).resolves.toStrictEqual({
       tree: git(f.root, ["rev-parse", "HEAD^{tree}"]),
       witness: f.head
     });
     chmodSync(path.join(f.root, "b.txt"), 0o755);
     git(f.root, ["add", "."]);
     git(f.root, ["commit", "-m", "unique mode"]);
-    expect(
-      inspectDefaultTree(f.runtime, f.source, git(f.root, ["rev-parse", "HEAD"]), latest)
-    ).toBe(false);
+    await expect(
+      inspectDefaultTree(f.runtime, f.source, git(f.root, ["rev-parse", "HEAD"]), history)
+    ).resolves.toBe(false);
   });
 });

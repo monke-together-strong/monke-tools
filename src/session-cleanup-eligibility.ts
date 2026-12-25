@@ -7,13 +7,14 @@ import {
   collectCleanupEvidence,
   createCleanupEvidenceCache,
   decideCleanupEligibility,
-  memoizeRepoStructure,
-  readOnlyCleanupRuntime,
+  prefetchRevalidation,
   relevantPullRequests,
-  revalidateCleanupEvidence
+  revalidateCleanupEvidence,
+  sourceReads
 } from "./cleanup-eligibility.ts";
 import type { CleanupCode, CleanupDecision, CleanupEvidence } from "./cleanup-eligibility.ts";
 import { inspectCleanupObligations } from "./cleanup-obligations.ts";
+import { prefetchGitReads, readOnlyCleanupRuntime, shareStructureReads } from "./cleanup-reads.ts";
 import {
   inspectStaleRegistration,
   requireSafeStaleRegistration
@@ -286,6 +287,8 @@ function withRelevantPullRequests(snapshot: SessionCleanupEvidence): SessionClea
   };
 }
 
+const MAX_CONCURRENT_MEMBERS = 8;
+
 /** Discover retained Sessions globally without acquiring a lock or changing Git or Session state. */
 export async function inspectSessionCleanup(
   runtime: Runtime,
@@ -300,14 +303,21 @@ export async function inspectSessionCleanup(
     targets?: string[];
   } = {}
 ) {
-  const readOnly = readOnlyCleanupRuntime(runtime);
-  // Collection memoizes per-Source-checkout structure; revalidation and discovery below read fresh.
-  const collector = memoizeRepoStructure(runtime);
-  const collectorReadOnly = readOnlyCleanupRuntime(collector);
   const scan = scanSessionStates(home);
   const states = scan.records.flatMap((record) => (record.state ? [record.state] : []));
+
+  const recorded = states.flatMap((state) => state.repos);
+  const worktreePaths = new Set(recorded.map((repo) => repo.worktreePath));
+
+  // An old record can name a Source checkout where another Session's worktree now is.
+  const sharedSources = new Set(
+    recorded.map((repo) => repo.sourceRoot).filter((source) => !worktreePaths.has(source))
+  );
+
+  // Collection shares per-Source-checkout structure; revalidation and discovery below read fresh.
+  const collector = shareStructureReads(runtime, sharedSources);
   const cache = createCleanupEvidenceCache();
-  const limit = pLimit(4);
+  const limit = pLimit(MAX_CONCURRENT_MEMBERS);
 
   const lockPresent = () => {
     if (options.operationLock) {
@@ -392,8 +402,10 @@ export async function inspectSessionCleanup(
               }
 
               try {
+                const prefetched = await prefetchGitReads(collector, sourceReads(repo.sourceRoot));
+
                 const registration = inspectSessionRepoRegistration(
-                  collectorReadOnly,
+                  readOnlyCleanupRuntime(prefetched),
                   home,
                   state,
                   repo
@@ -401,7 +413,7 @@ export async function inspectSessionCleanup(
 
                 if (registration.mode === "stale") {
                   member.staleRegistration = requireSafeStaleRegistration(
-                    collectorReadOnly,
+                    prefetched,
                     repo.sourceRoot,
                     repo.worktreePath
                   );
@@ -442,40 +454,37 @@ export async function inspectSessionCleanup(
       })
   );
 
-  // A dependency can change while a later member waits for GitHub. Recheck all members in
-  // one synchronous pass with a fresh cache, then read Git directly before removal.
-  const recheck = memoizeRepoStructure(runtime);
-  const recheckReadOnly = readOnlyCleanupRuntime(recheck);
+  // A dependency can change while a later member waits for GitHub. Once no member waits any more,
+  // recheck all of them against fresh reads. Removal still reads Git directly before each effect.
+  const recheck = shareStructureReads(runtime, sharedSources);
 
-  for (const snapshot of snapshots) {
-    const state = states.find(
-      (candidate) =>
-        candidate.session === snapshot.session &&
-        candidate.rootSourceRoot === snapshot.rootSourceRoot
-    );
+  const rechecked = await Promise.all(
+    snapshots.map(async (snapshot) => {
+      const state = states.find(
+        (candidate) =>
+          candidate.session === snapshot.session &&
+          candidate.rootSourceRoot === snapshot.rootSourceRoot
+      );
 
+      const problems = await Promise.all(
+        (state?.repos ?? []).map((repo, index) =>
+          limit(
+            async () => await recheckMember(recheck, home, state, repo, snapshot.members[index])
+          )
+        )
+      );
+
+      return { problems: problems.filter((problem) => problem !== null), snapshot, state };
+    })
+  );
+
+  for (const { problems, snapshot, state } of rechecked) {
     if (!state) {
       continue;
     }
 
-    for (const [index, repo] of state.repos.entries()) {
-      const member = snapshot.members[index];
-
-      if (!member || member.mode === "unverified") {
-        continue;
-      }
-
-      try {
-        revalidateSessionMember(recheck, recheckReadOnly, home, state, repo, member);
-      } catch (cause) {
-        snapshot.blockers.push("member-changed-during-inspection");
-        snapshot.problems?.push({
-          code: "member-changed-during-inspection",
-          message: errorMessage(ThrownValueSchema.parse(cause)),
-          worktreePath: repo.worktreePath
-        });
-      }
-    }
+    snapshot.blockers.push(...problems.map((problem) => problem.code));
+    snapshot.problems?.push(...problems);
 
     try {
       snapshot.obligations = inspectCleanupObligations(home, state, options);
@@ -493,7 +502,7 @@ export async function inspectSessionCleanup(
   }
 
   const { sourceRoots, sources, unavailableSources, unownedWorktrees } =
-    options.discovered ?? discoverUnownedWorktrees(readOnly, states, knownSourceRoots);
+    options.discovered ?? (await discoverUnownedWorktrees(runtime, states, knownSourceRoots));
 
   blockUnownedOverlaps(snapshots, unownedWorktrees);
   const changed = scanSessionStates(home).fingerprint !== scan.fingerprint;
@@ -537,11 +546,11 @@ export async function inspectSessionCleanup(
   };
 }
 
-function discoverUnownedWorktrees(
+async function discoverUnownedWorktrees(
   runtime: Runtime,
   states: SessionState[],
   knownSourceRoots: string[]
-): SessionCleanupDiscovery {
+): Promise<SessionCleanupDiscovery> {
   const unownedWorktrees: UnownedWorktree[] = [];
   const sources: CleanupSourceInspection[] = [];
 
@@ -552,6 +561,10 @@ function discoverUnownedWorktrees(
     ].map((source) => path.normalize(source))
   );
 
+  const readOnly = readOnlyCleanupRuntime(
+    await prefetchGitReads(runtime, [...sourceRoots].flatMap(sourceReads))
+  );
+
   for (const sourceRoot of sourceRoots) {
     if (!existsSync(sourceRoot)) {
       sources.push({ sourceRoot, status: "missing", worktreeCount: null });
@@ -559,9 +572,9 @@ function discoverUnownedWorktrees(
     }
 
     try {
-      assertCanonicalSourceCheckout(runtime, sourceRoot);
+      assertCanonicalSourceCheckout(readOnly, sourceRoot);
 
-      const worktrees = listWorktrees(runtime, sourceRoot).filter(
+      const worktrees = listWorktrees(readOnly, sourceRoot).filter(
         (worktree) => !samePath(worktree.path, sourceRoot)
       );
 
@@ -625,6 +638,42 @@ function blockUnownedOverlaps(
   }
 }
 
+/** Recheck one member against concurrent fresh reads. Returns what changed, or null. */
+async function recheckMember(
+  runtime: Runtime,
+  home: string,
+  state: SessionState | undefined,
+  repo: SessionState["repos"][number],
+  member: SessionCleanupMember | undefined
+): Promise<SessionCleanupProblem | null> {
+  if (!state || !member || member.mode === "unverified") {
+    return null;
+  }
+
+  const prefetched = member.evidence
+    ? await prefetchRevalidation(runtime, member.evidence)
+    : await prefetchGitReads(runtime, sourceReads(repo.sourceRoot));
+
+  try {
+    revalidateSessionMember(
+      prefetched,
+      readOnlyCleanupRuntime(prefetched),
+      home,
+      state,
+      repo,
+      member
+    );
+
+    return null;
+  } catch (cause) {
+    return {
+      code: "member-changed-during-inspection",
+      message: errorMessage(ThrownValueSchema.parse(cause)),
+      worktreePath: repo.worktreePath
+    };
+  }
+}
+
 export function revalidateSessionMember(
   runtime: Runtime,
   readOnly: Runtime,
@@ -641,7 +690,7 @@ export function revalidateSessionMember(
 
   if (
     current.mode === "stale" &&
-    inspectStaleRegistration(readOnly, repo.sourceRoot, repo.worktreePath) !==
+    inspectStaleRegistration(runtime, repo.sourceRoot, repo.worktreePath) !==
       member.staleRegistration
   ) {
     throw new Error("Stale registration changed after inspection");
