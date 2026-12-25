@@ -3,122 +3,13 @@
  * that Node's type stripping cannot erase.
  */
 
-interface AstNode {
-  readonly parent?: AstNode | null;
-  readonly type: string;
-}
+import type { ESTree, Rule } from "vite-plus/lint/plugins";
 
-interface Identifier extends AstNode {
-  readonly name: string;
-  readonly type: "Identifier";
-}
+import { unwrapExpression } from "./mts-plugin.ts";
 
-interface StringLiteral extends AstNode {
-  readonly type: "Literal";
-  readonly value: string;
-}
+type AstNode = ESTree.Node;
 
-interface MemberExpression extends AstNode {
-  readonly computed: boolean;
-  readonly object: AstNode;
-  readonly property: AstNode;
-  readonly type: "MemberExpression";
-}
-
-interface CallExpression extends AstNode {
-  readonly arguments: readonly AstNode[];
-  readonly callee: AstNode;
-  readonly type: "CallExpression";
-}
-
-interface NewExpression extends AstNode {
-  readonly arguments: readonly AstNode[];
-  readonly callee: AstNode;
-  readonly type: "NewExpression";
-}
-
-interface ObjectExpression extends AstNode {
-  readonly properties: readonly AstNode[];
-  readonly type: "ObjectExpression";
-}
-
-interface Property extends AstNode {
-  readonly computed: boolean;
-  readonly key: AstNode;
-  readonly type: "Property";
-  readonly value: AstNode;
-}
-
-interface FunctionNode extends AstNode {
-  readonly body: AstNode;
-  readonly type: "ArrowFunctionExpression" | "FunctionDeclaration" | "FunctionExpression";
-}
-
-interface ReturnStatement extends AstNode {
-  readonly argument: AstNode | null;
-  readonly type: "ReturnStatement";
-}
-
-interface WrappedExpression extends AstNode {
-  readonly expression: AstNode;
-  readonly type:
-    | "ParenthesizedExpression"
-    | "TSAsExpression"
-    | "TSNonNullExpression"
-    | "TSSatisfiesExpression"
-    | "TSTypeAssertion";
-}
-
-interface ImportSpecifier extends AstNode {
-  readonly imported: Identifier | StringLiteral;
-  readonly local: Identifier;
-  readonly type: "ImportSpecifier";
-}
-
-interface ImportDeclaration extends AstNode {
-  readonly importKind?: "type" | "value";
-  readonly source: StringLiteral;
-  readonly specifiers: readonly AstNode[];
-  readonly type: "ImportDeclaration";
-}
-
-interface ClassNode extends AstNode {
-  readonly superClass: AstNode | null;
-  readonly type: "ClassDeclaration" | "ClassExpression";
-}
-
-interface Program extends AstNode {
-  readonly body: readonly AstNode[];
-  readonly type: "Program";
-}
-
-interface ReportDescriptor {
-  readonly messageId: string;
-  readonly node: AstNode;
-}
-
-interface RuleContext {
-  readonly filename: string;
-  readonly report: (descriptor: ReportDescriptor) => void;
-}
-
-interface RuleVisitor {
-  readonly CallExpression?: (node: CallExpression) => void;
-  readonly ClassDeclaration?: (node: ClassNode) => void;
-  readonly ClassExpression?: (node: ClassNode) => void;
-  readonly NewExpression?: (node: NewExpression) => void;
-  readonly Program?: (node: Program) => void;
-  readonly ReturnStatement?: (node: ReturnStatement) => void;
-}
-
-interface Rule {
-  readonly create: (context: RuleContext) => RuleVisitor;
-  readonly meta: {
-    readonly docs: { readonly description: string };
-    readonly messages: Readonly<Record<string, string>>;
-    readonly type: "problem" | "suggestion";
-  };
-}
+type FunctionNode = ESTree.ArrowFunctionExpression | ESTree.Function;
 
 /** Built-in errors carry no tag that callers can match on. */
 const BUILT_IN_ERRORS = new Set([
@@ -130,20 +21,6 @@ const BUILT_IN_ERRORS = new Set([
   "SyntaxError",
   "TypeError",
   "URIError"
-]);
-
-const WRAPPER_TYPES = new Set([
-  "ParenthesizedExpression",
-  "TSAsExpression",
-  "TSNonNullExpression",
-  "TSSatisfiesExpression",
-  "TSTypeAssertion"
-]);
-
-const FUNCTION_TYPES = new Set([
-  "ArrowFunctionExpression",
-  "FunctionDeclaration",
-  "FunctionExpression"
 ]);
 
 const PLAIN_VALUE_TYPES = new Set([
@@ -160,60 +37,24 @@ const ERRORS_FILE = /(?:^|\/)(?:[^/]+\.)?errors\.[cm]?[jt]sx?$/u;
 /** Tests declare the throwaway error classes they exercise. */
 const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/u;
 
-function isIdentifier(node: AstNode | null | undefined): node is Identifier {
-  return node?.type === "Identifier";
-}
-
-function isMemberExpression(node: AstNode | null | undefined): node is MemberExpression {
-  return node?.type === "MemberExpression";
-}
-
-function isCallExpression(node: AstNode | null | undefined): node is CallExpression {
-  return node?.type === "CallExpression";
-}
-
-function isNewExpression(node: AstNode | null | undefined): node is NewExpression {
-  return node?.type === "NewExpression";
-}
-
-function isObjectExpression(node: AstNode | null | undefined): node is ObjectExpression {
-  return node?.type === "ObjectExpression";
-}
-
-function isProperty(node: AstNode | null | undefined): node is Property {
-  return node?.type === "Property";
-}
-
 function isFunctionNode(node: AstNode | null | undefined): node is FunctionNode {
-  return node !== null && node !== undefined && FUNCTION_TYPES.has(node.type);
-}
-
-function isWrappedExpression(node: AstNode): node is WrappedExpression {
-  return WRAPPER_TYPES.has(node.type);
-}
-
-function isImportSpecifier(node: AstNode | null | undefined): node is ImportSpecifier {
-  return node?.type === "ImportSpecifier";
-}
-
-function isImportDeclaration(node: AstNode): node is ImportDeclaration {
-  return node.type === "ImportDeclaration";
-}
-
-function isStringLiteral(node: AstNode | null | undefined): node is StringLiteral {
-  return node?.type === "Literal" && "value" in node && typeof node.value === "string";
+  return (
+    node?.type === "ArrowFunctionExpression" ||
+    node?.type === "FunctionDeclaration" ||
+    node?.type === "FunctionExpression"
+  );
 }
 
 /**
  * The local names a file gives `imported` from `"better-result"`. Read from the whole Program, so
  * an import below its first use still counts.
  */
-function localNamesOf(program: Program, imported: string): Set<string> {
+function localNamesOf(program: ESTree.Program, imported: string): Set<string> {
   const names = new Set<string>();
 
   for (const statement of program.body) {
     if (
-      !isImportDeclaration(statement) ||
+      statement.type !== "ImportDeclaration" ||
       statement.source.value !== "better-result" ||
       statement.importKind === "type"
     ) {
@@ -221,13 +62,14 @@ function localNamesOf(program: Program, imported: string): Set<string> {
     }
 
     for (const specifier of statement.specifiers) {
-      if (!isImportSpecifier(specifier)) {
+      if (specifier.type !== "ImportSpecifier") {
         continue;
       }
 
-      const name = isIdentifier(specifier.imported)
-        ? specifier.imported.name
-        : specifier.imported.value;
+      const name =
+        specifier.imported.type === "Identifier"
+          ? specifier.imported.name
+          : specifier.imported.value;
 
       if (name === imported) {
         names.add(specifier.local.name);
@@ -238,23 +80,13 @@ function localNamesOf(program: Program, imported: string): Set<string> {
   return names;
 }
 
-function unwrap(node: AstNode): AstNode {
-  let current = node;
-
-  while (isWrappedExpression(current)) {
-    current = current.expression;
-  }
-
-  return current;
-}
-
 function memberOf(node: AstNode, objectNames: ReadonlySet<string>): string | undefined {
   if (
-    !isMemberExpression(node) ||
+    node.type !== "MemberExpression" ||
     node.computed ||
-    !isIdentifier(node.object) ||
+    node.object.type !== "Identifier" ||
     !objectNames.has(node.object.name) ||
-    !isIdentifier(node.property)
+    node.property.type !== "Identifier"
   ) {
     return undefined;
   }
@@ -263,21 +95,21 @@ function memberOf(node: AstNode, objectNames: ReadonlySet<string>): string | und
 }
 
 function isPlainError(node: AstNode): boolean {
-  const value = unwrap(node);
+  const value = unwrapExpression(node);
 
   if (PLAIN_VALUE_TYPES.has(value.type)) {
     return true;
   }
 
   return (
-    (isCallExpression(value) || isNewExpression(value)) &&
-    isIdentifier(value.callee) &&
+    (value.type === "CallExpression" || value.type === "NewExpression") &&
+    value.callee.type === "Identifier" &&
     BUILT_IN_ERRORS.has(value.callee.name)
   );
 }
 
 function catchHandlerOf(options: AstNode | undefined): FunctionNode | undefined {
-  if (!isObjectExpression(options)) {
+  if (options?.type !== "ObjectExpression") {
     return undefined;
   }
 
@@ -290,14 +122,16 @@ function catchHandlerOf(options: AstNode | undefined): FunctionNode | undefined 
   return undefined;
 }
 
-function isCatchProperty(node: AstNode | null | undefined): node is Property {
-  if (!isProperty(node) || node.computed) {
+function isCatchProperty(
+  node: AstNode | null | undefined
+): node is ESTree.ObjectMethodProperty | ESTree.ObjectProperty {
+  if (node?.type !== "Property" || node.computed) {
     return false;
   }
 
-  return isIdentifier(node.key)
+  return node.key.type === "Identifier"
     ? node.key.name === "catch"
-    : isStringLiteral(node.key) && node.key.value === "catch";
+    : node.key.type === "Literal" && node.key.value === "catch";
 }
 
 function enclosingFunction(node: AstNode): FunctionNode | undefined {
@@ -319,8 +153,8 @@ const noPlainResultErrorRule: Rule = {
     let resultNames = new Set<string>();
     let errNames = new Set<string>();
 
-    const isTryCall = (node: AstNode | null | undefined): node is CallExpression => {
-      if (!isCallExpression(node)) {
+    const isTryCall = (node: AstNode | null | undefined): node is ESTree.CallExpression => {
+      if (node?.type !== "CallExpression") {
         return false;
       }
 
@@ -359,12 +193,12 @@ const noPlainResultErrorRule: Rule = {
         // The ReturnStatement visitor checks block-bodied handlers.
         const handler = isTryCall(node) ? catchHandlerOf(node.arguments[0]) : undefined;
 
-        if (handler !== undefined && handler.body.type !== "BlockStatement") {
+        if (handler?.body && handler.body.type !== "BlockStatement") {
           reportPlain(handler.body, "catchReturn");
         }
       },
       NewExpression(node) {
-        if (isIdentifier(node.callee) && errNames.has(node.callee.name)) {
+        if (node.callee.type === "Identifier" && errNames.has(node.callee.name)) {
           reportPlain(node.arguments[0], "resultErr");
         }
       },
@@ -406,12 +240,12 @@ const noTaggedErrorOutsideErrorsFileRule: Rule = {
 
     let taggedErrorNames = new Set<string>();
 
-    const check = (node: ClassNode) => {
+    const check = (node: ESTree.Class) => {
       const parent = node.superClass;
 
       if (
-        isCallExpression(parent) &&
-        isIdentifier(parent.callee) &&
+        parent?.type === "CallExpression" &&
+        parent.callee.type === "Identifier" &&
         taggedErrorNames.has(parent.callee.name)
       ) {
         context.report({ messageId: "outsideErrorsFile", node: parent });

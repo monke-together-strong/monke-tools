@@ -122,7 +122,7 @@ function isNumber(value: unknown): value is number {
   return typeof value === "number";
 }
 
-function unwrapExpression(node: AstNode): AstNode {
+export function unwrapExpression(node: AstNode): AstNode {
   let current = node;
 
   while (isExpressionWrapper(current)) {
