@@ -144,41 +144,6 @@ async function decisionFor(f: ReturnType<typeof fixture>) {
 }
 
 describe("whole-Session read-only eligibility", () => {
-  it("reports the Root and dependency roles in live Session audit evidence", () => {
-    const f = fixture();
-
-    for (const source of [f.root, f.dependency]) {
-      git(source, ["remote", "remove", "origin"]);
-    }
-
-    const file = path.basename(getSessionStateFilePath(f.home, f.root, f.state.session));
-    const input = path.join(f.sandbox, "inventory.json");
-    const output = path.join(f.sandbox, "report.json");
-    writeFileSync(
-      input,
-      JSON.stringify({ capturedAt: "2026-01-01", rows: [{ expected: false, file }] })
-    );
-    const runtime = createTestRuntime({ cwd: f.sandbox, env: { MONKE_HOME: f.home } });
-    runtime.exec(process.execPath, [
-      path.resolve(import.meta.dirname, "../scripts/audit-session-cleanup-eligibility.ts"),
-      input,
-      output
-    ]);
-
-    expect(JSON.parse(readFileSync(output, "utf-8"))).toMatchObject({
-      sessions: [
-        {
-          snapshot: {
-            members: [
-              { evidence: { candidate: { role: "dependency" } }, sourceRoot: f.dependency },
-              { evidence: { candidate: { role: "root" } }, sourceRoot: f.root }
-            ]
-          }
-        }
-      ]
-    });
-  });
-
   it("accepts a Root outside default history on exact PR proof and its unchanged dependency without effects", async () => {
     const f = fixture();
     write(f.root, "tracked.txt", "rewritten default\n");

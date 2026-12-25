@@ -6,7 +6,6 @@
   "tests/chop.test.ts": 26227,
   "tests/cleanup-authority.integration.test.ts": 6198,
   "tests/cleanup-diff-evidence.test.ts": 1391,
-  "tests/cleanup-eligibility-audit.test.ts": 149,
   "tests/cleanup-eligibility.test.ts": 7714,
   "tests/cleanup-pending-work.test.ts": 1017,
   "tests/cleanup-preservation-eligibility.test.ts": 1680,

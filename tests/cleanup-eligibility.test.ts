@@ -60,8 +60,9 @@ function evidence(patch: Partial<CleanupEvidence> = {}): CleanupEvidence {
 }
 
 describe("cleanup committed-work policy", () => {
-  it("rejects a closed unmerged PR", () => {
-    const snapshot = withPrs([{ ...mergedPr(), merged_at: null }]);
+  it.each(["develop", "release"])("rejects a closed unmerged PR into %s", (ref) => {
+    const pr = mergedPr();
+    const snapshot = withPrs([{ ...pr, base: { ...pr.base, ref }, merged_at: null }]);
     expect(decideCleanupEligibility(snapshot)).toMatchObject({
       code: "closed-unmerged-pr",
       eligible: false

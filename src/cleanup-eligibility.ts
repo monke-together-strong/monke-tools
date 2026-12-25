@@ -303,14 +303,8 @@ function decideAlternateCommittedWork(
   );
 }
 
-/**
- * The repository pull requests a member decision can depend on. Reports keep only these, so a
- * decision replayed from a reported snapshot matches the original.
- */
-export function relevantPullRequests(
-  snapshot: CleanupEvidence,
-  repository: CleanupRepositoryEvidence
-) {
+/** The repository pull requests a member decision can depend on. */
+function relevantPullRequests(snapshot: CleanupEvidence, repository: CleanupRepositoryEvidence) {
   return repository.pullRequests.filter(
     (pr) =>
       pr.head.repo?.full_name === repository.name &&

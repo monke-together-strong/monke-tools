@@ -8,7 +8,6 @@ import {
   createCleanupEvidenceCache,
   decideCleanupEligibility,
   prefetchRevalidation,
-  relevantPullRequests,
   revalidateCleanupEvidence,
   sourceReads
 } from "./cleanup-eligibility.ts";
@@ -263,30 +262,6 @@ function decideSessionCleanupMember(member: SessionCleanupMember): SessionCleanu
   });
 }
 
-function withRelevantPullRequests(snapshot: SessionCleanupEvidence): SessionCleanupEvidence {
-  return {
-    ...snapshot,
-    members: snapshot.members.map((member) => {
-      const { evidence } = member;
-
-      return {
-        ...member,
-        evidence: evidence
-          ? {
-              ...evidence,
-              repository: evidence.repository
-                ? {
-                    ...evidence.repository,
-                    pullRequests: relevantPullRequests(evidence, evidence.repository)
-                  }
-                : null
-            }
-          : null
-      };
-    })
-  };
-}
-
 const MAX_CONCURRENT_MEMBERS = 8;
 
 /** Discover retained Sessions globally without acquiring a lock or changing Git or Session state. */
@@ -522,19 +497,15 @@ export async function inspectSessionCleanup(
 
   return {
     inspectedAt: new Date().toISOString(),
-    sessions: snapshots.map((collected) => {
-      const snapshot = withRelevantPullRequests(collected);
-
-      return {
-        decision: decideSessionCleanupEligibility(snapshot),
-        snapshot,
-        state:
-          states.find(
-            (state) =>
-              state.session === snapshot.session && state.rootSourceRoot === snapshot.rootSourceRoot
-          ) ?? null
-      };
-    }),
+    sessions: snapshots.map((snapshot) => ({
+      decision: decideSessionCleanupEligibility(snapshot),
+      snapshot,
+      state:
+        states.find(
+          (state) =>
+            state.session === snapshot.session && state.rootSourceRoot === snapshot.rootSourceRoot
+        ) ?? null
+    })),
     sourceRoots,
     sources,
     stateFingerprint: scan.fingerprint,
