@@ -67,7 +67,7 @@ With nonterminal stdin, each runner checks its command's process group for leaks
 
 A detected leak changes a successful command's exit status to `1`. Pass `--allow-leaked-processes` to keep the warning and the command's status. The runner signals detected processes but cannot always confirm exit.
 
-The owner removes the directory. If the owner dies, a reaper can take over. The next new run under the same base directory checks for abandoned runs.
+The owner removes the directory. If the owner dies, a reaper can take over. The next `mts-test-run` that starts a new run under the same base directory checks for abandoned runs. `provisionRunTempDir` does not.
 
 ### Programmatic setup
 
