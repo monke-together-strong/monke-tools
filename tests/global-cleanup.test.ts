@@ -69,7 +69,11 @@ describe("global Session cleanup execution and process safety", () => {
         f.runtime.execAsync = async (command, args, options) => {
           const result = await execAsync(command, args, options);
 
-          if (command === "git" && options?.cwd === member.worktreePath) {
+          if (
+            command === "git" &&
+            options?.cwd === member.worktreePath &&
+            args?.includes("status")
+          ) {
             addWork();
           }
 

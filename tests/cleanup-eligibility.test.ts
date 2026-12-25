@@ -1,4 +1,5 @@
 import { ok } from "node:assert/strict";
+import { existsSync, renameSync } from "node:fs";
 import path from "node:path";
 
 import { describe, expect, it } from "vite-plus/test";
@@ -6,7 +7,9 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   collectCleanupEvidence,
   createCleanupEvidenceCache,
-  decideCleanupEligibility
+  decideCleanupEligibility,
+  prefetchRevalidation,
+  revalidateCleanupEvidence
 } from "../src/cleanup-eligibility.ts";
 import type { CleanupEvidence, CleanupRepositoryEvidence } from "../src/cleanup-eligibility.ts";
 import { decideSessionCleanupEligibility } from "../src/session-cleanup-eligibility.ts";
@@ -15,6 +18,7 @@ import {
   createSessionCleanupReport,
   formatSessionCleanupReport
 } from "../src/session-cleanup-report.ts";
+import { shellQuote } from "../src/shell-quote.ts";
 import type { Runtime } from "../src/types.ts";
 import { preflightWorktreeRemoval } from "../src/worktree-safety.ts";
 import { ageWorktree, createRepo, git, makeTempDir, write } from "./helpers.ts";
@@ -878,6 +882,29 @@ describe("cleanup evidence from real Git worktrees", () => {
     expect(
       decideCleanupEligibility(await collectCleanupEvidence(fixture.runtime, candidate))
     ).toMatchObject({ code, eligible: false });
+  });
+
+  it("does not run the filters of a repository that replaced the registered checkout", async () => {
+    const fixture = createFixture();
+    const { worktreePath } = fixture.candidate;
+    const snapshot = await collectCleanupEvidence(fixture.runtime, fixture.candidate);
+    expect(snapshot.localBlock).toBeNull();
+
+    renameSync(worktreePath, `${worktreePath}-moved`);
+    const filterLog = path.join(fixture.sandbox, "filter.log");
+    createRepo(worktreePath, { ".gitattributes": "*.txt filter=log\n", "file.txt": "before\n" });
+    git(worktreePath, ["config", "filter.log.clean", `echo ran >> ${shellQuote(filterLog)}; cat`]);
+    write(worktreePath, "file.txt", "after!\n");
+
+    const collected = await collectCleanupEvidence(fixture.runtime, fixture.candidate);
+    expect(collected.localBlock?.code).toBe("identity-unverified");
+    const prefetched = await prefetchRevalidation(fixture.runtime, snapshot);
+    expect(revalidateCleanupEvidence(prefetched, snapshot)).not.toBeNull();
+    expect(existsSync(filterLog)).toBe(false);
+
+    // Status in that repository does run the filter.
+    git(worktreePath, ["status"]);
+    expect(existsSync(filterLog)).toBe(true);
   });
 
   it.each(["offline", "malformed"])(

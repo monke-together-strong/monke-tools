@@ -530,7 +530,7 @@ export async function collectCleanupEvidence(
   cache: CleanupEvidenceCache = createCleanupEvidenceCache()
 ): Promise<CleanupEvidence> {
   const readOnly = readOnlyCleanupRuntime(runtime);
-  const prefetched = readOnlyCleanupRuntime(await prefetchGitReads(runtime, localReads(candidate)));
+  const prefetched = readOnlyCleanupRuntime(await prefetchLocalReads(runtime, candidate));
 
   const local = inspectLocal(prefetched, candidate);
 
@@ -744,25 +744,44 @@ export function sourceReads(sourceRoot: string): GitRead[] {
   return [repoContextRead(sourceRoot), worktreeListRead(sourceRoot)];
 }
 
-function localReads({ sourceRoot, worktreePath }: CleanupCandidate): GitRead[] {
-  return [
+/**
+ * Take the Git reads of one local inspection concurrently, in two steps. Status can run a
+ * repository's filters, so first confirm that the path still holds the registered checkout.
+ */
+async function prefetchLocalReads(
+  runtime: Runtime,
+  candidate: CleanupCandidate,
+  pendingReads: GitRead[] = []
+) {
+  const { sourceRoot, worktreePath } = candidate;
+
+  const identified = await prefetchGitReads(runtime, [
     ...sourceReads(sourceRoot),
     repoContextRead(worktreePath),
     revParseRead(worktreePath, LOCAL_IDENTITY_QUERIES),
+    { args: ORIGIN_URL, cwd: sourceRoot }
+  ]);
+
+  if (checkIdentity(readOnlyCleanupRuntime(identified), candidate) !== null) {
+    return identified;
+  }
+
+  return await prefetchGitReads(identified, [
     { args: LOCAL_STATUS, cwd: worktreePath },
     indexEntriesRead(worktreePath),
-    { args: ORIGIN_URL, cwd: sourceRoot }
-  ];
+    ...pendingReads
+  ]);
 }
 
 /** Take the Git reads of {@link revalidateCleanupEvidence} concurrently, for one call to it. */
 export async function prefetchRevalidation(runtime: Runtime, snapshot: CleanupEvidence) {
   const { candidate, head, localBlock, pendingWork } = snapshot;
 
-  return await prefetchGitReads(runtime, [
-    ...localReads(candidate),
-    ...(pendingWork && !localBlock && head ? pendingWorkReads(candidate.worktreePath, head) : [])
-  ]);
+  return await prefetchLocalReads(
+    runtime,
+    candidate,
+    pendingWork && !localBlock && head ? pendingWorkReads(candidate.worktreePath, head) : []
+  );
 }
 
 /**
@@ -826,31 +845,34 @@ const LOCAL_STATUS = [
 
 const ORIGIN_URL = ["remote", "get-url", "origin"];
 
-function inspectLocal(runtime: Runtime, candidate: CleanupCandidate) {
-  const local: Pick<CleanupEvidence, "branch" | "head" | "localBlock"> = {
-    branch: null,
-    head: null,
-    localBlock: null
-  };
-
+/** Check that the path holds the registered checkout. Returns a blocking decision or null. */
+function checkIdentity(runtime: Runtime, candidate: CleanupCandidate) {
   if (samePath(candidate.sourceRoot, candidate.worktreePath)) {
-    local.localBlock = decision("ineligible", "source-checkout");
-
-    return local;
+    return decision("ineligible", "source-checkout");
   }
 
   if (!existsSync(candidate.worktreePath)) {
-    local.localBlock = decision("unknown", "missing-worktree");
-
-    return local;
+    return decision("unknown", "missing-worktree");
   }
 
   try {
     assertCanonicalSourceCheckout(runtime, candidate.sourceRoot);
     validateRegisteredWorktreeForRemoval(runtime, candidate.sourceRoot, candidate.worktreePath);
   } catch {
-    local.localBlock = decision("unknown", "identity-unverified");
+    return decision("unknown", "identity-unverified");
+  }
 
+  return null;
+}
+
+function inspectLocal(runtime: Runtime, candidate: CleanupCandidate) {
+  const local: Pick<CleanupEvidence, "branch" | "head" | "localBlock"> = {
+    branch: null,
+    head: null,
+    localBlock: checkIdentity(runtime, candidate)
+  };
+
+  if (local.localBlock) {
     return local;
   }
 

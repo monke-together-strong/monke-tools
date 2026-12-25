@@ -393,11 +393,14 @@ export async function inspectSessionCleanup(
               }
 
               try {
-                const prefetched = readOnlyCleanupRuntime(
-                  await prefetchGitReads(collector, sourceReads(repo.sourceRoot))
-                );
+                const prefetched = await prefetchGitReads(collector, sourceReads(repo.sourceRoot));
 
-                const registration = inspectSessionRepoRegistration(prefetched, home, state, repo);
+                const registration = inspectSessionRepoRegistration(
+                  readOnlyCleanupRuntime(prefetched),
+                  home,
+                  state,
+                  repo
+                );
 
                 if (registration.mode === "stale") {
                   member.staleRegistration = requireSafeStaleRegistration(
