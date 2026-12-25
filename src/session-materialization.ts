@@ -116,7 +116,15 @@ export async function runSessionMaterialization(options: RunSessionMaterializati
     );
   }
 
-  await Promise.all(materializationPromises.values());
+  const tasks = [...preparationPromises.values(), ...materializationPromises.values()];
+
+  try {
+    await Promise.all(tasks);
+  } finally {
+    // A task rejects only when the Session cannot be recorded. The caller then releases the global
+    // lock, so first let the other repos finish: they still choose ports and write state.
+    await Promise.allSettled(tasks);
+  }
 
   const complete = owner.state.repos.every(
     (repo) =>
