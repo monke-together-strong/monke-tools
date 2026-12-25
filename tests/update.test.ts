@@ -294,6 +294,8 @@ describe("Release update", () => {
     const installRoot = prepareActiveRelease(monkeHome, "1.2.3");
     write(installRoot, "skills/internal/example/SKILL.md", "modified\n");
     write(installRoot, "skills/internal/added.md", "added\n");
+    write(installRoot, "monke.yml", "skills: []\n");
+    write(installRoot, "skills.lock.json", "{}\n");
     rmSync(path.join(installRoot, "skills/references/internal/example.md"));
     let catalogCalled = false;
 
@@ -322,7 +324,7 @@ describe("Release update", () => {
     );
 
     await expect(update).rejects.toThrow(
-      /Customized release install[\s\S]*skills\/internal\/added\.md[\s\S]*skills\/internal\/example\/SKILL\.md[\s\S]*skills\/references\/internal\/example\.md/u
+      /Customized release install[\s\S]*monke\.yml[\s\S]*skills\.lock\.json[\s\S]*skills\/internal\/added\.md[\s\S]*skills\/internal\/example\/SKILL\.md[\s\S]*skills\/references\/internal\/example\.md/u
     );
     expect(catalogCalled).toBe(false);
     expect(existsSync(path.join(monkeHome, "install-staging"))).toBe(false);

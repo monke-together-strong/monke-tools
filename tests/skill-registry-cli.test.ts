@@ -14,7 +14,10 @@ import path from "node:path";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { parse, stringify } from "yaml";
 
-import { readImportRecipeStore, writeImportRecipeStore } from "../scripts/skill-import-recipes.ts";
+import {
+  readImportRecipeStore,
+  writeRepoImportRecipeStore
+} from "../scripts/skill-import-recipes.ts";
 import { errorMessage, ThrownValueSchema } from "../src/errors.ts";
 import { loadGlobalMonkeConfig, saveGlobalMonkeConfig } from "../src/global-config.ts";
 import { runInstallSkillsLocked } from "../src/guidance-installation.ts";
@@ -111,7 +114,7 @@ describe("Skill import registry CLI", () => {
       };
 
       write(fixture.guidance, "skills/references/imported/base/MAIN.md", "Accepted base.\n");
-      writeImportRecipeStore(fixture.guidance, { recipes: [recipe], version: 4 });
+      writeRepoImportRecipeStore(fixture.guidance, { recipes: [recipe], version: 4 });
       await runCliAsync(["skills", "list"], fixture.runtime);
       const external = path.join(fixture.sandbox, "linked-consumer");
 
@@ -143,7 +146,7 @@ describe("Skill import registry CLI", () => {
       const lock = read(fixture.registry, "skills.lock.json");
       const marker = read(fixture.registry, "skills/.monke-restored.json");
       writeSkill(path.join(fixture.guidance, "skills/imported"), "base", "New skill.\n");
-      writeImportRecipeStore(fixture.guidance, {
+      writeRepoImportRecipeStore(fixture.guidance, {
         recipes: [{ ...recipe, skills: [{ kind: "skill", selector: "base", slug: "base" }] }],
         version: 4
       });
@@ -189,7 +192,7 @@ describe("Skill import registry CLI", () => {
 
       write(fixture.guidance, "skills/references/imported/base/MAIN.md", "Accepted base.\n");
       write(fixture.guidance, "skills/imported/consumer/SKILL.md", acceptedConsumer);
-      writeImportRecipeStore(fixture.guidance, {
+      writeRepoImportRecipeStore(fixture.guidance, {
         recipes: [baseRecipe, consumerRecipe],
         version: 4
       });
@@ -214,7 +217,7 @@ describe("Skill import registry CLI", () => {
         );
       }
 
-      writeImportRecipeStore(fixture.guidance, {
+      writeRepoImportRecipeStore(fixture.guidance, {
         recipes: [
           {
             ...baseRecipe,
@@ -882,7 +885,7 @@ cp -R ${shellQuote(path.join(upstream, "course/skills/typography"))} .agents/ski
       "git-skill",
       "Bundled Git instructions.\n"
     );
-    writeImportRecipeStore(fixture.guidance, {
+    writeRepoImportRecipeStore(fixture.guidance, {
       recipes: [{ skills: [{ kind: "skill", selector: "git-skill", slug: "git-skill" }], source }],
       version: 4
     });
@@ -1478,7 +1481,7 @@ printf '%s\\n' '{"version":1,"ok":true,"command":"review.create","data":{"url":"
     installGitImporter(fixture);
     const source = `${upstream}#HEAD`;
     write(fixture.guidance, "skills/references/imported/alpha/MAIN.md", "Alpha instructions.\n");
-    writeImportRecipeStore(fixture.guidance, {
+    writeRepoImportRecipeStore(fixture.guidance, {
       recipes: [
         {
           commit: git(upstream, ["rev-parse", "HEAD"]),

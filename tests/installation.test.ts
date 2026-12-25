@@ -1,5 +1,4 @@
 import { ok } from "node:assert/strict";
-import { hash } from "node:crypto";
 import {
   chmodSync,
   cpSync,
@@ -41,119 +40,8 @@ import {
   prepareSource
 } from "./installation-fixtures.ts";
 import { createTestRuntime } from "./runtime-fixture.ts";
-import { release as catalogRelease } from "./update-fixtures.ts";
 
 describe("versioned installation lifecycle", () => {
-  it("preserves the hashed lock when installing a legacy Release and detects later edits", async () => {
-    const sandbox = makeTempDir("legacy-release-registry-seeding");
-    const home = path.join(sandbox, "home");
-    const monkeHome = path.join(sandbox, "monke-home");
-    const candidate = prepareReleaseBundle(sandbox);
-    const importedSkill = "---\nname: legacy\ndescription: Legacy bundled skill.\n---\nAccepted.\n";
-
-    const legacyLock = `${JSON.stringify({
-      recipes: [
-        {
-          lock: {
-            commit: "f".repeat(40),
-            digest: "0".repeat(64),
-            importerVersion: "1.7.0",
-            materializerVersion: 1,
-            repository: "https://example.invalid/legacy.git",
-            subpath: "",
-            updateRef: "HEAD"
-          },
-          skills: [{ kind: "skill", selector: "legacy", slug: "legacy" }],
-          source: "https://example.invalid/legacy.git"
-        }
-      ],
-      version: 3
-    })}\n`;
-
-    write(candidate.bundleRoot, "skills.lock.json", legacyLock);
-    write(candidate.bundleRoot, "skills/imported/legacy/SKILL.md", importedSkill);
-    write(
-      candidate.bundleRoot,
-      "install-manifest.json",
-      `${JSON.stringify({
-        ...candidate.manifest,
-        guidanceHashes: {
-          ...candidate.manifest.guidanceHashes,
-          "skills.lock.json": hash("sha256", legacyLock, "hex"),
-          "skills/imported/legacy/SKILL.md": hash("sha256", importedSkill, "hex")
-        }
-      })}\n`
-    );
-
-    await activateRelease({
-      args: ["--targets", "codex"],
-      bundleRoot: candidate.bundleRoot,
-      home,
-      monkeHome,
-      sandbox
-    });
-    const installRoot = path.join(monkeHome, "installs", "release-1.2.3-linux-x64");
-    let stdout = "";
-    await runCliAsync(
-      ["skills", "list"],
-      createTestRuntime({
-        cwd: sandbox,
-        env: { HOME: home, MONKE_HOME: monkeHome },
-        onStderr() {},
-        onStdout(message) {
-          stdout += message;
-        },
-        toolInstallRoot: installRoot
-      })
-    );
-
-    expect(stdout).toContain("https://example.invalid/legacy.git\tgit\t1 selected");
-    expect(readFileSync(path.join(candidate.bundleRoot, "skills.lock.json"), "utf-8")).toBe(
-      legacyLock
-    );
-    expect(readFileSync(path.join(installRoot, "skills.lock.json"), "utf-8")).toBe(legacyLock);
-    expect(
-      JSON.parse(readFileSync(path.join(monkeHome, "skill-registry", "skills.lock.json"), "utf-8"))
-    ).toMatchObject({ version: 4 });
-    expect(
-      readFileSync(path.join(home, ".codex/skills/monke-tools/imported/legacy/SKILL.md"), "utf-8")
-    ).toBe(importedSkill);
-
-    let stderr = "";
-
-    const runtime = createTestRuntime({
-      architecture: "x64",
-      cwd: sandbox,
-      env: { HOME: home, MONKE_HOME: monkeHome },
-      onStderr(text) {
-        stderr += text;
-      },
-      onStdout() {},
-      platform: "linux",
-      releaseDistribution: {
-        async downloadReleaseAsset() {
-          throw new Error("Update check must not download assets");
-        },
-        async listReleases(page) {
-          return page === 1 ? [catalogRelease("1.2.3")] : [];
-        }
-      },
-      toolBuildIdentity: "1.2.4",
-      toolInstallRoot: installRoot
-    });
-
-    await runCliAsync(["update", "--check"], runtime);
-    expect(stderr).toContain(
-      "monke-tools 1.2.3 is installed. No newer stable release is available."
-    );
-    expect(readFileSync(path.join(installRoot, "skills.lock.json"), "utf-8")).toBe(legacyLock);
-
-    write(installRoot, "skills.lock.json", "Edited legacy recipe.\n");
-    await expect(runCliAsync(["update", "--check"], runtime)).rejects.toThrow(
-      "Changed guidance paths:\n- skills.lock.json"
-    );
-  });
-
   it("restores accepted pins and honors removed repo declarations during Local tool install", async () => {
     const sandbox = makeTempDir("local-install-locked-imports");
     const sourceCheckout = path.join(sandbox, "source");
@@ -892,6 +780,16 @@ describe("versioned installation lifecycle", () => {
     mkdirSync(unvalidatedInstall);
     mkdirSync(externalDirectory);
     symlinkSync(externalDirectory, path.join(monkeHome, "installs", "release-external"), "dir");
+    const legacyInstall = path.join(monkeHome, "installs", "release-1.2.3-linux-x64");
+    const { manifest } = prepareReleaseBundle(sandbox);
+    write(
+      legacyInstall,
+      "install-manifest.json",
+      JSON.stringify({
+        ...manifest,
+        guidanceHashes: { ...manifest.guidanceHashes, "skills.lock.json": "0".repeat(64) }
+      })
+    );
     cpSync(
       path.join(monkeHome, "installs", "local-first"),
       path.join(monkeHome, "install-backups", "local-first"),
@@ -950,6 +848,7 @@ describe("versioned installation lifecycle", () => {
     expect(existsSync(path.join(monkeHome, "installs", "local-second"))).toBe(true);
     expect(existsSync(path.join(monkeHome, "installs", "local-third"))).toBe(true);
     expect(existsSync(path.join(monkeHome, "install-backups"))).toBe(false);
+    expect(existsSync(legacyInstall)).toBe(false);
     expect(existsSync(unvalidatedInstall)).toBe(true);
     expect(lstatSync(path.join(monkeHome, "installs", "release-external")).isSymbolicLink()).toBe(
       true

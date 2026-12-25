@@ -41,7 +41,6 @@ interface ReleaseFixtureOptions {
   executableContents?: string;
   executableVersion?: string;
   extraPath?: string;
-  legacySkillLock?: string;
   manifest?: ManifestOverrides;
   missingPath?: string;
   platform?: "linux-x64" | "macos-arm64";
@@ -81,10 +80,6 @@ function makeReleaseArchive(options: ReleaseFixtureOptions = {}) {
     options.executableContents
   );
 
-  if (options.legacySkillLock !== undefined) {
-    writeFileSync(path.join(bundleRoot, "skills.lock.json"), options.legacySkillLock);
-  }
-
   writeFileSync(
     path.join(bundleRoot, "install-manifest.json"),
     `${JSON.stringify(
@@ -93,9 +88,6 @@ function makeReleaseArchive(options: ReleaseFixtureOptions = {}) {
         artifactName: archiveName,
         createdAt: "2026-08-21T12:34:56.000Z",
         guidanceHashes: {
-          ...(options.legacySkillLock === undefined
-            ? {}
-            : { "skills.lock.json": hash("sha256", options.legacySkillLock, "hex") }),
           "instructions/GLOBAL.md": hash("sha256", "# Global\n", "hex"),
           "skills/internal/example/SKILL.md": hash("sha256", skillContents, "hex"),
           "skills/references/internal/example.md": hash("sha256", referenceContents, "hex")
@@ -149,29 +141,6 @@ function makeReleaseArchive(options: ReleaseFixtureOptions = {}) {
 }
 
 describe("Release bundle verifier", () => {
-  it("accepts an existing schema-version-1 archive with its hashed skills.lock.json", () => {
-    const fixture = makeReleaseArchive({
-      legacySkillLock: '{"recipes":[],"version":3}\n'
-    });
-
-    const manifest = verifyReleaseArchive({
-      archivePath: fixture.archivePath,
-      checksumPath: fixture.checksumPath,
-      expectedGuidanceRoot: fixture.bundleRoot,
-      expectedPlatform: "macos-arm64",
-      expectedSourceCommit: SOURCE_COMMIT,
-      expectedVersion: RELEASE_VERSION
-    });
-
-    expect(manifest.artifactName).toBe(path.basename(fixture.archivePath));
-    expect(manifest.artifactDigest).toBe(
-      hash("sha256", readFileSync(path.join(fixture.bundleRoot, "mt")), "hex")
-    );
-    expect(manifest.createdAt).toBe("2026-08-21T12:34:56.000Z");
-    expect(manifest.guidanceHashes).toHaveProperty("skills/internal/example/SKILL.md");
-    expect(manifest.guidanceHashes).toHaveProperty("skills.lock.json");
-  });
-
   const invalidBundles = [
     {
       expected: /executable digest does not match/u,

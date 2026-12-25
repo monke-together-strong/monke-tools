@@ -7,9 +7,6 @@ import { sha256 } from "./sha256.ts";
 
 export const BUNDLED_GUIDANCE_FOLDERS = ["codex", "imported", "internal", "references"] as const;
 
-// Earlier schema-version-1 Releases bundled their recipes in skills.lock.json.
-const RECIPE_FILENAMES = ["monke.yml", "skills.lock.json"];
-
 /**
  * Hash the regular guidance files included in a Release bundle, rejecting symlinks and non-regular
  * entries.
@@ -68,12 +65,15 @@ function collectGuidanceHashes(bundleRoot: string) {
     ["instructions/GLOBAL.md", hashRegularFile(path.join(bundleRoot, "instructions", "GLOBAL.md"))]
   ]);
 
-  for (const filename of RECIPE_FILENAMES) {
-    const recipe = path.join(bundleRoot, filename);
+  const recipes = path.join(bundleRoot, "monke.yml");
 
-    if (lstatSync(recipe, { throwIfNoEntry: false })) {
-      hashes.set(filename, hashRegularFile(recipe));
-    }
+  if (lstatSync(recipes, { throwIfNoEntry: false })) {
+    hashes.set("monke.yml", hashRegularFile(recipes));
+  }
+
+  // mt no longer reads the recipes that Releases before v0.0.94 kept here, so never accept the file.
+  if (lstatSync(path.join(bundleRoot, "skills.lock.json"), { throwIfNoEntry: false })) {
+    hashes.set("skills.lock.json", null);
   }
 
   for (const folder of BUNDLED_GUIDANCE_FOLDERS) {
