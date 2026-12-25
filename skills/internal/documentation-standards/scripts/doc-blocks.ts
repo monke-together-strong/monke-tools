@@ -282,7 +282,7 @@ function descriptions(lines: string[], singleQuoted: boolean) {
     }
 
     if (end === undefined) {
-      index += 1;
+      index = lineAfterString(lines, index);
       continue;
     }
 
@@ -291,6 +291,26 @@ function descriptions(lines: string[], singleQuoted: boolean) {
   }
 
   return spans;
+}
+
+/** The next 0-based line to read, past any triple-quoted string that `line` leaves open. */
+function lineAfterString(lines: string[], line: number) {
+  const tokens =
+    /#.*|(?<open>"""|''').*?(?<close>\k<open>|$)|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/gu;
+
+  const unclosed = [...(lines[line] ?? "").trim().matchAll(tokens)].find(
+    (token) => token.groups?.close === ""
+  );
+
+  const open = unclosed?.groups?.open;
+
+  if (open === undefined) {
+    return line + 1;
+  }
+
+  const close = lines.findIndex((text, index) => index > line && text.includes(open));
+
+  return close === -1 ? lines.length : close + 1;
 }
 
 /** The 0-based line that closes a delimited block opened on `start`. */

@@ -56,4 +56,39 @@ describe("Doc block listing", () => {
       ].join("\n")
     });
   });
+
+  it("lists Python docstrings but not other triple-quoted strings", () => {
+    const root = createRepo(makeTempDir("doc-blocks"), { "README.md": "Kept.\n" });
+
+    write(
+      root,
+      "queries.py",
+      [
+        'LABEL = """one line"""',
+        'SQL = """',
+        "SELECT 1",
+        '"""',
+        "",
+        "def is_docstring(line):",
+        '    """Check the first characters."""',
+        `    return line.startswith('"""')  # not """`,
+        "",
+        "def run():",
+        '    """',
+        "    Run the query.",
+        '    """',
+        ""
+      ].join("\n")
+    );
+
+    expect(docBlocks(root, "HEAD")).toStrictEqual({
+      exitCode: 0,
+      stderr: "",
+      stdout: [
+        '    4  queries.py:7  return line.startswith(\'"""\')  # not """',
+        "    3  queries.py:11-13  ",
+        "2 blocks, 7 words\n"
+      ].join("\n")
+    });
+  });
 });
