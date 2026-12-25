@@ -1,7 +1,6 @@
 import { lstatSync, readFileSync, readlinkSync } from "node:fs";
 import path from "node:path";
 
-import { isPnpmBootstrapDeletion, pnpmBootstrapManifestSchema } from "./cleanup-pnpm-bootstrap.ts";
 import type { GitRead } from "./git.ts";
 import { sha256 } from "./sha256.ts";
 import type { Runtime } from "./types.ts";
@@ -25,7 +24,7 @@ export interface PendingWork {
 
 export interface PendingWorkProof {
   fingerprint: string;
-  kind: "forward-bundle" | "pnpm-bootstrap" | "untracked-archive";
+  kind: "forward-bundle" | "untracked-archive";
   paths: string[];
   witness: string | null;
 }
@@ -116,29 +115,19 @@ function diskEntry(root: string, name: string): Entry | null {
   let parent = path.dirname(full);
 
   while (parent !== resolvedRoot) {
-    try {
-      if (!lstatSync(parent).isDirectory()) {
-        throw new Error("Non-directory parent");
-      }
-    } catch (cause) {
-      if (!(cause instanceof Error && "code" in cause && cause.code === "ENOENT")) {
-        throw cause;
-      }
+    const stat = lstatSync(parent, { throwIfNoEntry: false });
+
+    if (stat && !stat.isDirectory()) {
+      throw new Error("Non-directory parent");
     }
 
     parent = path.dirname(parent);
   }
 
-  let stat;
+  const stat = lstatSync(full, { throwIfNoEntry: false });
 
-  try {
-    stat = lstatSync(full);
-  } catch (cause) {
-    if (cause instanceof Error && "code" in cause && cause.code === "ENOENT") {
-      return null;
-    }
-
-    throw cause;
+  if (!stat) {
+    return null;
   }
 
   if ((!stat.isFile() && !stat.isSymbolicLink()) || stat.size > MAX_PENDING_FILE_BYTES) {
@@ -197,10 +186,6 @@ export function inspectPendingWork(
   root: string,
   head: string
 ): PendingWork | null {
-  if (!oid.test(head)) {
-    return null;
-  }
-
   try {
     const status = git(runtime, root, PENDING_STATUS);
     const rawIndex = git(runtime, root, PENDING_INDEX);
@@ -389,48 +374,11 @@ function* narrowWitnesses(
 export function provePendingWork(
   runtime: Runtime,
   source: string,
-  root: string,
   head: string,
   defaultHead: string,
   pending: PendingWork
 ): PendingWorkProof | false | null {
-  if (!oid.test(head) || !oid.test(defaultHead)) {
-    return null;
-  }
-
   try {
-    const [only] = pending.paths;
-
-    if (
-      pending.paths.length === 1 &&
-      only?.path === "pnpm-lock.yaml" &&
-      only.head?.mode === "100644" &&
-      only.disk?.mode === "100644"
-    ) {
-      const before = git(runtime, source, ["show", `${head}:pnpm-lock.yaml`]);
-      const bytes = readFileSync(path.join(root, "pnpm-lock.yaml"));
-      const digest = gitBlobOid(bytes);
-
-      if (digest !== only.disk.oid) {
-        return null;
-      }
-
-      const after = bytes.toString("utf-8");
-
-      const manifest = pnpmBootstrapManifestSchema.safeParse(
-        JSON.parse(git(runtime, source, ["show", `${head}:package.json`]))
-      );
-
-      if (manifest.success && isPnpmBootstrapDeletion(before, after, manifest.data)) {
-        return {
-          fingerprint: pending.fingerprint,
-          kind: "pnpm-bootstrap",
-          paths: pending.paths.map((p) => p.path),
-          witness: null
-        };
-      }
-    }
-
     if (git(runtime, source, ["rev-parse", "--is-shallow-repository"]).trim() !== "false") {
       return null;
     }
@@ -496,10 +444,6 @@ export async function readDefaultHistory(
   source: string,
   defaultHead: string
 ): Promise<DefaultHistory | null> {
-  if (!oid.test(defaultHead)) {
-    return null;
-  }
-
   try {
     if (!(await hasCompleteHistory(runtime, source))) {
       return null;
@@ -535,7 +479,7 @@ export async function inspectDefaultTree(
   head: string,
   history: DefaultHistory | null
 ): Promise<{ tree: string; witness: string } | false | null> {
-  if (!oid.test(head) || !history) {
+  if (!history) {
     return null;
   }
 

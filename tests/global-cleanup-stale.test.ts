@@ -688,4 +688,30 @@ describe("global Session cleanup stale registrations and preview", () => {
       expect(existsSync(repo.worktreePath)).toBe(true);
     }
   }, 30_000);
+
+  it("fails the run after losing the lock while finalizing the last Session", async () => {
+    const f = fixture();
+    const state = f.addSession("feature/late-lock-loss");
+    const original = f.runtime.exec;
+    f.runtime.exec = (command, args, options) => {
+      const result = original(command, args, options);
+
+      // With every worktree gone, only finalization still lists worktrees.
+      if (
+        args?.includes("worktree") &&
+        args.includes("list") &&
+        state.repos.every((repo) => !existsSync(repo.worktreePath))
+      ) {
+        write(f.home, "lock", "replacement lock");
+      }
+
+      return result;
+    };
+
+    const result = await f.run();
+    expect(result.report.globalFailure).toContain("lock ownership lost");
+    expect(result.report.exitCode).toBe(1);
+    expect(result.report.sessions.map((session) => session.outcome)).toStrictEqual(["cleaned"]);
+    expect(readFileSync(path.join(f.home, "lock"), "utf-8")).toBe("replacement lock");
+  }, 30_000);
 });

@@ -119,9 +119,7 @@ function committedWorkCheck(
     return {
       code: evidence.localBlock.code,
       message:
-        evidence.committedWorkAttempted === true
-          ? "Committed-work inspection was attempted, but later local validation failed; its proof is not accepted."
-          : "The saved evidence does not establish whether committed work was checked.",
+        "Committed-work inspection was attempted, but later local validation failed; its proof is not accepted.",
       status: "unknown"
     };
   }

@@ -495,40 +495,4 @@ describe("global Session cleanup execution and process safety", () => {
       expect(existsSync(repo.worktreePath)).toBe(true);
     }
   }, 30_000);
-
-  it("removes the exact pnpm bootstrap deletion in Cleanup with HEAD already in default", async () => {
-    const f = fixture();
-
-    const before = readFileSync(
-      path.join(import.meta.dirname, "fixtures/cleanup-pnpm-bootstrap-before.txt"),
-      "utf-8"
-    );
-
-    const after = readFileSync(
-      path.join(import.meta.dirname, "fixtures/cleanup-pnpm-bootstrap-after.txt"),
-      "utf-8"
-    );
-
-    for (const source of f.sources) {
-      write(source, "package.json", JSON.stringify({ packageManager: "pnpm@12.1.0" }));
-      write(source, "pnpm-lock.yaml", before);
-      git(source, ["add", "package.json", "pnpm-lock.yaml"]);
-      git(source, ["commit", "-m", "pin package manager"]);
-    }
-
-    const state = f.addSession("feature/bootstrap-preserved");
-
-    for (const repo of state.repos) {
-      write(repo.worktreePath, "pnpm-lock.yaml", after);
-      ageWorktree(repo.worktreePath);
-    }
-
-    const result = await f.run();
-    expect(result.error).toBeUndefined();
-    expect(result.report.sessions[0]?.outcome).toBe("cleaned");
-
-    for (const repo of state.repos) {
-      expect(existsSync(repo.worktreePath)).toBe(false);
-    }
-  }, 30_000);
 });

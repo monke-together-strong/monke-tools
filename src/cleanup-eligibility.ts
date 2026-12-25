@@ -110,7 +110,7 @@ export interface CleanupEvidence {
   candidate: CleanupCandidate;
   /** Qualifying merged commit-associated PRs; null means the lookup failed. */
   commitPullRequests?: CommitPullRequestEvidence[] | null;
-  /** True once inspection attempts committed-work checks. Older reports may omit this field. */
+  /** True once inspection attempts committed-work checks. */
   committedWorkAttempted?: boolean;
   defaultTree?: { tree: string; witness: string } | false | null;
   head: string | null;
@@ -303,14 +303,8 @@ function decideAlternateCommittedWork(
   );
 }
 
-/**
- * The repository pull requests a member decision can depend on. Reports keep only these, so a
- * decision replayed from a reported snapshot matches the original.
- */
-export function relevantPullRequests(
-  snapshot: CleanupEvidence,
-  repository: CleanupRepositoryEvidence
-) {
+/** The repository pull requests a member decision can depend on. */
+function relevantPullRequests(snapshot: CleanupEvidence, repository: CleanupRepositoryEvidence) {
   return repository.pullRequests.filter(
     (pr) =>
       pr.head.repo?.full_name === repository.name &&
@@ -346,9 +340,7 @@ export function localWorkDescription(snapshot: CleanupEvidence): string {
     return `untracked files require archival before removal; fingerprint ${proof.fingerprint}`;
   }
 
-  return proof.kind === "forward-bundle"
-    ? `entire pending bundle preserved together at descendant ${proof.witness}; fingerprint ${proof.fingerprint}`
-    : `only the exact pnpm 12.1.0 bootstrap deletion; application document unchanged; fingerprint ${proof.fingerprint}`;
+  return `entire pending bundle preserved together at descendant ${proof.witness}; fingerprint ${proof.fingerprint}`;
 }
 
 function decideDefaultTree(
@@ -720,7 +712,6 @@ function acceptPendingProof(
   const proof = provePendingWork(
     runtime,
     snapshot.candidate.sourceRoot,
-    snapshot.candidate.worktreePath,
     head,
     defaultHead,
     pending
