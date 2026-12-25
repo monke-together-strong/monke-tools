@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 
 import { MonkeError } from "./errors.ts";
+import type { OriginFetcher } from "./origin-fetch.ts";
 import { resolvePhysicalPath, samePath } from "./path-identity.ts";
 import { findRecordedSessionOwner } from "./session-state-store.ts";
 import { shellQuote } from "./shell-quote.ts";
@@ -229,31 +230,20 @@ export function branchExists(runtime: Runtime, sourceRoot: string, branch: strin
 
 /**
  * Resolve the full ref of main or master for one source repo, preferring origin's refs. With
- * refresh, a failed fetch falls back to local branches only.
+ * `origin`, fetch them first; a failed fetch falls back to local branches only.
  */
 export function resolveDefaultBranchRef(
   runtime: Runtime,
   sourceRoot: string,
-  options: { refresh?: boolean } = {}
+  origin?: OriginFetcher
 ) {
-  const shouldRefresh = options.refresh ?? true;
   const localCandidates = ["refs/heads/main", "refs/heads/master"];
   const originCandidates = ["refs/remotes/origin/main", "refs/remotes/origin/master"];
 
-  let candidates = localCandidates;
-
-  if (shouldRefresh) {
-    const fetchResult = runtime.exec("git", ["fetch", "--prune", "origin"], {
-      allowFailure: true,
-      cwd: sourceRoot
-    });
-
-    if (fetchResult.exitCode === 0) {
-      candidates = [...originCandidates, ...localCandidates];
-    }
-  } else {
-    candidates = [...originCandidates, ...localCandidates];
-  }
+  const candidates =
+    origin === undefined || origin.refresh(sourceRoot)
+      ? [...originCandidates, ...localCandidates]
+      : localCandidates;
 
   for (const ref of candidates) {
     if (refExists(runtime, sourceRoot, ref)) {
@@ -289,13 +279,14 @@ const START_REF_FETCH_REF = "refs/monke/spawn-start";
 export function resolveStartRef(
   runtime: Runtime,
   sourceRoot: string,
-  name: string
+  name: string,
+  origin: OriginFetcher
 ): PinnedStartRef {
   if (name.startsWith("-")) {
     throw new MonkeError(`--from ref "${name}" must not begin with "-"`);
   }
 
-  runtime.exec("git", ["fetch", "--prune", "origin"], { allowFailure: true, cwd: sourceRoot });
+  origin.refresh(sourceRoot);
 
   for (const candidate of [name, `refs/remotes/origin/${name}`]) {
     const pinnedRef = resolveCommit(runtime, sourceRoot, candidate);
@@ -318,7 +309,7 @@ export function resolveStartRef(
     }
   }
 
-  const pinnedRef = fetchStartCommit(runtime, sourceRoot, name);
+  const pinnedRef = fetchStartCommit(runtime, sourceRoot, name, origin);
 
   if (pinnedRef === undefined) {
     throw new MonkeError(
@@ -329,24 +320,20 @@ export function resolveStartRef(
   return { pinnedRef, ref: pinnedRef };
 }
 
-function fetchStartCommit(runtime: Runtime, sourceRoot: string, name: string) {
-  const fetched = runtime.exec(
-    "git",
-    [
-      "fetch",
-      "--no-tags",
-      "origin",
-      "--end-of-options",
-      // Fetch origin/<branch> as origin's refs/heads/<branch> so a same-named tag cannot match.
-      `+${name.replace(/^(?:refs\/remotes\/)?origin\//u, "refs/heads/")}:${START_REF_FETCH_REF}`
-    ],
-    { allowFailure: true, cwd: sourceRoot }
+function fetchStartCommit(
+  runtime: Runtime,
+  sourceRoot: string,
+  name: string,
+  origin: OriginFetcher
+) {
+  const fetched = origin.fetchRef(
+    sourceRoot,
+    // Fetch origin/<branch> as origin's refs/heads/<branch> so a same-named tag cannot match.
+    `+${name.replace(/^(?:refs\/remotes\/)?origin\//u, "refs/heads/")}:${START_REF_FETCH_REF}`
   );
 
   try {
-    return fetched.exitCode === 0
-      ? resolveCommit(runtime, sourceRoot, START_REF_FETCH_REF)
-      : undefined;
+    return fetched ? resolveCommit(runtime, sourceRoot, START_REF_FETCH_REF) : undefined;
   } finally {
     runtime.exec("git", ["update-ref", "-d", START_REF_FETCH_REF], {
       allowFailure: true,
