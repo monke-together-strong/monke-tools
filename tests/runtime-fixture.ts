@@ -131,6 +131,8 @@ export function assertReadOnlyGit(args: string[] = [], options: ExecOptions = {}
   equal(options.env?.GIT_OPTIONAL_LOCKS, "0");
   ok(args.includes("core.fsmonitor=false"));
   ok(!args.includes("fetch"));
+  // Status can run a user's clean filter, which must see the usual environment.
+  ok(!(args.includes("status") && options.skipGitLauncher));
 }
 
 /**
