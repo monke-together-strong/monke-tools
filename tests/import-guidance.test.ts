@@ -152,23 +152,12 @@ describe("guidance transaction recovery", () => {
     expect(fs.realpathSync(fixture.target("alpha"))).toBe(fs.realpathSync(source));
   });
 
-  it("rejects traversal that re-enters the managed destination from a different backup depth", () => {
-    const fixture = guidanceFixture();
-    const slug = `../../../${path.basename(fixture.repoRoot)}/skills/imported/alpha`;
-    expect(path.resolve(fixture.repoRoot, "skills/imported", slug)).toBe(fixture.target("alpha"));
-    expect(() => {
-      copyStagedGuidanceToManagedRoots({
-        ...fixture,
-        guidance: [],
-        obsoleteGuidance: [{ kind: "skill", slug }]
-      });
-    }).toThrow(/slug .* escapes/u);
-    expect(read(fixture.target("alpha"), "SKILL.md")).toBe("original alpha");
-  });
-
   it.each([
     ["guidance", "../unrelated"],
     ["obsoleteGuidance", "../unrelated"],
+    // The next two slugs re-enter the managed root, so containment alone would accept them.
+    ["obsoleteGuidance", "../imported/alpha"],
+    ["obsoleteGuidance", "../../skills/imported/alpha"],
     ["guidance", "."],
     ["guidance", "/outside"]
   ] as const)("rejects %s slug %s before installing or removing guidance", (field, slug) => {
@@ -219,6 +208,9 @@ describe("guidance transaction recovery", () => {
     }).toThrow("backup move failed");
     expect(read(fixture.target("alpha"), "SKILL.md")).toBe("original alpha");
     expect(read(fixture.target("beta"), "SKILL.md")).toBe("original beta");
+    expect(
+      fs.readdirSync(fixture.repoRoot).filter((name) => name.startsWith(".monke-guidance-backup-"))
+    ).toStrictEqual([]);
   });
 
   it("retains a failed restore's recovery copy and still restores other targets", () => {

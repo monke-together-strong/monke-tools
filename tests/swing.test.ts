@@ -1,11 +1,4 @@
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  readdirSync,
-  utimesSync,
-  writeFileSync
-} from "node:fs";
+import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { assert } from "@sindresorhus/is";
@@ -363,40 +356,12 @@ describe("Swing", () => {
     expect(afterSameTarget.stdout).toBe(`${firstRepo}\n`);
   });
 
-  it("rejects corrupt Previous Swing target history during swing with its file and field path", () => {
-    const sandbox = makeTempDir("swing-corrupt-history");
-    const home = path.join(sandbox, "home");
-
-    const repoRoot = createRepo(path.join(sandbox, "root"), {
-      "README.md": "hello\n"
-    });
-
-    runMonke({ args: ["spawn", "banana"], cwd: repoRoot, monkeHome: home });
-    const worktreeRoot = getExpectedWorktreePath(home, repoRoot, "banana");
-    runMonke({ args: ["swing", "banana"], cwd: repoRoot, monkeHome: home });
-    const historyDirectory = path.join(home, "swing-history");
-    const [historyName] = readdirSync(historyDirectory);
-
-    if (historyName === undefined) {
-      throw new Error("expected Swing history file");
-    }
-
-    const historyPath = path.join(historyDirectory, historyName);
-    writeFileSync(
-      historyPath,
-      `version: 1
-previous:
-  kind: session
-`,
-      "utf-8"
-    );
-
-    expect(() => runMonke({ args: ["swing", "-"], cwd: worktreeRoot, monkeHome: home })).toThrow(
-      /Invalid .*swing-history.*previous\.session/su
-    );
-  });
-
   it.each([
+    {
+      contents: "version: 1\nprevious:\n  kind: session\n",
+      expected: /Invalid .*swing-history.*previous\.session/su,
+      name: "corrupt Swing history with its file and field path"
+    },
     {
       contents: "version: 1\ntypo: true\n",
       expected: /typo/u,

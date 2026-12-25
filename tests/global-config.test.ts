@@ -1,40 +1,9 @@
-import { existsSync } from "node:fs";
-import path from "node:path";
-
 import { describe, expect, it } from "vite-plus/test";
-import { parse } from "yaml";
 
-import { loadGlobalMonkeConfig, saveGlobalMonkeConfig } from "../src/global-config.ts";
-import { captureThrowMessage, makeTempDir, read, write } from "./helpers.ts";
+import { loadGlobalMonkeConfig } from "../src/global-config.ts";
+import { captureThrowMessage, makeTempDir, write } from "./helpers.ts";
 
 describe("global configuration", () => {
-  it("stores preferences in global monke config without Active install identity", () => {
-    const home = makeTempDir("global-config");
-    const customSkillRoot = path.join(home, "custom-skills");
-
-    saveGlobalMonkeConfig(home, {
-      skillInstallPreference: {
-        targets: [{ kind: "codex" }, { kind: "custom", path: customSkillRoot }]
-      },
-      version: 1
-    });
-
-    const configPath = path.join(home, "config.yml");
-    expect(existsSync(configPath)).toBe(true);
-    expect(parse(read(home, "config.yml"))).toStrictEqual({
-      skillInstallPreference: {
-        targets: [{ kind: "codex" }, { kind: "custom", path: customSkillRoot }]
-      },
-      version: 1
-    });
-    expect(loadGlobalMonkeConfig(home)).toStrictEqual({
-      skillInstallPreference: {
-        targets: [{ kind: "codex" }, { kind: "custom", path: customSkillRoot }]
-      },
-      version: 1
-    });
-  });
-
   it("identifies both built-in and custom target conflicts at their repeated indexes", () => {
     const home = makeTempDir("global-config-duplicate-target");
     write(

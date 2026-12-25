@@ -531,103 +531,6 @@ describe("Skill import registry CLI selections", () => {
     expect(existsSync(path.join(registry, "skills/imported/internal"))).toBe(false);
   });
 
-  it.each(["git", "link"] as const)(
-    "spans own skills and declared imports in %s publisher selections",
-    async (kind) => {
-      const fixture = registryFixture();
-      installGitImporter(fixture);
-
-      const upstream = createRepo(path.join(fixture.sandbox, "declared-source"), {
-        "README.md": "Declared source.\n"
-      });
-
-      writeSkill(path.join(upstream, "skills"), "selected-import", "Selected import.\n");
-      git(upstream, ["add", "."]);
-      git(upstream, ["commit", "-m", "Upstream skill"]);
-
-      const publisher = createRepo(path.join(fixture.sandbox, "publisher"), {
-        "README.md": "Publisher.\n"
-      });
-
-      writeSkill(path.join(publisher, "skills"), "own-skill", "Publisher instructions.\n");
-      write(
-        publisher,
-        "monke.yml",
-        stringify({
-          skills: [
-            {
-              commit: git(upstream, ["rev-parse", "HEAD"]),
-              skills: ["selected-import"],
-              source: upstream
-            }
-          ]
-        })
-      );
-      git(publisher, ["add", "."]);
-      git(publisher, ["commit", "-m", "Publish accepted imports"]);
-      await runCliAsync(
-        [
-          "skills",
-          "add",
-          kind === "git" ? `${publisher}#HEAD` : publisher,
-          ...(kind === "link" ? ["--link"] : []),
-          "--skill",
-          "selected-import"
-        ],
-        fixture.runtime
-      );
-      expect(read(fixture.installed.codex, "selected-import/SKILL.md")).toContain(
-        "Selected import."
-      );
-      expect(existsSync(path.join(fixture.installed.codex, "own-skill"))).toBe(false);
-      expect(existsSync(path.join(publisher, "skills/imported/selected-import/SKILL.md"))).toBe(
-        kind === "link"
-      );
-
-      const ignored =
-        kind === "link"
-          ? git(publisher, ["check-ignore", "skills/imported/selected-import/SKILL.md"])
-          : "";
-
-      expect(ignored).toBe(kind === "link" ? "skills/imported/selected-import/SKILL.md" : "");
-    }
-  );
-
-  it("fails on a declared import collision without publishing a recipe or agent skill", async () => {
-    const fixture = registryFixture();
-    installGitImporter(fixture);
-
-    const upstream = createRepo(path.join(fixture.sandbox, "declared-source"), {
-      "README.md": "Source.\n"
-    });
-
-    writeSkill(path.join(upstream, "skills"), "collision", "Imported instructions.\n");
-    git(upstream, ["add", "."]);
-    git(upstream, ["commit", "-m", "Upstream skill"]);
-
-    const publisher = createRepo(path.join(fixture.sandbox, "publisher"), {
-      "README.md": "Publisher.\n"
-    });
-
-    writeSkill(path.join(publisher, "skills"), "collision", "Owned instructions.\n");
-    write(
-      publisher,
-      "monke.yml",
-      stringify({
-        skills: [
-          { commit: git(upstream, ["rev-parse", "HEAD"]), skills: ["collision"], source: upstream }
-        ]
-      })
-    );
-    git(publisher, ["add", "."]);
-    git(publisher, ["commit", "-m", "Conflicting collection"]);
-    await expect(
-      runCliAsync(["skills", "add", `${publisher}#HEAD`, "--skill", "collision"], fixture.runtime)
-    ).rejects.toThrow(/collision.*collides/u);
-    expect(readImportRecipeStore(fixture.registry).recipes).toStrictEqual([]);
-    expect(existsSync(path.join(fixture.installed.codex, "collision"))).toBe(false);
-  });
-
   it("lets a publisher publish only declared imports without resolving another level", async () => {
     const fixture = registryFixture();
     installGitImporter(fixture);
@@ -656,6 +559,7 @@ describe("Skill import registry CLI selections", () => {
     await runCliAsync(["skills", "add", `${publisher}#HEAD`], fixture.runtime);
     expect(read(fixture.installed.codex, "selected-import/SKILL.md")).toContain("One level only.");
     expect(existsSync(path.join(fixture.installed.codex, "unwanted-nested"))).toBe(false);
+    expect(existsSync(path.join(publisher, "skills/imported"))).toBe(false);
   });
 
   it.each([

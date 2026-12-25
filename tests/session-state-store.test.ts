@@ -11,8 +11,22 @@ import {
   loadSessionState,
   SessionStateStore
 } from "../src/session-state-store.ts";
-import type { RepoConfig, RepoReservation } from "../src/types.ts";
-import { completeSessionState, makeTempDir, materializedRepoState, write } from "./helpers.ts";
+import type { RepoConfig, RepoReservation, SessionRepoState, SessionState } from "../src/types.ts";
+import {
+  captureThrowMessage,
+  completeSessionState,
+  makeTempDir,
+  materializedRepoState,
+  write
+} from "./helpers.ts";
+
+const PINNED_REF = "a".repeat(40);
+const INCOMPLETE: Partial<SessionState> = { generation: { number: 1, status: "incomplete" } };
+
+const PENDING: Partial<SessionRepoState> = {
+  materializationStatus: "pending",
+  preparationStatus: "pending"
+};
 
 describe("Session state store", () => {
   it("replaces disk state atomically on checkpoint and exposes only committed snapshots", () => {
@@ -73,90 +87,6 @@ describe("Session state store", () => {
     expect(store.get("/repo", "atomic")).toStrictEqual(loadSessionState(home, "/repo", "atomic"));
   });
 
-  it("accepts an omitted Diff base in v3 Session state but rejects an explicitly empty one", () => {
-    const sandbox = makeTempDir("session-state-store-v3-diff-base");
-    const home = path.join(sandbox, "home");
-    const sourceRoot = path.join(sandbox, "root");
-    const statePath = getSessionStateFilePath(home, sourceRoot, "banana");
-
-    const yaml = `version: 3
-rootSourceRoot: ${sourceRoot}
-session: banana
-generation:
-  number: 1
-  status: complete
-repos:
-  - sourceRoot: ${sourceRoot}
-    worktreePath: /worktree
-    assignedPorts: []
-    cleanupObligated: false
-    preparationStatus: prepared
-    materializationStatus: materialized
-`;
-
-    write(home, path.relative(home, statePath), yaml);
-
-    const { repos } = loadSessionState(home, sourceRoot, "banana");
-    expect(repos).toHaveLength(1);
-    expect(repos[0]).toMatchObject({ sourceRoot, worktreePath: "/worktree" });
-    expect(repos[0]?.diffBaseRef).toBeUndefined();
-
-    write(home, path.relative(home, statePath), `${yaml}    diffBaseRef: ""\n`);
-    expect(() => loadSessionState(home, sourceRoot, "banana")).toThrow(/diffBaseRef/u);
-  });
-
-  it("rejects corrupt persisted state in loadSessionState with the file and field path", () => {
-    const sandbox = makeTempDir("session-state-store-corrupt-session");
-    const home = path.join(sandbox, "home");
-    const sourceRoot = path.join(sandbox, "root");
-    const statePath = getSessionStateFilePath(home, sourceRoot, "banana");
-    write(
-      home,
-      path.relative(home, statePath),
-      `version: 3
-rootSourceRoot: ${sourceRoot}
-session: banana
-generation:
-  number: 1
-  status: incomplete
-repos: wrong
-`
-    );
-
-    expect(() => loadSessionState(home, sourceRoot, "banana")).toThrow(
-      new RegExp(`Invalid ${RegExp.escape(statePath)}:[\\s\\S]*repos`, "u")
-    );
-  });
-
-  it("rejects persisted assigned ports with invalid port keys in loadSessionState", () => {
-    const sandbox = makeTempDir("session-state-store-invalid-port-key");
-    const home = path.join(sandbox, "home");
-    const sourceRoot = path.join(sandbox, "root");
-    const statePath = getSessionStateFilePath(home, sourceRoot, "invalid-port-key");
-    write(
-      home,
-      path.relative(home, statePath),
-      `version: 3
-rootSourceRoot: ${sourceRoot}
-session: invalid-port-key
-generation:
-  number: 1
-  status: complete
-repos:
-  - sourceRoot: ${sourceRoot}
-    worktreePath: /worktree
-    assignedPorts:
-      - key: api-port
-        value: 10000
-    cleanupObligated: false
-    preparationStatus: prepared
-    materializationStatus: materialized
-`
-    );
-
-    expect(() => loadSessionState(home, sourceRoot, "invalid-port-key")).toThrow(/assignedPorts/u);
-  });
-
   it("rejects payload identity that differs from its storage key in loadSessionState", () => {
     const sandbox = makeTempDir("session-state-store-identity-mismatch");
     const home = path.join(sandbox, "home");
@@ -184,478 +114,171 @@ repos:
     expect(() => loadSessionState(home, sourceRoot, "expected")).toThrow(/identity.*storage/u);
   });
 
-  it("rejects application-owned state with unknown keys in loadSessionState", () => {
-    const sandbox = makeTempDir("session-state-store-unknown-session-key");
-    const home = path.join(sandbox, "home");
-    const sourceRoot = path.join(sandbox, "root");
-    const statePath = getSessionStateFilePath(home, sourceRoot, "banana");
-    write(
-      home,
-      path.relative(home, statePath),
-      `version: 3
-rootSourceRoot: ${sourceRoot}
-session: banana
-generation:
-  number: 1
-  status: complete
-repos:
-  - sourceRoot: ${sourceRoot}
-    worktreePath: /worktree
-    assignedPorts: []
-    cleanupObligated: false
-    preparationStatus: prepared
-    materializationStatus: materialized
-typo: true
-`
-    );
-
-    expect(() => loadSessionState(home, sourceRoot, "banana")).toThrow(
-      new RegExp(`Invalid ${RegExp.escape(statePath)}[\\s\\S]*typo`, "u")
-    );
-  });
-
   it.each([
     {
       expected: /complete generation requires every repo to be prepared and materialized/u,
       name: "a complete generation with pending materialization",
-      state: {
-        generation: { number: 1, status: "complete" },
-        repos: [
-          {
-            assignedPorts: [],
-            cleanupObligated: false,
-            materializationStatus: "pending",
-            preparationStatus: "prepared",
-            sourceRoot: "/repo",
-            worktreePath: "/worktree"
-          }
-        ],
-        rootSourceRoot: "/repo",
-        session: "invalid",
-        version: 3
-      }
+      state: sessionState([{ materializationStatus: "pending" }])
     },
     {
       expected: /complete generation requires every repo to be prepared and materialized/u,
       name: "a complete generation with failed preparation and retained materialization",
-      state: {
-        generation: { number: 1, status: "complete" },
-        repos: [
-          {
-            assignedPorts: [],
-            cleanupObligated: false,
-            failure: { message: "missing worktree", phase: "worktree-preparation" },
-            materializationStatus: "materialized",
-            preparationStatus: "failed",
-            sourceRoot: "/repo",
-            worktreePath: "/worktree"
-          }
-        ],
-        rootSourceRoot: "/repo",
-        session: "invalid",
-        version: 3
-      }
+      state: sessionState([
+        {
+          failure: { message: "missing worktree", phase: "worktree-preparation" },
+          preparationStatus: "failed"
+        }
+      ])
     },
     {
       expected: /failed preparation requires a Worktree-preparation failure/u,
       name: "failed preparation with pending materialization",
-      state: {
-        generation: { number: 1, status: "incomplete" },
-        repos: [
-          {
-            assignedPorts: [],
-            cleanupObligated: false,
-            materializationStatus: "pending",
-            preparationStatus: "failed",
-            sourceRoot: "/repo",
-            worktreePath: "/worktree"
-          }
-        ],
-        rootSourceRoot: "/repo",
-        session: "invalid",
-        version: 3
-      }
+      state: sessionState(
+        [{ materializationStatus: "pending", preparationStatus: "failed" }],
+        INCOMPLETE
+      )
     },
     {
       expected: /blocked materialization requires completed preparation/u,
       name: "blocked materialization before preparation",
-      state: {
-        generation: { number: 1, status: "incomplete" },
-        repos: [
+      state: sessionState(
+        [
           {
-            assignedPorts: [],
             blockedBy: "/dependency",
-            cleanupObligated: false,
             materializationStatus: "blocked",
-            preparationStatus: "pending",
-            sourceRoot: "/repo",
-            worktreePath: "/worktree"
+            preparationStatus: "pending"
           }
         ],
-        rootSourceRoot: "/repo",
-        session: "invalid",
-        version: 3
-      }
-    },
-    {
-      expected: /default-branch repo requires pinnedRef/u,
-      name: "prepared default-branch repo without pinned identity",
-      state: {
-        generation: { number: 1, status: "complete" },
-        repos: [
-          {
-            assignedPorts: [],
-            cleanupObligated: false,
-            materializationStatus: "materialized",
-            preparationStatus: "prepared",
-            sourceRoot: "/repo",
-            worktreePath: "/worktree"
-          }
-        ],
-        rootSourceRoot: "/repo",
-        session: "invalid",
-        spawnSource: "default-branch",
-        version: 3
-      }
-    },
-    {
-      expected: /Session state requires at least the Root repo/u,
-      name: "an empty complete generation",
-      state: {
-        generation: { number: 1, status: "complete" },
-        repos: [],
-        rootSourceRoot: "/repo",
-        session: "invalid",
-        version: 3
-      }
-    },
-    {
-      expected: /Session state must include its Root repo/u,
-      name: "a repo set without the Root repo",
-      state: {
-        generation: { number: 1, status: "complete" },
-        repos: [
-          {
-            assignedPorts: [],
-            cleanupObligated: false,
-            materializationStatus: "materialized",
-            preparationStatus: "prepared",
-            sourceRoot: "/dependency",
-            worktreePath: "/dependency-worktree"
-          }
-        ],
-        rootSourceRoot: "/repo",
-        session: "invalid",
-        version: 3
-      }
-    },
-    {
-      expected: /not-started generation cannot carry a Cleanup obligation/u,
-      name: "Cleanup obligation before a generation starts",
-      state: {
-        generation: { number: 0, status: "not-started" },
-        repos: [
-          {
-            assignedPorts: [],
-            cleanupCommand: "cleanup",
-            cleanupObligated: true,
-            materializationStatus: "pending",
-            preparationStatus: "prepared",
-            sourceRoot: "/repo",
-            worktreePath: "/worktree"
-          }
-        ],
-        rootSourceRoot: "/repo",
-        session: "invalid",
-        version: 3
-      }
-    },
-    {
-      expected: /retained Spawn source policy requires Session-branch graph source/u,
-      name: "default-branch Spawn policy without Session-branch graph source",
-      state: {
-        generation: { number: 1, status: "complete" },
-        repos: [
-          {
-            assignedPorts: [],
-            cleanupObligated: false,
-            materializationStatus: "materialized",
-            pinnedRef: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-            preparationStatus: "prepared",
-            sourceRoot: "/repo",
-            worktreePath: "/worktree"
-          }
-        ],
-        rootSourceRoot: "/repo",
-        session: "invalid",
-        spawnSource: "default-branch",
-        version: 3
-      }
-    },
-    {
-      expected: /retained Spawn source policy requires Session-branch graph source/u,
-      name: "session-branch Spawn policy without Session-branch graph source",
-      state: {
-        generation: { number: 1, status: "complete" },
-        repos: [
-          {
-            assignedPorts: [],
-            cleanupObligated: false,
-            materializationStatus: "materialized",
-            preparationStatus: "prepared",
-            sourceRoot: "/repo",
-            worktreePath: "/worktree"
-          }
-        ],
-        rootSourceRoot: "/repo",
-        session: "invalid",
-        spawnSource: "session-branch",
-        version: 3
-      }
-    },
-    {
-      expected: /pending dirty carry requires current-HEAD Spawn with copyDirty enabled/u,
-      name: "pending dirty carry for default-branch Spawn",
-      state: {
-        generation: { number: 1, status: "incomplete" },
-        graphSource: "session-branch",
-        repos: [
-          {
-            assignedPorts: [],
-            cleanupObligated: false,
-            dirtyCarryStatus: "pending",
-            materializationStatus: "pending",
-            pinnedRef: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-            preparationStatus: "pending",
-            sourceRoot: "/repo",
-            worktreePath: "/worktree"
-          }
-        ],
-        rootSourceRoot: "/repo",
-        session: "invalid",
-        spawnSource: "default-branch",
-        version: 3
-      }
-    },
-    {
-      expected: /pending dirty carry requires current-HEAD Spawn with copyDirty enabled/u,
-      name: "pending dirty carry when current-head Spawn disables dirty carry",
-      state: {
-        copyDirty: false,
-        generation: { number: 1, status: "incomplete" },
-        repos: [
-          {
-            assignedPorts: [],
-            cleanupObligated: false,
-            dirtyCarryStatus: "pending",
-            materializationStatus: "pending",
-            preparationStatus: "pending",
-            sourceRoot: "/repo",
-            worktreePath: "/worktree"
-          }
-        ],
-        rootSourceRoot: "/repo",
-        session: "invalid",
-        version: 3
-      }
-    },
-    {
-      expected: /blockedBy must identify another recorded repo/u,
-      name: "a repo blocked by itself",
-      state: {
-        generation: { number: 1, status: "incomplete" },
-        repos: [
-          {
-            assignedPorts: [],
-            blockedBy: "/repo",
-            cleanupObligated: false,
-            materializationStatus: "blocked",
-            preparationStatus: "prepared",
-            sourceRoot: "/repo",
-            worktreePath: "/worktree"
-          }
-        ],
-        rootSourceRoot: "/repo",
-        session: "invalid",
-        version: 3
-      }
-    },
-    {
-      expected: /blockedBy must identify another recorded repo/u,
-      name: "a repo blocked by an absent dependency",
-      state: {
-        generation: { number: 1, status: "incomplete" },
-        repos: [
-          {
-            assignedPorts: [],
-            blockedBy: "/missing",
-            cleanupObligated: false,
-            materializationStatus: "blocked",
-            preparationStatus: "prepared",
-            sourceRoot: "/repo",
-            worktreePath: "/worktree"
-          }
-        ],
-        rootSourceRoot: "/repo",
-        session: "invalid",
-        version: 3
-      }
+        INCOMPLETE
+      )
     },
     {
       expected: /default-branch repo requires pinnedRef/u,
       name: "a pending default-branch repo without pinned identity",
-      state: {
-        generation: { number: 1, status: "incomplete" },
-        repos: [
-          {
-            assignedPorts: [],
-            cleanupObligated: false,
-            materializationStatus: "pending",
-            preparationStatus: "pending",
-            sourceRoot: "/repo",
-            worktreePath: "/worktree"
-          }
-        ],
-        rootSourceRoot: "/repo",
-        session: "invalid",
-        spawnSource: "default-branch",
-        version: 3
-      }
+      state: sessionState([PENDING], { ...INCOMPLETE, spawnSource: "default-branch" })
+    },
+    {
+      expected: /default-branch repo requires pinnedRef/u,
+      name: "prepared default-branch repo without pinned identity",
+      state: sessionState([{}], { spawnSource: "default-branch" })
+    },
+    {
+      expected: /Session state requires at least the Root repo/u,
+      name: "an empty complete generation",
+      state: sessionState([])
+    },
+    {
+      expected: /Session state must include its Root repo/u,
+      name: "a repo set without the Root repo",
+      state: sessionState([{ sourceRoot: "/dependency", worktreePath: "/dependency-worktree" }])
+    },
+    {
+      expected: /not-started generation cannot carry a Cleanup obligation/u,
+      name: "Cleanup obligation before a generation starts",
+      state: sessionState(
+        [{ cleanupCommand: "cleanup", cleanupObligated: true, materializationStatus: "pending" }],
+        { generation: { number: 0, status: "not-started" } }
+      )
+    },
+    {
+      expected: /retained Spawn source policy requires Session-branch graph source/u,
+      name: "default-branch Spawn policy without Session-branch graph source",
+      state: sessionState([{ pinnedRef: PINNED_REF }], { spawnSource: "default-branch" })
+    },
+    {
+      expected: /retained Spawn source policy requires Session-branch graph source/u,
+      name: "session-branch Spawn policy without Session-branch graph source",
+      state: sessionState([{}], { spawnSource: "session-branch" })
+    },
+    {
+      expected: /pending dirty carry requires current-HEAD Spawn with copyDirty enabled/u,
+      name: "pending dirty carry for default-branch Spawn",
+      state: sessionState([{ ...PENDING, dirtyCarryStatus: "pending", pinnedRef: PINNED_REF }], {
+        ...INCOMPLETE,
+        graphSource: "session-branch",
+        spawnSource: "default-branch"
+      })
+    },
+    {
+      expected: /pending dirty carry requires current-HEAD Spawn with copyDirty enabled/u,
+      name: "pending dirty carry when current-head Spawn disables dirty carry",
+      state: sessionState([{ ...PENDING, dirtyCarryStatus: "pending" }], {
+        ...INCOMPLETE,
+        copyDirty: false
+      })
+    },
+    {
+      expected: /blockedBy must identify another recorded repo/u,
+      name: "a repo blocked by itself",
+      state: sessionState([{ blockedBy: "/repo", materializationStatus: "blocked" }], INCOMPLETE)
+    },
+    {
+      expected: /blockedBy must identify another recorded repo/u,
+      name: "a repo blocked by an absent dependency",
+      state: sessionState([{ blockedBy: "/missing", materializationStatus: "blocked" }], INCOMPLETE)
     },
     {
       expected: /cannot contain duplicate Source checkouts/u,
       name: "normalized duplicate Source checkout records",
-      state: {
-        generation: { number: 1, status: "complete" },
-        repos: [
-          {
-            assignedPorts: [],
-            cleanupObligated: false,
-            materializationStatus: "materialized",
-            preparationStatus: "prepared",
-            sourceRoot: "/repo",
-            worktreePath: "/worktree"
-          },
-          {
-            assignedPorts: [],
-            cleanupObligated: false,
-            materializationStatus: "materialized",
-            preparationStatus: "prepared",
-            sourceRoot: "/repo/.",
-            worktreePath: "/other-worktree"
-          }
-        ],
-        rootSourceRoot: "/repo",
-        session: "invalid",
-        version: 3
-      }
+      state: sessionState([{}, { sourceRoot: "/repo/.", worktreePath: "/other-worktree" }])
     },
     {
       expected: /cannot contain duplicate Session worktrees/u,
       name: "normalized duplicate Session worktree records",
-      state: {
-        generation: { number: 1, status: "complete" },
-        repos: [
-          {
-            assignedPorts: [],
-            cleanupObligated: false,
-            materializationStatus: "materialized",
-            preparationStatus: "prepared",
-            sourceRoot: "/dependency",
-            worktreePath: "/worktree"
-          },
-          {
-            assignedPorts: [],
-            cleanupObligated: false,
-            materializationStatus: "materialized",
-            preparationStatus: "prepared",
-            sourceRoot: "/repo",
-            worktreePath: "/worktree/."
-          }
-        ],
-        rootSourceRoot: "/repo",
-        session: "invalid",
-        version: 3
-      }
+      state: sessionState([{ sourceRoot: "/dependency" }, { worktreePath: "/worktree/." }])
     },
     {
       expected: /Root repo must follow its dependencies in materialization order/u,
       name: "the Root repo before its dependencies",
-      state: {
-        generation: { number: 1, status: "complete" },
-        repos: [
-          {
-            assignedPorts: [],
-            cleanupObligated: false,
-            materializationStatus: "materialized",
-            preparationStatus: "prepared",
-            sourceRoot: "/repo",
-            worktreePath: "/root-worktree"
-          },
-          {
-            assignedPorts: [],
-            cleanupObligated: false,
-            materializationStatus: "materialized",
-            preparationStatus: "prepared",
-            sourceRoot: "/dependency",
-            worktreePath: "/dependency-worktree"
-          }
-        ],
-        rootSourceRoot: "/repo",
-        session: "invalid",
-        version: 3
-      }
+      state: sessionState([
+        { worktreePath: "/root-worktree" },
+        { sourceRoot: "/dependency", worktreePath: "/dependency-worktree" }
+      ])
     },
     {
       expected: /must be an immutable Git object ID/u,
       name: "a symbolic default-branch pin",
-      state: {
-        generation: { number: 1, status: "complete" },
-        repos: [
-          {
-            assignedPorts: [],
-            cleanupObligated: false,
-            materializationStatus: "materialized",
-            pinnedRef: "refs/heads/main",
-            preparationStatus: "prepared",
-            sourceRoot: "/repo",
-            worktreePath: "/worktree"
-          }
-        ],
-        rootSourceRoot: "/repo",
-        session: "invalid",
-        spawnSource: "default-branch",
-        version: 3
-      }
+      state: sessionState([{ pinnedRef: "refs/heads/main" }], { spawnSource: "default-branch" })
     },
     {
       expected: /Session state must include its Root repo/u,
       name: "an aliased Root identity",
-      state: {
-        generation: { number: 1, status: "complete" },
-        repos: [
-          {
-            assignedPorts: [],
-            cleanupObligated: false,
-            materializationStatus: "materialized",
-            preparationStatus: "prepared",
-            sourceRoot: "/repo",
-            worktreePath: "/worktree"
-          }
-        ],
-        rootSourceRoot: "/repo/.",
-        session: "invalid",
-        version: 3
-      }
+      state: sessionState([{}], { rootSourceRoot: "/repo/." })
+    },
+    {
+      expected:
+        /repos\[0\]\.assignedPorts\[0\]\.key: must be an uppercase env name ending in _PORT/u,
+      name: "an invalid assigned Port key",
+      state: sessionState([{ assignedPorts: [{ key: "api-port", value: 10_000 }] }])
+    },
+    {
+      expected: /repos\[0\]\.diffBaseRef: /u,
+      name: "an explicitly empty Diff base",
+      state: sessionState([{ diffBaseRef: "" }])
+    },
+    {
+      expected: /Unrecognized key: "typo"/u,
+      name: "an unknown key",
+      state: { ...sessionState([{}]), typo: true }
+    },
+    {
+      expected: /repos: Invalid input/u,
+      name: "repos that are not a list",
+      state: { ...sessionState([{}]), repos: "wrong" }
     }
   ])("rejects $name in loadSessionState", ({ expected, state }) => {
-    const sandbox = makeTempDir("session-state-store-lifecycle-invariant");
-    const home = path.join(sandbox, "home");
+    const home = path.join(makeTempDir("session-state-store-lifecycle-invariant"), "home");
     const filePath = getSessionStateFilePath(home, state.rootSourceRoot, state.session);
     write(path.dirname(filePath), path.basename(filePath), JSON.stringify(state));
+
+    const message = captureThrowMessage(() => {
+      loadSessionState(home, state.rootSourceRoot, state.session);
+    });
+
+    expect(message).toContain(`Invalid ${filePath}:`);
     // Pin the named invariant: several of these states also trip a second, incidental rule,
     // so matching only /Invalid/ would not prove the intended one fired.
-    expect(() => loadSessionState(home, state.rootSourceRoot, state.session)).toThrow(expected);
+    expect(message).toMatch(expected);
   });
 
   it("recognizes escaped worktree paths in corrupt YAML during targeted state checks", () => {
@@ -820,6 +443,22 @@ size: 1000
     expect(secondSession.get("API_PORT")).toBe(10_001);
   });
 });
+
+function sessionState(
+  repos: Partial<SessionRepoState>[],
+  overrides: Partial<SessionState> = {}
+): SessionState {
+  return {
+    ...completeSessionState({
+      repos: repos.map((repo) =>
+        materializedRepoState({ sourceRoot: "/repo", worktreePath: "/worktree", ...repo })
+      ),
+      rootSourceRoot: "/repo",
+      session: "invalid"
+    }),
+    ...overrides
+  };
+}
 
 function makeRepoConfig(sourceRoot: string, localPortOrder: string[]): RepoConfig {
   return {

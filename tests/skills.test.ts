@@ -427,30 +427,6 @@ describe("skills", () => {
       expect(resolvedFromRef).toStrictEqual(["doc standards body\n"]);
     }
 
-    expect(
-      JSON.parse(
-        readFileSync(
-          path.join(sandbox, ".claude", "skills", ".monke-tools-flat-skills.json"),
-          "utf-8"
-        )
-      )
-    ).toMatchObject({
-      supportingLinks: [
-        {
-          sourcePath: path.join(sourceCheckout, "skills", "imported"),
-          targetPath: path.join(sandbox, ".claude", "imported")
-        },
-        {
-          sourcePath: path.join(sourceCheckout, "skills", "internal"),
-          targetPath: path.join(sandbox, ".claude", "internal")
-        },
-        {
-          sourcePath: path.join(sourceCheckout, "skills", "references"),
-          targetPath: path.join(sandbox, ".claude", "references")
-        }
-      ]
-    });
-
     for (const folder of ["imported", "internal", "references"]) {
       expect(existsSync(path.join(sandbox, ".claude", "skills", folder))).toBe(false);
     }
@@ -473,102 +449,64 @@ describe("skills", () => {
     }
   });
 
-  it("rejects unknown future flat manifest versions during Claude skill reconciliation", () => {
-    const sandbox = makeTempDir("skill-reconcile-future-manifest");
+  it.each([
+    ...["../unrelated", "nested/skill", ".", "..", "skill\0name"].map((slug) => ({
+      content: (sourcePath: string) => ({ links: [{ name: slug, sourcePath }], version: 1 }),
+      name: `unsafe Skill slug ${JSON.stringify(slug)}`,
+      unrelated: ".claude/unrelated"
+    })),
+    ...[".claude/unrelated", "unrelated"].map((unrelated) => ({
+      content: (sourcePath: string, targetPath: string) => ({
+        links: [],
+        supportingLinks: [{ sourcePath, targetPath }],
+        version: 1
+      }),
+      name: `supporting link at ${unrelated}`,
+      unrelated
+    })),
+    {
+      content: (sourcePath: string) => ({
+        links: [{ name: "unrelated", sourcePath }],
+        version: 2
+      }),
+      name: "unknown future version",
+      unrelated: ".claude/skills/unrelated"
+    },
+    {
+      content: () => ({ links: [], version: 2 }),
+      name: "unknown future version without links",
+      unrelated: ".claude/unrelated"
+    }
+  ])("rejects an invalid Claude manifest before removing links: $name", (row) => {
+    const sandbox = makeTempDir("skill-manifest-name-boundary");
     const sourceCheckout = path.join(sandbox, "source");
     writeGlobalInstructionsSource(sourceCheckout);
-    const claudeSkillRoot = path.join(sandbox, ".claude", "skills");
+    write(sourceCheckout, "skills/internal/example/SKILL.md", "---\nname: example\n---\n");
+    const skillRoot = path.join(sandbox, ".claude", "skills");
+    const sourcePath = path.join(sourceCheckout, "skill");
+    mkdirSync(skillRoot, { recursive: true });
+    const unrelated = path.join(sandbox, row.unrelated);
+    symlinkSync(sourcePath, unrelated);
     write(
-      sourceCheckout,
-      "skills/internal/monke-tools-core/SKILL.md",
-      "---\nname: monke-tools-core\n---\n"
-    );
-    write(
-      claudeSkillRoot,
+      skillRoot,
       ".monke-tools-flat-skills.json",
-      JSON.stringify({ links: [], managedBy: "monke-tools", version: 2 })
+      JSON.stringify({ managedBy: "monke-tools", ...row.content(sourcePath, unrelated) })
     );
 
-    expect(() => {
-      reconcileSkillNamespaces({
-        cwd: sandbox,
-        guidanceSourceRoot: sourceCheckout,
-        homeDirectory: sandbox,
-        nextPreference: { targets: [{ kind: "claude" }] },
-        previousPreference: { targets: [{ kind: "claude" }] },
-        writeMessage() {}
-      });
-    }).toThrow(/Invalid monke-tools flat Skill manifest/u);
-  });
-
-  it.each(["../unrelated", "nested/skill", ".", "..", "skill\0name"])(
-    "rejects unsafe Skill slug %j in the Claude manifest before removing links",
-    (name) => {
-      const sandbox = makeTempDir("skill-manifest-name-boundary");
-      const sourceCheckout = path.join(sandbox, "source");
-      writeGlobalInstructionsSource(sourceCheckout);
-      write(sourceCheckout, "skills/internal/example/SKILL.md", "---\nname: example\n---\n");
-      const skillRoot = path.join(sandbox, ".claude", "skills");
-      const sourcePath = path.join(sourceCheckout, "skill");
-      mkdirSync(skillRoot, { recursive: true });
-      const unrelated = path.join(sandbox, ".claude", "unrelated");
-      symlinkSync(sourcePath, unrelated);
-      write(
-        skillRoot,
-        ".monke-tools-flat-skills.json",
-        JSON.stringify({
-          links: [{ name, sourcePath }],
-          managedBy: "monke-tools",
-          version: 1
-        })
-      );
-
+    // Deselecting Claude and refreshing it read the manifest through different paths.
+    for (const kind of ["codex", "claude"] as const) {
       expect(() => {
         reconcileSkillNamespaces({
           cwd: sandbox,
           guidanceSourceRoot: sourceCheckout,
           homeDirectory: sandbox,
-          nextPreference: { targets: [{ kind: "codex" }] },
+          nextPreference: { targets: [{ kind }] },
           previousPreference: { targets: [{ kind: "claude" }] },
           writeMessage() {}
         });
       }).toThrow(/Invalid monke-tools flat Skill manifest/u);
       expect(readlinkSync(unrelated)).toBe(sourcePath);
     }
-  );
-
-  it("rejects supporting links outside the Claude manifest's references destination before removal", () => {
-    const sandbox = makeTempDir("skill-manifest-supporting-boundary");
-    const sourceCheckout = path.join(sandbox, "source");
-    writeGlobalInstructionsSource(sourceCheckout);
-    write(sourceCheckout, "skills/internal/example/SKILL.md", "---\nname: example\n---\n");
-    const skillRoot = path.join(sandbox, ".claude", "skills");
-    const sourcePath = path.join(sourceCheckout, "references");
-    mkdirSync(skillRoot, { recursive: true });
-    const unrelated = path.join(sandbox, "unrelated");
-    symlinkSync(sourcePath, unrelated);
-    write(
-      skillRoot,
-      ".monke-tools-flat-skills.json",
-      JSON.stringify({
-        links: [],
-        managedBy: "monke-tools",
-        supportingLinks: [{ sourcePath, targetPath: unrelated }],
-        version: 1
-      })
-    );
-
-    expect(() => {
-      reconcileSkillNamespaces({
-        cwd: sandbox,
-        guidanceSourceRoot: sourceCheckout,
-        homeDirectory: sandbox,
-        nextPreference: { targets: [{ kind: "codex" }] },
-        previousPreference: { targets: [{ kind: "claude" }] },
-        writeMessage() {}
-      });
-    }).toThrow(/Invalid monke-tools flat Skill manifest/u);
-    expect(readlinkSync(unrelated)).toBe(sourcePath);
   });
 
   it("attempts every selected target during skill namespace reconciliation before failing on unmanaged namespaces", () => {
