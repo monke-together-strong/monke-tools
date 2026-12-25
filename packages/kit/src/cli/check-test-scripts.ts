@@ -19,6 +19,8 @@ const manifestSchema = z.object({
 
 type Manifest = z.infer<typeof manifestSchema>;
 
+type Scripts = NonNullable<Manifest["scripts"]>;
+
 function readManifest(file: string) {
   try {
     return manifestSchema.parse(JSON.parse(readFileSync(file, "utf-8")));
@@ -153,6 +155,38 @@ const bunxValueOptions = new Set([
   "--cafile"
 ]);
 
+const execValueOptions = new Set([
+  "-p",
+  "--package",
+  "-C",
+  "--dir",
+  "-F",
+  "--filter",
+  "--registry"
+]);
+
+/** Launchers that always run an executable, with the options that take a value. */
+const execLaunchers = new Map<string, ReadonlySet<string>>([
+  ["bun x", bunxValueOptions],
+  ["bunx", bunxValueOptions],
+  ["npm exec", npxValueOptions],
+  ["npx", npxValueOptions],
+  ["pnpm dlx", execValueOptions],
+  ["pnpm exec", execValueOptions],
+  ["vp dlx", execValueOptions],
+  ["vp exec", execValueOptions],
+  ["yarn dlx", execValueOptions],
+  ["yarn exec", execValueOptions]
+]);
+
+/** Launchers that prefer a package script over an executable with the same name. */
+const scriptLaunchers = new Set(["bun run", "pnpm", "yarn", "yarn run"]);
+
+/** Script launcher flags that do not change which package the call runs in. */
+const scriptLauncherFlags = new Set(["--bun", "-b", "--silent"]);
+
+const envValueOptions = new Set(["-u", "--unset", "-C", "--chdir"]);
+
 const nodeValueOptions = new Set([
   "-r",
   "--require",
@@ -194,23 +228,38 @@ function skipOptions(words: string[], valueOptions: ReadonlySet<string>, stopAt?
   }
 }
 
-function stripLaunchers(words: string[]) {
+function stripLaunchers(words: string[], scripts: Scripts) {
   while (
     words[0] &&
     (/^[a-zA-Z_][a-zA-Z_0-9]*=/u.test(words[0]) || ["env", "cross-env", "exec"].includes(words[0]))
   ) {
-    words.shift();
+    if (words.shift() === "env") {
+      skipOptions(words, envValueOptions);
+    }
   }
 
-  const [launcher, subcommand] = words;
-  const npmExec = ["npm", "pnpm"].includes(launcher ?? "") && subcommand === "exec";
-  const bunExec = launcher === "bun" && subcommand === "x";
+  if (words[0] === "bun" && words[1] === "--bun") {
+    words.splice(1, 1);
+  }
 
-  const bunx = launcher === "bunx" || bunExec;
+  if (words[0] === "bun" && ["vp", "playwright", "vitest"].includes(words[1] ?? "")) {
+    // `bun vitest` is short for `bun run vitest`.
+    words.splice(1, 0, "run");
+  }
 
-  if (bunx || launcher === "npx" || npmExec) {
-    words.splice(0, bunExec || npmExec ? 2 : 1);
-    skipOptions(words, bunx ? bunxValueOptions : npxValueOptions);
+  const launcher = [words.slice(0, 2).join(" "), words[0] ?? ""].find(
+    (name) => execLaunchers.has(name) || scriptLaunchers.has(name)
+  );
+
+  if (launcher === undefined) {
+    return;
+  }
+
+  words.splice(0, launcher.split(" ").length);
+  const valueOptions = execLaunchers.get(launcher);
+
+  if (valueOptions) {
+    skipOptions(words, valueOptions);
 
     if (words[0] === "--") {
       words.shift();
@@ -219,19 +268,20 @@ function stripLaunchers(words: string[]) {
     if (words[0]) {
       words[0] = words[0].replace(/^(?<runner>vitest|playwright|node|bun)@[^/]+$/u, "$<runner>");
     }
-  }
+  } else {
+    while (scriptLauncherFlags.has(words[0] ?? "")) {
+      words.shift();
+    }
 
-  if (
-    words[0] === "bun" &&
-    words[1] === "--bun" &&
-    ["vp", "playwright", "vitest"].includes(words[2] ?? "")
-  ) {
-    words.splice(0, 2);
+    if (Object.hasOwn(scripts, words[0] ?? "")) {
+      // The package script wins, and its own definition is checked separately.
+      words.length = 0;
+    }
   }
 }
 
-function directRunner(words: string[]) {
-  stripLaunchers(words);
+function directRunner(words: string[], scripts: Scripts) {
+  stripLaunchers(words, scripts);
   const command = path.basename(words.shift() ?? "");
 
   if (command === "vitest") {
@@ -258,12 +308,14 @@ function directRunner(words: string[]) {
 }
 
 function checkManifest(file: string, manifest: Manifest) {
-  for (const [name, script] of Object.entries(manifest.scripts ?? {})) {
+  const scripts = manifest.scripts ?? {};
+
+  for (const [name, script] of Object.entries(scripts)) {
     let position = 0;
 
     for (const words of commands(script)) {
       position += 1;
-      const runner = directRunner(words);
+      const runner = directRunner(words, scripts);
 
       if (runner) {
         process.stderr.write(

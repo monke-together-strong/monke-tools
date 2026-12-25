@@ -124,6 +124,54 @@ describe("mts-check-test-scripts", () => {
     ]);
   });
 
+  it("reports runners started through package managers unless a script or wrapper owns the call", async () => {
+    await using repo = await createTempDir();
+
+    const reported = {
+      bin: "bun vitest run",
+      bun: "bun run vitest",
+      dlx: "pnpm dlx vitest@4 run",
+      env: "env -u CI vitest run",
+      flag: "bun run --bun vitest run",
+      pnpm: "pnpm vitest run",
+      silent: "yarn run --silent vitest run",
+      vp: "vp exec -w vitest run",
+      yarn: "yarn vitest run"
+    };
+
+    const scripts = {
+      ...reported,
+      delegated: "pnpm test && yarn test && bun run test",
+      filtered: "bun run --filter=web vitest",
+      other: "vp exec tsc && pnpm dlx cowsay vitest && env -u vitest tsc",
+      wrapped: "vp exec mts-test-run -- vitest run && pnpm mts-test-run -- vitest run"
+    };
+
+    await Bun.write(
+      path.join(repo.path, "package.json"),
+      JSON.stringify({ scripts, workspaces: ["apps/*"] })
+    );
+    await Bun.write(
+      path.join(repo.path, "apps/web/package.json"),
+      JSON.stringify({
+        scripts: {
+          delegated: "pnpm vitest && yarn vitest && bun run --bun vitest && bun vitest",
+          direct: "pnpm exec vitest run",
+          vitest: "mts-test-run -- vitest run"
+        }
+      })
+    );
+
+    const result = check(repo.path);
+    expect(result.code).toBe(1);
+    expect(result.diagnostics.trim().split("\n")).toStrictEqual([
+      ...Object.keys(reported).map(
+        (name) => `package.json: scripts.${name} (command 1): wrap "vitest" with mts-test-run --`
+      ),
+      'apps/web/package.json: scripts.direct (command 1): wrap "vitest" with mts-test-run --'
+    ]);
+  });
+
   it("finds commands across lines and redirects without treating quoted text as a command", async () => {
     await using repo = await createTempDir();
     await Bun.write(

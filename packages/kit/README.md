@@ -97,6 +97,6 @@ Run `mts-check-test-scripts` from the workspace root alongside lint. It checks t
 }
 ```
 
-It reports unwrapped calls to `bun test`, `node --test`, `vitest`, `vp test`, and `playwright test`. Wrap each call in a chain separately. Delegated calls such as `bun run test` pass without a wrapper because `mts-check-test-scripts` checks each workspace `package.json` directly.
+It reports unwrapped calls to `bun test`, `node --test`, `vitest`, `vp test`, and `playwright test`, including calls through `npx`, `bunx`, `bun run`, `pnpm`, `yarn`, or `vp exec`. Wrap each call in a chain separately. Delegated calls such as `bun run test` pass without a wrapper because `mts-check-test-scripts` checks each workspace `package.json` directly.
 
-The check is static and does not execute scripts. It cannot resolve dynamic commands, and it does not inspect shell scripts or CI workflow files. Exit status `1` means a wrapper is missing. Exit status `2` means the check could not complete.
+The check is static and does not execute scripts. It cannot resolve dynamic commands. It does not inspect shell scripts, CI workflow files, commands passed as a string (such as `npx -c "vitest run"`), or calls with options before the package manager's subcommand (such as `pnpm --filter web exec vitest`). After `bun run` or `yarn run`, it recognizes only the `--bun`, `-b`, and `--silent` options, so it misses calls such as `yarn run -T vitest`. Exit status `1` means a wrapper is missing. Exit status `2` means the check could not complete.
