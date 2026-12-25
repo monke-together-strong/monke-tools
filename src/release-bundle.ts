@@ -30,7 +30,6 @@ import {
   StableSemanticVersionSchema
 } from "./install-manifest.ts";
 import type { ReleaseInstallManifest } from "./install-manifest.ts";
-import { runReleaseCommand } from "./release-command.ts";
 import {
   compareStableSemanticVersions,
   parseStableSemanticVersion,
@@ -40,10 +39,11 @@ import {
   verifyReleaseArchive
 } from "./release-contract.ts";
 import { BUNDLED_GUIDANCE_FOLDERS, hashReleaseGuidance } from "./release-guidance.ts";
+import { createRuntime } from "./runtime.ts";
 import { sha256, sha256File } from "./sha256.ts";
 
 const repositoryRoot = fileURLToPath(new URL("..", import.meta.url));
-const ZERO_COMMIT_PATTERN = /^0{40}$/u;
+const { exec } = createRuntime({ cwd: repositoryRoot });
 
 const RELEASE_INPUTS = [
   ".github/actions/setup-mainline/",
@@ -113,37 +113,33 @@ export function hasReleaseOwnedChangesBetween(before: string, after: string) {
 export function hasUnreleasedChanges(commit: string) {
   const after = FullCommitSchema.parse(commit);
 
-  const releasedTag = runReleaseCommand(
-    "git",
-    [
-      "for-each-ref",
-      "--format=%(refname:strip=2)",
-      `--merged=${after}`,
-      `--no-contains=${after}`,
-      "--sort=-version:refname",
-      `refs/tags/${RELEASE_TAG_PREFIX}*`
-    ],
-    { cwd: repositoryRoot }
-  )
-    .split("\n")
+  const releasedTag = exec("git", [
+    "for-each-ref",
+    "--format=%(refname:strip=2)",
+    `--merged=${after}`,
+    `--no-contains=${after}`,
+    "--sort=-version:refname",
+    `refs/tags/${RELEASE_TAG_PREFIX}*`
+  ])
+    .stdout.split("\n")
     .find((tag) => validate(ReleaseTagSchema, tag));
 
   if (releasedTag === undefined) {
     return true;
   }
 
-  const releasedCommit = runReleaseCommand(
-    "git",
-    ["rev-parse", `refs/tags/${releasedTag}^{commit}`],
-    { cwd: repositoryRoot }
-  ).trim();
+  const releasedCommit = exec("git", [
+    "rev-parse",
+    `refs/tags/${releasedTag}^{commit}`
+  ]).stdout.trim();
 
-  const commits = runReleaseCommand(
-    "git",
-    ["rev-list", "--first-parent", "--reverse", `${releasedCommit}..${after}`],
-    { cwd: repositoryRoot }
-  )
-    .trim()
+  const commits = exec("git", [
+    "rev-list",
+    "--first-parent",
+    "--reverse",
+    `${releasedCommit}..${after}`
+  ])
+    .stdout.trim()
     .split("\n");
 
   // Check each commit alone. Over the whole range, a packages/ change would hide a later bun.lock one.
@@ -207,14 +203,8 @@ export async function buildReleaseBundle(options: BuildReleaseBundleOptions) {
       path.join(bundleRoot, "install-manifest.json"),
       `${JSON.stringify(manifest, null, 2)}\n`
     );
-    runReleaseCommand("tar", ["-czf", archivePath, "-C", bundleRoot, "."], {
-      cwd: repositoryRoot,
-      env: {
-        // oxlint-disable-next-line node/no-process-env -- Preserve the build environment while disabling macOS archive metadata.
-        ...process.env,
-        COPYFILE_DISABLE: "1"
-      }
-    });
+    // Keep macOS archive metadata out of the bundle.
+    exec("tar", ["-czf", archivePath, "-C", bundleRoot, "."], { env: { COPYFILE_DISABLE: "1" } });
 
     return archivePath;
   } finally {
@@ -395,33 +385,17 @@ function releaseAssetDigest(directory: string, assetName: string) {
 
 function changedPaths(before: string, after: string) {
   FullCommitSchema.parse(after);
-
-  if (ZERO_COMMIT_PATTERN.test(before)) {
-    return runReleaseCommand(
-      "git",
-      ["diff-tree", "--root", "--no-commit-id", "--name-only", "-r", after],
-      { cwd: repositoryRoot }
-    )
-      .trim()
-      .split("\n")
-      .filter(Boolean);
-  }
-
   FullCommitSchema.parse(before);
 
-  return runReleaseCommand("git", ["diff", "--name-only", "--no-renames", before, after], {
-    cwd: repositoryRoot
-  })
-    .trim()
+  return exec("git", ["diff", "--name-only", "--no-renames", before, after])
+    .stdout.trim()
     .split("\n")
     .filter(Boolean);
 }
 
 export function listReleaseTags() {
-  return runReleaseCommand("git", ["tag", "--list", `${RELEASE_TAG_PREFIX}*`], {
-    cwd: repositoryRoot
-  })
-    .trim()
+  return exec("git", ["tag", "--list", `${RELEASE_TAG_PREFIX}*`])
+    .stdout.trim()
     .split("\n")
     .filter(Boolean);
 }

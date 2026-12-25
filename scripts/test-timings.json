@@ -47,7 +47,6 @@
   "tests/recovery-bootstrap-cleanup.test.ts": 6362,
   "tests/release-bootstrap.test.ts": 803,
   "tests/release-bundle.test.ts": 6882,
-  "tests/release-command.test.ts": 81,
   "tests/repo-skills-marker-permissions.test.ts": 3900,
   "tests/repo-skills-yaml.test.ts": 10007,
   "tests/repo-skills.test.ts": 24952,

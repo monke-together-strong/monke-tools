@@ -73,12 +73,9 @@ function parseActivation(line: string) {
     allowPositionals: true,
     args: array(string()).parse(JSON.parse(line)),
     options: {
-      "created-at": { type: "string" },
       "custom-target": { type: "string" },
       dirty: { type: "boolean" },
-      "install-id": { type: "string" },
       "installation-lock-held": { type: "boolean" },
-      platform: { type: "string" },
       "source-commit": { type: "string" },
       targets: { type: "string" }
     }
@@ -96,16 +93,6 @@ describe("Local install refresh script", () => {
     const bunLog = path.join(sandbox, "bun.log");
     const monkeToolsLog = path.join(sandbox, "monke-tools.log");
     prepareInstallFixture(checkout, binDirectory, true);
-    writeExecutable(
-      path.join(binDirectory, "uname"),
-      `#!/bin/sh
-case "$1" in
-  -s) echo Linux ;;
-  -m) echo aarch64 ;;
-  *) exit 1 ;;
-esac
-`
-    );
 
     const result = spawnSync(
       "sh",
@@ -148,9 +135,7 @@ esac
     expect(values).toMatchObject({
       "custom-target": customTarget,
       dirty: true,
-      "install-id": path.basename(stagedInstall),
       "installation-lock-held": true,
-      platform: "linux-arm64",
       "source-commit": "0123456789abcdef0123456789abcdef01234567",
       targets: "codex"
     });
@@ -195,7 +180,7 @@ esac
     const installIdentities = readFileSync(monkeToolsLog, "utf-8")
       .trimEnd()
       .split("\n")
-      .map((line) => parseActivation(line).values["install-id"]);
+      .map((line) => path.basename(parseActivation(line).positionals[1] ?? ""));
 
     expect(installIdentities).toStrictEqual([
       expect.stringMatching(/^local-0123456-.+$/u),

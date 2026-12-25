@@ -108,14 +108,8 @@ export async function activateLocal(options: {
     "activate-local-install",
     stagedInstall,
     options.sourceCheckout,
-    "--install-id",
-    options.installId,
     "--source-commit",
-    "0123456789abcdef0123456789abcdef01234567",
-    "--created-at",
-    "2026-08-20T12:34:56.000Z",
-    "--platform",
-    "darwin-arm64"
+    "0123456789abcdef0123456789abcdef01234567"
   ];
 
   const targetKinds = options.targetKinds ?? ["codex"];

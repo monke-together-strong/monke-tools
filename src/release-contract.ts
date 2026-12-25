@@ -15,30 +15,23 @@ import {
 } from "./install-manifest.ts";
 import type { ReleaseInstallManifest } from "./install-manifest.ts";
 import { executableFileProblem, resolveManagedDirectory } from "./path-boundary.ts";
-import { runReleaseCommand } from "./release-command.ts";
 import {
   assertReleaseGuidanceHashes,
   BUNDLED_GUIDANCE_FOLDERS,
   hashReleaseGuidance
 } from "./release-guidance.ts";
+import { createRuntime } from "./runtime.ts";
 import { sha256 } from "./sha256.ts";
-import type { Runtime } from "./types.ts";
+import type { ExecResult, Runtime } from "./types.ts";
+import { unwrapBoundaryResult } from "./validation.ts";
 
-const CHECKSUM_PATTERN = /^(?<hash>[0-9a-f]{64}) {2}(?<name>[^/\s]+)$/u;
+const CHECKSUM_PATTERN = /^[0-9a-f]{64} {2}[^/\s]+$/u;
 const LEADING_ARCHIVE_PATH_PATTERN = /^\.\/?/u;
 const TRAILING_SLASH_PATTERN = /\/$/u;
 
 const ChecksumEntrySchema = stringSchema()
   .regex(CHECKSUM_PATTERN, "must be a SHA-256 hash followed by two spaces and an asset name")
-  .transform((line) => {
-    const match = CHECKSUM_PATTERN.exec(line);
-
-    if (!match?.groups?.hash || !match.groups.name) {
-      throw new Error("Validated Release checksum line could not be parsed");
-    }
-
-    return { hash: match.groups.hash, name: match.groups.name };
-  });
+  .transform((line) => ({ hash: line.slice(0, 64), name: line.slice(66) }));
 
 const ChecksumEntriesSchema = arraySchema(ChecksumEntrySchema).superRefine((entries, context) => {
   const names = new Set<string>();
@@ -94,37 +87,12 @@ export function releaseChecksumsName(version: string) {
 
 export function validateReleaseBundleRoot(options: ValidateReleaseBundleOptions) {
   const bundleRoot = validateReleaseBundleFiles(options.bundleRoot);
-  const manifest = readReleaseManifestForActivation(bundleRoot);
-  assertCatalogReleaseIdentity(manifest, options.expectedIdentity);
+  const manifest = readReleaseManifest(bundleRoot);
+  assertExpectedReleaseIdentity(manifest, options.expectedIdentity);
   assertExpectedPlatform(manifest, options.expectedPlatform);
   assertReleaseManifestSelfConsistency(manifest);
   assertReleaseManifestContents({
     bundleRoot,
-    digestMismatchMessage: "Release executable digest does not match its Install manifest",
-    expectedGuidanceRoot: options.expectedGuidanceRoot,
-    expectedMinimumCodiffVersion: options.expectedMinimumCodiffVersion,
-    manifest
-  });
-
-  return manifest;
-}
-
-function validateVerifiedReleaseBundleRoot(options: {
-  bundleRoot: string;
-  expectedGuidanceRoot?: string;
-  expectedIdentity: ExpectedReleaseIdentity;
-  expectedMinimumCodiffVersion?: string;
-  expectedPlatform: output<typeof ReleasePlatformSchema>;
-}) {
-  const bundleRoot = validateReleaseBundleFiles(options.bundleRoot);
-  const manifest = parseReleaseManifest(bundleRoot);
-  assertVerifiedReleaseIdentity(manifest, options.expectedIdentity);
-  assertExpectedPlatform(manifest, options.expectedPlatform);
-  assertExpectedArtifactName(manifest, options.expectedIdentity.artifactName);
-  assertReleaseManifestSelfConsistency(manifest);
-  assertReleaseManifestContents({
-    bundleRoot,
-    digestMismatchMessage: "Release manifest artifact digest does not match its executable",
     expectedGuidanceRoot: options.expectedGuidanceRoot,
     expectedMinimumCodiffVersion: options.expectedMinimumCodiffVersion,
     manifest
@@ -142,7 +110,7 @@ function validateReleaseBundleFiles(bundleRoot: string) {
   return resolvedRoot;
 }
 
-function assertCatalogReleaseIdentity(
+function assertExpectedReleaseIdentity(
   manifest: ReleaseInstallManifest,
   expected: ExpectedReleaseIdentity | undefined
 ) {
@@ -160,45 +128,12 @@ function assertCatalogReleaseIdentity(
   }
 }
 
-function assertVerifiedReleaseIdentity(
-  manifest: ReleaseInstallManifest,
-  expected: ExpectedReleaseIdentity
-) {
-  if (
-    manifest.releaseVersion !== expected.releaseVersion ||
-    manifest.toolBuildIdentity !== expected.releaseVersion
-  ) {
-    throw new MonkeError(
-      `Release manifest Tool build identity does not match ${expected.releaseVersion}`
-    );
-  }
-
-  if (manifest.releaseTag !== expected.releaseTag) {
-    throw new MonkeError(`Release manifest tag does not match ${expected.releaseTag}`);
-  }
-
-  if (manifest.sourceCommit !== expected.sourceCommit) {
-    throw new MonkeError("Release manifest source commit does not match the selected commit");
-  }
-}
-
 function assertExpectedPlatform(
   manifest: ReleaseInstallManifest,
   expectedPlatform: output<typeof ReleasePlatformSchema> | undefined
 ) {
   if (expectedPlatform && manifest.platform !== expectedPlatform) {
     throw new MonkeError(`Release manifest platform does not match ${expectedPlatform}`);
-  }
-}
-
-function assertExpectedArtifactName(
-  manifest: ReleaseInstallManifest,
-  expectedArtifactName: string
-) {
-  if (manifest.artifactName !== expectedArtifactName) {
-    throw new MonkeError(
-      `Release manifest artifact identity does not match ${expectedArtifactName}`
-    );
   }
 }
 
@@ -223,7 +158,6 @@ function assertReleaseManifestSelfConsistency(manifest: ReleaseInstallManifest) 
 
 function assertReleaseManifestContents(options: {
   bundleRoot: string;
-  digestMismatchMessage: string;
   expectedGuidanceRoot?: string;
   expectedMinimumCodiffVersion?: string;
   manifest: ReleaseInstallManifest;
@@ -240,7 +174,7 @@ function assertReleaseManifestContents(options: {
   if (
     options.manifest.artifactDigest !== sha256(readFileSync(path.join(options.bundleRoot, "mt")))
   ) {
-    throw new MonkeError(options.digestMismatchMessage);
+    throw new MonkeError("Release executable digest does not match its Install manifest");
   }
 
   assertReleaseGuidanceHashes(
@@ -256,20 +190,20 @@ function assertReleaseManifestContents(options: {
   }
 }
 
-function parseReleaseManifest(bundleRoot: string) {
-  return ReleaseInstallManifestSchema.parse(
-    JSON.parse(readFileSync(path.join(bundleRoot, "install-manifest.json"), "utf-8"))
-  );
-}
-
-function readReleaseManifestForActivation(bundleRoot: string) {
+function readReleaseManifest(bundleRoot: string) {
   const manifestPath = path.join(bundleRoot, "install-manifest.json");
+  let value: unknown;
 
   try {
-    return parseReleaseManifest(bundleRoot);
+    value = JSON.parse(readFileSync(manifestPath, "utf-8"));
   } catch {
     throw new MonkeError(`Invalid Release Install manifest: ${manifestPath}`);
   }
+
+  return unwrapBoundaryResult(
+    ReleaseInstallManifestSchema.safeParse(value),
+    `Release Install manifest: ${manifestPath}`
+  );
 }
 
 export function verifyReleaseArchive(options: VerifyReleaseArchiveOptions) {
@@ -289,13 +223,14 @@ export function verifyReleaseArchive(options: VerifyReleaseArchiveOptions) {
     verifyArchiveChecksum(archivePath, options.checksumPath);
   }
 
-  assertArchiveContract(listArchiveEntries(archivePath, options.exec));
+  const exec = options.exec ?? createRuntime().exec;
+  assertArchiveContract(listArchiveEntries(archivePath, exec));
   const extractedRoot = mkdtempSync(path.join(tmpdir(), "monke-tools-release-verify-"));
 
   try {
-    runReleaseCommand("tar", ["-xzf", archivePath, "-C", extractedRoot], { exec: options.exec });
+    exec("tar", ["-xzf", archivePath, "-C", extractedRoot]);
 
-    const manifest = validateVerifiedReleaseBundleRoot({
+    const manifest = validateReleaseBundleRoot({
       bundleRoot: extractedRoot,
       expectedGuidanceRoot: options.expectedGuidanceRoot,
       expectedIdentity: {
@@ -309,11 +244,7 @@ export function verifyReleaseArchive(options: VerifyReleaseArchiveOptions) {
     });
 
     if (options.verifyExecutable !== false) {
-      const version = runVerificationCommand(
-        path.join(extractedRoot, "mt"),
-        ["--version"],
-        options.exec
-      );
+      const version = exec(path.join(extractedRoot, "mt"), ["--version"], { allowFailure: true });
 
       if (version.exitCode !== 0 || version.stdout.trim() !== expectedVersion) {
         throw new MonkeError(
@@ -321,11 +252,9 @@ export function verifyReleaseArchive(options: VerifyReleaseArchiveOptions) {
         );
       }
 
-      const installer = runVerificationCommand(
-        path.join(extractedRoot, "install.sh"),
-        ["--verify"],
-        options.exec
-      );
+      const installer = exec(path.join(extractedRoot, "install.sh"), ["--verify"], {
+        allowFailure: true
+      });
 
       if (installer.exitCode !== 0) {
         throw new MonkeError(
@@ -351,28 +280,6 @@ export function readReleaseChecksums(checksumPath: string) {
   return checksums;
 }
 
-export function compareStableSemanticVersions(left: string, right: string) {
-  const leftParts = parseStableSemanticVersion(left);
-  const rightParts = parseStableSemanticVersion(right);
-
-  for (const index of [0, 1, 2]) {
-    const leftPart = leftParts[index] ?? 0n;
-    const rightPart = rightParts[index] ?? 0n;
-
-    if (leftPart !== rightPart) {
-      return leftPart < rightPart ? -1 : 1;
-    }
-  }
-
-  return 0;
-}
-
-export function parseStableSemanticVersion(value: string) {
-  const parts = StableSemanticVersionSchema.parse(value).split(".");
-
-  return [BigInt(parts[0] ?? ""), BigInt(parts[1] ?? ""), BigInt(parts[2] ?? "")] as const;
-}
-
 function verifyArchiveChecksum(archivePath: string, checksumPath: string) {
   const checksums = readReleaseChecksums(checksumPath);
   const archiveName = path.basename(archivePath);
@@ -387,9 +294,9 @@ function verifyArchiveChecksum(archivePath: string, checksumPath: string) {
   }
 }
 
-function listArchiveEntries(archivePath: string, exec: Runtime["exec"] | undefined) {
-  return runReleaseCommand("tar", ["-tzf", archivePath], { exec })
-    .trim()
+function listArchiveEntries(archivePath: string, exec: Runtime["exec"]) {
+  return exec("tar", ["-tzf", archivePath])
+    .stdout.trim()
     .split("\n")
     .filter(Boolean)
     .map((entry) =>
@@ -423,7 +330,6 @@ function assertArchiveContract(entries: string[]) {
         "install.sh",
         "mt",
         "monke.yml",
-        "skills.lock.json",
         "LICENSE",
         "THIRD_PARTY_NOTICES.md"
       ].includes(entry) ||
@@ -470,39 +376,28 @@ function assertExecutable(filePath: string, label: string) {
   }
 }
 
-function commandFailureDetail(result: { error?: Error; stderr: string; stdout: string }) {
-  return (
-    result.stderr?.trim() || result.stdout?.trim() || result.error?.message || "unknown failure"
-  );
+function commandFailureDetail(result: ExecResult) {
+  return result.stderr.trim() || result.stdout.trim() || "unknown failure";
 }
 
-function runVerificationCommand(
-  command: string,
-  args: string[],
-  exec: Runtime["exec"] | undefined
-) {
-  try {
-    if (exec) {
-      return exec(command, args, { allowFailure: true });
+export function compareStableSemanticVersions(left: string, right: string) {
+  const leftParts = parseStableSemanticVersion(left);
+  const rightParts = parseStableSemanticVersion(right);
+
+  for (const index of [0, 1, 2]) {
+    const leftPart = leftParts[index] ?? 0n;
+    const rightPart = rightParts[index] ?? 0n;
+
+    if (leftPart !== rightPart) {
+      return leftPart < rightPart ? -1 : 1;
     }
-
-    const result = Bun.spawnSync({
-      cmd: [command, ...args],
-      stderr: "pipe",
-      stdout: "pipe"
-    });
-
-    return {
-      exitCode: result.exitCode ?? -1,
-      stderr: result.stderr.toString(),
-      stdout: result.stdout.toString()
-    };
-  } catch (cause) {
-    return {
-      error: cause instanceof Error ? cause : new Error(String(cause)),
-      exitCode: -1,
-      stderr: "",
-      stdout: ""
-    };
   }
+
+  return 0;
+}
+
+export function parseStableSemanticVersion(value: string) {
+  const parts = StableSemanticVersionSchema.parse(value).split(".");
+
+  return [BigInt(parts[0] ?? ""), BigInt(parts[1] ?? ""), BigInt(parts[2] ?? "")] as const;
 }

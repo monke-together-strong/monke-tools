@@ -19,7 +19,10 @@ import { describe, expect, it } from "vite-plus/test";
 import { parse } from "yaml";
 import * as z from "zod";
 
-import { readImportRecipeStore, writeImportRecipeStore } from "../scripts/skill-import-recipes.ts";
+import {
+  readImportRecipeStore,
+  writeRepoImportRecipeStore
+} from "../scripts/skill-import-recipes.ts";
 import { errorMessage, ThrownValueSchema } from "../src/errors.ts";
 import { loadGlobalMonkeConfig, saveGlobalMonkeConfig } from "../src/global-config.ts";
 import { runInstallSkillsLocked } from "../src/guidance-installation.ts";
@@ -85,7 +88,7 @@ describe("Skill import registry CLI adoption", () => {
       "bundled",
       "Bundled instructions.\n"
     );
-    writeImportRecipeStore(fixture.guidance, {
+    writeRepoImportRecipeStore(fixture.guidance, {
       recipes: [
         {
           skills: [{ kind: "skill", selector: "bundled", slug: "bundled" }],
@@ -783,7 +786,7 @@ describe("Skill import registry CLI adoption", () => {
       "bundled",
       "Bundled instructions.\n"
     );
-    writeImportRecipeStore(fixture.guidance, {
+    writeRepoImportRecipeStore(fixture.guidance, {
       recipes: [
         {
           skills: [{ kind: "skill", selector: "bundled", slug: "bundled" }],

@@ -31,7 +31,6 @@ import { sha256File } from "./sha256.ts";
 import type { Runtime } from "./types.ts";
 import { unwrapBoundaryResult } from "./validation.ts";
 
-const MAX_RELEASE_PAGES = 10_000;
 const RELEASE_ASSET_DIGEST_PATTERN = /^sha256:[0-9a-f]{64}$/u;
 
 export async function runUpdate(runtime: Runtime, options: { check: boolean }) {
@@ -124,7 +123,7 @@ async function selectLatestStableRelease(runtime: Runtime) {
   let selected: ReleaseCatalogEntry | null = null;
   let selectedVersion = "";
 
-  for (let page = 1; page <= MAX_RELEASE_PAGES; page += 1) {
+  for (let page = 1; ; page += 1) {
     // oxlint-disable-next-line eslint/no-await-in-loop -- GitHub pagination stops at the first empty page.
     const releases = await runtime.releaseDistribution.listReleases(page);
 
@@ -149,8 +148,6 @@ async function selectLatestStableRelease(runtime: Runtime) {
       return { release: selected, version: selectedVersion };
     }
   }
-
-  throw new MonkeError("GitHub Release lookup exceeded the pagination safety limit");
 }
 
 function assertSelectedReleaseContract(
@@ -304,20 +301,14 @@ function isUpdateAvailable(manifest: ToolInstallManifest, selectedVersion: strin
 }
 
 function selectAsset(assets: ReleaseCatalogAsset[], name: string) {
-  const matches = assets.filter((asset) => asset.name === name);
-
-  if (matches.length !== 1) {
-    throw new MonkeError(
-      matches.length === 0
-        ? `Selected Release is missing required asset ${name}`
-        : `Selected Release asset metadata is ambiguous: ${name}`
-    );
-  }
-
-  const [asset] = matches;
+  const [asset, duplicate] = assets.filter((candidate) => candidate.name === name);
 
   if (!asset) {
     throw new MonkeError(`Selected Release is missing required asset ${name}`);
+  }
+
+  if (duplicate) {
+    throw new MonkeError(`Selected Release asset metadata is ambiguous: ${name}`);
   }
 
   return asset;
