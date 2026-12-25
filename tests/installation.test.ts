@@ -770,6 +770,26 @@ describe("versioned installation lifecycle", () => {
     expect(existsSync(monkeHome)).toBe(false);
   });
 
+  it.each(["mt", "monke"])(
+    "keeps the user's own ~/.local/bin/%s file and refuses activation",
+    async (command) => {
+      const sandbox = makeTempDir("local-install-own-command");
+      const home = path.join(sandbox, "home");
+      const monkeHome = path.join(sandbox, "monke-home");
+      const sourceCheckout = path.join(sandbox, "source");
+      const ownScript = path.join(home, ".local", "bin", command);
+      prepareSource(sourceCheckout);
+      write(path.dirname(ownScript), command, "my own script\n");
+
+      await expect(
+        activateLocal({ home, installId: "local-first", monkeHome, sourceCheckout })
+      ).rejects.toThrow(`Refusing to replace ${ownScript}`);
+
+      expect(readFileSync(ownScript, "utf-8")).toBe("my own script\n");
+      expect(existsSync(path.join(monkeHome, "current"))).toBe(false);
+    }
+  );
+
   it("rejects an unwritable stable command destination during Local install refresh before activation", async () => {
     const sandbox = makeTempDir("local-install-stable-command-preflight");
     const home = path.join(sandbox, "home");

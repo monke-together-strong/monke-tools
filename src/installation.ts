@@ -496,8 +496,10 @@ function installStableCommand(commandPath: string, targetPath: string) {
 function assertCommandEntryCanBeReplaced(commandPath: string) {
   const stat = lstatSync(commandPath, { throwIfNoEntry: false });
 
-  if (stat && !stat.isFile() && !stat.isSymbolicLink()) {
-    throw new MonkeError(`Refusing to replace non-file command entry at ${commandPath}`);
+  if (stat && !stat.isSymbolicLink()) {
+    throw new MonkeError(
+      `Refusing to replace ${commandPath} because it is not a symlink. Move or remove it, then retry.`
+    );
   }
 }
 
