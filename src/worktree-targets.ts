@@ -14,7 +14,6 @@ export interface LocalWorktreeTarget {
   kind: "ordinary-worktree" | "session" | "source";
   label: string;
   path: string;
-  session?: string;
   updatedAt: number;
 }
 
@@ -57,7 +56,6 @@ export function listLocalWorktreeTargets(runtime: Runtime, home: string, sourceR
       kind: "session",
       label: state.session,
       path: worktree.path,
-      session: state.session,
       updatedAt: Math.max(
         worktree.branch === null ? 0 : (branchCommitTimes.get(worktree.branch) ?? 0),
         statSync(getSessionStateFilePath(home, state.rootSourceRoot, state.session)).mtimeMs
