@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { describe, expect, it } from "vite-plus/test";
@@ -406,6 +406,184 @@ describe("Diff", () => {
     expect(prompt?.message).toBe("Diff base");
     expect(existsSync(codiffLog)).toBe(false);
     expect(loadSessionState(home, repoRoot, "session").repos[0]?.diffBaseRef).toBeUndefined();
+  });
+
+  describe("plain Diff in an Ordinary checkout ahead of main", () => {
+    function createFeatureCheckout() {
+      const sandbox = makeTempDir("diff-other-branches");
+      const binDirectory = path.join(sandbox, "bin");
+      const repoRoot = createRepo(path.join(sandbox, "root"), { "README.md": "hello\n" });
+      const root = git(repoRoot, ["rev-parse", "HEAD"]);
+      const tree = git(repoRoot, ["rev-parse", "HEAD^{tree}"]);
+
+      const commit = (message: string, parents: string[]) =>
+        git(repoRoot, [
+          "commit-tree",
+          tree,
+          "-m",
+          message,
+          ...parents.flatMap((parent) => ["-p", parent])
+        ]);
+
+      const left = commit("left", [root]);
+      const right = commit("right", [root]);
+      git(repoRoot, ["reset", "--hard", commit("main merge", [left, right])]);
+      git(repoRoot, ["switch", "-c", "feature"]);
+      git(repoRoot, ["commit", "--allow-empty", "-m", "parent work"]);
+      const parent = git(repoRoot, ["rev-parse", "HEAD"]);
+      git(repoRoot, ["commit", "--allow-empty", "-m", "feature work"]);
+
+      const setRef = (ref: string, target: string) => git(repoRoot, ["update-ref", ref, target]);
+
+      const codiffLog = installFakeCodiff(binDirectory);
+
+      async function runDiff() {
+        let prompt: SelectPrompt | undefined;
+        writeFileSync(codiffLog, "");
+        await runMonkeAsync({
+          args: ["diff"],
+          binDirectory,
+          cwd: repoRoot,
+          monkeHome: path.join(sandbox, "home"),
+          onSelect(value) {
+            prompt = value;
+          },
+          selectValues: ["local"]
+        });
+
+        return { launched: readFileSync(codiffLog, "utf-8"), prompt: prompt?.message };
+      }
+
+      return { binDirectory, commit, left, parent, repoRoot, right, root, runDiff, setRef };
+    }
+
+    type FeatureCheckout = ReturnType<typeof createFeatureCheckout>;
+
+    function addBranchesWithoutNewerHistory(checkout: FeatureCheckout) {
+      const { commit, repoRoot, root, setRef } = checkout;
+      setRef("refs/heads/stale", commit("stale", [root]));
+      setRef("refs/remotes/origin/unrelated", commit("unrelated", []));
+      setRef("refs/remotes/origin/tree", git(repoRoot, ["rev-parse", "HEAD^{tree}"]));
+      writeFileSync(path.join(repoRoot, ".git/refs/heads/missing"), `${"1".repeat(40)}\n`);
+    }
+
+    it.each([
+      {
+        name: "other branches are stale, unrelated, or have no commit",
+        prepare: addBranchesWithoutNewerHistory
+      },
+      {
+        name: "another branch has several merge bases, all already in main",
+        prepare({ commit, left, repoRoot, right, setRef }: FeatureCheckout) {
+          const release = commit("release merge", [right, left]);
+          setRef("refs/heads/release", release);
+          expect(
+            git(repoRoot, ["merge-base", "--all", release, "HEAD"]).split("\n").toSorted()
+          ).toStrictEqual([left, right].toSorted());
+        }
+      }
+    ])("infers main when $name", async ({ prepare }) => {
+      const checkout = createFeatureCheckout();
+      prepare(checkout);
+
+      await expect(checkout.runDiff()).resolves.toStrictEqual({
+        launched: `--branch\nrefs/heads/main\n${checkout.repoRoot}\n`,
+        prompt: undefined
+      });
+    });
+
+    it.each([
+      {
+        name: "one of many remote-tracking branches holds newer shared history",
+        prepare(checkout: FeatureCheckout) {
+          addBranchesWithoutNewerHistory(checkout);
+          checkout.setRef(
+            "refs/remotes/origin/parent",
+            checkout.commit("parent tip", [checkout.parent])
+          );
+        }
+      },
+      {
+        name: "a remote-tracking ref points at a tag of newer shared history",
+        prepare({ parent, repoRoot, setRef }: FeatureCheckout) {
+          git(repoRoot, ["tag", "-a", "-m", "parent", "parent-tag", parent]);
+          setRef("refs/remotes/origin/tagged", git(repoRoot, ["rev-parse", "parent-tag"]));
+        }
+      },
+      {
+        name: "Git cannot read another branch's history",
+        prepare({ commit, repoRoot, root, setRef }: FeatureCheckout) {
+          const lost = commit("lost", [root]);
+          setRef("refs/heads/truncated", commit("truncated", [lost]));
+          rmSync(path.join(repoRoot, ".git/objects", lost.slice(0, 2), lost.slice(2)));
+        }
+      },
+      {
+        name: "Git cannot read another branch's tip",
+        prepare({ commit, repoRoot, root, setRef }: FeatureCheckout) {
+          const corrupt = commit("corrupt", [root]);
+          setRef("refs/heads/corrupt", corrupt);
+
+          const objectPath = path.join(
+            repoRoot,
+            ".git/objects",
+            corrupt.slice(0, 2),
+            corrupt.slice(2)
+          );
+
+          rmSync(objectPath);
+          writeFileSync(objectPath, "corrupt");
+        }
+      }
+    ])("asks for a base when $name", async ({ prepare }) => {
+      const checkout = createFeatureCheckout();
+      prepare(checkout);
+
+      await expect(checkout.runDiff()).resolves.toStrictEqual({
+        launched: "",
+        prompt: "Diff base"
+      });
+    });
+
+    it("asks for a base when a rebase lands on another branch during the check", async () => {
+      const { binDirectory, commit, parent, repoRoot, runDiff, setRef } = createFeatureCheckout();
+      const main = git(repoRoot, ["rev-parse", "main"]);
+      const rebased = commit("rebased feature", [parent]);
+      setRef("refs/heads/parent", parent);
+      setRef("refs/heads/feature", commit("feature", [main]));
+      installGitShim(binDirectory, {
+        afterCommand: {
+          args: "merge-base --all refs/heads/main HEAD",
+          occurrence: 1,
+          script: `git update-ref refs/heads/feature ${rebased}`
+        }
+      });
+
+      await expect(runDiff()).resolves.toStrictEqual({ launched: "", prompt: "Diff base" });
+      expect(git(repoRoot, ["rev-parse", "HEAD"])).toBe(rebased);
+    });
+
+    it("runs the same number of Git processes however many branches exist", async () => {
+      const { binDirectory, commit, root, runDiff, setRef } = createFeatureCheckout();
+      const gitLog = installGitShim(binDirectory);
+
+      async function countGitProcesses() {
+        writeFileSync(gitLog, "");
+        const { launched } = await runDiff();
+        expect(launched).toContain("refs/heads/main");
+
+        return readFileSync(gitLog, "utf-8").trim().split("\n").length;
+      }
+
+      setRef("refs/heads/stale-0", commit("stale 0", [root]));
+      const withOneBranch = await countGitProcesses();
+
+      for (let index = 1; index < 10; index += 1) {
+        setRef(`refs/heads/stale-${index}`, commit(`stale ${index}`, [root]));
+      }
+
+      await expect(countGitProcesses()).resolves.toBe(withOneBranch);
+    });
   });
 
   it("does not infer a default branch in plain Diff with multiple best merge bases", async () => {
