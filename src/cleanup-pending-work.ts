@@ -1,7 +1,6 @@
 import { lstatSync, readFileSync, readlinkSync } from "node:fs";
 import path from "node:path";
 
-import { isPnpmBootstrapDeletion, pnpmBootstrapManifestSchema } from "./cleanup-pnpm-bootstrap.ts";
 import type { GitRead } from "./git.ts";
 import { sha256 } from "./sha256.ts";
 import type { Runtime } from "./types.ts";
@@ -25,7 +24,7 @@ export interface PendingWork {
 
 export interface PendingWorkProof {
   fingerprint: string;
-  kind: "forward-bundle" | "pnpm-bootstrap" | "untracked-archive";
+  kind: "forward-bundle" | "untracked-archive";
   paths: string[];
   witness: string | null;
 }
@@ -389,7 +388,6 @@ function* narrowWitnesses(
 export function provePendingWork(
   runtime: Runtime,
   source: string,
-  root: string,
   head: string,
   defaultHead: string,
   pending: PendingWork
@@ -399,38 +397,6 @@ export function provePendingWork(
   }
 
   try {
-    const [only] = pending.paths;
-
-    if (
-      pending.paths.length === 1 &&
-      only?.path === "pnpm-lock.yaml" &&
-      only.head?.mode === "100644" &&
-      only.disk?.mode === "100644"
-    ) {
-      const before = git(runtime, source, ["show", `${head}:pnpm-lock.yaml`]);
-      const bytes = readFileSync(path.join(root, "pnpm-lock.yaml"));
-      const digest = gitBlobOid(bytes);
-
-      if (digest !== only.disk.oid) {
-        return null;
-      }
-
-      const after = bytes.toString("utf-8");
-
-      const manifest = pnpmBootstrapManifestSchema.safeParse(
-        JSON.parse(git(runtime, source, ["show", `${head}:package.json`]))
-      );
-
-      if (manifest.success && isPnpmBootstrapDeletion(before, after, manifest.data)) {
-        return {
-          fingerprint: pending.fingerprint,
-          kind: "pnpm-bootstrap",
-          paths: pending.paths.map((p) => p.path),
-          witness: null
-        };
-      }
-    }
-
     if (git(runtime, source, ["rev-parse", "--is-shallow-repository"]).trim() !== "false") {
       return null;
     }
