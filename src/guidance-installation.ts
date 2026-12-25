@@ -4,7 +4,7 @@ import path from "node:path";
 import { restoreRepoSkillImports } from "../scripts/skill-lock.ts";
 import { MonkeError } from "./errors.ts";
 import { loadGlobalMonkeConfig, saveGlobalMonkeConfig } from "./global-config.ts";
-import type { GlobalMonkeConfig } from "./global-config.ts";
+import type { GlobalMonkeConfig, SkillInstallPreference } from "./global-config.ts";
 import {
   loadActiveToolInstall,
   loadToolInstall,
@@ -66,29 +66,31 @@ async function runSkillsConfigureLocked(runtime: Runtime, guidanceSourceRootOver
     );
   }
 
+  applySkillInstallPreference(runtime, guidanceSourceRoot, config, nextPreference);
+  createLogger(runtime).success(
+    runtime.stdinIsTTY ? "Configured monke-tools skills" : "Refreshed monke-tools skills"
+  );
+}
+
+function applySkillInstallPreference(
+  runtime: Runtime,
+  guidanceSourceRoot: string,
+  config: GlobalMonkeConfig,
+  nextPreference: SkillInstallPreference
+) {
+  const monkeHome = getMonkeHome(runtime);
+
   reconcileSkillNamespaces({
     cwd: runtime.cwd,
     environment: runtime.env,
     guidanceSourceRoot: registryGuidanceRoot(runtime, guidanceSourceRoot),
-    homeDirectory,
+    homeDirectory: getHomeDirectory(runtime),
     monkeHome,
     nextPreference,
-    previousPreference,
-    writeMessage(message) {
-      runtime.writeStderr(message);
-    }
+    previousPreference: config.skillInstallPreference ?? null,
+    writeMessage: runtime.writeStderr
   });
-
-  const nextConfig: GlobalMonkeConfig = {
-    ...config,
-    skillInstallPreference: nextPreference,
-    version: 1
-  };
-
-  saveGlobalMonkeConfig(monkeHome, nextConfig);
-  createLogger(runtime).success(
-    runtime.stdinIsTTY ? "Configured monke-tools skills" : "Refreshed monke-tools skills"
-  );
+  saveGlobalMonkeConfig(monkeHome, { ...config, skillInstallPreference: nextPreference });
 }
 
 function loadFixedToolInstall(runtime: Runtime, monkeHome: string) {
@@ -162,11 +164,6 @@ export async function runInstallSkillsLocked(
   const resolvedGuidanceSourceRoot = path.resolve(guidanceSourceRoot);
   const explicitPreference = explicitSkillInstallPreference(homeDirectory, explicitTargets);
   const nextPreference = explicitPreference ?? config.skillInstallPreference;
-  const nextConfig: GlobalMonkeConfig = { ...config, version: 1 };
-
-  if (nextPreference) {
-    nextConfig.skillInstallPreference = nextPreference;
-  }
 
   if (!nextPreference) {
     await runSkillsConfigureLocked(runtime, resolvedGuidanceSourceRoot);
@@ -174,19 +171,7 @@ export async function runInstallSkillsLocked(
     return;
   }
 
-  reconcileSkillNamespaces({
-    cwd: runtime.cwd,
-    environment: runtime.env,
-    guidanceSourceRoot: registryGuidanceRoot(runtime, resolvedGuidanceSourceRoot),
-    homeDirectory,
-    monkeHome,
-    nextPreference,
-    previousPreference: config.skillInstallPreference ?? null,
-    writeMessage(message) {
-      runtime.writeStderr(message);
-    }
-  });
-  saveGlobalMonkeConfig(monkeHome, nextConfig);
+  applySkillInstallPreference(runtime, resolvedGuidanceSourceRoot, config, nextPreference);
   createLogger(runtime).success(
     explicitPreference ? "Configured monke-tools skills" : "Refreshed monke-tools skills"
   );

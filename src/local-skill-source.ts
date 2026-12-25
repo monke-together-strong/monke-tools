@@ -37,7 +37,7 @@ import {
   SKILL_RESTORE_MARKER
 } from "../scripts/skill-lock.ts";
 import { errorMessage, MonkeError, ThrownValueSchema } from "./errors.ts";
-import { containsPath } from "./path-identity.ts";
+import { containsPath, resolvePhysicalPath } from "./path-identity.ts";
 import { getMonkeHome } from "./runtime.ts";
 import {
   discoverSourceSkills,
@@ -93,13 +93,13 @@ function backupSourceFolders(
 
   for (const skill of sourceSkills) {
     const backup = path.join(staging, "originals", String(recoveryCopies.size));
-    parents.set(skill, projectedRecoveryParent(skill));
+    parents.set(skill, resolvePhysicalPath(path.dirname(skill)));
     cpSync(skill, backup, { recursive: true, verbatimSymlinks: true });
     recoveryCopies.set(skill, backup);
   }
 
   if (disposableWorkingDirectory && !existsSync(workingDirectory)) {
-    parents.set(workingDirectory, projectedRecoveryParent(workingDirectory));
+    parents.set(workingDirectory, resolvePhysicalPath(path.dirname(workingDirectory)));
     recoveryCopies.set(workingDirectory, null);
   }
 
@@ -142,18 +142,6 @@ function rememberSourceAncestors(
 
     directory = parent;
   }
-}
-
-/** Resolve a parent even when the installer removed part of its directory hierarchy. */
-function projectedRecoveryParent(source: string) {
-  const parent = path.dirname(source);
-  let ancestor = parent;
-
-  while (!existsSync(ancestor)) {
-    ancestor = path.dirname(ancestor);
-  }
-
-  return path.resolve(realpathSync.native(ancestor), path.relative(ancestor, parent));
 }
 
 /** Restore original source directory links without following newly introduced directory aliases. */
@@ -232,7 +220,7 @@ function recordNewSourceSkills(
     const target = newSkillRecoveryPath(skillFolder, snapshot);
 
     if (target) {
-      snapshot.parents.set(target, projectedRecoveryParent(target));
+      snapshot.parents.set(target, resolvePhysicalPath(path.dirname(target)));
       recoveryCopies.set(target, null);
     }
   }
@@ -311,7 +299,7 @@ function restoreSourceFolders(
         prepareRecoveryParents(snapshot, path.dirname(source));
       }
 
-      if (projectedRecoveryParent(source) !== snapshot.parents.get(source)) {
+      if (resolvePhysicalPath(path.dirname(source)) !== snapshot.parents.get(source)) {
         throw new MonkeError(`Source recovery parent changed: ${source}`);
       }
 
@@ -491,7 +479,7 @@ export async function updateLocalSkillSource(options: {
       const physicalBackup = path.join(staging, "linked-originals", String(recoveryCopies.size));
       cpSync(physicalSource, physicalBackup, { recursive: true, verbatimSymlinks: true });
       recoveryCopies.set(physicalSource, physicalBackup);
-      snapshot?.parents.set(physicalSource, projectedRecoveryParent(physicalSource));
+      snapshot?.parents.set(physicalSource, resolvePhysicalPath(path.dirname(physicalSource)));
     }
   }
 

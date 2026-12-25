@@ -97,7 +97,7 @@ function prepareGlobalInstructions(
     "utf-8"
   );
 
-  const existingContent = existsSync(filePath) ? readFileSync(filePath, "utf-8") : null;
+  const existingContent = existsSync(filePath) ? readFileSync(filePath, "utf-8") : "";
 
   return {
     filePath,
@@ -161,18 +161,10 @@ function prepareGlobalInstructionsRemoval(
 }
 
 function reconcileManagedInstructions(
-  existingContent: string | null,
+  existingContent: string,
   body: string,
   adoptWholeFileMatch: boolean
 ) {
-  if (existingContent === null) {
-    return renderManagedInstructions(body);
-  }
-
-  if (existingContent.length === 0) {
-    return renderManagedInstructions(body);
-  }
-
   if (adoptWholeFileMatch && existingContent === body) {
     return renderManagedInstructions(body);
   }
@@ -183,9 +175,7 @@ function reconcileManagedInstructions(
     return `${existingContent}${renderManagedInstructions(body)}`;
   }
 
-  const managedSection = renderManagedInstructions(body);
-
-  return `${existingContent.slice(0, markers.start)}${managedSection}${existingContent.slice(markers.end)}`;
+  return `${existingContent.slice(0, markers.start)}${renderManagedInstructions(body)}${existingContent.slice(markers.end)}`;
 }
 
 function renderManagedInstructions(body: string) {
@@ -197,21 +187,18 @@ function renderManagedInstructions(body: string) {
 }
 
 function findManagedInstructionMarkers(content: string) {
-  const starts = indexesOf(content, MANAGED_INSTRUCTIONS_START);
-  const ends = indexesOf(content, MANAGED_INSTRUCTIONS_END);
-  const [start] = starts;
-  const [endMarker] = ends;
+  const start = content.indexOf(MANAGED_INSTRUCTIONS_START);
+  const endMarker = content.indexOf(MANAGED_INSTRUCTIONS_END);
 
-  if (start === undefined && endMarker === undefined) {
+  if (start === -1 && endMarker === -1) {
     return null;
   }
 
   if (
-    start === undefined ||
-    endMarker === undefined ||
-    starts.length !== 1 ||
-    ends.length !== 1 ||
-    start > endMarker
+    start === -1 ||
+    start > endMarker ||
+    content.lastIndexOf(MANAGED_INSTRUCTIONS_START) !== start ||
+    content.lastIndexOf(MANAGED_INSTRUCTIONS_END) !== endMarker
   ) {
     throw new MonkeError(
       "Global agent instructions have invalid management markers. Repair the markers before retrying."
@@ -227,24 +214,6 @@ function findManagedInstructionMarkers(content: string) {
   }
 
   return { end, start };
-}
-
-function indexesOf(content: string, token: string) {
-  const indexes: number[] = [];
-  let offset = 0;
-
-  while (offset < content.length) {
-    const index = content.indexOf(token, offset);
-
-    if (index === -1) {
-      break;
-    }
-
-    indexes.push(index);
-    offset = index + token.length;
-  }
-
-  return indexes;
 }
 
 export function globalInstructionsPath(

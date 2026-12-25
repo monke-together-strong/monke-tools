@@ -470,9 +470,8 @@ const writeNamespaceManifest = (
   };
 
   const manifestPath = namespaceManifestPath(target);
-  const parsed = NamespaceManifestSchema.parse(manifest);
 
-  writeFileSync(`${manifestPath}.tmp`, `${JSON.stringify(parsed, null, 2)}\n`);
+  writeFileSync(`${manifestPath}.tmp`, `${JSON.stringify(manifest, null, 2)}\n`);
   renameSync(`${manifestPath}.tmp`, manifestPath);
 };
 
@@ -631,16 +630,6 @@ const assertNamespaceCanBeManaged = (
   }
 };
 
-const legacyContextForScope = (
-  monkeHome: string,
-  scope: SkillPublicationScope | undefined
-): Omit<LegacyNamespaceContext, "skillSourceTree"> => ({
-  monkeHome,
-  project: scope !== undefined,
-  registrySkillSourceTree:
-    scope?.registryRoot === undefined ? undefined : path.join(scope.registryRoot, "skills")
-});
-
 /** Validate affected Skill install targets and Global agent instructions before mutating them. */
 export function preflightInstallGuidance(
   runtime: Runtime,
@@ -659,7 +648,7 @@ export function preflightInstallGuidance(
   const nextPreference =
     explicitSkillInstallPreference(homeDirectory, explicitTargets) ?? previousPreference;
 
-  if (!nextPreference && !previousPreference) {
+  if (!nextPreference) {
     return;
   }
 
@@ -667,29 +656,25 @@ export function preflightInstallGuidance(
   const previousTargets = resolveTargetsByKey(homeDirectory, previousPreference, project);
   const nextTargets = resolveTargetsByKey(homeDirectory, nextPreference, project);
 
-  if (nextTargets.size > 0) {
-    try {
-      assertDistinctSkillInstallTargets([...nextTargets.values()], { homeDirectory, project });
+  let skillSourceTree: string;
 
-      assertTargetsOutsideSkillSourceTree(
-        [...nextTargets.values()],
-        resolveSkillSourceTree(guidanceSourceRoot)
-      );
-    } catch (cause) {
-      throw new MonkeError(
-        `Install guidance destination preflight failed:\n${errorMessage(ThrownValueSchema.parse(cause))}`,
-        { cause }
-      );
-    }
+  try {
+    assertDistinctSkillInstallTargets([...nextTargets.values()], { homeDirectory, project });
+    skillSourceTree = resolveSkillSourceTree(guidanceSourceRoot);
+    assertTargetsOutsideSkillSourceTree([...nextTargets.values()], skillSourceTree);
+  } catch (cause) {
+    throw new MonkeError(
+      `Install guidance destination preflight failed:\n${errorMessage(ThrownValueSchema.parse(cause))}`,
+      { cause }
+    );
   }
 
-  const candidateSkillSourceTree = path.join(path.resolve(guidanceSourceRoot), "skills");
-
-  const legacyContext = legacyContextForScope(monkeHome, scope);
-
-  const removalLegacyContext: LegacyNamespaceContext = {
-    ...legacyContext,
-    skillSourceTree: existsSync(candidateSkillSourceTree) ? candidateSkillSourceTree : undefined
+  const legacyContext: LegacyNamespaceContext = {
+    monkeHome,
+    project,
+    registrySkillSourceTree:
+      scope?.registryRoot === undefined ? undefined : path.join(scope.registryRoot, "skills"),
+    skillSourceTree
   };
 
   const failures: string[] = [];
@@ -700,7 +685,7 @@ export function preflightInstallGuidance(
     }
 
     try {
-      preflightSkillTargetRemoval(target, removalLegacyContext);
+      preflightSkillTargetRemoval(target, legacyContext);
 
       if (!scope) {
         preflightRemoveGlobalInstructions(target, {
@@ -716,7 +701,7 @@ export function preflightInstallGuidance(
 
   for (const target of nextTargets.values()) {
     try {
-      preflightOneSkillTarget(target, guidanceSourceRoot, adoptedLinks, legacyContext);
+      prepareSkillTargetPlan(target, skillSourceTree, adoptedLinks, legacyContext).preflight();
 
       if (!scope) {
         preflightGlobalInstructions(target, {
@@ -734,19 +719,6 @@ export function preflightInstallGuidance(
   if (failures.length > 0) {
     throw new MonkeError(`Install guidance destination preflight failed:\n${failures.join("\n")}`);
   }
-}
-
-function preflightOneSkillTarget(
-  target: ResolvedSkillInstallTarget,
-  guidanceSourceRoot: string,
-  adoptedLinks: ReadonlyMap<string, string>,
-  legacyContext: Omit<LegacyNamespaceContext, "skillSourceTree">
-) {
-  const skillSourceTree = resolveSkillSourceTree(guidanceSourceRoot);
-  prepareSkillTargetPlan(target, skillSourceTree, adoptedLinks, {
-    ...legacyContext,
-    skillSourceTree
-  }).preflight();
 }
 
 function preflightNamespaceTarget(
@@ -1175,11 +1147,10 @@ export async function promptForSkillInstallPreference(
 
     targets.push({
       kind: "custom",
-      path: resolveCustomSkillRootAnswer({
-        answer: customAnswer,
-        homeDirectory,
-        previousPath: previousCustomPath
-      })
+      path:
+        customAnswer.trim() === "" && previousCustomPath
+          ? previousCustomPath
+          : normalizeCustomSkillRoot({ homeDirectory, input: customAnswer })
     });
   }
 
@@ -1190,21 +1161,6 @@ export async function promptForSkillInstallPreference(
   });
 
   return preference;
-}
-
-function resolveCustomSkillRootAnswer(options: {
-  answer: string;
-  homeDirectory: string;
-  previousPath: string | undefined;
-}) {
-  if (options.answer.trim() === "" && options.previousPath) {
-    return options.previousPath;
-  }
-
-  return normalizeCustomSkillRoot({
-    homeDirectory: options.homeDirectory,
-    input: options.answer
-  });
 }
 
 export function resolveSkillSourceTree(guidanceSourceRoot: string) {
@@ -1648,21 +1604,13 @@ function readFlatManifest(target: ResolvedSkillInstallTarget) {
   const allowedSupportingTargets = new Set(flatSupportingLinkPaths(target));
 
   return unwrapBoundaryResult(
-    FlatSkillManifestSchema.refine((manifest) => {
-      const seen = new Set<string>();
-
-      for (const link of manifest.supportingLinks ?? []) {
-        if (!allowedSupportingTargets.has(link.targetPath) || seen.has(link.targetPath)) {
-          return false;
-        }
-
-        seen.add(link.targetPath);
-      }
-
-      return true;
-    }, "Supporting links must target distinct Agent skill root sibling source folders").safeParse(
-      rawManifest
-    ),
+    FlatSkillManifestSchema.refine(
+      (manifest) =>
+        (manifest.supportingLinks ?? []).every((link) =>
+          allowedSupportingTargets.has(link.targetPath)
+        ),
+      "Supporting links must target Agent skill root sibling source folders"
+    ).safeParse(rawManifest),
     `monke-tools flat Skill manifest at ${manifestPath}`
   );
 }
@@ -1675,17 +1623,13 @@ function writeFlatManifest(
   const manifest: FlatSkillManifest = {
     links,
     managedBy: "monke-tools",
+    ...(supportingLinks.length > 0 ? { supportingLinks } : {}),
     version: 1
   };
 
-  if (supportingLinks.length > 0) {
-    manifest.supportingLinks = supportingLinks;
-  }
-
   const manifestPath = flatManifestPath(target);
-  const parsed = FlatSkillManifestSchema.parse(manifest);
 
-  writeFileSync(`${manifestPath}.tmp`, `${JSON.stringify(parsed, null, 2)}\n`);
+  writeFileSync(`${manifestPath}.tmp`, `${JSON.stringify(manifest, null, 2)}\n`);
   renameSync(`${manifestPath}.tmp`, manifestPath);
 }
 
