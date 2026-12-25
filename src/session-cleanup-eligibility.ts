@@ -238,12 +238,7 @@ function decideSessionCleanupMember(member: SessionCleanupMember): SessionCleanu
     return { code: "owned-worktree-gone", eligible: true, evidence: [], status: "eligible" };
   }
 
-  if (
-    member.mode !== "live" ||
-    !member.evidence ||
-    !samePath(member.evidence.candidate.sourceRoot, member.sourceRoot) ||
-    !samePath(member.evidence.candidate.worktreePath, member.worktreePath)
-  ) {
+  if (member.mode !== "live" || !member.evidence) {
     return {
       code: "member-missing-or-unverified",
       eligible: false,
@@ -252,14 +247,7 @@ function decideSessionCleanupMember(member: SessionCleanupMember): SessionCleanu
     };
   }
 
-  return decideCleanupEligibility({
-    ...member.evidence,
-    candidate: {
-      sessionBranch: member.evidence.candidate.sessionBranch,
-      sourceRoot: member.sourceRoot,
-      worktreePath: member.worktreePath
-    }
-  });
+  return decideCleanupEligibility(member.evidence);
 }
 
 const MAX_CONCURRENT_MEMBERS = 8;

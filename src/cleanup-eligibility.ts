@@ -110,7 +110,7 @@ export interface CleanupEvidence {
   candidate: CleanupCandidate;
   /** Qualifying merged commit-associated PRs; null means the lookup failed. */
   commitPullRequests?: CommitPullRequestEvidence[] | null;
-  /** True once inspection attempts committed-work checks. Older reports may omit this field. */
+  /** True once inspection attempts committed-work checks. */
   committedWorkAttempted?: boolean;
   defaultTree?: { tree: string; witness: string } | false | null;
   head: string | null;

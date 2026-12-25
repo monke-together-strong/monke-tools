@@ -115,29 +115,19 @@ function diskEntry(root: string, name: string): Entry | null {
   let parent = path.dirname(full);
 
   while (parent !== resolvedRoot) {
-    try {
-      if (!lstatSync(parent).isDirectory()) {
-        throw new Error("Non-directory parent");
-      }
-    } catch (cause) {
-      if (!(cause instanceof Error && "code" in cause && cause.code === "ENOENT")) {
-        throw cause;
-      }
+    const stat = lstatSync(parent, { throwIfNoEntry: false });
+
+    if (stat && !stat.isDirectory()) {
+      throw new Error("Non-directory parent");
     }
 
     parent = path.dirname(parent);
   }
 
-  let stat;
+  const stat = lstatSync(full, { throwIfNoEntry: false });
 
-  try {
-    stat = lstatSync(full);
-  } catch (cause) {
-    if (cause instanceof Error && "code" in cause && cause.code === "ENOENT") {
-      return null;
-    }
-
-    throw cause;
+  if (!stat) {
+    return null;
   }
 
   if ((!stat.isFile() && !stat.isSymbolicLink()) || stat.size > MAX_PENDING_FILE_BYTES) {
@@ -196,10 +186,6 @@ export function inspectPendingWork(
   root: string,
   head: string
 ): PendingWork | null {
-  if (!oid.test(head)) {
-    return null;
-  }
-
   try {
     const status = git(runtime, root, PENDING_STATUS);
     const rawIndex = git(runtime, root, PENDING_INDEX);
@@ -392,10 +378,6 @@ export function provePendingWork(
   defaultHead: string,
   pending: PendingWork
 ): PendingWorkProof | false | null {
-  if (!oid.test(head) || !oid.test(defaultHead)) {
-    return null;
-  }
-
   try {
     if (git(runtime, source, ["rev-parse", "--is-shallow-repository"]).trim() !== "false") {
       return null;
@@ -462,10 +444,6 @@ export async function readDefaultHistory(
   source: string,
   defaultHead: string
 ): Promise<DefaultHistory | null> {
-  if (!oid.test(defaultHead)) {
-    return null;
-  }
-
   try {
     if (!(await hasCompleteHistory(runtime, source))) {
       return null;
@@ -501,7 +479,7 @@ export async function inspectDefaultTree(
   head: string,
   history: DefaultHistory | null
 ): Promise<{ tree: string; witness: string } | false | null> {
-  if (!oid.test(head) || !history) {
+  if (!history) {
     return null;
   }
 

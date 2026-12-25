@@ -171,33 +171,26 @@ describe("Session cleanup explanations", () => {
     expect(text).toContain("Entire Session retained; no removal attempted.");
   });
 
-  it.each([undefined, true])(
-    "does not claim skipped PR checks from incomplete or invalidated evidence: %s",
-    (attempted) => {
-      const snapshot = fixture();
-      const [dependency] = snapshot.members;
-      ok(dependency?.evidence, "Missing fixture member");
-      dependency.evidence.localBlock = {
-        code: "dirty-worktree",
-        eligible: false,
-        evidence: [],
-        status: "ineligible"
-      };
-      dependency.evidence.committedWorkAttempted = attempted;
-      const report = reportFor(snapshot);
-      expect(report).toMatchObject({ inspectionFailed: true });
-      expect(report.members[0]?.checks.committedWork.message).toContain(
-        attempted ? "inspection was attempted" : "does not establish whether"
-      );
-      expect(report.members[0]?.checks.committedWork.status).toBe("unknown");
-    }
-  );
+  it("does not claim skipped PR checks when later local validation failed", () => {
+    const snapshot = fixture();
+    const [dependency] = snapshot.members;
+    ok(dependency?.evidence, "Missing fixture member");
+    dependency.evidence.localBlock = {
+      code: "dirty-worktree",
+      eligible: false,
+      evidence: [],
+      status: "ineligible"
+    };
+    const report = reportFor(snapshot);
+    expect(report).toMatchObject({ inspectionFailed: true });
+    expect(report.members[0]?.checks.committedWork.message).toContain("inspection was attempted");
+    expect(report.members[0]?.checks.committedWork.status).toBe("unknown");
+  });
 
-  it("keeps unknown check coverage for older evidence with a member problem", () => {
+  it("keeps unknown check coverage for collected evidence with a member problem", () => {
     const snapshot = fixture();
     const [member] = snapshot.members;
     ok(member?.evidence, "Missing fixture member");
-    delete member.evidence.committedWorkAttempted;
     snapshot.blockers = ["member-changed-during-inspection"];
     snapshot.problems = [
       {
