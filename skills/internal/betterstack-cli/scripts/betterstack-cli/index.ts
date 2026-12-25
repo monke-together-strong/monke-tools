@@ -135,31 +135,15 @@ function parseIntegerOption(value: string) {
 }
 
 async function initializeEnvironment(envFilePath?: string) {
-  if (envFilePath !== undefined && envFilePath !== "") {
-    await loadNamedEnvFile(envFilePath);
+  const namedFile = [envFilePath, process.env.BETTERSTACK_ENV_FILE].find(
+    (filePath) => filePath !== undefined && filePath !== ""
+  );
 
-    return;
+  if (namedFile !== undefined && !existsSync(namedFile)) {
+    fail(`Env file not found: ${namedFile}`);
   }
 
-  const defaultEnvFile = process.env.BETTERSTACK_ENV_FILE;
-
-  if (defaultEnvFile !== undefined && defaultEnvFile !== "") {
-    await loadNamedEnvFile(defaultEnvFile);
-
-    return;
-  }
-
-  if (existsSync(".env.demo")) {
-    await loadEnvFileIfPresent(".env.demo");
-  }
-}
-
-async function loadNamedEnvFile(filePath: string) {
-  if (!existsSync(filePath)) {
-    fail(`Env file not found: ${filePath}`);
-  }
-
-  await loadEnvFileIfPresent(filePath);
+  await loadEnvFileIfPresent(namedFile ?? ".env.demo");
 }
 
 async function handleSourceList(options: PaginationOptions) {
@@ -247,7 +231,7 @@ async function resolveQueryCredentials(options: QueryRunOptions, context: Resolv
         "BETTERSTACK_QUERY_HOST",
         "BETTERSTACK_SQL_HOST"
       ]) ??
-      (matchingConnection ? formatConnectionEndpoint(matchingConnection) : undefined),
+      (matchingConnection ? `${matchingConnection.host}:${matchingConnection.port}` : undefined),
     `Missing query endpoint. Provide --url or --host, or set BETTERSTACK_QUERY_URL, BETTERSTACK_SQL_URL, BETTERSTACK_QUERY_HOST, or BETTERSTACK_SQL_HOST. Expected ${
       matchingConnection?.host ??
       `a Better Stack connection for ${sourceMetadata ? `team ${sourceMetadata.teamName}` : `source ${context.sourceId}`}`
@@ -396,12 +380,11 @@ function validateQueryEndpointMatchesSource(
   const endpointHost = endpoint.hostname;
   const endpointPort = getEffectiveUrlPort(endpoint);
   const matchingRegionHost = queryHostForRegion(sourceMetadata.dataRegion);
-  const expectedHost = matchingConnection?.host ?? matchingRegionHost;
   const expectedPort = matchingConnection?.port ?? 443;
 
   if (
-    (endpointHost === expectedHost && endpointPort === expectedPort) ||
-    (endpointHost === matchingRegionHost && endpointPort === 443)
+    endpointHost === matchingRegionHost &&
+    (endpointPort === expectedPort || endpointPort === 443)
   ) {
     return;
   }
@@ -435,14 +418,6 @@ function queryHostForRegion(region: string) {
 
 function isAllowedBetterStackQueryHost(hostname: string) {
   return hostname.endsWith(QUERY_HOST_SUFFIX);
-}
-
-function formatConnectionEndpoint(connection: BetterStackConnectionMetadata) {
-  if (/:\d+$/u.test(connection.host)) {
-    return connection.host;
-  }
-
-  return `${connection.host}:${connection.port}`;
 }
 
 function getEffectiveUrlPort(url: URL) {

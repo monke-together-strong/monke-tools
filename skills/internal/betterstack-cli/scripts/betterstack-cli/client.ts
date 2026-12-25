@@ -1,11 +1,7 @@
 import { array, literal, number, object, string } from "zod";
 import type { ZodType } from "zod";
 
-import {
-  BetterStackApiError,
-  BetterStackCliError,
-  BetterStackInvalidResponseError
-} from "./errors";
+import { BetterStackCliError, BetterStackInvalidResponseError } from "./errors";
 
 interface QueryCredentials {
   password: string;
@@ -145,6 +141,6 @@ export function normalizeQueryUrl(input: string) {
 
 function assertOk(response: Response) {
   if (!response.ok) {
-    throw new BetterStackApiError(response.status);
+    throw new BetterStackCliError(`Better Stack API request failed with HTTP ${response.status}.`);
   }
 }

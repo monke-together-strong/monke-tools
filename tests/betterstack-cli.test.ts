@@ -39,6 +39,15 @@ async function runWithEnv(
      };`
   );
 
+  return await runCli(cwd, preload, args, env);
+}
+
+async function runCli(
+  cwd: string,
+  preload: string,
+  args: string[],
+  env: Record<string, string | undefined>
+) {
   const child = Bun.spawn([process.execPath, "--preload", preload, cliPath, ...args], {
     cwd,
     env: {
@@ -119,12 +128,10 @@ describe("Better Stack content I/O", () => {
         )
       ]);
 
-      const child = Bun.spawn(
+      const { exitCode, stderr, stdout } = await runCli(
+        directory,
+        preloadFile,
         [
-          process.execPath,
-          "--preload",
-          preloadFile,
-          cliPath,
           "query",
           "run",
           "--source-id",
@@ -136,31 +143,17 @@ describe("Better Stack content I/O", () => {
           ...(selection === "explicit" ? ["--env-file", envFile] : [])
         ],
         {
-          cwd: directory,
-          env: {
-            ...process.env,
-            BETTER_STACK_TOKEN: "",
-            BETTERSTACK_API_TOKEN: "",
-            BETTERSTACK_ENV_FILE:
-              selection === "variable"
-                ? envFile
-                : selection === "explicit"
-                  ? path.join(directory, "unused.env")
-                  : undefined,
-            BETTERSTACK_QUERY_PASSWORD: undefined,
-            BETTERSTACK_QUERY_URL: undefined,
-            BETTERSTACK_QUERY_USERNAME: "inherited-user"
-          },
-          stderr: "pipe",
-          stdout: "pipe"
+          BETTERSTACK_ENV_FILE:
+            selection === "variable"
+              ? envFile
+              : selection === "explicit"
+                ? path.join(directory, "unused.env")
+                : undefined,
+          BETTERSTACK_QUERY_PASSWORD: undefined,
+          BETTERSTACK_QUERY_URL: undefined,
+          BETTERSTACK_QUERY_USERNAME: "inherited-user"
         }
       );
-
-      const [exitCode, stdout, stderr] = await Promise.all([
-        child.exited,
-        new Response(child.stdout).text(),
-        new Response(child.stderr).text()
-      ]);
 
       expect(stderr).toBe("");
       expect(exitCode).toBe(0);
