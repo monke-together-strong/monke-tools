@@ -15,7 +15,7 @@ import {
 } from "node:fs";
 import path from "node:path";
 
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 
 import {
   readImportRecipeStore,
@@ -51,6 +51,8 @@ describe("versioned installation lifecycle", () => {
     const sourceCheckout = path.join(sandbox, "source");
     const home = path.join(sandbox, "home");
     const monkeHome = path.join(sandbox, "monke-home");
+    // Commands must use their runtime's Monke home, including for locks, not process.env.MONKE_HOME.
+    const ambientHome = path.join(sandbox, "ambient-home");
     prepareSource(sourceCheckout);
     createRepo(sourceCheckout, { "monke.yml": "skills: []\n" });
 
@@ -65,11 +67,8 @@ describe("versioned installation lifecycle", () => {
       "alpha/SKILL.md": "---\nname: alpha\ndescription: Lifecycle fixture\n---\n\nAccepted one.\n"
     });
 
-    const originalCwd = process.cwd();
-
     try {
-      process.chdir(sourceCheckout);
-      vi.stubEnv("MONKE_HOME", monkeHome);
+      vi.stubEnv("MONKE_HOME", ambientHome);
       await runCliAsync(["skills", "add", upstream, "--repo", "--skill", "alpha"], runtime);
       const acceptedLock = readFileSync(path.join(sourceCheckout, "monke.yml"), "utf-8");
       rmSync(path.join(sourceCheckout, "skills/imported"), { recursive: true });
@@ -156,8 +155,8 @@ describe("versioned installation lifecycle", () => {
           readFileSync(path.join(monkeHome, "skill-registry", "skills.lock.json"), "utf-8")
         )
       ).toMatchObject({ recipes: [], version: 4 });
+      expect(existsSync(ambientHome)).toBe(false);
     } finally {
-      process.chdir(originalCwd);
       vi.unstubAllEnvs();
     }
   }, 30_000);
@@ -1588,10 +1587,15 @@ describe("versioned installation lifecycle", () => {
       targetKinds: ["claude"]
     });
     write(sourceCheckout, "skills/internal/added/SKILL.md", "---\nname: added\n---\n");
+    vi.stubEnv("MONKE_HOME", "monke-home");
+
+    onTestFinished(() => {
+      vi.unstubAllEnvs();
+    });
 
     const runtime = createTestRuntime({
       cwd: sandbox,
-      env: { HOME: home, MONKE_HOME: monkeHome },
+      env: { HOME: home, MONKE_HOME: "monke-home" },
       onMultiSelect() {
         throw new Error("mt skills configure must not prompt without a terminal");
       },
@@ -1602,6 +1606,8 @@ describe("versioned installation lifecycle", () => {
 
     await runCliAsync(["skills", "configure"], runtime);
 
+    // A relative Monke home resolves against the caller's directory, not the checkout.
+    expect(existsSync(path.join(sourceCheckout, "monke-home"))).toBe(false);
     expect(existsSync(path.join(home, ".claude", "skills", "added", "SKILL.md"))).toBe(true);
     expect(loadGlobalMonkeConfig(monkeHome).skillInstallPreference).toStrictEqual({
       targets: [{ kind: "claude" }]

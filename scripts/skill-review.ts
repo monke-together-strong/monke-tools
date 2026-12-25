@@ -406,7 +406,7 @@ export async function reviewSkillRevisions(
         runtime.exec("git", ["checkout", "--quiet", "--detach", commit], { cwd: checkout });
 
         if (existsSync(path.join(checkout, SKILL_LOCK_PATH)) || declaresSkillImports(checkout)) {
-          await restoreSkillImports(checkout);
+          await restoreSkillImports(checkout, runtime);
         }
 
         const snapshot = path.join(temporaryRoot, `snapshot-${index}`);

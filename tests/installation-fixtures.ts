@@ -132,7 +132,6 @@ export async function activateLocal(options: {
         CODEX_HOME: path.join(options.home, ".codex"),
         HOME: options.home,
         MONKE_HOME: options.monkeHome,
-        PATH: "/usr/bin:/bin",
         SHELL: "/bin/zsh"
       },
       onStderr() {

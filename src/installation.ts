@@ -271,7 +271,7 @@ export async function runActivateLocalInstall(
   const monkeHome = getMonkeHome(runtime);
   const homeDirectory = getHomeDirectory(runtime);
   const sourceCheckout = path.resolve(options.sourceCheckout);
-  await restoreRepoSkillImports(sourceCheckout);
+  await restoreRepoSkillImports(sourceCheckout, runtime);
   preflightSkillRegistryInstall(runtime, sourceCheckout, options.explicitTargets);
 
   const activate = async () => {

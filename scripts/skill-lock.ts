@@ -171,7 +171,7 @@ export function assertRepoImportIgnoreFile(repoRoot: string) {
   }
 }
 
-export function ignoreRepoImports(repoRoot: string, runtime = createRuntime({ cwd: repoRoot })) {
+export function ignoreRepoImports(repoRoot: string, runtime: Runtime) {
   assertRepoImportIgnoreFile(repoRoot);
   const file = path.join(repoRoot, ".gitignore");
   const original = existsSync(file) ? readFileSync(file, "utf-8") : undefined;
@@ -1267,7 +1267,7 @@ function hashDirectory(root: string, directory: string, prefix: string, hash: Bu
 export async function withSkillImportUpdate<T>(
   repoRoot: string,
   callback: () => T | Promise<T>,
-  runtime: Runtime = createRuntime({ cwd: repoRoot })
+  runtime: Runtime
 ) {
   return await withScopedLockAsync(
     getMonkeHome(runtime),
@@ -1280,7 +1280,7 @@ export async function withSkillImportUpdate<T>(
 export async function withSkillImportMutation<T>(
   repoRoot: string,
   callback: () => T | Promise<T>,
-  runtime: Runtime = createRuntime({ cwd: repoRoot })
+  runtime: Runtime
 ) {
   return await withScopedLockAsync(
     getMonkeHome(runtime),
@@ -1289,14 +1289,16 @@ export async function withSkillImportMutation<T>(
   );
 }
 
-export async function restoreSkillImports(repoRoot: string) {
-  await withSkillImportMutation(repoRoot, () => restoreLockedImports(repoRoot));
+export async function restoreSkillImports(repoRoot: string, runtime: Runtime) {
+  await withSkillImportMutation(repoRoot, () => restoreLockedImports(repoRoot, runtime), runtime);
 }
 
 /** Restore source-checkout declarations, reading YAML while holding the mutation lock. */
-export async function restoreRepoSkillImports(repoRoot: string) {
-  await withSkillImportMutation(repoRoot, () =>
-    restoreLockedImports(repoRoot, undefined, readRepoImportRecipeStore(repoRoot))
+export async function restoreRepoSkillImports(repoRoot: string, runtime: Runtime) {
+  await withSkillImportMutation(
+    repoRoot,
+    () => restoreLockedImports(repoRoot, runtime, readRepoImportRecipeStore(repoRoot)),
+    runtime
   );
 }
 
@@ -1341,7 +1343,7 @@ export async function restoreLockedRecipe(
 
 export async function restoreLockedImports(
   repoRoot: string,
-  runtime?: Runtime,
+  runtime: Runtime,
   store?: Pick<SkillImportRecipeStore, "recipes">,
   commitState?: () => void
 ) {
