@@ -426,19 +426,6 @@ exit 99
   return logPath;
 }
 
-export function installWindowsCmdShim(binDirectory: string) {
-  const logPath = path.join(binDirectory, "cmd.log");
-  writeExecutable(
-    path.join(binDirectory, "cmd"),
-    `#!/bin/sh
-set -eu
-printf '%s\\n' "$@" >> ${shellQuote(logPath)}
-`
-  );
-
-  return logPath;
-}
-
 interface RunMonkeOptions {
   args: string[];
   binDirectory?: string;
@@ -474,8 +461,7 @@ export function runMonkeCapturingFailure(options: RunMonkeOptions) {
       ...NEUTRALIZED_WORKER_ENV,
       PATH: pathSegments.join(path.delimiter),
       ...options.extraEnv,
-      MONKE_HOME: options.monkeHome,
-      MONKE_TEST_PLATFORM: process.platform
+      MONKE_HOME: options.monkeHome
     }
   });
 
@@ -528,19 +514,6 @@ export async function runMonkeAsync(options: {
   await runCliAsync(options.args, runtime);
 
   return { stderr, stdout };
-}
-
-export function withPlatform<T>(platform: NodeJS.Platform, callback: () => T) {
-  const descriptor = Object.getOwnPropertyDescriptor(process, "platform");
-  Object.defineProperty(process, "platform", { value: platform });
-
-  try {
-    return callback();
-  } finally {
-    if (descriptor) {
-      Object.defineProperty(process, "platform", descriptor);
-    }
-  }
 }
 
 export function readSingleYamlFile<T extends z.ZodType>(directoryPath: string, schema: T) {

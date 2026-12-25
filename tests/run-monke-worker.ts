@@ -1,14 +1,5 @@
-// Apply the test's platform override before importing modules that read process.platform.
-const platform = process.env.MONKE_TEST_PLATFORM;
-
-if (platform !== undefined) {
-  Object.defineProperty(process, "platform", { value: platform });
-}
-
-const [{ runCliAsync }, { createRuntime }] = await Promise.all([
-  import("../src/index.ts"),
-  import("../src/runtime.ts")
-]);
+import { runCliAsync } from "../src/index.ts";
+import { createRuntime } from "../src/runtime.ts";
 
 // Only these short-lived workers inject crashes, after the real store commits.
 // Match the first persisted snapshot with the requested state.
