@@ -1,7 +1,11 @@
 import { array, literal, number, object, string } from "zod";
 import type { ZodType } from "zod";
 
-import { BetterStackApiError, BetterStackInvalidResponseError } from "./errors";
+import {
+  BetterStackApiError,
+  BetterStackCliError,
+  BetterStackInvalidResponseError
+} from "./errors";
 
 interface QueryCredentials {
   password: string;
@@ -128,7 +132,7 @@ export function normalizeQueryUrl(input: string) {
 
   if (schemeMatch) {
     if (schemeMatch.groups?.scheme?.toLowerCase() !== "https") {
-      throw new Error("Better Stack query URL must use HTTPS.");
+      throw new BetterStackCliError("Better Stack query URL must use HTTPS.");
     }
 
     return input;

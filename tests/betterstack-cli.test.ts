@@ -219,6 +219,16 @@ describe("Better Stack content I/O", () => {
     }
   );
 
+  it("reports a query URL without HTTPS as one line", async () => {
+    await expect(
+      runWithResponses([...queryArgs, "--url", "http://test-connect.betterstackdata.com"])
+    ).resolves.toStrictEqual({
+      exitCode: 1,
+      stderr: "Better Stack query URL must use HTTPS.\n",
+      stdout: ""
+    });
+  });
+
   it("ignores missing Better Stack env files and propagates other read errors", async () => {
     const directory = makeTempDir("betterstack-env-read-errors");
     await expect(
