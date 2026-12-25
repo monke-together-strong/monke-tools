@@ -62,6 +62,12 @@ other rate-limited reviewer as unavailable. Triage existing comments from
 unavailable reviewers. Avoid empty commits, PR-state toggles, and repeated wake
 triggers. A required reviewer that cannot start is a blocker.
 
+If the PR changes behavior, including agent guidance, wait for any review in
+progress. If nobody but its author has then reviewed the code, here or in the
+Review handoff, run [code review](../code-review/SKILL.md) once from the PR's
+checkout, against its base and requirements. Handle its findings like automated
+bot findings. When subagents are barred, stop and report the PR as unreviewed.
+
 ## Address feedback
 
 Follow [Review fixes](../../references/internal/REVIEW_FIXES.md), carrying

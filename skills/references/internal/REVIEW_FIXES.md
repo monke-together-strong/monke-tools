@@ -122,7 +122,7 @@ Only the human user may authorize more rounds.
 
 ## Local review loop
 
-For local pre-PR loops (`$implement`, `$ship-spec`), use the recorded review
+For local pre-PR loops (`$implement`, `$ship-spec`, `$pr`), use the recorded review
 base and required reviews:
 
 1. After fixing any loop-worthy finding below the 10-round cap, rerun required
