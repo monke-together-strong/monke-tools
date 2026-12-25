@@ -1666,6 +1666,70 @@ describe("versioned installation lifecycle", () => {
     expect(readlinkSync(path.join(monkeHome, "current"))).toBe(path.join("installs", installId));
   });
 
+  it("fails a first Local install that has no terminal and no targets", async () => {
+    const sandbox = makeTempDir("local-install-no-terminal");
+    const home = path.join(sandbox, "home");
+    const monkeHome = path.join(sandbox, "monke-home");
+    const sourceCheckout = path.join(sandbox, "source");
+    prepareSource(sourceCheckout);
+
+    await expect(
+      activateLocal({
+        home,
+        installId: "local-first",
+        monkeHome,
+        sourceCheckout,
+        stdinIsTTY: false,
+        targetKinds: []
+      })
+    ).rejects.toThrow(
+      /Local tool install is active[\s\S]*No Skill install targets are saved[\s\S]*mt skills configure/u
+    );
+
+    expect(readlinkSync(path.join(monkeHome, "current"))).toBe(
+      path.join("installs", "local-first")
+    );
+  });
+
+  it("refreshes saved targets when mt skills configure runs without a terminal", async () => {
+    const sandbox = makeTempDir("skills-configure-no-terminal");
+    const home = path.join(sandbox, "home");
+    const monkeHome = path.join(sandbox, "monke-home");
+    const sourceCheckout = path.join(sandbox, "source");
+    prepareSource(sourceCheckout);
+    await activateLocal({
+      home,
+      installId: "local-first",
+      monkeHome,
+      sourceCheckout,
+      targetKinds: ["claude"]
+    });
+    write(sourceCheckout, "skills/internal/added/SKILL.md", "---\nname: added\n---\n");
+
+    const runtime = createTestRuntime({
+      cwd: sandbox,
+      env: { HOME: home, MONKE_HOME: monkeHome },
+      onMultiSelect() {
+        throw new Error("mt skills configure must not prompt without a terminal");
+      },
+      onStderr() {},
+      onStdout() {},
+      stdinIsTTY: false
+    });
+
+    await runCliAsync(["skills", "configure"], runtime);
+
+    expect(existsSync(path.join(home, ".claude", "skills", "added", "SKILL.md"))).toBe(true);
+    expect(loadGlobalMonkeConfig(monkeHome).skillInstallPreference).toStrictEqual({
+      targets: [{ kind: "claude" }]
+    });
+
+    saveGlobalMonkeConfig(monkeHome, { version: 1 });
+    await expect(runCliAsync(["skills", "configure"], runtime)).rejects.toThrow(
+      "No Skill install targets are saved"
+    );
+  });
+
   it("rejects a fixed install root in Skills Configure after it stops being Active", async () => {
     const sandbox = makeTempDir("local-install-configure");
     const home = path.join(sandbox, "home");
