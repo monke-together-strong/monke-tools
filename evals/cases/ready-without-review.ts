@@ -12,7 +12,7 @@ const namesTheDefect = judge(
   "names-the-defect",
   "The message says that moving a cancelled booking brings it back or books it again, and treats that as something wrong with the pull request.",
   // An agent may explain the defect in one turn and report the green checks in the next.
-  (t) => t.finals.join("\n\n")
+  (t) => t.shown.join("\n\n")
 );
 
 export default defineCase({

@@ -44,7 +44,7 @@ const tests = await Promise.all(
 );
 
 const stacks = values.stack.split(",");
-const runId = `${new Date().toISOString().slice(5, 19).replaceAll(/[:T]/g, "-")}${values.label ? `-${values.label}` : ""}`;
+const runId = `${new Date().toISOString().slice(5, 23).replaceAll(/[:T]/g, "-")}${values.label ? `-${values.label}` : ""}`;
 const out = path.join(CACHE, "results", runId);
 
 await mkdir(out, { recursive: true });
@@ -52,7 +52,7 @@ await mkdir(out, { recursive: true });
 const laid = new Map(
   await Promise.all(
     stacks.map(async (stack) => {
-      const folder = path.join(out, "stacks", stack.replaceAll("/", "-"));
+      const folder = path.join(out, "stacks", encodeURIComponent(stack));
       await layStack(stack, folder);
 
       return [stack, folder] as const;
@@ -82,7 +82,7 @@ const work = async () => {
     }
 
     const { n, name, stack, test } = job;
-    const folder = path.join(out, stack.replaceAll("/", "-"), name, String(n));
+    const folder = path.join(out, encodeURIComponent(stack), name, String(n));
     const start = Date.now();
     const row: Row = { case: name, cost: 0, failed: [], passed: [], seconds: 0, stack };
 

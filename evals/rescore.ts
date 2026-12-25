@@ -14,7 +14,8 @@ const scoreRun = async (stack: string, name: string, run: string) => {
   const at = path.join(folder, stack, name, run);
   const score = JSON.parse((await read(path.join(at, "score.json"))) || "{}") as { error?: string };
 
-  if (score.error) {
+  // An interrupted run has no score.
+  if (score.error || !("passed" in score)) {
     return;
   }
 

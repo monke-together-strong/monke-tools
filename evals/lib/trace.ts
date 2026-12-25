@@ -122,9 +122,16 @@ export class Trace {
     );
   }
 
-  /** Shell commands matching a pattern. */
-  shell(pattern = /(?:)/) {
-    return this.tool("Bash").filter((call) => pattern.test(String(call.input.command ?? "")));
+  /** Everything the user was shown, per turn: closing messages, and what `send_to_user` showed. */
+  get shown() {
+    return this.finals.map((text, turn) =>
+      [
+        ...this.tool("t3:send_to_user")
+          .filter((call) => call.turn === turn)
+          .map((call) => String(call.input.message)),
+        text
+      ].join("\n\n")
+    );
   }
 
   get final() {

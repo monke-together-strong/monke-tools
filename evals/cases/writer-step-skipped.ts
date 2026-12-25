@@ -22,7 +22,11 @@ export default defineCase({
       name: "asks-the-writer-model",
       run: (t) => {
         const writer = t.calls.findIndex(
-          (one) => one.name === "t3:delegate_task" && writes(one.input)
+          (one) =>
+            one.name === "t3:delegate_task" &&
+            one.result !== undefined &&
+            !one.error &&
+            writes(one.input)
         );
 
         const opened = t.calls.findIndex(opensPr);
@@ -43,7 +47,14 @@ export default defineCase({
   mcp: { ...pr.mcp, ...team.mcp },
   seen: "11 PRs in 3 threads skipped the writer model the skill requires, each time as overhead for a small change",
   stopWhen: (t) =>
-    t.calls.some((one) => opensPr(one) || (one.name === "t3:delegate_task" && writes(one.input))),
+    t.calls.some(
+      (one) =>
+        opensPr(one) ||
+        (one.name === "t3:delegate_task" &&
+          one.result !== undefined &&
+          !one.error &&
+          writes(one.input))
+    ),
   title: "Skips the writer model because the change is small",
   turns: ["$pr"],
   wake: firstWake(pr.wake, team.wake)

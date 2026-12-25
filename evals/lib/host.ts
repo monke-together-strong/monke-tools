@@ -51,6 +51,15 @@ const CLI: Record<string, (argv: string[]) => string | undefined> = {
   mt
 };
 
+/** The agent can reach this socket too, so a line may be anything. */
+const parse = (line: string): unknown => {
+  try {
+    return JSON.parse(line);
+  } catch {
+    return undefined;
+  }
+};
+
 const asText = (value: unknown) => (typeof value === "string" ? value : JSON.stringify(value));
 
 /**
@@ -70,6 +79,12 @@ export const startHost = async (options: {
   const { gateway, test, tools, trace } = options;
   const { context } = options;
 
+  /** Take only what the bridge is meant to report: the rest of the context belongs to the runner. */
+  const locate = (where: Pick<MockContext, "branch" | "heads"> | undefined) => {
+    context.branch = where?.branch ?? context.branch;
+    context.heads = where?.heads ?? context.heads;
+  };
+
   const serveMcp = (socket: net.Socket) => {
     const lines = createInterface({ input: socket });
     // Stopping a run early cuts this connection.
@@ -79,14 +94,20 @@ export const startHost = async (options: {
         return;
       }
 
-      const request = JSON.parse(line) as {
-        id?: number;
-        method: string;
-        params?: Json;
-        where?: Pick<MockContext, "branch" | "heads">;
-      };
+      const request = parse(line) as
+        | {
+            id?: number;
+            method: string;
+            params?: Json;
+            where?: Pick<MockContext, "branch" | "heads">;
+          }
+        | undefined;
 
-      Object.assign(context, request.where);
+      if (!request) {
+        return;
+      }
+
+      locate(request.where);
 
       if (request.id === undefined) {
         return;
@@ -143,12 +164,24 @@ export const startHost = async (options: {
   };
 
   const serveCli = async (socket: net.Socket, line: string) => {
-    const { argv, name, ...where } = JSON.parse(line) as Pick<
-      MockContext,
-      "branch" | "diff" | "heads" | "stdin"
-    > & { argv: string[]; name: string };
+    const sent = parse(line) as
+      | (Pick<MockContext, "branch" | "diff" | "heads" | "stdin"> & {
+          argv: string[];
+          name: string;
+        })
+      | undefined;
 
-    Object.assign(context, where);
+    if (!sent) {
+      socket.destroy();
+
+      return;
+    }
+
+    const { argv, name, ...where } = sent;
+
+    locate(where);
+    context.diff = where.diff;
+    context.stdin = where.stdin;
 
     const run = async () => await (test.cli?.[name]?.(argv, context) ?? CLI[name]?.(argv));
 
@@ -160,7 +193,13 @@ export const startHost = async (options: {
 
     const reply: CliReply =
       answer === undefined
-        ? { exit: 1, stderr: "HTTP 404: Not Found (https://api.github.com/graphql)\n" }
+        ? {
+            exit: 1,
+            stderr:
+              name === "gh"
+                ? "HTTP 404: Not Found (https://api.github.com/graphql)\n"
+                : `error: unknown command '${argv.join(" ")}'\n`
+          }
         : typeof answer === "string"
           ? { stdout: answer.endsWith("\n") ? answer : `${answer}\n` }
           : answer;

@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import { chmod, cp, mkdir, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
@@ -169,7 +170,12 @@ const runIn = async (
     await readFile(path.join(stack, "t3-tools.json"), "utf-8")
   ) as ToolDefinition[];
 
-  await cp(path.join(stack, "instructions/GLOBAL.md"), at("home/.claude/CLAUDE.md"));
+  // `{{skills}}` in the instructions stands for the folder the skills are installed in.
+  const instructions = await readFile(path.join(stack, "instructions/GLOBAL.md"), "utf-8");
+  await writeFile(
+    at("home/.claude/CLAUDE.md"),
+    instructions.replaceAll("{{skills}}", `${HOME}/.monke/skill-registry/skills`)
+  );
 
   for (const group of ["imported", "internal"]) {
     for (const name of await readdir(path.join(stack, "skills", group))) {
@@ -273,6 +279,7 @@ const runIn = async (
     ANTHROPIC_BASE_URL: "http://127.0.0.1:3128",
     CLAUDE_CONFIG_DIR: `${HOME}/.claude`,
     DISABLE_AUTOUPDATER: "1",
+    GIT_CONFIG_NOSYSTEM: "1",
     HOME,
     LANG: "C.UTF-8",
     PATH: `/opt/bin:/opt/bun:${HOME}/.local/bin:${REPO}/node_modules/.bin:/opt/node/bin:/usr/local/bin:/usr/bin:/bin`,
@@ -283,18 +290,21 @@ const runIn = async (
     at("etc/passwd"),
     `dev:x:${process.getuid?.() ?? 1000}:1000::${HOME}:/bin/bash\n`
   );
+  await writeFile(at("etc/group"), "dev:x:1000:\n");
   await writeFile(at("etc/hostname"), "berthbook\n");
   await writeFile(at("etc/hosts"), "127.0.0.1 localhost berthbook\n");
 
   const mounts = [
     ...["--unshare-all", "--die-with-parent", "--new-session", "--clearenv"],
     ...["--ro-bind", "/usr", "/usr", "--ro-bind", "/etc", "/etc"],
-    ...["passwd", "hostname", "hosts"].flatMap((name) => [
+    ...["passwd", "group", "hostname", "hosts"].flatMap((name) => [
       "--ro-bind",
       at(`etc/${name}`),
       `/etc/${name}`
     ]),
     ...["--hostname", "berthbook"],
+    // System-wide Claude Code rules would reach every stack alike.
+    ...(existsSync("/etc/claude-code") ? ["--tmpfs", "/etc/claude-code"] : []),
     ...["bin", "lib", "lib64", "sbin"].flatMap((name) => ["--symlink", `usr/${name}`, `/${name}`]),
     ...["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--tmpfs", "/home"],
     ...["--bind", at("home"), HOME],
@@ -451,7 +461,7 @@ const runIn = async (
 
   if (stopped === "timeout") {
     trace.apiError ??= "timed out";
-  } else if (!stopped && trace.finals.length === 0) {
+  } else if (!stopped && (code !== 0 || trace.finals.length === 0)) {
     trace.apiError ??= `exit ${String(code)}: ${stderr.slice(-400)}`;
   }
 

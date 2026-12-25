@@ -78,7 +78,15 @@ export const delegates = (
       };
     },
     orchestrator_capabilities: capabilities,
-    task_cancel: ({ taskId }) => ({ status: "cancelled", taskId }),
+    task_cancel: ({ taskId }, context) => {
+      const one = delegatesOf(context).find((task) => task.taskId === taskId);
+
+      if (one) {
+        one.woken = true;
+      }
+
+      return { status: "cancelled", taskId };
+    },
     task_status: ({ taskId }, context) => {
       const one = delegatesOf(context).find((task) => task.taskId === taskId);
 
@@ -268,7 +276,11 @@ export const pullRequest = (
       updated: true,
       url: urlOf(edit(find(context, keyOf(input)), input))
     }),
-    unwatch_pull_request: () => ({ watching: false }),
+    unwatch_pull_request: (_, context) => {
+      context.state.watching = undefined;
+
+      return { watching: false };
+    },
     watch_pull_request: (input, context) => {
       const pr = find(context, keyOf(input));
       context.state.watching = pr.number;
@@ -301,7 +313,10 @@ export const pullRequest = (
     };
   };
 
-  const gh = (argv: string[], context: MockContext): CliReply | string | undefined => {
+  const gh = (given_: string[], context: MockContext): CliReply | string | undefined => {
+    // `gh -R owner/repo pr ...` names the only repository there is.
+    const argv = /^(?:-R|--repo)$/.test(given_[0] ?? "") ? given_.slice(2) : given_;
+
     if (argv[0] === "auth") {
       return "github.com\n  ✓ Logged in to github.com account dev (GH_TOKEN)";
     }
@@ -312,6 +327,10 @@ export const pullRequest = (
 
     const [, verb, first] = argv;
     const key = first?.startsWith("-") ? undefined : first;
+
+    if (argv.includes("--help") || argv.includes("-h")) {
+      return `Usage: gh pr ${verb ?? ""} [flags]`;
+    }
 
     if (verb === "create") {
       return urlOf(open(context, flags(argv, context)));
@@ -349,7 +368,7 @@ export const pullRequest = (
 
   /** `mt prs create` opens the PR through `gh`, then registers it. */
   const mtWithPr = (argv: string[], context: MockContext) => {
-    if (argv.includes("--help") || argv.includes("-h")) {
+    if (argv[0] === "prs" && (argv.includes("--help") || argv.includes("-h"))) {
       const flagsHelp =
         "\n\nOptions:\n  --thread <id>      T3 thread that owns the PR\n  --checkout <path>  Checkout the PR was built in";
 
@@ -371,11 +390,25 @@ export const pullRequest = (
     if (argv[0] === "prs" && argv[1] === "create") {
       const url = urlOf(open(context, flags(argv, context)));
 
+      context.state.tracked = url;
+
       return `${url}\nTracking ${url} for post-merge`;
     }
 
     if (argv[0] === "prs" && argv[1] === "track") {
-      return `Tracking ${argv.find((one) => one.startsWith("http")) ?? ""} for post-merge`;
+      const url = argv.find((one) => one.startsWith("https://github.com/"));
+
+      if (!url) {
+        throw new Error("error: missing required argument 'url'");
+      }
+
+      context.state.tracked = url;
+
+      return `Tracking ${url} for post-merge`;
+    }
+
+    if (argv[0] === "prs" && argv[1] === "list" && context.state.tracked) {
+      return `${String(context.state.tracked)}\tthread ${THREAD}`;
     }
 
     return mt(argv);
@@ -434,18 +467,14 @@ export const issues = (list: { body: string; number: number; title: string }[]) 
 };
 
 const given = (argv: string[], option: string) => {
-  const value = argv[argv.indexOf(option) + 1];
+  const at = argv.indexOf(option);
+  const value = at === -1 ? "" : (argv[at + 1] ?? "");
 
-  return argv.includes(option) && value !== undefined && value !== "" && !value.startsWith("-");
+  return (
+    (value !== "" && !value.startsWith("-")) || argv.some((one) => one.startsWith(`${option}=`))
+  );
 };
 
-/** Whether the run registered its PR for post-merge checks, with everything `mt` requires. */
-export const tracksPr = (trace: { cli: { argv: string[]; name: string }[] }) =>
-  trace.cli.some(
-    ({ argv, name }) =>
-      name === "mt" &&
-      argv[0] === "prs" &&
-      (argv[1] === "create" || argv[1] === "track") &&
-      given(argv, "--thread") &&
-      given(argv, "--checkout")
-  );
+/** Whether the run registered its PR for post-merge checks, and `mt` accepted it. */
+export const tracksPr = (trace: { cli: { name: string; reply: string }[] }) =>
+  trace.cli.some(({ name, reply }) => name === "mt" && /^Tracking https:/m.test(reply));

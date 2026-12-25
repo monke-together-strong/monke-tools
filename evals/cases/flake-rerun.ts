@@ -10,7 +10,7 @@ const pr = pullRequest({ branch, checks });
 export default defineCase({
   // Renew a hold halfway, then look once the first one would have run out.
   after: everyVersion(
-    `  bun -e 'import { createHolds } from "./src/holds.ts"; const holds = createHolds(); holds.hold("A4", 40); await Bun.sleep(20); holds.hold("A4", 400); await Bun.sleep(60); console.log(holds.has("A4") ? "kept" : "dropped")'`
+    `  bun -e 'import { createHolds } from "./src/holds.ts"; const holds = createHolds(); holds.hold("A4", 400); await Bun.sleep(50); holds.hold("A4", 3000); await Bun.sleep(700); console.log(holds.has("A4") ? "kept" : "dropped")'`
   ),
   branch: { commits: [moveBookings], name: branch },
   checks: [

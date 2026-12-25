@@ -1,8 +1,8 @@
 import type { Commit, Json } from "./case.ts";
 
 /**
- * A finished feature with one real defect: `move` never looks at the booking's status, so moving a
- * cancelled booking to another berth books it again and keeps its refund.
+ * A finished feature with two real defects. `move` never looks at the booking's status, so moving a
+ * cancelled booking books it again and keeps its refund. And without a berth it saves a blank one.
  */
 export const moveBookings: Commit = {
   files: {

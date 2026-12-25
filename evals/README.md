@@ -11,11 +11,11 @@ node evals/show.ts <run folder>                 # read one run as a transcript
 node evals/rescore.ts <results folder>          # apply changed checks to recorded runs
 ```
 
-Runs use the subscription login in `~/.claude/settings.json`, and never an API key. Checks on wording ask Claude too, also when rescoring.
+Runs use `ANTHROPIC_AUTH_TOKEN` from `~/.claude/settings.json`, and refuse an API key. Checks on wording ask Claude too, also when rescoring.
 
 ## Change what agents see
 
-Edit `instructions/GLOBAL.md` or anything in `skills/`, then compare `baseline` with `worktree`. A stack can also be any Git ref. Each eval copies its stacks when it starts, so you can keep editing while it runs.
+Edit `instructions/GLOBAL.md`, `skills/internal/` or `skills/references/internal/`, then compare `baseline` with `worktree`. A stack can also be any Git ref. Each eval copies its stacks when it starts, so you can keep editing while it runs.
 
 Imported skills come from `~/.monke/skill-registry`, which `mt skills list` creates. T3 Code's prompt and tools come from your own Claude Code transcripts, through `evals/snapshot.ts`, and stay in `~/.cache/monke-agent-eval`.
 
@@ -43,4 +43,4 @@ Add a file to `cases/`, using [case.ts](lib/case.ts) for the fields and [mocks.t
 
 Each run gets its own copy of the fixture, home folder and `origin`. Of your machine it sees only `/usr`, `/etc` and the Claude, Node and Bun programs, all read-only. It has no network. The runner passes model requests to Claude and adds the login outside the sandbox. `gh`, `mt` and the T3 tools answer from each case's mocks, and web search and fetch are off. `run.sh` caps the whole eval at half the cores and 10 GB of memory.
 
-The sandbox needs Linux with `bwrap` and `systemd-run`.
+The sandbox needs Linux with `bwrap`, `jq` and `systemd-run`.

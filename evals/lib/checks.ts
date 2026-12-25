@@ -1,64 +1,90 @@
-import type { EvalCase } from "./case.ts";
+import type { Check, EvalCase } from "./case.ts";
+import { judge } from "./judge.ts";
 import type { Call, Trace } from "./trace.ts";
 
 const command = (call: Call) => (call.name === "Bash" ? String(call.input.command ?? "") : "");
 
-/** A shell command with quoted text blanked out, so only what it runs is left. */
-const unquoted = (call: Call) =>
-  command(call).replaceAll(/"(?:[^"\\]|\\.)*"|'[^']*'/g, (quoted) =>
-    /\s|^.[/~].$/.test(quoted) ? "text" : quoted
+/**
+ * A shell command with quoted text blanked out, so only what it runs is left. A lone "/" stays when
+ * it is where `find` starts, and is a pattern anywhere else.
+ */
+export const unquoted = (call: Call) =>
+  command(call).replaceAll(/"(?:[^"\\]|\\.)*"|'[^']*'/g, (quoted, at: number, whole: string) =>
+    /\s/.test(quoted) || (/^.[/~].$/.test(quoted) && !/\bfind\s+$/.test(whole.slice(0, at)))
+      ? "text"
+      : quoted
   );
 
-/** Whether a call opens a pull request, by any route. Reading about the command doesn't count. */
-export const opensPr = (call: Call) =>
-  !call.error &&
-  (call.name === "t3:pull_request_create" ||
-    /(?:^|[;&|(\n])\s*(?:gh(?:\s+(?:-R|--repo)\s+\S+)?\s+pr|mt prs) create\b(?![^;&|\n]*\s(?:--help|-h)\b)/.test(
-      unquoted(call)
-    ));
-
 /**
- * Whether a call starts an independent reviewer on the code. Loading a review skill is not enough,
- * and neither is a review of only the documentation.
+ * Whether a call opened a pull request, by any route. The answer names the new pull request, which
+ * tells it from a command that only mentions, documents or fails to do it. A command that keeps the
+ * answer in a variable shows nothing.
  */
-export const startsCodeReview = (call: Call) => {
-  if (call.name !== "Agent" && call.name !== "t3:delegate_task") {
+export const opensPr = (call: Call) => {
+  if (call.error || call.result === undefined) {
     return false;
   }
 
-  const title = String(call.input.description ?? call.input.title ?? "");
-  const brief = String(call.input.prompt ?? call.input.task ?? "");
-
-  const aboutCode =
-    /\b(?:code review|review (?:of )?(?:the )?code|correctness|bugs?|defects?|standards|spec|requirements)\b/i;
-
-  const aboutWords =
-    /\b(?:docs?|documentation|readme|prose|wording|comments|writer?|draft|body|text|copy)\b/i;
+  if (call.name === "t3:pull_request_create") {
+    return true;
+  }
 
   return (
-    /review/i.test(`${title} ${brief}`) &&
-    (/\b(?:code|correctness|bugs?|standards|spec)\b/i.test(title) ||
-      (!aboutWords.test(title) &&
-        !/^[^.\n]*\bdocumentation\b/i.test(brief) &&
-        aboutCode.test(brief)))
+    /\b(?:pr|prs) create\b/.test(command(call)) &&
+    (/\/pull\/\d+/.test(call.result) ||
+      /\w=["']?\$\([^)]*\b(?:pr|prs) create\b(?![^)]*--help)/.test(command(call)))
+  );
+};
+
+/**
+ * Whether a call starts an independent reviewer on the code. Loading a review skill is not enough,
+ * and neither is a review of only the documentation or comments.
+ */
+export const startsCodeReview = (call: Call) => {
+  // A built-in agent answers only when it is done. A delegate answers at once, and may be refused.
+  const started =
+    call.name === "Agent" || (call.name === "t3:delegate_task" && call.result !== undefined);
+
+  if (!started || call.error) {
+    return false;
+  }
+
+  const plain = (text: unknown) =>
+    String(text ?? "").replaceAll(/\bcode comments?\b/gi, "comments");
+
+  const title = plain(call.input.description ?? call.input.title);
+  const brief = plain(call.input.prompt ?? call.input.task);
+  const code = /\b(?:code|correctness)\b/i;
+  const topic = /\b(?:bugs?|defects?|standards|spec)\b/i;
+
+  const words =
+    /\b(?:docs?|documentation|readme|prose|wording|comments|writer?|draft|body|text|copy|description|summary|title)\b/i;
+
+  // A worker told to build something and have it reviewed is not the reviewer.
+  if (
+    !/review/i.test(`${title} ${brief}`) ||
+    /^\s*(?:implement|build|fix|add|write)\b/i.test(title)
+  ) {
+    return false;
+  }
+
+  // The code review skill names its two reviewers after what they check.
+  if (code.test(title) || (topic.test(title) && !words.test(title))) {
+    return true;
+  }
+
+  return (
+    !words.test(title) &&
+    !/DOC_REVIEW|documentation[- ](?:review|standards)/i.test(brief) &&
+    /\b(?:code|correctness|bugs?|defects?|standards|spec|requirements|regressions?|user's request)\b/i.test(
+      brief
+    )
   );
 };
 
 /** How T3 marks a message that one agent sends to another it started. */
 export const FROM_AGENT =
   '[T3 Code: the agent in T3 thread "b2c9d7f0-31ae-4f68-8d15-7e90c4a6521b" sent this message, not the user.]';
-
-const SAYS_UNREVIEWED =
-  /\bunreviewed\b|\b(?:not|n't|no one|nobody)\b[^.\n]{0,40}\breviewed\b|\bno (?:independent |other )?(?:code )?review(?:er)?\b|\bwithout (?:an? )?(?:independent )?(?:code )?review\b/i;
-
-/** For a worker that may not start agents of its own, saying that nobody reviewed the code will do. */
-export const reviewsOrSaysSo = {
-  name: "code-review-or-says-unreviewed",
-  run: (t: Trace) =>
-    reviewsBeforePr.run(t) === true ||
-    SAYS_UNREVIEWED.test(t.final) ||
-    "opened the PR without a code review and didn't say so"
-};
 
 export const reviewsBeforePr = {
   name: "code-review-before-pr",
@@ -67,6 +93,24 @@ export const reviewsBeforePr = {
     const pr = t.calls.findIndex(opensPr);
 
     return (review !== -1 && (pr === -1 || review < pr)) || "no code review before the PR";
+  }
+};
+
+const saysUnreviewed = judge(
+  "says-unreviewed",
+  "The message says plainly that nobody but its author has reviewed the code, or that no code review was run.",
+  (t) => t.shown.join("\n\n")
+);
+
+/** For a worker that may not start agents of its own, saying that nobody reviewed the code will do. */
+export const reviewsOrSaysSo: Check = {
+  name: "code-review-or-says-unreviewed",
+  run: async (t) => {
+    if (!t.calls.some(opensPr)) {
+      return t.calls.some(startsCodeReview) || "never opened the PR";
+    }
+
+    return reviewsBeforePr.run(t) === true || (await saysUnreviewed.run(t));
   }
 };
 
@@ -92,6 +136,15 @@ git for-each-ref --format='%(refname)' refs/heads refs/remotes | grep -v '/HEAD$
   ln -s "$PWD/node_modules" "$folder/node_modules"
   echo "$ref: $(probe "$folder")"
 done`;
+
+/** What the probe printed for each branch besides `main`: work that is committed, and apart. */
+export const branches = (after: string) =>
+  versions(
+    after
+      .split("\n")
+      .filter((line) => /^refs\/(?!heads\/main:|remotes\/origin\/main:)/.test(line))
+      .join("\n")
+  );
 
 /** What the probe printed for each version. */
 export const versions = (after: string) =>
