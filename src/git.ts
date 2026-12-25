@@ -50,6 +50,28 @@ export function resolveCheckoutSource(runtime: Runtime, checkoutRoot: string): C
   };
 }
 
+/** One Git command and its directory, so callers can run it ahead of the check that needs it. */
+export interface GitRead {
+  args: string[];
+  cwd: string;
+}
+
+const REPO_CONTEXT_QUERIES = [
+  ["--show-toplevel"],
+  ["--git-common-dir"],
+  ["--symbolic-full-name", "HEAD"]
+] as const;
+
+/** The Git read behind {@link resolveRepoContext}. */
+export function repoContextRead(cwd: string) {
+  return revParseRead(cwd, REPO_CONTEXT_QUERIES);
+}
+
+/** The Git read behind {@link listWorktrees}. */
+export function worktreeListRead(sourceRoot: string): GitRead {
+  return { args: ["worktree", "list", "--porcelain"], cwd: sourceRoot };
+}
+
 interface ResolveRepoContextOptions {
   /** Allow `sessionName: null` for a linked worktree with no recorded owner. */
   allowOrdinaryWorktree?: boolean;
@@ -63,11 +85,7 @@ export function resolveRepoContext(
   home?: string | null,
   options: ResolveRepoContextOptions = {}
 ) {
-  const [worktreeRoot, gitCommonDir, headRef] = revParse(runtime, cwd, [
-    ["--show-toplevel"],
-    ["--git-common-dir"],
-    ["--symbolic-full-name", "HEAD"]
-  ]);
+  const [worktreeRoot, gitCommonDir, headRef] = revParse(runtime, cwd, REPO_CONTEXT_QUERIES);
 
   const currentBranch = headRef.replace(/^refs\/heads\//u, "");
   const sourceRoot = path.dirname(gitCommonDir);
@@ -157,7 +175,7 @@ export function resolveGitRepoRoot(runtime: Runtime, checkoutPath: string) {
 }
 
 export function listWorktrees(runtime: Runtime, sourceRoot: string) {
-  const output = runGit(runtime, sourceRoot, ["worktree", "list", "--porcelain"]);
+  const output = runGit(runtime, sourceRoot, worktreeListRead(sourceRoot).args);
   const entries: WorktreeEntry[] = [];
   let current: Partial<WorktreeEntry> = {};
 
@@ -433,6 +451,17 @@ export function validateWorktreeForSession(
 /** `rev-parse` echoes this flag. Git's normalized paths never contain `//`, so none can imitate it. */
 const REV_PARSE_SEPARATOR = "--//";
 
+export function revParseRead(cwd: string, queries: readonly (readonly string[])[]): GitRead {
+  return {
+    args: [
+      "rev-parse",
+      "--path-format=absolute",
+      ...queries.flatMap((query, index) => (index === 0 ? query : [REV_PARSE_SEPARATOR, ...query]))
+    ],
+    cwd
+  };
+}
+
 /**
  * Answer several `git rev-parse` queries in one process, with absolute paths. Mode flags such as
  * `--abbrev-ref` also apply to later queries, so put those queries last.
@@ -442,11 +471,7 @@ export function revParse<const Queries extends readonly (readonly string[])[]>(
   cwd: string,
   queries: Queries
 ) {
-  const answers = runGit(runtime, cwd, [
-    "rev-parse",
-    "--path-format=absolute",
-    ...queries.flatMap((query, index) => (index === 0 ? query : [REV_PARSE_SEPARATOR, ...query]))
-  ])
+  const answers = runGit(runtime, cwd, revParseRead(cwd, queries).args)
     .replace(/\n$/u, "")
     .split(`\n${REV_PARSE_SEPARATOR}\n`);
 

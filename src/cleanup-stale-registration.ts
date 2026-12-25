@@ -1,7 +1,7 @@
 import { lstatSync, readFileSync, readdirSync, realpathSync } from "node:fs";
 import path from "node:path";
 
-import { readOnlyCleanupRuntime } from "./cleanup-eligibility.ts";
+import { readOnlyCleanupRuntime } from "./cleanup-reads.ts";
 import { MonkeError } from "./errors.ts";
 import { listWorktrees } from "./git.ts";
 import { samePath } from "./path-identity.ts";

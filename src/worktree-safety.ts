@@ -3,7 +3,7 @@ import path from "node:path";
 
 import { errorMessage, MonkeError, ThrownValueSchema } from "./errors.ts";
 import { listWorktrees, resolveRepoContext } from "./git.ts";
-import type { WorktreeEntry } from "./git.ts";
+import type { GitRead, WorktreeEntry } from "./git.ts";
 import { containsPath, samePath, worktreePathsOverlap } from "./path-identity.ts";
 import type { Runtime } from "./types.ts";
 
@@ -171,12 +171,15 @@ function assertCleanWorktree(runtime: Runtime, worktreePath: string) {
   }
 }
 
+/** The first Git read behind {@link hasHiddenWorktreeIndexEntries}. */
+export function indexEntriesRead(worktreePath: string): GitRead {
+  return { args: ["ls-files", "-v", "--stage", "-z"], cwd: worktreePath };
+}
+
 /** Status cannot prove cleanliness for assume-unchanged or skip-worktree entries. */
 export function hasHiddenWorktreeIndexEntries(runtime: Runtime, worktreePath: string) {
   const entries = runtime
-    .exec("git", ["ls-files", "-v", "--stage", "-z"], {
-      cwd: worktreePath
-    })
+    .exec("git", indexEntriesRead(worktreePath).args, { cwd: worktreePath })
     .stdout.split("\0");
 
   if (entries.some((entry) => /^[a-zS] /u.test(entry))) {

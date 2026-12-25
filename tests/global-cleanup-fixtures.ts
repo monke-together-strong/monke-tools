@@ -155,7 +155,13 @@ export function fixture() {
     }
   });
 
-  runtime.execAsync = async (command, args) => {
+  const { execAsync } = runtime;
+
+  runtime.execAsync = async (command, args, options) => {
+    if (command === "git") {
+      return await execAsync(command, args, options);
+    }
+
     expect(command).toBe("gh");
     const endpoint = args?.[1] ?? "";
     const name = endpoint.includes("owner/dependency") ? "dependency" : "root";

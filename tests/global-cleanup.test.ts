@@ -49,6 +49,52 @@ describe("global Session cleanup execution and process safety", () => {
     expect(retry.report.sessions[0]?.outcome).toBe("cleaned");
   }, 30_000);
 
+  it.each(["while Git reads it", "after every concurrent read"])(
+    "keeps a finished Session whose checkout gains work %s",
+    async (moment) => {
+      const f = fixture();
+      const [member] = f.addSession("feature/late").repos;
+      ok(member);
+      const { exec, execAsync } = f.runtime;
+      let arrived = false;
+
+      const addWork = () => {
+        if (!arrived) {
+          arrived = true;
+          write(member.worktreePath, "late.txt", "late work\n");
+        }
+      };
+
+      if (moment === "while Git reads it") {
+        f.runtime.execAsync = async (command, args, options) => {
+          const result = await execAsync(command, args, options);
+
+          if (command === "git" && options?.cwd === member.worktreePath) {
+            addWork();
+          }
+
+          return result;
+        };
+      } else {
+        // Inspection reads concurrently, so the first synchronous read belongs to the removal checks.
+        f.runtime.exec = (command, args, options) => {
+          if (command === "git" && options?.cwd === member.worktreePath) {
+            addWork();
+          }
+
+          return exec(command, args, options);
+        };
+      }
+
+      const result = await f.run();
+      expect(arrived).toBe(true);
+      expect(result.report.sessions[0]?.outcome).toBe("skipped");
+      expect(result.report.summary.removedWorktrees).toBe(0);
+      expect(readFileSync(path.join(member.worktreePath, "late.txt"), "utf-8")).toBe("late work\n");
+    },
+    30_000
+  );
+
   it("stops the Session and preserves a member's new work when the member changes after another removal", async () => {
     const f = fixture();
     const state = f.addSession("feature/race");
