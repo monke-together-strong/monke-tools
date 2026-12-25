@@ -7,6 +7,7 @@ import { parseArgs } from "node:util";
 export const CODE_RABBIT_SOURCE_ROOT = "skills/references";
 
 export const CODE_RABBIT_SYNC_INPUTS = new Set([
+  ".github/actions/setup-mainline/action.yml",
   ".github/workflows/sync-coderabbit.yaml",
   "bun.lock",
   "config/coderabbit/sources.yaml",
@@ -73,8 +74,7 @@ function runPreflightCli() {
     args: process.argv.slice(2),
     options: {
       after: { type: "string" },
-      before: { default: "", type: "string" },
-      "repo-root": { default: process.cwd(), type: "string" }
+      before: { default: "", type: "string" }
     }
   });
 
@@ -82,7 +82,7 @@ function runPreflightCli() {
     throw new Error("Missing required option: --after <sha>");
   }
 
-  const changedPaths = listChangedPaths(values["repo-root"], values.before, values.after);
+  const changedPaths = listChangedPaths(process.cwd(), values.before, values.after);
   process.stdout.write(`${String(mayAffectCodeRabbitSync(changedPaths))}\n`);
 }
 

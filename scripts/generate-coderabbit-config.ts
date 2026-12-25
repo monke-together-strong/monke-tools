@@ -12,11 +12,9 @@ import {
   array as arraySchema,
   looseObject,
   number as numberSchema,
-  object,
   strictObject,
   string as stringSchema
 } from "zod";
-import type { output } from "zod";
 
 import { configureCliParser, reportCliFailure } from "../src/cli-errors.ts";
 import { errorMessage, MonkeError, ThrownValueSchema } from "../src/errors.ts";
@@ -31,16 +29,6 @@ const ROOT_DOCUMENT = path.join(SOURCE_ROOT, "internal", "CODING_STANDARDS.md");
 const SOURCES_PATH = path.join("config", "coderabbit", "sources.yaml");
 const TEMPLATE_PATH = path.join("config", "coderabbit", "template.yaml");
 const MAX_INSTRUCTION_CHARACTERS = 20_000;
-
-const RenderOptionsSchema = object({
-  repoRoot: stringSchema(),
-  sourceCommit: stringSchema()
-});
-
-const RelevanceOptionsSchema = object({
-  changedPaths: arraySchema(stringSchema()),
-  sources: arraySchema(stringSchema())
-});
 
 const CodeRabbitTemplateSchema = looseObject({
   reviews: looseObject({
@@ -64,7 +52,7 @@ const SourceManifestSchema = strictObject({
   )
 });
 
-function isCodeRabbitSyncRelevant(options: output<typeof RelevanceOptionsSchema>) {
+function isCodeRabbitSyncRelevant(options: { changedPaths: string[]; sources: string[] }) {
   const sources = new Set(options.sources);
 
   return options.changedPaths.some(
@@ -80,7 +68,7 @@ function listChangedPaths(repoRoot: string, before: string, after: string) {
   }
 }
 
-function renderCodeRabbitConfig(options: output<typeof RenderOptionsSchema>) {
+function renderCodeRabbitConfig(options: { repoRoot: string; sourceCommit: string }) {
   const documents = [
     ...readLinkedDocuments(options.repoRoot),
     ...readConfiguredExcerpts(options.repoRoot)
@@ -305,10 +293,9 @@ async function runCodeRabbitConfigGenerator() {
     .description("Write the YAML configuration and print its source paths")
     .requiredOption("--output <path>", "Generated YAML destination")
     .requiredOption("--source-commit <sha>", "monke-tools source commit")
-    .option("--repo-root <path>", "monke-tools checkout", process.cwd())
     .action((options) => {
       const rendered = renderCodeRabbitConfig({
-        repoRoot: options.repoRoot,
+        repoRoot: process.cwd(),
         sourceCommit: options.sourceCommit
       });
 
@@ -322,14 +309,15 @@ async function runCodeRabbitConfigGenerator() {
     .description("Print true if the push affects CodeRabbit configuration, otherwise false")
     .requiredOption("--before <sha>", "commit before the push")
     .requiredOption("--after <sha>", "commit after the push")
-    .option("--repo-root <path>", "monke-tools checkout", process.cwd())
     .action((options) => {
+      const repoRoot = process.cwd();
+
       const rendered = renderCodeRabbitConfig({
-        repoRoot: options.repoRoot,
+        repoRoot,
         sourceCommit: options.after
       });
 
-      const changedPaths = listChangedPaths(options.repoRoot, options.before, options.after);
+      const changedPaths = listChangedPaths(repoRoot, options.before, options.after);
 
       const relevant = isCodeRabbitSyncRelevant({
         changedPaths,

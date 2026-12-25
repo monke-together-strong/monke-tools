@@ -365,19 +365,8 @@ reviews:
 
     function relevance(before: string, after: string) {
       const result = Bun.spawnSync(
-        [
-          process.execPath,
-          "run",
-          generator,
-          "relevant",
-          "--repo-root",
-          repoRoot,
-          "--before",
-          before,
-          "--after",
-          after
-        ],
-        { cwd: import.meta.dirname }
+        [process.execPath, "run", generator, "relevant", "--before", before, "--after", after],
+        { cwd: repoRoot }
       );
 
       expect(result.exitCode).toBe(0);
