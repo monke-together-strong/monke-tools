@@ -1578,6 +1578,55 @@ fi
     }
   );
 
+  it("reports added skills whose names contain risk table column names", async () => {
+    const { bin, messages, runtime, sandbox } = repoFixture();
+    const names = ["GenUI", "SnykGuide", "SocketGuide", "plain"];
+
+    const publisher = createRepo(
+      path.join(sandbox, "column-names"),
+      Object.fromEntries(
+        names.map((name) => [
+          `skills/${name.toLowerCase()}/SKILL.md`,
+          `---\nname: ${name}\ndescription: Public.\n---\nGuidance.\n`
+        ])
+      )
+    );
+
+    // Matches the table layout that skills@1.7.0 prints.
+    const table = [
+      ["", "Gen", "Socket", "Snyk"],
+      ...names.map((name) => [name, "Safe", "2 alerts", "High Risk"])
+    ].map(
+      ([name = "", gen = "", socket = "", snyk = ""]) =>
+        `│  ${name.padEnd(13)}${gen.padEnd(18)}${socket.padEnd(18)}${snyk.padEnd(9)}  │`
+    );
+
+    writeExecutable(
+      path.join(bin, "npx"),
+      `#!/bin/sh
+set -eu
+cat <<'OUT'
+◇  Security Risk Assessments ─╮
+${table.join("\n")}
+│  Details: https://skills.sh/owner/GenTools  │
+◇  Installation complete
+OUT
+mkdir -p .agents/skills
+cp -R "$4/skills/"* .agents/skills/
+`
+    );
+    await runCliAsync(["skills", "add", `${publisher}#HEAD`, "--repo"], runtime);
+    const output = stripVTControlCharacters(messages.join(""));
+
+    expect(
+      [...output.matchAll(/(?<name>\S+) +Safe +2 alerts +High Risk/gu)].map(
+        ({ groups }) => groups?.name
+      )
+    ).toStrictEqual(names);
+    expect(output.match(/Gen +Socket +Snyk/gu)).toHaveLength(1);
+    expect(output).toContain("Details: https://skills.sh/owner/GenTools");
+  });
+
   it.each([
     { assessed: true, selection: "public" },
     { assessed: true, selection: "internal" },
