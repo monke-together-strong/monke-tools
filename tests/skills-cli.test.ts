@@ -48,6 +48,33 @@ function skillsEnvironment(osHome: string, monkeHome: string) {
 }
 
 describe("skills CLI", () => {
+  it("writes the full path of the installed skills into the global instructions", async () => {
+    const sandbox = makeTempDir("skills-instruction-paths");
+    const monkeHome = path.join(sandbox, "monke-home");
+    const osHome = path.join(sandbox, "home");
+    const sourceCheckout = path.join(sandbox, "source$&copy");
+    const guide = "references/internal/TESTING_STANDARDS.md";
+    writeSkillSource(sourceCheckout, `Follow \`{{skills}}/${guide}\`.\n`);
+    write(sourceCheckout, `skills/${guide}`, "# Testing standards\n");
+    selectActiveLocalInstall(monkeHome, sourceCheckout);
+
+    await runCliAsync(
+      ["skills", "configure"],
+      createTestRuntime({
+        cwd: sandbox,
+        env: skillsEnvironment(osHome, monkeHome),
+        multiSelectValues: [["codex"]],
+        onStderr() {},
+        onStdout() {}
+      })
+    );
+
+    const installed = readFileSync(path.join(osHome, ".codex", "AGENTS.md"), "utf-8");
+    const written = /`(?<guide>[^`]+)`/u.exec(installed)?.groups?.guide ?? "";
+
+    expect(readFileSync(written, "utf-8")).toBe("# Testing standards\n");
+  });
+
   it("carries local sources and invocation policy into the new projection on target reconfiguration", async () => {
     const sandbox = makeTempDir("skills-configure-local-sources");
     const monkeHome = path.join(sandbox, "monke-home");
