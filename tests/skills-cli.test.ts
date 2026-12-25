@@ -314,49 +314,6 @@ describe("skills CLI", () => {
     }
   );
 
-  it("adopts only a whole-file Codex instructions match during a Local install", async () => {
-    const sandbox = makeTempDir("skills-local-install-instructions-adopt");
-    const sourceCheckout = path.join(sandbox, "source");
-    writeSkillSource(sourceCheckout);
-
-    const exactHome = path.join(sandbox, "exact-home");
-    const exactMonkeHome = path.join(sandbox, "exact-monke-home");
-    write(exactHome, ".codex/AGENTS.md", "Team baseline.\n");
-    selectActiveLocalInstall(exactMonkeHome, sourceCheckout);
-    await runInstallSkillsLocked(
-      createTestRuntime({
-        cwd: sandbox,
-        env: skillsEnvironment(exactHome, exactMonkeHome),
-        onStderr() {},
-        onStdout() {}
-      }),
-      sourceCheckout,
-      { builtInTargetKinds: ["codex"] }
-    );
-
-    const managed = managedInstructions("Team baseline.\n");
-    expect(readFileSync(path.join(exactHome, ".codex", "AGENTS.md"), "utf-8")).toBe(managed);
-
-    const partialHome = path.join(sandbox, "partial-home");
-    const partialMonkeHome = path.join(sandbox, "partial-monke-home");
-    write(partialHome, ".codex/AGENTS.md", "Team baseline.\nPersonal addition.\n");
-    selectActiveLocalInstall(partialMonkeHome, sourceCheckout);
-    await runInstallSkillsLocked(
-      createTestRuntime({
-        cwd: sandbox,
-        env: skillsEnvironment(partialHome, partialMonkeHome),
-        onStderr() {},
-        onStdout() {}
-      }),
-      sourceCheckout,
-      { builtInTargetKinds: ["codex"] }
-    );
-    const partialManaged = managedInstructions("Team baseline.\n");
-    expect(readFileSync(path.join(partialHome, ".codex", "AGENTS.md"), "utf-8")).toBe(
-      `Team baseline.\nPersonal addition.\n${partialManaged}`
-    );
-  });
-
   it("preserves matching Claude instructions after deselection", async () => {
     const sandbox = makeTempDir("skills-local-install-matching-claude");
     const monkeHome = path.join(sandbox, "monke-home");

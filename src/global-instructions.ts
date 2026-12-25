@@ -101,7 +101,7 @@ function prepareGlobalInstructions(
 
   return {
     filePath,
-    nextContent: reconcileManagedInstructions(existingContent, body, target.kind === "codex")
+    nextContent: reconcileManagedInstructions(existingContent, body)
   };
 }
 
@@ -160,15 +160,7 @@ function prepareGlobalInstructionsRemoval(
   };
 }
 
-function reconcileManagedInstructions(
-  existingContent: string,
-  body: string,
-  adoptWholeFileMatch: boolean
-) {
-  if (adoptWholeFileMatch && existingContent === body) {
-    return renderManagedInstructions(body);
-  }
-
+function reconcileManagedInstructions(existingContent: string, body: string) {
   const markers = findManagedInstructionMarkers(existingContent);
 
   if (markers === null) {
