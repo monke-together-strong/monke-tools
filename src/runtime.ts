@@ -78,6 +78,7 @@ export function createRuntime(options: RuntimeOptions = {}): Runtime {
   // oxlint-disable-next-line node/no-process-env -- This adapter centralizes access to the process environment.
   const runtimeEnv = { ...process.env, ...options.env };
   const runtimeCwd = options.cwd ?? process.cwd();
+  let launchedGit: string | undefined;
 
   return {
     architecture: process.arch,
@@ -87,7 +88,14 @@ export function createRuntime(options: RuntimeOptions = {}): Runtime {
       return executeCommand(runtimeEnv, runtimeCwd, command, args, execOptions);
     },
     execAsync(command: string, args: string[] = [], execOptions?: ExecOptions) {
-      return executeCommandAsync(runtimeEnv, runtimeCwd, command, args, execOptions);
+      let executable = command;
+
+      if (command === "git" && execOptions?.skipGitLauncher) {
+        launchedGit ??= findLaunchedGit(runtimeEnv);
+        executable = launchedGit;
+      }
+
+      return executeCommandAsync(runtimeEnv, runtimeCwd, command, args, execOptions, executable);
     },
     async multiSelect(prompt) {
       const selected = await autocompleteMultiselect({
@@ -129,6 +137,33 @@ export function createRuntime(options: RuntimeOptions = {}): Runtime {
       process.stdout.write(text);
     }
   };
+}
+
+const APPLE_GIT_LAUNCHER = "/usr/bin/git";
+
+/**
+ * Ask Apple's launcher which git it starts, so DEVELOPER_DIR, xcode-select, and license checks
+ * still apply. Any other git, or any failure, keeps plain `git`, which reports its own error.
+ */
+function findLaunchedGit(env: Record<string, string | undefined>) {
+  if (
+    process.platform !== "darwin" ||
+    env.GIT_EXEC_PATH !== undefined ||
+    findExecutable("git", env) !== APPLE_GIT_LAUNCHER
+  ) {
+    return "git";
+  }
+
+  const result = executeCommand(env, "/", APPLE_GIT_LAUNCHER, ["--exec-path"], {
+    allowFailure: true,
+    timeoutSeconds: 10
+  });
+
+  const executable = path.join(result.stdout.trim(), "git");
+
+  return result.exitCode === 0 && path.isAbsolute(executable) && existsSync(executable)
+    ? executable
+    : "git";
 }
 
 function createGitHubReleaseDistribution(
@@ -250,7 +285,8 @@ function executeCommandAsync(
   runtimeCwd: string,
   command: string,
   args: string[],
-  options: ExecOptions | undefined
+  options: ExecOptions | undefined,
+  executable: string
 ): Promise<ExecResult> {
   if (forwardedTerminationSignal !== undefined) {
     return Promise.reject(
@@ -278,7 +314,7 @@ function executeCommandAsync(
 
     try {
       child = Bun.spawn({
-        cmd: [command, ...args],
+        cmd: [executable, ...args],
         cwd: options?.cwd ?? runtimeCwd,
         detached: process.platform !== "win32",
         env: childEnv,

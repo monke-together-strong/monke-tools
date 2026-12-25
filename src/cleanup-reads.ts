@@ -10,6 +10,15 @@ type ReadOutcome = { ok: true; result: ExecResult } | { error: unknown; ok: fals
 const MAX_CONCURRENT_GIT_READS = 8;
 const limitGitReads = pLimit(MAX_CONCURRENT_GIT_READS);
 
+/** Git subcommands whose reads never run user commands. `status` can run a clean filter. */
+const WITHOUT_USER_COMMANDS = new Set([
+  "ls-files",
+  "merge-base",
+  "remote",
+  "rev-parse",
+  "worktree"
+]);
+
 function readKey(command: string, args: string[] | undefined, options: ExecOptions | undefined) {
   return JSON.stringify([command, args, options?.cwd, options?.allowFailure === true]);
 }
@@ -24,7 +33,10 @@ export function readOnlyCleanupRuntime(runtime: Runtime): Runtime {
     execAsync(command, args, options) {
       return command === "git"
         ? limitGitReads(() =>
-            runtime.execAsync(command, readOnlyArgs(command, args), readOnlyOptions(options))
+            runtime.execAsync(command, readOnlyArgs(command, args), {
+              ...readOnlyOptions(options),
+              skipGitLauncher: WITHOUT_USER_COMMANDS.has(args?.[0] ?? "")
+            })
           )
         : runtime.execAsync(command, args, options);
     }

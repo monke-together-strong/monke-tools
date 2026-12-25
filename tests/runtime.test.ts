@@ -41,6 +41,26 @@ describe(findExecutable, () => {
 });
 
 describe("runtime", () => {
+  it("keeps the git that PATH selects when a read skips Apple's launcher", async () => {
+    const bin = makeTempDir("runtime-path-git");
+    writeExecutable(path.join(bin, "git"), "#!/bin/sh\necho selected\n");
+    const runtime = createRuntime({ env: { PATH: `${bin}${path.delimiter}/usr/bin:/bin` } });
+
+    const result = await runtime.execAsync("git", ["--version"], { skipGitLauncher: true });
+    expect(result.stdout).toBe("selected\n");
+  });
+
+  it.runIf(process.platform === "darwin")(
+    "reports Apple's launcher error when it cannot find developer tools",
+    async () => {
+      const env = { DEVELOPER_DIR: "/missing", PATH: "/usr/bin:/bin" };
+
+      await expect(
+        createRuntime({ env }).execAsync("git", ["--version"], { skipGitLauncher: true })
+      ).rejects.toThrow(/^Command failed: git --version\nxcrun: error: .*\/missing/u);
+    }
+  );
+
   it("prints prompts and preserves UTF-8 in interactive lines across CRLF and final EOF", () => {
     const runtimeUrl = new URL("../src/runtime.ts", import.meta.url).href;
 
