@@ -156,12 +156,12 @@ interface ModuleBindings {
 }
 
 function collectModuleBindings(
-  program: ESTree.Program,
+  { sourceCode }: RuleContext,
   isTargetModule: (source: string) => boolean
 ): ModuleBindings {
   const bindings: ModuleBindings = { named: new Map(), namespaces: new Set() };
 
-  for (const statement of program.body) {
+  for (const statement of sourceCode.ast.body) {
     if (!is(statement, "ImportDeclaration")) {
       continue;
     }
@@ -221,7 +221,7 @@ function resolveImportedCallee(callee: AstNode, bindings: ModuleBindings): strin
 
 const noRawTempDir: Rule = {
   create(context) {
-    let fsBindings: ModuleBindings = { named: new Map(), namespaces: new Set() };
+    const fsBindings = collectModuleBindings(context, (source) => FS_MODULES.has(source));
 
     return {
       CallExpression(node) {
@@ -245,9 +245,6 @@ const noRawTempDir: Rule = {
             node
           });
         }
-      },
-      Program(node) {
-        fsBindings = collectModuleBindings(node, (source) => FS_MODULES.has(source));
       }
     };
   },
@@ -262,18 +259,13 @@ const noRawTempDir: Rule = {
 
 /** Project helpers named in the rule's `functions` option, matched by name wherever they come from. */
 function readExtraDisposableFunctions(options: readonly unknown[]): Set<string> {
-  const names = new Set<string>();
   const [first] = options;
 
-  if (first instanceof Object && "functions" in first && Array.isArray(first.functions)) {
-    for (const name of first.functions) {
-      if (isString(name)) {
-        names.add(name);
-      }
-    }
-  }
-
-  return names;
+  return new Set(
+    first instanceof Object && "functions" in first && Array.isArray(first.functions)
+      ? first.functions.filter(isString)
+      : []
+  );
 }
 
 function calleeName(callee: AstNode): string | undefined {
@@ -347,12 +339,13 @@ function isOwnedDisposable(call: CallExpression): boolean {
 
 const requireDisposableUsing: Rule = {
   create(context) {
-    const extra = readExtraDisposableFunctions(context.options);
-
-    let bindings: DisposableBindings = {
-      extra,
-      fs: { named: new Map(), namespaces: new Set() },
-      kit: { named: new Map(), namespaces: new Set() }
+    const bindings: DisposableBindings = {
+      extra: readExtraDisposableFunctions(context.options),
+      fs: collectModuleBindings(context, (source) => FS_MODULES.has(source)),
+      kit: collectModuleBindings(
+        context,
+        (source) => source === KIT_MODULE || source.startsWith(`${KIT_MODULE}/`)
+      )
     };
 
     return {
@@ -367,16 +360,6 @@ const requireDisposableUsing: Rule = {
           message: `Return \`${name}(...)\` from a helper or take ownership of its result. Await any promise first. For async disposal, use \`await using\` or \`AsyncDisposableStack.use\`. For sync disposal, use \`using\` or \`DisposableStack.use\`.`,
           node
         });
-      },
-      Program(node) {
-        bindings = {
-          extra,
-          fs: collectModuleBindings(node, (source) => FS_MODULES.has(source)),
-          kit: collectModuleBindings(
-            node,
-            (source) => source === KIT_MODULE || source.startsWith(`${KIT_MODULE}/`)
-          )
-        };
       }
     };
   },
@@ -430,31 +413,26 @@ function isRecognizedSpawnCall(
   return name !== undefined && SPAWN_FUNCTIONS.has(name);
 }
 
-function findDetachedProperty(node: CallExpression): NodeOf<"Property"> | undefined {
-  for (const argument of node.arguments) {
-    if (!is(argument, "ObjectExpression")) {
-      continue;
-    }
-
-    for (const property of argument.properties) {
-      if (
-        is(property, "Property") &&
-        !(property.computed && !is(property.key, "Literal")) &&
-        staticName(property.key) === "detached" &&
-        !(is(property.value, "Literal") && property.value.value === false)
-      ) {
-        return property;
-      }
-    }
-  }
-
-  return undefined;
+function hasDetachedOption(node: CallExpression): boolean {
+  return node.arguments.some(
+    (argument) =>
+      is(argument, "ObjectExpression") &&
+      argument.properties.some(
+        (property) =>
+          is(property, "Property") &&
+          staticKeyName(property) === "detached" &&
+          !(is(property.value, "Literal") && property.value.value === false)
+      )
+  );
 }
 
 const noRawDetachedSpawn: Rule = {
   create(context) {
-    let childProcessBindings: ModuleBindings = { named: new Map(), namespaces: new Set() };
-    let crossSpawnBindings: ModuleBindings = { named: new Map(), namespaces: new Set() };
+    const childProcessBindings = collectModuleBindings(context, (source) =>
+      CHILD_PROCESS_MODULES.has(source)
+    );
+
+    const crossSpawnBindings = collectModuleBindings(context, (source) => source === "cross-spawn");
 
     return {
       CallExpression(node) {
@@ -462,7 +440,7 @@ const noRawDetachedSpawn: Rule = {
           return;
         }
 
-        if (findDetachedProperty(node) !== undefined) {
+        if (hasDetachedOption(node)) {
           // Report the call, not the property, so a suppression above a multi-line call applies.
           context.report({
             message:
@@ -470,12 +448,6 @@ const noRawDetachedSpawn: Rule = {
             node
           });
         }
-      },
-      Program(node) {
-        childProcessBindings = collectModuleBindings(node, (source) =>
-          CHILD_PROCESS_MODULES.has(source)
-        );
-        crossSpawnBindings = collectModuleBindings(node, (source) => source === "cross-spawn");
       }
     };
   },
@@ -661,13 +633,7 @@ const noTestHooksInProduction: Rule = {
 function readMaxSleepMs(options: readonly unknown[]): number {
   const [first] = options;
 
-  if (
-    first instanceof Object &&
-    "maxMs" in first &&
-    isNumber(first.maxMs) &&
-    Number.isFinite(first.maxMs) &&
-    first.maxMs >= 0
-  ) {
+  if (first instanceof Object && "maxMs" in first && isNumber(first.maxMs)) {
     return first.maxMs;
   }
 
@@ -843,12 +809,10 @@ function evaluateBinaryNumber(operator: string, left: number, right: number): nu
 }
 
 function evaluateIdentifierNumber(
-  name: string,
-  contextNode: AstNode,
-  cache: Map<VariableDeclarator, number | undefined>,
-  visiting: Set<VariableDeclarator>
+  node: NodeOf<"Identifier">,
+  cache: Map<VariableDeclarator, number | undefined>
 ): number | undefined {
-  const declarator = resolveConstDeclarator(name, contextNode);
+  const declarator = resolveConstDeclarator(node.name, node);
 
   if (declarator === undefined || declarator.init === null) {
     return undefined;
@@ -858,13 +822,9 @@ function evaluateIdentifierNumber(
     return cache.get(declarator);
   }
 
-  if (visiting.has(declarator)) {
-    return undefined;
-  }
-
-  visiting.add(declarator);
-  const value = evaluateStaticNumber(declarator.init, declarator.init, cache, visiting);
-  visiting.delete(declarator);
+  // A cyclic initializer reads this placeholder instead of recursing.
+  cache.set(declarator, undefined);
+  const value = evaluateStaticNumber(declarator.init, cache);
   cache.set(declarator, value);
 
   return value;
@@ -872,9 +832,7 @@ function evaluateIdentifierNumber(
 
 function evaluateStaticNumber(
   node: AstNode | undefined,
-  contextNode: AstNode,
-  cache: Map<VariableDeclarator, number | undefined>,
-  visiting = new Set<VariableDeclarator>()
+  cache: Map<VariableDeclarator, number | undefined>
 ): number | undefined {
   if (node === undefined) {
     return undefined;
@@ -887,21 +845,21 @@ function evaluateStaticNumber(
   }
 
   if (is(unwrapped, "Identifier")) {
-    return evaluateIdentifierNumber(unwrapped.name, contextNode, cache, visiting);
+    return evaluateIdentifierNumber(unwrapped, cache);
   }
 
   if (
     is(unwrapped, "UnaryExpression") &&
     (unwrapped.operator === "+" || unwrapped.operator === "-")
   ) {
-    const operand = evaluateStaticNumber(unwrapped.argument, contextNode, cache, visiting);
+    const operand = evaluateStaticNumber(unwrapped.argument, cache);
 
     return operand === undefined ? undefined : unwrapped.operator === "-" ? -operand : operand;
   }
 
   if (is(unwrapped, "BinaryExpression")) {
-    const left = evaluateStaticNumber(unwrapped.left, contextNode, cache, visiting);
-    const right = evaluateStaticNumber(unwrapped.right, contextNode, cache, visiting);
+    const left = evaluateStaticNumber(unwrapped.left, cache);
+    const right = evaluateStaticNumber(unwrapped.right, cache);
 
     if (left === undefined || right === undefined) {
       return undefined;
@@ -1078,14 +1036,14 @@ function rootCalleeName(callee: AstNode): string | undefined {
   }
 }
 
-function isUseFakeTimersMember(node: AstNode): boolean {
+function isRunnerUtilityMember(node: AstNode, name: string): boolean {
   const unwrapped = unwrapExpression(node);
 
   return (
     is(unwrapped, "MemberExpression") &&
     is(unwrapped.object, "Identifier") &&
     RESET_MODULES_OWNERS.has(unwrapped.object.name) &&
-    memberPropertyName(unwrapped) === "useFakeTimers"
+    memberPropertyName(unwrapped) === name
   );
 }
 
@@ -1102,7 +1060,7 @@ function arrayIncludesLiteral(array: ESTree.ArrayExpression, expected: string): 
 }
 
 function fakeTimersCallFakesSetTimeout(node: CallExpression): boolean {
-  if (!isUseFakeTimersMember(node.callee)) {
+  if (!isRunnerUtilityMember(node.callee, "useFakeTimers")) {
     return false;
   }
 
@@ -1157,15 +1115,6 @@ function expressionEnablesFakeSetTimeout(node: AstNode | null | undefined): bool
   if (is(unwrapped, "CallExpression")) {
     if (fakeTimersCallFakesSetTimeout(unwrapped)) {
       return true;
-    }
-
-    const rootName = rootCalleeName(unwrapped.callee);
-
-    if (
-      rootName !== undefined &&
-      (TEST_CASE_CALL_NAMES.has(rootName) || SUITE_CALL_NAMES.has(rootName))
-    ) {
-      return false;
     }
 
     if (is(unwrapped.callee, "MemberExpression")) {
@@ -1261,7 +1210,7 @@ function setupHookEnablesFakeSetTimeout(statement: AstNode): boolean {
   }
 
   return expression.arguments.some((argument) => {
-    if (isUseFakeTimersMember(argument)) {
+    if (isRunnerUtilityMember(argument, "useFakeTimers")) {
       return true;
     }
 
@@ -1276,37 +1225,7 @@ function suiteStatementsEnableFakeSetTimeout(statements: readonly AstNode[]): bo
   );
 }
 
-function cachedBodyFakeSetTimeout(body: AstNode, cache: Map<AstNode, boolean>): boolean {
-  const cached = cache.get(body);
-
-  if (cached !== undefined) {
-    return cached;
-  }
-
-  const value = functionBodyEnablesFakeSetTimeout(body);
-  cache.set(body, value);
-
-  return value;
-}
-
-function cachedSuiteFakeSetTimeout(
-  scopeNode: AstNode,
-  statements: readonly AstNode[],
-  cache: Map<AstNode, boolean>
-): boolean {
-  const cached = cache.get(scopeNode);
-
-  if (cached !== undefined) {
-    return cached;
-  }
-
-  const value = suiteStatementsEnableFakeSetTimeout(statements);
-  cache.set(scopeNode, value);
-
-  return value;
-}
-
-function isUnderFakeSetTimeout(node: AstNode, cache: Map<AstNode, boolean>): boolean {
+function isUnderFakeSetTimeout(node: AstNode): boolean {
   let current = node;
   let { parent } = node;
 
@@ -1321,7 +1240,7 @@ function isUnderFakeSetTimeout(node: AstNode, cache: Map<AstNode, boolean>): boo
       if (
         name !== undefined &&
         TEST_CASE_CALL_NAMES.has(name) &&
-        cachedBodyFakeSetTimeout(current.body, cache)
+        functionBodyEnablesFakeSetTimeout(current.body)
       ) {
         return true;
       }
@@ -1330,11 +1249,11 @@ function isUnderFakeSetTimeout(node: AstNode, cache: Map<AstNode, boolean>): boo
         name !== undefined &&
         SUITE_CALL_NAMES.has(name) &&
         is(current.body, "BlockStatement") &&
-        cachedSuiteFakeSetTimeout(current.body, current.body.body, cache)
+        suiteStatementsEnableFakeSetTimeout(current.body.body)
       ) {
         return true;
       }
-    } else if (is(parent, "Program") && cachedSuiteFakeSetTimeout(parent, parent.body, cache)) {
+    } else if (is(parent, "Program") && suiteStatementsEnableFakeSetTimeout(parent.body)) {
       return true;
     }
 
@@ -1376,7 +1295,6 @@ function isInsideLoop(node: AstNode): boolean {
 interface PromiseSleepMatch {
   readonly delayArgument: AstNode | undefined;
   readonly isGlobalTimer: boolean;
-  readonly timerCall: CallExpression;
 }
 
 function matchPromiseSleep(
@@ -1428,7 +1346,7 @@ function matchPromiseSleep(
     return undefined;
   }
 
-  return { delayArgument, isGlobalTimer: timerKind === "global", timerCall: inner };
+  return { delayArgument, isGlobalTimer: timerKind === "global" };
 }
 
 function reportLoopSleep(context: RuleContext, node: AstNode): void {
@@ -1459,7 +1377,7 @@ function checkSleepCall(
     return;
   }
 
-  const ms = evaluateStaticNumber(delayArgument, node, constValueCache);
+  const ms = evaluateStaticNumber(delayArgument, constValueCache);
 
   if (ms !== undefined && ms > maxMs) {
     reportFixedSleep(context, node, ms, maxMs);
@@ -1479,9 +1397,11 @@ const noTestSleep: Rule = {
   create(context) {
     const maxMs = readMaxSleepMs(context.options);
     const constValueCache = new Map<VariableDeclarator, number | undefined>();
-    const fakeTimersCache = new Map<AstNode, boolean>();
-    let timersBindings: ModuleBindings = { named: new Map(), namespaces: new Set() };
-    let timersPromisesBindings: ModuleBindings = { named: new Map(), namespaces: new Set() };
+    const timersBindings = collectModuleBindings(context, (source) => TIMERS_MODULES.has(source));
+
+    const timersPromisesBindings = collectModuleBindings(context, (source) =>
+      TIMERS_PROMISES_MODULES.has(source)
+    );
 
     return {
       CallExpression(node) {
@@ -1527,27 +1447,11 @@ const noTestSleep: Rule = {
           return;
         }
 
-        if (match.isGlobalTimer && isUnderFakeSetTimeout(node, fakeTimersCache)) {
+        if (match.isGlobalTimer && isUnderFakeSetTimeout(node)) {
           return;
         }
 
-        if (isInsideLoop(node)) {
-          reportLoopSleep(context, node);
-
-          return;
-        }
-
-        const ms = evaluateStaticNumber(match.delayArgument, match.timerCall, constValueCache);
-
-        if (ms !== undefined && ms > maxMs) {
-          reportFixedSleep(context, node, ms, maxMs);
-        }
-      },
-      Program(node) {
-        timersBindings = collectModuleBindings(node, (source) => TIMERS_MODULES.has(source));
-        timersPromisesBindings = collectModuleBindings(node, (source) =>
-          TIMERS_PROMISES_MODULES.has(source)
-        );
+        checkSleepCall(context, node, match.delayArgument, maxMs, constValueCache);
       }
     };
   },
@@ -1568,17 +1472,6 @@ const noTestSleep: Rule = {
     type: "problem"
   }
 };
-
-function isResetModulesMember(node: AstNode): boolean {
-  const unwrapped = unwrapExpression(node);
-
-  return (
-    is(unwrapped, "MemberExpression") &&
-    is(unwrapped.object, "Identifier") &&
-    RESET_MODULES_OWNERS.has(unwrapped.object.name) &&
-    memberPropertyName(unwrapped) === "resetModules"
-  );
-}
 
 function isPerTestHookCall(node: CallExpression): boolean {
   const name = calleeName(node.callee);
@@ -1616,7 +1509,7 @@ const noResetModulesInHooks: Rule = {
       CallExpression(node) {
         if (isPerTestHookCall(node)) {
           for (const argument of node.arguments) {
-            if (isResetModulesMember(argument)) {
+            if (isRunnerUtilityMember(argument, "resetModules")) {
               context.report({ message: RESET_MODULES_MESSAGE, node: argument });
             }
           }
@@ -1624,7 +1517,7 @@ const noResetModulesInHooks: Rule = {
           return;
         }
 
-        if (isResetModulesMember(node.callee) && isInsidePerTestHook(node)) {
+        if (isRunnerUtilityMember(node.callee, "resetModules") && isInsidePerTestHook(node)) {
           context.report({ message: RESET_MODULES_MESSAGE, node });
         }
       }
