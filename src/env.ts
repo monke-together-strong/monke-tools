@@ -286,7 +286,7 @@ function parseAssignmentLine(line: string) {
   }
 
   const match =
-    /^(?<prefixStart>\s*(?:export\s+)?)(?<key>[A-Za-z_][A-Za-z0-9_]*)(?<separator>\s*=\s*)(?<remainder>.*)$/u.exec(
+    /^(?<prefixStart>\s*(?:export\s+)?)(?<key>[A-Za-z_][A-Za-z0-9_]*)(?<separator>\s*=)(?<remainder>.*|\s*)$/u.exec(
       line
     );
 
@@ -324,9 +324,12 @@ function splitValueAndComment(value: string) {
       const previous = index === 0 ? "" : value[index - 1];
 
       if (!previous || /\s/u.test(previous)) {
+        const uncommented = value.slice(0, index).trimEnd();
+
+        // Without whitespace before the comment, a rewritten value absorbs the `#`.
         return {
-          comment: value.slice(index),
-          value: value.slice(0, index)
+          comment: index === 0 ? ` ${value}` : value.slice(uncommented.length),
+          value: uncommented
         };
       }
     }
