@@ -146,6 +146,8 @@ function touchedLines(root: string, range: string[]) {
   const diff = git([
     "-C",
     root,
+    "-c",
+    "core.quotePath=false",
     "diff",
     "-U0",
     "--no-color",
@@ -158,9 +160,15 @@ function touchedLines(root: string, range: string[]) {
   let lines: Set<number> | undefined;
 
   for (const line of diff.split("\n")) {
-    if (line.startsWith("+++ ")) {
+    if (line.startsWith("diff --git ")) {
+      lines = undefined;
+      continue;
+    }
+
+    // After a file's header, "+++ " is an added line that starts with "++ ".
+    if (!lines && line.startsWith("+++ ")) {
       lines = new Set();
-      touched.set(line.slice("+++ b/".length), lines);
+      touched.set(headerPath(line), lines);
       continue;
     }
 
@@ -180,6 +188,13 @@ function touchedLines(root: string, range: string[]) {
   }
 
   return touched;
+}
+
+/** The path in a "+++ " header, where Git adds a tab after spaces and quotes special characters. */
+function headerPath(line: string) {
+  const name = line.slice("+++ ".length).replace(/\t$/u, "");
+
+  return (name.startsWith('"') ? String(JSON.parse(name)) : name).slice("b/".length);
 }
 
 function overlaps(span: Span, lines: Set<number>) {
