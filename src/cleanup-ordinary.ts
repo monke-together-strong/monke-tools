@@ -321,6 +321,14 @@ function assertUnowned(
   worktree: UnownedWorktree,
   sources: string[]
 ) {
+  const { records } = scanSessionStates(home);
+
+  if (records.some((record) => record.state === null && record.references.length === 0)) {
+    throw new MonkeError(
+      "Cannot tell which worktrees are owned: a Session state file is unreadable. Inspect or fix the invalid files under Monke home's sessions directory, then rerun mt cleanup."
+    );
+  }
+
   const owners = listSessionStatesRelevantToWorktrees(home, [worktree.worktreePath]);
 
   if (

@@ -280,6 +280,47 @@ describe("Cleanup GitHub evidence", () => {
     30_000
   );
 
+  it.each(["live", "stale"])(
+    "keeps a %s Ordinary worktree when the last Session's cleanup command damages Session state",
+    async (registration) => {
+      const f = setup();
+      const [only] = f.addSessions("feature/a");
+      const ordinary = f.addOrdinary("ordinary-a");
+      const [repo] = only?.repos ?? [];
+
+      if (!only || !repo) {
+        throw new Error("Missing Session");
+      }
+
+      repo.cleanupObligated = true;
+      const damage = `printf broken > '${path.join(f.home, "sessions", "damaged.yml")}'; exit 1`;
+      repo.cleanupCommand = damage;
+      saveSessionState(f.home, only);
+
+      if (registration === "stale") {
+        renameSync(ordinary, path.join(f.cwd, "moved"));
+      }
+
+      const { report } = await f.run(false, f.source, [
+        "--include-unowned",
+        ...(registration === "live"
+          ? [
+              ordinary,
+              repo.worktreePath,
+              "--recover-with",
+              // This replaces the Session's own command, and also runs for the Ordinary worktree.
+              `if [ "$MONKE_WORKTREE_PATH" = '${repo.worktreePath}' ]; then ${damage}; fi`
+            ]
+          : [])
+      ]);
+
+      expect(report.sessions[0]?.outcome).toBe("failed");
+      expect(report.unownedWorktrees).toMatchObject([{ outcome: "skipped" }]);
+      expect(git(f.source, ["worktree", "list"])).toContain("ordinary-a");
+    },
+    30_000
+  );
+
   it("downloads each repository's PR list once to report, however many worktrees it keeps", async () => {
     const f = setup();
     const names = ["feature/a", "feature/b", "feature/c"];
