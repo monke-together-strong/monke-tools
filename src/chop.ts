@@ -3,11 +3,17 @@ import path from "node:path";
 
 import { requireSafeStaleRegistration } from "./cleanup-stale-registration.ts";
 import { MonkeError } from "./errors.ts";
-import { branchExists, getExpectedSessionRoot, listWorktrees, resolveRepoContext } from "./git.ts";
+import {
+  branchExists,
+  getExpectedSessionRoot,
+  listWorktrees,
+  removeWorktree,
+  resolveRepoContext
+} from "./git.ts";
 import { createLogger } from "./logger.ts";
 import { containsPath, resolvePhysicalPath, samePath } from "./path-identity.ts";
 import { getMonkeHome, withGlobalLock } from "./runtime.ts";
-import { assertSessionIdentity, removeSession } from "./session-removal.ts";
+import { removeSession } from "./session-removal.ts";
 import {
   assertNoSessionRecordsDirectory,
   findSessionOwner,
@@ -202,7 +208,7 @@ function resolveChopTarget(
     }
 
     if (invocationOwner !== null) {
-      assertInvocationSessionScope(runtime, home, invocation, invocationOwner);
+      assertCanonicalSourceCheckout(runtime, invocationOwner.rootSourceRoot);
     }
   }
 
@@ -221,13 +227,9 @@ function resolveChopTarget(
   }
 
   const rootScope = invocationOwner?.rootSourceRoot ?? invocation.sourceRoot;
-  const statePath = getSessionStateFilePath(home, rootScope, target);
 
-  if (existsSync(statePath)) {
-    const state = loadSessionState(home, rootScope, target);
-    assertSessionIdentity(home, state, { rootSourceRoot: rootScope, session: target });
-
-    return validateSessionChopTarget(home, state);
+  if (existsSync(getSessionStateFilePath(home, rootScope, target))) {
+    return validateSessionChopTarget(home, loadSessionState(home, rootScope, target));
   }
 
   if (invocation.isSourceCheckout) {
@@ -238,19 +240,11 @@ function resolveChopTarget(
     );
 
     if (retained !== null) {
-      assertSessionIdentity(home, retained);
-
       return validateSessionChopTarget(home, retained);
     }
   }
 
   const ordinaryCandidate = resolveOrdinaryTarget(runtime, invocation, target);
-
-  const managedCandidate = isManagedWorktreePath(
-    home,
-    invocation.sourceRoot,
-    ordinaryCandidate.path
-  );
 
   const selectedOwner = findSessionOwner(
     listSessionStatesRelevantToWorktrees(home, [ordinaryCandidate.path]),
@@ -258,8 +252,6 @@ function resolveChopTarget(
   );
 
   if (selectedOwner !== null) {
-    assertSessionIdentity(home, selectedOwner);
-
     if (!samePath(selectedOwner.rootSourceRoot, rootScope)) {
       throw new MonkeError(
         `Session ${selectedOwner.session} is outside the current Root repo scope ${rootScope}. Retry mt chop from ${selectedOwner.rootSourceRoot}.`
@@ -269,12 +261,13 @@ function resolveChopTarget(
     return validateSessionChopTarget(home, selectedOwner);
   }
 
-  if (managedCandidate) {
+  if (isManagedWorktreePath(home, invocation.sourceRoot, ordinaryCandidate.path)) {
     // Preserve fail-closed behavior when invalid state may be the missing owner.
     listSessionStates(home);
+    throw new MonkeError(
+      `Cannot Chop ${ordinaryCandidate.path} as an Ordinary worktree because it is inside Monke home. Target its owning Session, or inspect Session state if the record is missing.`
+    );
   }
-
-  assertOutsideManagedWorktrees(home, invocation.sourceRoot, ordinaryCandidate.path);
 
   if (!ordinaryCandidate.registered) {
     throw new MonkeError(
@@ -294,28 +287,6 @@ function validateSessionChopTarget(home: string, state: SessionState): SessionCh
     kind: "session",
     state
   };
-}
-
-function assertInvocationSessionScope(
-  runtime: Runtime,
-  home: string,
-  invocation: ReturnType<typeof resolveRepoContext>,
-  state: SessionState
-) {
-  assertSessionIdentity(home, state);
-  assertCanonicalSourceCheckout(runtime, state.rootSourceRoot);
-
-  const repo = state.repos.find(
-    (candidate) =>
-      samePath(candidate.sourceRoot, invocation.sourceRoot) &&
-      samePath(candidate.worktreePath, invocation.worktreeRoot)
-  );
-
-  if (repo === undefined) {
-    throw new MonkeError(
-      `Session worktree ${invocation.worktreeRoot} does not match its recorded Session identity. Inspect its Session state before retrying.`
-    );
-  }
 }
 
 function findRetainedSessionForSource(states: SessionState[], session: string, sourceRoot: string) {
@@ -379,14 +350,6 @@ function resolveOrdinaryTarget(
   };
 }
 
-function assertOutsideManagedWorktrees(home: string, sourceRoot: string, worktreePath: string) {
-  if (isManagedWorktreePath(home, sourceRoot, worktreePath)) {
-    throw new MonkeError(
-      `Cannot Chop ${worktreePath} as an Ordinary worktree because it is inside Monke home. Target its owning Session, or inspect Session state if the record is missing.`
-    );
-  }
-}
-
 function isManagedWorktreePath(home: string, sourceRoot: string, worktreePath: string) {
   const managedRoot = path.join(home, "worktrees");
   const candidates = [worktreePath, resolvePhysicalPath(worktreePath)];
@@ -397,15 +360,4 @@ function isManagedWorktreePath(home: string, sourceRoot: string, worktreePath: s
     resolvePhysicalPath(managedRoot),
     resolvePhysicalPath(getExpectedSessionRoot(home, sourceRoot))
   ].some((root) => candidates.some((candidate) => containsPath(root, candidate)));
-}
-
-function removeWorktree(
-  runtime: Runtime,
-  sourceRoot: string,
-  worktreePath: string,
-  options: { force: boolean }
-) {
-  runtime.exec("git", ["worktree", "remove", ...(options.force ? ["--force"] : []), worktreePath], {
-    cwd: sourceRoot
-  });
 }

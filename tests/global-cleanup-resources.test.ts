@@ -4,7 +4,11 @@ import path from "node:path";
 
 import { describe, expect, it } from "vite-plus/test";
 
-import { checkoutResourceFile } from "../src/checkout-resource-store.ts";
+import {
+  checkoutResourceFile,
+  CheckoutResourceStore,
+  resourceOwner
+} from "../src/checkout-resource-store.ts";
 import { runCliAsync } from "../src/index.ts";
 import { getSessionStateFilePath, saveSessionState } from "../src/session-state-store.ts";
 import {
@@ -314,8 +318,13 @@ export function release({owner, outputs}) {
     const root = state.repos.at(-1);
     ok(root);
     root.cleanupCommand = "exit 99";
-    root.resourceValues = [{ env: "RESOURCE_ID", value: "owned-resource" }];
     saveSessionState(f.home, state);
+    new CheckoutResourceStore(f.home).save({
+      owner: resourceOwner(root.sourceRoot, root.worktreePath, state.session),
+      resourceCommandOutputs: [],
+      resourceValues: [{ env: "RESOURCE_ID", value: "owned-resource" }],
+      version: 1
+    });
     git(root.sourceRoot, ["worktree", "remove", root.worktreePath]);
     const preview = await f.run(true);
     expect(preview.report.sessions[0]).toMatchObject({

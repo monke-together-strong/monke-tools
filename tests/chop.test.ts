@@ -21,7 +21,8 @@ import {
   makeTempDir,
   runMonke,
   runMonkeCapturingFailure,
-  write
+  write,
+  writeExecutable
 } from "./helpers.ts";
 
 function createFailingCleanupSessionFixture(prefix: string) {
@@ -487,19 +488,13 @@ apps: {}
     "does not run cleanup in a dependency %s by the root command",
     (change) => {
       const fixture = createMultiRepoSessionFixture(`chop-cleanup-${change}`);
-      const state = loadSessionState(fixture.home, fixture.root, fixture.session);
 
       const command =
         change === "reappeared"
           ? `git -C "${fixture.depRoot}" worktree add "${fixture.depWorktree}" "$MONKE_SESSION"`
           : `git -C "${fixture.depWorktree}" switch -c raced`;
 
-      saveSessionState(fixture.home, {
-        ...state,
-        repos: state.repos.map((repo) =>
-          repo.sourceRoot === fixture.root ? { ...repo, cleanupCommand: command } : repo
-        )
-      });
+      fixture.recordCleanup({ root: command });
 
       if (change === "reappeared") {
         git(fixture.depRoot, ["worktree", "remove", fixture.depWorktree]);
@@ -862,16 +857,9 @@ external:
     const fixture = createMultiRepoSessionFixture("chop-cleanup-restart");
     const attempts = path.join(fixture.sandbox, "attempts.log");
     const allow = path.join(fixture.sandbox, "allow-cleanup");
-    const state = loadSessionState(fixture.home, fixture.root, fixture.session);
-    saveSessionState(fixture.home, {
-      ...state,
-      repos: state.repos.map((repo) => ({
-        ...repo,
-        cleanupCommand:
-          repo.sourceRoot === fixture.root
-            ? `printf "root\\n" >> "${attempts}"; test -f "${allow}"`
-            : `printf "dep\\n" >> "${attempts}"`
-      }))
+    fixture.recordCleanup({
+      dep: `printf "dep\\n" >> "${attempts}"`,
+      root: `printf "root\\n" >> "${attempts}"; test -f "${allow}"`
     });
 
     expect(() => {
@@ -901,16 +889,9 @@ external:
     const fixture = createMultiRepoSessionFixture("chop-dependency-source-retry");
     const attempts = path.join(fixture.sandbox, "attempts.log");
     const allow = path.join(fixture.sandbox, "allow-cleanup");
-    const state = loadSessionState(fixture.home, fixture.root, fixture.session);
-    saveSessionState(fixture.home, {
-      ...state,
-      repos: state.repos.map((repo) => ({
-        ...repo,
-        cleanupCommand:
-          repo.sourceRoot === fixture.root
-            ? `printf "root\\n" >> "${attempts}"; test -f "${allow}"`
-            : `printf "dep\\n" >> "${attempts}"`
-      }))
+    fixture.recordCleanup({
+      dep: `printf "dep\\n" >> "${attempts}"`,
+      root: `printf "root\\n" >> "${attempts}"; test -f "${allow}"`
     });
 
     expect(() => {
@@ -973,6 +954,26 @@ external:
     expect(result.stdout).toBe("");
     expect(result.stderr).not.toContain("removed worktree");
     expect(existsSync(fixture.statePath)).toBe(true);
+  });
+
+  it("keeps the worktree when the Session state disappears during the T3 Code check", () => {
+    const fixture = createFailingCleanupSessionFixture("chop-state-disappears");
+    const binDirectory = path.join(fixture.sandbox, "bin");
+    writeExecutable(
+      path.join(binDirectory, "t3"),
+      `#!/bin/sh\nmv "${fixture.statePath}" "${fixture.statePath}.moved"\necho "[]"\n`
+    );
+
+    const result = runMonkeCapturingFailure({
+      args: ["chop"],
+      binDirectory,
+      cwd: fixture.worktree,
+      monkeHome: fixture.home
+    });
+
+    expect(result.error?.message).toContain("Session state disappeared for retry");
+    expect(result.error?.message).not.toContain("Cleanup command failed");
+    expect(existsSync(fixture.worktree)).toBe(true);
   });
 
   it("rejects ownership recorded by another Session for explicit Session Chop", () => {

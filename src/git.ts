@@ -211,6 +211,17 @@ export function listWorktrees(runtime: Runtime, sourceRoot: string) {
   return entries;
 }
 
+export function removeWorktree(
+  runtime: Runtime,
+  sourceRoot: string,
+  worktreePath: string,
+  options: { force: boolean }
+) {
+  runtime.exec("git", ["worktree", "remove", ...(options.force ? ["--force"] : []), worktreePath], {
+    cwd: sourceRoot
+  });
+}
+
 function appendWorktreeEntry(entries: WorktreeEntry[], current: Partial<WorktreeEntry>) {
   if (!current.path) {
     return;

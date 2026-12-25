@@ -11,49 +11,36 @@ import type { SessionRepoState, SessionState } from "./types.ts";
 const MAX_CONCURRENT_WORKTREE_PREPARATIONS = 4;
 const MAX_CONCURRENT_REPO_MATERIALIZATIONS = 4;
 
-export interface PreparedRepo<T> {
+export interface PreparedRepo {
   state: SessionRepoState;
-  value: T;
   warnings: string[];
 }
 
-export interface MaterializedRepo<T> {
-  state: SessionRepoState;
-  value: T;
-}
-
-export interface SessionMaterializationNode<TPrepared, TResult> {
+export interface SessionMaterializationNode {
   dependencyRoots: string[];
   initialState: SessionRepoState;
   materialize: (options: {
     checkpoint: (state: SessionRepoState) => void;
-    dependencyResults: Map<string, TResult>;
-    existingState: SessionRepoState;
-    prepared: TPrepared;
-  }) => Promise<MaterializedRepo<TResult>>;
+    /** The recorded state of a repo in this Session, by its Source checkout. */
+    repoState: (sourceRoot: string) => SessionRepoState;
+  }) => Promise<SessionRepoState>;
   prepare: (
     existingState: SessionRepoState,
     checkpoint: (state: SessionRepoState) => void
-  ) => Promise<PreparedRepo<TPrepared>>;
-  reuse: (state: SessionRepoState) => TResult;
+  ) => Promise<PreparedRepo>;
   sourceRoot: string;
 }
 
-export interface RunSessionMaterializationOptions<TPrepared, TResult> {
-  nodes: SessionMaterializationNode<TPrepared, TResult>[];
+export interface RunSessionMaterializationOptions {
+  nodes: SessionMaterializationNode[];
   retryCommand: string;
   rootSourceRoot: string;
   state: SessionState;
   store: SessionStateStore;
 }
 
-export async function runSessionMaterialization<TPrepared, TResult>(
-  options: RunSessionMaterializationOptions<TPrepared, TResult>
-) {
+export async function runSessionMaterialization(options: RunSessionMaterializationOptions) {
   const owner = new SessionStateOwner(options.store, beginGeneration(options.state, options.nodes));
-
-  const prepared = new Map<string, TPrepared>();
-  const results = new Map<string, TResult>();
 
   const reusableRoots = new Set(
     options.nodes
@@ -72,7 +59,6 @@ export async function runSessionMaterialization<TPrepared, TResult>(
             owner.replaceRepo(state);
           });
 
-          prepared.set(node.sourceRoot, completed.value);
           owner.replaceRepo(
             transitionRepo(completed.state, {
               phase: "prepared",
@@ -124,8 +110,6 @@ export async function runSessionMaterialization<TPrepared, TResult>(
         node,
         owner,
         preparation,
-        prepared,
-        results,
         reuse: reusableRoots.has(node.sourceRoot),
         runRepoMaterialization
       })
@@ -148,17 +132,13 @@ export async function runSessionMaterialization<TPrepared, TResult>(
   if (!complete) {
     throw new MonkeError(formatFailureReceipt(owner.state, options));
   }
-
-  return { results, state: owner.state };
 }
 
-async function materializeAfterPrerequisites<TPrepared, TResult>(options: {
+async function materializeAfterPrerequisites(options: {
   dependencyPromises: Promise<SessionRepoState["materializationStatus"]>[];
-  node: SessionMaterializationNode<TPrepared, TResult>;
+  node: SessionMaterializationNode;
   owner: SessionStateOwner;
   preparation: Promise<boolean>;
-  prepared: Map<string, TPrepared>;
-  results: Map<string, TResult>;
   reuse: boolean;
   runRepoMaterialization: LimitFunction;
 }): Promise<SessionRepoState["materializationStatus"]> {
@@ -188,31 +168,19 @@ async function materializeAfterPrerequisites<TPrepared, TResult>(options: {
   }
 
   if (options.reuse) {
-    const state = options.owner.repo(options.node.sourceRoot);
-    options.results.set(options.node.sourceRoot, options.node.reuse(state));
-
     return "materialized";
   }
 
   return await options.runRepoMaterialization(async () => {
-    const preparedValue = options.prepared.get(options.node.sourceRoot);
-    ok(
-      preparedValue !== undefined,
-      `Missing Worktree preparation result for ${options.node.sourceRoot}`
-    );
-
     try {
       const completed = await options.node.materialize({
         checkpoint: (state) => {
           options.owner.replaceRepo(state);
         },
-        dependencyResults: options.results,
-        existingState: options.owner.repo(options.node.sourceRoot),
-        prepared: preparedValue
+        repoState: (sourceRoot) => options.owner.repo(sourceRoot)
       });
 
-      options.results.set(options.node.sourceRoot, completed.value);
-      options.owner.replaceRepo(transitionRepo(completed.state, { phase: "materialized" }));
+      options.owner.replaceRepo(transitionRepo(completed, { phase: "materialized" }));
 
       return "materialized";
     } catch (cause) {
@@ -291,19 +259,8 @@ function transitionRepo(state: SessionRepoState, transition: RepoTransition): Se
   }
 }
 
-function beginGeneration<TPrepared, TResult>(
-  state: SessionState,
-  nodes: SessionMaterializationNode<TPrepared, TResult>[]
-) {
+function beginGeneration(state: SessionState, nodes: SessionMaterializationNode[]) {
   const startFresh = state.generation.status === "complete";
-  const startFirst = state.generation.status === "not-started";
-  let generationNumber = state.generation.number;
-
-  if (startFresh) {
-    generationNumber += 1;
-  } else if (startFirst) {
-    generationNumber = 1;
-  }
 
   const repos = nodes.map((node) => {
     const existing = node.initialState;
@@ -318,7 +275,7 @@ function beginGeneration<TPrepared, TResult>(
   return {
     ...state,
     generation: {
-      number: generationNumber,
+      number: state.generation.number + (state.generation.status === "incomplete" ? 0 : 1),
       status: "incomplete" as const
     },
     repos
@@ -360,22 +317,10 @@ function formatRepoOutcome(repo: SessionRepoState) {
   }
 
   if (repo.failure) {
-    const phase =
-      repo.failure.phase === "worktree-preparation"
-        ? "worktree preparation"
-        : "repo materialization";
-
-    const preparation =
-      repo.failure.phase === "repo-materialization" ? `; ${formatPreparationOutcome(repo)}` : "";
-
-    return `failed (${phase}${preparation})\n    ${repo.failure.message}`;
+    return `failed (repo materialization; ${formatPreparationOutcome(repo)})\n    ${repo.failure.message}`;
   }
 
-  if (repo.preparationStatus === "warning") {
-    return `warning (${repo.preparationWarnings?.join("; ") ?? "unknown warning"})`;
-  }
-
-  return repo.preparationStatus === "prepared" ? "prepared" : "pending";
+  return "prepared";
 }
 
 function formatPreparationOutcome(repo: SessionRepoState) {

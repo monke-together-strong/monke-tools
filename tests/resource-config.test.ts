@@ -84,9 +84,8 @@ apps: {}
       return ["feature/x", "fix/x"].map((session) => {
         const options = {
           env: {},
-          existingRepoState: undefined,
+          existingRepoState: { resourceCommandOutputs: [], resourceValues: [] },
           repoConfig,
-          rootSourceRoot: root,
           session,
           store,
           worktreePath: path.join(root, session)
@@ -204,7 +203,7 @@ apps: {}
         - e2e_flow1_symbol`
     },
     {
-      expected: /Duplicate resource command output E2E_FLOW1_SYMBOL/u,
+      expected: /Duplicate resource env name E2E_FLOW1_SYMBOL/u,
       name: "duplicate output name",
       resources: `commands:
     e2e-symbols:

@@ -371,32 +371,6 @@ typo: true
       }
     },
     {
-      expected: /Resource command outputs require a Cleanup obligation/u,
-      name: "Resource command outputs without a Cleanup obligation",
-      state: {
-        generation: { number: 1, status: "complete" },
-        repos: [
-          {
-            assignedPorts: [],
-            cleanupObligated: false,
-            materializationStatus: "materialized",
-            preparationStatus: "prepared",
-            resourceCommandOutputs: [
-              {
-                name: "identity",
-                outputs: [{ env: "AUTH_OUTPUT", value: "retained" }]
-              }
-            ],
-            sourceRoot: "/repo",
-            worktreePath: "/worktree"
-          }
-        ],
-        rootSourceRoot: "/repo",
-        session: "invalid",
-        version: 3
-      }
-    },
-    {
       expected: /retained Spawn source policy requires Session-branch graph source/u,
       name: "default-branch Spawn policy without Session-branch graph source",
       state: {

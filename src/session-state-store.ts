@@ -12,7 +12,6 @@ import path from "node:path";
 import { parseDocument, stringify, visit } from "yaml";
 import * as z from "zod";
 
-import { checkoutResourceFile } from "./checkout-resource-store.ts";
 import { MonkeError } from "./errors.ts";
 import { resolvePhysicalPath, samePath } from "./path-identity.ts";
 import { hashKey, isPortAvailable } from "./runtime.ts";
@@ -24,11 +23,6 @@ const GLOBAL_PORT_FLOOR = 10_000;
 
 // Allow each repo to assign ports for concurrent Sessions without resizing its reservation.
 const MIN_REPO_RESERVATION_SIZE = 1000;
-
-const SessionStateIdentitySchema = z.object({
-  rootSourceRoot: z.string(),
-  session: z.string()
-});
 
 const SessionStateWorktreePathsSchema = z.object({
   repos: z.array(z.object({ worktreePath: z.string() }))
@@ -51,14 +45,8 @@ export function loadSessionState(
 }
 
 export function saveSessionState(home: string, state: SessionState) {
-  const identity = SessionStateIdentitySchema.safeParse(state);
-
-  const label = identity.success
-    ? getSessionStateFilePath(home, identity.data.rootSourceRoot, identity.data.session)
-    : "session state";
-
-  const parsed = unwrapBoundaryResult(SessionStateSchema.safeParse(state), label);
-  const filePath = getSessionStateFilePath(home, parsed.rootSourceRoot, parsed.session);
+  const filePath = getSessionStateFilePath(home, state.rootSourceRoot, state.session);
+  const parsed = unwrapBoundaryResult(SessionStateSchema.safeParse(state), filePath);
   mkdirSync(path.dirname(filePath), { recursive: true });
   const temporaryPath = `${filePath}.${process.pid}.${crypto.randomUUID()}.tmp`;
 
@@ -171,16 +159,7 @@ export class SessionStateStore {
   }
 
   checkpoint(state: SessionState) {
-    const updated = structuredClone(state);
-
-    for (const repo of updated.repos) {
-      if (existsSync(checkoutResourceFile(this.home, repo.sourceRoot, repo.worktreePath))) {
-        delete repo.resourceValues;
-        delete repo.resourceCommandOutputs;
-      }
-    }
-
-    const committed = saveSessionState(this.home, updated);
+    const committed = saveSessionState(this.home, state);
     this.#states.set(this.key(committed), committed);
   }
 
@@ -267,7 +246,10 @@ export function findSessionOwner(
   return owners[0] ?? null;
 }
 
-/** Refuse a worktree that Session state records under another path to the same directory. */
+/**
+ * Refuse a worktree whose directory Session state records under another path, or under this path
+ * for another Source checkout.
+ */
 export function assertNoSessionRecordsDirectory(home: string, worktreePath: string) {
   for (const state of listSessionStatesRelevantToWorktrees(home, [worktreePath])) {
     const recorded = state.repos.find((repo) => recordsWorktree(repo.worktreePath, worktreePath));

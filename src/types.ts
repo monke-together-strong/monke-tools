@@ -1,5 +1,4 @@
 import type { ReleaseCatalogEntry } from "./release-catalog-schema.ts";
-import type { SessionRepoState } from "./state-schema.ts";
 
 export interface Runtime {
   readonly architecture: string;
@@ -155,11 +154,6 @@ export interface RepoConfig {
   resourceValuesInOrder: ResourceValueConfig[];
   seedPaths: string[];
   sourceRoot: string;
-}
-
-export interface RepoMaterializationResult {
-  localAssignments: Map<string, number>;
-  state: SessionRepoState;
 }
 
 export type {
