@@ -117,8 +117,8 @@ export interface CleanupEvidence {
   localBlock: CleanupDecision | null;
   pendingWork?: PendingWorkProof;
   repository: CleanupRepositoryEvidence | null;
-  /** Sanitized provider failure; never contains command output or credentials. */
-  repositoryFailure?: GitHubFailure & { repository: string };
+  /** Why the repository could not be verified; never contains raw command output or credentials. */
+  repositoryFailure?: RepositoryFailure;
   /**
    * Age in milliseconds estimated from `.git` timestamps. Null when unknown and absent in older
    * evidence.
@@ -148,8 +148,13 @@ interface GitHubFailure {
   kind: "authentication" | "http" | "timeout" | "unavailable";
 }
 
+type RepositoryFailure =
+  | (GitHubFailure & { repository: string })
+  | { currentName: string; kind: "renamed"; repository: string }
+  | { kind: "unrecognized-origin" };
+
 interface RepositoryInspection {
-  failure?: GitHubFailure;
+  failure?: RepositoryFailure;
   repository: CleanupRepositoryEvidence | null;
 }
 
@@ -554,6 +559,8 @@ export async function collectCleanupEvidence(
   const repositoryName = readRepositoryName(prefetched, candidate.sourceRoot);
 
   if (!repositoryName) {
+    snapshot.repositoryFailure = { kind: "unrecognized-origin" };
+
     return snapshot;
   }
 
@@ -569,7 +576,7 @@ export async function collectCleanupEvidence(
   snapshot.repository = inspection.repository;
 
   if (inspection.failure) {
-    snapshot.repositoryFailure = { ...inspection.failure, repository: repositoryName };
+    snapshot.repositoryFailure = inspection.failure;
   }
 
   if (snapshot.repository && snapshot.head) {
@@ -950,6 +957,19 @@ export function repositoryFailureDetails(failure: CleanupEvidence["repositoryFai
     ];
   }
 
+  if (failure.kind === "renamed") {
+    return [
+      `GitHub reports that ${failure.repository} is now ${failure.currentName}; update the Source checkout's origin with git remote set-url origin.`
+    ];
+  }
+
+  if (failure.kind === "unrecognized-origin") {
+    // Do not print the URL: it can contain credentials.
+    return [
+      "The Source checkout's origin is missing or is not a plain github.com HTTPS or SSH URL (SSH host aliases and embedded credentials are not supported); check it with git remote get-url origin."
+    ];
+  }
+
   let message = "GitHub evidence unavailable";
 
   if (failure.kind === "timeout") {
@@ -1052,7 +1072,10 @@ async function inspectRepository(
     const metadata = RepositorySchema.parse(await github(runtime, sourceRoot, `repos/${name}`));
 
     if (metadata.full_name.toLowerCase() !== name.toLowerCase()) {
-      return { repository: null };
+      return {
+        failure: { currentName: metadata.full_name, kind: "renamed", repository: name },
+        repository: null
+      };
     }
 
     const [ref, pages] = await Promise.all([
@@ -1073,10 +1096,10 @@ async function inspectRepository(
       }
     };
   } catch (cause) {
-    return {
-      failure: cause instanceof GitHubEvidenceError ? cause.failure : { kind: "unavailable" },
-      repository: null
-    };
+    const failure: GitHubFailure =
+      cause instanceof GitHubEvidenceError ? cause.failure : { kind: "unavailable" };
+
+    return { failure: { ...failure, repository: name }, repository: null };
   }
 }
 

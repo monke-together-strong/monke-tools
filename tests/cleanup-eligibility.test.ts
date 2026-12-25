@@ -1099,6 +1099,70 @@ describe("cleanup evidence from real Git worktrees", () => {
     }
   );
 
+  it.each([
+    {
+      expected: "owner/repo is now owner/new-name",
+      label: "a renamed repository",
+      origin: `git@github.com:${REPOSITORY}.git`
+    },
+    {
+      expected: "not a plain github.com HTTPS or SSH URL",
+      label: "an SSH host alias",
+      origin: `git@work-github:${REPOSITORY}.git`
+    },
+    {
+      expected: "not a plain github.com HTTPS or SSH URL",
+      label: "a URL with credentials",
+      origin: `https://user:synthetic-credential@github.com/${REPOSITORY}.git`
+    }
+  ])("explains why $label could not be verified", async ({ expected, origin }) => {
+    const fixture = createFixture();
+    const candidate = { ...fixture.candidate, sessionBranch: BRANCH };
+    git(candidate.sourceRoot, ["remote", "set-url", "origin", origin]);
+    // GitHub redirects a renamed repository's old path and answers with its new name.
+    const { execAsync } = fixture.runtime;
+    fixture.runtime.execAsync = async (command, args, options) =>
+      command === "gh"
+        ? {
+            exitCode: 0,
+            stderr: "",
+            stdout: JSON.stringify({ default_branch: "develop", full_name: "owner/new-name" })
+          }
+        : await execAsync(command, args, options);
+
+    const inspect = async () => {
+      const memberEvidence = await collectCleanupEvidence(fixture.runtime, candidate);
+
+      const snapshot: SessionCleanupEvidence = {
+        blockers: [],
+        filePath: "/fixture/session.yml",
+        members: [{ ...candidate, evidence: memberEvidence, mode: "live" }],
+        rootSourceRoot: candidate.sourceRoot,
+        session: BRANCH
+      };
+
+      const decision = decideSessionCleanupEligibility(snapshot);
+
+      return createSessionCleanupReport({ decision, snapshot });
+    };
+
+    const explained = (status: string, inspectionFailed: boolean) => ({
+      eligibility: { eligible: false },
+      inspectionFailed,
+      members: [
+        { checks: { committedWork: { details: [expect.stringContaining(expected)], status } } }
+      ]
+    });
+
+    const clean = await inspect();
+    expect(clean).toMatchObject(explained("unknown", true));
+
+    write(candidate.worktreePath, "notes.md", "untracked notes\n");
+    const dirty = await inspect();
+    expect(dirty).toMatchObject(explained("not-checked", false));
+    expect(JSON.stringify([clean, dirty])).not.toContain("synthetic-credential");
+  });
+
   it.each(["/git/ref/heads/", "/pulls?"])(
     "retains authentication failures after repository metadata succeeds: %s",
     async (failedEndpoint) => {
