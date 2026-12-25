@@ -155,7 +155,7 @@ describe("guidance transaction recovery", () => {
   it.each([
     ["guidance", "../unrelated"],
     ["obsoleteGuidance", "../unrelated"],
-    // These resolve back inside the managed root, so containment alone would accept them.
+    // The next two slugs re-enter the managed root, so containment alone would accept them.
     ["obsoleteGuidance", "../imported/alpha"],
     ["obsoleteGuidance", "../../skills/imported/alpha"],
     ["guidance", "."],

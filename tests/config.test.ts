@@ -150,7 +150,7 @@ external:
         "apps:\n  api:\n    path: .\n    mappings: [{ port: API_PORT, env: PORT }]\n  consumer:\n    path: .\n    mappings: []"
     },
     {
-      // Inside the repo but outside the app directory, which is the boundary under test.
+      // Keep envFile inside the repo so this case tests the app directory boundary.
       expected: /apps\.api\.envFile must resolve inside/u,
       name: "envFile paths that escape the app directory",
       prefix: "apps:\n  api:\n    path: apps/api\n    envFile: ../../.env.root"
@@ -158,7 +158,7 @@ external:
   ])("rejects $name in loadResolvedGraph", ({ expected, prefix }) => {
     const root = makeTempDir("config-invalid-repo");
     write(root, "monke.yml", prefix);
-    // An existing file outside the app must not make its envFile path acceptable.
+    // Create .env.root so the escape case tests an existing file outside the app.
     write(root, ".env.root", "PORT=3000\n");
     expect(() => loadResolvedGraph(createRuntime(), root)).toThrow(expected);
   });
