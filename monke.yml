@@ -68,8 +68,7 @@ skills:
     source: https://github.com/shadcn-ui/ui
     skills:
       - shadcn
-  - acceptOpenClawRisks: true
-    commit: cde3fcb2cbc032eeed269f975979f09ed023d8fe
+  - commit: cde3fcb2cbc032eeed269f975979f09ed023d8fe
     source: openclaw/agent-skills
     skills:
       - behavior-validator

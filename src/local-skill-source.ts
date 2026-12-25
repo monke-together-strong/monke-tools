@@ -15,13 +15,12 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { parseDocument } from "yaml";
-
 import {
   copyStagedGuidanceToManagedRoots,
   importedGuidancePath
 } from "../scripts/import-guidance.ts";
 import {
+  declaresSkillImports,
   normalizeImportRecipeStore,
   readRepoImportRecipeStore,
   writeImportRecipeStore
@@ -37,7 +36,7 @@ import {
   SKILL_RESTORE_MARKER
 } from "../scripts/skill-lock.ts";
 import { errorMessage, MonkeError, ThrownValueSchema } from "./errors.ts";
-import { containsPath } from "./path-identity.ts";
+import { containsPath, resolvePhysicalPath } from "./path-identity.ts";
 import { getMonkeHome } from "./runtime.ts";
 import {
   discoverSourceSkills,
@@ -93,13 +92,13 @@ function backupSourceFolders(
 
   for (const skill of sourceSkills) {
     const backup = path.join(staging, "originals", String(recoveryCopies.size));
-    parents.set(skill, projectedRecoveryParent(skill));
+    parents.set(skill, resolvePhysicalPath(path.dirname(skill)));
     cpSync(skill, backup, { recursive: true, verbatimSymlinks: true });
     recoveryCopies.set(skill, backup);
   }
 
   if (disposableWorkingDirectory && !existsSync(workingDirectory)) {
-    parents.set(workingDirectory, projectedRecoveryParent(workingDirectory));
+    parents.set(workingDirectory, resolvePhysicalPath(path.dirname(workingDirectory)));
     recoveryCopies.set(workingDirectory, null);
   }
 
@@ -142,18 +141,6 @@ function rememberSourceAncestors(
 
     directory = parent;
   }
-}
-
-/** Resolve a parent even when the installer removed part of its directory hierarchy. */
-function projectedRecoveryParent(source: string) {
-  const parent = path.dirname(source);
-  let ancestor = parent;
-
-  while (!existsSync(ancestor)) {
-    ancestor = path.dirname(ancestor);
-  }
-
-  return path.resolve(realpathSync.native(ancestor), path.relative(ancestor, parent));
 }
 
 /** Restore original source directory links without following newly introduced directory aliases. */
@@ -232,7 +219,7 @@ function recordNewSourceSkills(
     const target = newSkillRecoveryPath(skillFolder, snapshot);
 
     if (target) {
-      snapshot.parents.set(target, projectedRecoveryParent(target));
+      snapshot.parents.set(target, resolvePhysicalPath(path.dirname(target)));
       recoveryCopies.set(target, null);
     }
   }
@@ -311,7 +298,7 @@ function restoreSourceFolders(
         prepareRecoveryParents(snapshot, path.dirname(source));
       }
 
-      if (projectedRecoveryParent(source) !== snapshot.parents.get(source)) {
+      if (resolvePhysicalPath(path.dirname(source)) !== snapshot.parents.get(source)) {
         throw new MonkeError(`Source recovery parent changed: ${source}`);
       }
 
@@ -396,15 +383,10 @@ async function discoverLocalGuidance(
         async () => {
           const store = readRepoImportRecipeStore(publisher);
 
-          const declaresImports =
-            existsSync(path.join(publisher, "monke.yml")) &&
-            parseDocument(
-              Buffer.from(await Bun.file(path.join(publisher, "monke.yml")).bytes()).toString(
-                "utf-8"
-              )
-            ).has("skills");
-
-          if (existsSync(path.join(publisher, SKILL_RESTORE_MARKER)) || declaresImports) {
+          if (
+            existsSync(path.join(publisher, SKILL_RESTORE_MARKER)) ||
+            declaresSkillImports(publisher)
+          ) {
             validateDeclaredSlugs(
               discoverSourceSkills(
                 resolveLocalSourceRoot(recipe.localSource, workingDirectory),
@@ -491,7 +473,7 @@ export async function updateLocalSkillSource(options: {
       const physicalBackup = path.join(staging, "linked-originals", String(recoveryCopies.size));
       cpSync(physicalSource, physicalBackup, { recursive: true, verbatimSymlinks: true });
       recoveryCopies.set(physicalSource, physicalBackup);
-      snapshot?.parents.set(physicalSource, projectedRecoveryParent(physicalSource));
+      snapshot?.parents.set(physicalSource, resolvePhysicalPath(path.dirname(physicalSource)));
     }
   }
 
@@ -510,14 +492,8 @@ export async function updateLocalSkillSource(options: {
 
     if (localSource.command && options.executeCommand !== false) {
       mkdirSync(localSource.workingDirectory, { recursive: true });
-      const shell = runtime.platform === "win32" ? "cmd.exe" : "sh";
 
-      const args =
-        runtime.platform === "win32"
-          ? ["/d", "/s", "/c", localSource.command]
-          : ["-c", localSource.command];
-
-      const result = await runtime.execAsync(shell, args, {
+      const result = await runtime.execAsync("sh", ["-c", localSource.command], {
         cwd: localSource.workingDirectory,
         inheritStdio: true
       });

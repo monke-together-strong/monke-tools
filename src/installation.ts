@@ -51,7 +51,7 @@ import { runShellInstall } from "./shell.ts";
 import { preflightSkillRegistryInstall } from "./skill-registry-publication.ts";
 import type { ExplicitSkillTargetSelection } from "./skills.ts";
 import type { Runtime } from "./types.ts";
-import { unwrapBoundaryResult } from "./validation.ts";
+import { parseOwnedJsonFile, unwrapBoundaryResult } from "./validation.ts";
 
 const InstallationLockMetadataSchema = strictObject({
   acquiredAt: number().int().nonnegative(),
@@ -588,17 +588,10 @@ function assertInheritedInstallationLock(monkeHome: string) {
     throw new MonkeError(`Inherited installation lock is missing: ${lockPath}`);
   }
 
-  let value: unknown;
-
-  try {
-    value = JSON.parse(readFileSync(lockPath, "utf-8"));
-  } catch {
-    throw new MonkeError(`Inherited installation lock is invalid: ${lockPath}`);
-  }
-
-  const metadata = unwrapBoundaryResult(
-    InstallationLockMetadataSchema.safeParse(value),
-    "inherited installation lock"
+  const metadata = parseOwnedJsonFile(
+    lockPath,
+    "inherited installation lock",
+    InstallationLockMetadataSchema
   );
 
   if (metadata.pid !== process.pid && metadata.pid !== process.ppid) {

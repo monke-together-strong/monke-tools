@@ -10,7 +10,7 @@ import { runDiffConfigure, runDiffInteractive } from "./diff.ts";
 import { MonkeError, ThrownValueSchema } from "./errors.ts";
 import { runForegroundLauncher } from "./foreground-command.ts";
 import { MODEL_PRESETS, MODEL_ROLES } from "./global-config.ts";
-import { runLocalInstallSkills, runSkillsConfigure } from "./guidance-installation.ts";
+import { runSkillsConfigure } from "./guidance-installation.ts";
 import { addInstallGuidance } from "./install-guidance.ts";
 import {
   expectedReleaseIdentityFromEnvironment,
@@ -51,8 +51,7 @@ export async function runCliAsync(argv: string[], runtime = createRuntime()) {
         "activate-local-install"
       ].includes(command.name()) ||
       (command.parent?.name() === "shell" && ["install", "init"].includes(command.name())) ||
-      (command.parent?.name() === "skills" &&
-        ["configure", "local-install"].includes(command.name()));
+      (command.parent?.name() === "skills" && command.name() === "configure");
   });
 
   try {
@@ -479,12 +478,10 @@ function createProgram(runtime: Runtime) {
     .option("--skill <slugs...>", "Select skills to import (re-adding extends the selection)")
     .option("--replace", "Replace the source's selection with --skill")
     .option("--ref", "Import --skill selections as references in repo scope")
-    .option("--accept-openclaw-risks", "Accept upstream OpenClaw security risks")
     .action((source, options) =>
       runSkillsRegistry(
         runtime,
         {
-          acceptOpenClawRisks: options.acceptOpenclawRisks,
           action: "add",
           command: options.command,
           cwd: options.cwd,
@@ -579,24 +576,6 @@ function createProgram(runtime: Runtime) {
     .description("Restore this repo's imports at their pinned commits. Requires --repo")
     .option("--repo", "Use the imports declared in monke.yml")
     .action((options) => runSkillsRegistry(runtime, { action: "restore" }, false, options.repo));
-
-  skills
-    .command("local-install", { hidden: true })
-    .argument("<source-checkout>")
-    .option("--custom-target <path>", "Add a custom Agent skill root")
-    .addOption(
-      new Option(
-        "--targets <targets...>",
-        "Replace the saved Skill install preference with built-in targets, or all to include future ones"
-      ).choices(BUILT_IN_SKILL_TARGET_CHOICES)
-    )
-    .action((sourceCheckout, options) =>
-      runLocalInstallSkills(
-        runtime,
-        sourceCheckout,
-        explicitSkillTargets(options.targets, options.customTarget)
-      )
-    );
 
   return program;
 }

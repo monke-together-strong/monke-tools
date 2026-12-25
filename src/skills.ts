@@ -3,14 +3,11 @@ import {
   lstatSync,
   mkdirSync,
   readdirSync,
-  readFileSync,
   readlinkSync,
   realpathSync,
-  renameSync,
   rmSync,
   rmdirSync,
-  symlinkSync,
-  writeFileSync
+  symlinkSync
 } from "node:fs";
 import path from "node:path";
 
@@ -42,10 +39,11 @@ import {
 import { loadToolInstall } from "./install-manifest.ts";
 import { assertDirectoryMutationAccess } from "./path-boundary.ts";
 import { containsPath } from "./path-identity.ts";
+import { replaceFile } from "./replace-file.ts";
 import { getHomeDirectory, getMonkeHome } from "./runtime.ts";
 import { resolveSkillPath } from "./skill-path.ts";
 import type { Runtime } from "./types.ts";
-import { unwrapBoundaryResult } from "./validation.ts";
+import { parseOwnedJsonFile, unwrapBoundaryResult } from "./validation.ts";
 
 const SKILL_NAMESPACE = "monke-tools";
 const FLAT_SKILL_MANIFEST = ".monke-tools-flat-skills.json";
@@ -445,17 +443,10 @@ const readNamespaceManifest = (target: ResolvedSkillInstallTarget) => {
     throw new MonkeError(`Invalid monke-tools Skill namespace manifest at ${manifestPath}`);
   }
 
-  let rawManifest: unknown;
-
-  try {
-    rawManifest = JSON.parse(readFileSync(manifestPath, "utf-8"));
-  } catch {
-    throw new MonkeError(`Invalid monke-tools Skill namespace manifest at ${manifestPath}`);
-  }
-
-  return unwrapBoundaryResult(
-    NamespaceManifestSchema.safeParse(rawManifest),
-    `monke-tools Skill namespace manifest at ${manifestPath}`
+  return parseOwnedJsonFile(
+    manifestPath,
+    "monke-tools Skill namespace manifest",
+    NamespaceManifestSchema
   );
 };
 
@@ -469,11 +460,7 @@ const writeNamespaceManifest = (
     version: 1
   };
 
-  const manifestPath = namespaceManifestPath(target);
-  const parsed = NamespaceManifestSchema.parse(manifest);
-
-  writeFileSync(`${manifestPath}.tmp`, `${JSON.stringify(parsed, null, 2)}\n`);
-  renameSync(`${manifestPath}.tmp`, manifestPath);
+  replaceFile(namespaceManifestPath(target), `${JSON.stringify(manifest, null, 2)}\n`);
 };
 
 const knownLocalSourceCheckouts = (monkeHome: string) => {
@@ -631,16 +618,6 @@ const assertNamespaceCanBeManaged = (
   }
 };
 
-const legacyContextForScope = (
-  monkeHome: string,
-  scope: SkillPublicationScope | undefined
-): Omit<LegacyNamespaceContext, "skillSourceTree"> => ({
-  monkeHome,
-  project: scope !== undefined,
-  registrySkillSourceTree:
-    scope?.registryRoot === undefined ? undefined : path.join(scope.registryRoot, "skills")
-});
-
 /** Validate affected Skill install targets and Global agent instructions before mutating them. */
 export function preflightInstallGuidance(
   runtime: Runtime,
@@ -659,7 +636,7 @@ export function preflightInstallGuidance(
   const nextPreference =
     explicitSkillInstallPreference(homeDirectory, explicitTargets) ?? previousPreference;
 
-  if (!nextPreference && !previousPreference) {
+  if (!nextPreference) {
     return;
   }
 
@@ -667,29 +644,25 @@ export function preflightInstallGuidance(
   const previousTargets = resolveTargetsByKey(homeDirectory, previousPreference, project);
   const nextTargets = resolveTargetsByKey(homeDirectory, nextPreference, project);
 
-  if (nextTargets.size > 0) {
-    try {
-      assertDistinctSkillInstallTargets([...nextTargets.values()], { homeDirectory, project });
+  let skillSourceTree: string;
 
-      assertTargetsOutsideSkillSourceTree(
-        [...nextTargets.values()],
-        resolveSkillSourceTree(guidanceSourceRoot)
-      );
-    } catch (cause) {
-      throw new MonkeError(
-        `Install guidance destination preflight failed:\n${errorMessage(ThrownValueSchema.parse(cause))}`,
-        { cause }
-      );
-    }
+  try {
+    assertDistinctSkillInstallTargets([...nextTargets.values()], { homeDirectory, project });
+    skillSourceTree = resolveSkillSourceTree(guidanceSourceRoot);
+    assertTargetsOutsideSkillSourceTree([...nextTargets.values()], skillSourceTree);
+  } catch (cause) {
+    throw new MonkeError(
+      `Install guidance destination preflight failed:\n${errorMessage(ThrownValueSchema.parse(cause))}`,
+      { cause }
+    );
   }
 
-  const candidateSkillSourceTree = path.join(path.resolve(guidanceSourceRoot), "skills");
-
-  const legacyContext = legacyContextForScope(monkeHome, scope);
-
-  const removalLegacyContext: LegacyNamespaceContext = {
-    ...legacyContext,
-    skillSourceTree: existsSync(candidateSkillSourceTree) ? candidateSkillSourceTree : undefined
+  const legacyContext: LegacyNamespaceContext = {
+    monkeHome,
+    project,
+    registrySkillSourceTree:
+      scope?.registryRoot === undefined ? undefined : path.join(scope.registryRoot, "skills"),
+    skillSourceTree
   };
 
   const failures: string[] = [];
@@ -700,7 +673,7 @@ export function preflightInstallGuidance(
     }
 
     try {
-      preflightSkillTargetRemoval(target, removalLegacyContext);
+      preflightSkillTargetRemoval(target, legacyContext);
 
       if (!scope) {
         preflightRemoveGlobalInstructions(target, {
@@ -716,7 +689,7 @@ export function preflightInstallGuidance(
 
   for (const target of nextTargets.values()) {
     try {
-      preflightOneSkillTarget(target, guidanceSourceRoot, adoptedLinks, legacyContext);
+      prepareSkillTargetPlan(target, skillSourceTree, adoptedLinks, legacyContext).preflight();
 
       if (!scope) {
         preflightGlobalInstructions(target, {
@@ -734,19 +707,6 @@ export function preflightInstallGuidance(
   if (failures.length > 0) {
     throw new MonkeError(`Install guidance destination preflight failed:\n${failures.join("\n")}`);
   }
-}
-
-function preflightOneSkillTarget(
-  target: ResolvedSkillInstallTarget,
-  guidanceSourceRoot: string,
-  adoptedLinks: ReadonlyMap<string, string>,
-  legacyContext: Omit<LegacyNamespaceContext, "skillSourceTree">
-) {
-  const skillSourceTree = resolveSkillSourceTree(guidanceSourceRoot);
-  prepareSkillTargetPlan(target, skillSourceTree, adoptedLinks, {
-    ...legacyContext,
-    skillSourceTree
-  }).preflight();
 }
 
 function preflightNamespaceTarget(
@@ -1175,11 +1135,10 @@ export async function promptForSkillInstallPreference(
 
     targets.push({
       kind: "custom",
-      path: resolveCustomSkillRootAnswer({
-        answer: customAnswer,
-        homeDirectory,
-        previousPath: previousCustomPath
-      })
+      path:
+        customAnswer.trim() === "" && previousCustomPath
+          ? previousCustomPath
+          : normalizeCustomSkillRoot({ homeDirectory, input: customAnswer })
     });
   }
 
@@ -1190,21 +1149,6 @@ export async function promptForSkillInstallPreference(
   });
 
   return preference;
-}
-
-function resolveCustomSkillRootAnswer(options: {
-  answer: string;
-  homeDirectory: string;
-  previousPath: string | undefined;
-}) {
-  if (options.answer.trim() === "" && options.previousPath) {
-    return options.previousPath;
-  }
-
-  return normalizeCustomSkillRoot({
-    homeDirectory: options.homeDirectory,
-    input: options.answer
-  });
 }
 
 export function resolveSkillSourceTree(guidanceSourceRoot: string) {
@@ -1637,17 +1581,11 @@ function readFlatManifest(target: ResolvedSkillInstallTarget) {
     return null;
   }
 
-  let rawManifest: unknown;
-
-  try {
-    rawManifest = JSON.parse(readFileSync(manifestPath, "utf-8"));
-  } catch {
-    throw new MonkeError(`Invalid monke-tools flat Skill manifest at ${manifestPath}`);
-  }
-
   const allowedSupportingTargets = new Set(flatSupportingLinkPaths(target));
 
-  return unwrapBoundaryResult(
+  return parseOwnedJsonFile(
+    manifestPath,
+    "monke-tools flat Skill manifest",
     FlatSkillManifestSchema.refine((manifest) => {
       const seen = new Set<string>();
 
@@ -1660,10 +1598,7 @@ function readFlatManifest(target: ResolvedSkillInstallTarget) {
       }
 
       return true;
-    }, "Supporting links must target distinct Agent skill root sibling source folders").safeParse(
-      rawManifest
-    ),
-    `monke-tools flat Skill manifest at ${manifestPath}`
+    }, "Supporting links must target distinct Agent skill root sibling source folders")
   );
 }
 
@@ -1675,18 +1610,11 @@ function writeFlatManifest(
   const manifest: FlatSkillManifest = {
     links,
     managedBy: "monke-tools",
+    ...(supportingLinks.length > 0 ? { supportingLinks } : {}),
     version: 1
   };
 
-  if (supportingLinks.length > 0) {
-    manifest.supportingLinks = supportingLinks;
-  }
-
-  const manifestPath = flatManifestPath(target);
-  const parsed = FlatSkillManifestSchema.parse(manifest);
-
-  writeFileSync(`${manifestPath}.tmp`, `${JSON.stringify(parsed, null, 2)}\n`);
-  renameSync(`${manifestPath}.tmp`, manifestPath);
+  replaceFile(flatManifestPath(target), `${JSON.stringify(manifest, null, 2)}\n`);
 }
 
 function flatManifestPath(target: ResolvedSkillInstallTarget) {

@@ -378,10 +378,6 @@ function visibleLength(value: string) {
 
 /** Resolves exact selector-to-local-slug mappings by staging each selector in isolation. */
 export function resolveSkillSelectorSlugMappings(options: ResolveSkillSelectorSlugMappingsOptions) {
-  if (options.selectors.length === 0) {
-    throw new MonkeError("Select at least one Skill to import.");
-  }
-
   return options.selectors.map((selector) => resolveSkillSelectorSlugMapping(options, selector));
 }
 
@@ -401,17 +397,12 @@ function resolveSkillSelectorSlugMapping(
     );
 
     const stagedSlugs = listStagedSkillSlugs(stagingDirectory);
+    const [slug, ...others] = stagedSlugs;
 
-    if (stagedSlugs.length !== 1) {
+    if (slug === undefined || others.length > 0) {
       throw new MonkeError(
         `Expected selector ${selector} from ${options.source} to stage exactly one Skill, but staged ${stagedSlugs.join(", ")}`
       );
-    }
-
-    const [slug] = stagedSlugs;
-
-    if (slug === undefined) {
-      throw new MonkeError(`Expected selector ${selector} to resolve to one staged Skill`);
     }
 
     return { selector, slug };

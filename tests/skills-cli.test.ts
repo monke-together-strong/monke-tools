@@ -14,9 +14,11 @@ import { parse } from "yaml";
 
 import { readImportRecipeStore } from "../scripts/skill-import-recipes.ts";
 import { saveGlobalMonkeConfig, loadGlobalMonkeConfig } from "../src/global-config.ts";
+import { runInstallSkillsLocked } from "../src/guidance-installation.ts";
 import { runCliAsync } from "../src/index.ts";
 import type { MultiSelectPrompt } from "../src/types.ts";
 import { makeTempDir, write, writeGlobalInstructionsSource } from "./helpers.ts";
+import { activateLocal } from "./installation-fixtures.ts";
 import { createTestRuntime } from "./runtime-fixture.ts";
 import { selectActiveLocalInstall, selectActiveReleaseInstall } from "./skills-fixtures.ts";
 
@@ -100,50 +102,6 @@ describe("skills CLI", () => {
     ]);
   });
 
-  it("rejects an Active Release install during mt skills local-install", async () => {
-    const sandbox = makeTempDir("skills-local-install-release");
-    const monkeHome = path.join(sandbox, "monke-home");
-    const osHome = path.join(sandbox, "home");
-    const sourceCheckout = path.join(sandbox, "source");
-    writeSkillSource(sourceCheckout);
-    selectActiveReleaseInstall(monkeHome);
-
-    await expect(
-      runCliAsync(
-        ["skills", "local-install", sourceCheckout, "--targets", "codex"],
-        createTestRuntime({
-          cwd: sandbox,
-          env: skillsEnvironment(osHome, monkeHome),
-          onStderr() {},
-          onStdout() {}
-        })
-      )
-    ).rejects.toThrow("requires an Active Local tool install");
-    expect(existsSync(path.join(osHome, ".codex", "skills", "monke-tools"))).toBe(false);
-  });
-
-  it("rejects a checkout other than the Active Local checkout during mt skills local-install", async () => {
-    const sandbox = makeTempDir("skills-local-install-checkout-mismatch");
-    const monkeHome = path.join(sandbox, "monke-home");
-    const osHome = path.join(sandbox, "home");
-    const activeCheckout = path.join(sandbox, "active-source");
-    const requestedCheckout = path.join(sandbox, "requested-source");
-    writeSkillSource(requestedCheckout);
-    selectActiveLocalInstall(monkeHome, activeCheckout);
-
-    await expect(
-      runCliAsync(
-        ["skills", "local-install", requestedCheckout, "--targets", "codex"],
-        createTestRuntime({
-          cwd: sandbox,
-          env: skillsEnvironment(osHome, monkeHome),
-          onStderr() {},
-          onStdout() {}
-        })
-      )
-    ).rejects.toThrow("does not match the Installed source checkout");
-  });
-
   it("keeps failed deselected-target cleanup repairable with mt skills configure", async () => {
     const sandbox = makeTempDir("skills-local-install-cleanup-repair");
     const monkeHome = path.join(sandbox, "monke-home");
@@ -159,14 +117,15 @@ describe("skills CLI", () => {
     write(path.dirname(flatManifest), path.basename(flatManifest), "{}\n");
 
     await expect(
-      runCliAsync(
-        ["skills", "local-install", sourceCheckout, "--targets", "codex"],
+      runInstallSkillsLocked(
         createTestRuntime({
           cwd: sandbox,
           env: skillsEnvironment(osHome, monkeHome),
           onStderr() {},
           onStdout() {}
-        })
+        }),
+        sourceCheckout,
+        { builtInTargetKinds: ["codex"] }
       )
     ).rejects.toThrow("Failed to reconcile 1 Skill install target");
     const namespace = path.join(osHome, ".codex", "skills", "monke-tools");
@@ -238,7 +197,7 @@ describe("skills CLI", () => {
     );
   });
 
-  it("leaves instructions untouched for a Cursor-only selection during mt skills local-install", async () => {
+  it("leaves instructions untouched for a Cursor-only selection during a Local install", async () => {
     const sandbox = makeTempDir("skills-local-install-instructions-cursor-only");
     const monkeHome = path.join(sandbox, "monke-home");
     const osHome = path.join(sandbox, "home");
@@ -259,7 +218,7 @@ describe("skills CLI", () => {
       onStdout() {}
     });
 
-    await runCliAsync(["skills", "local-install", sourceCheckout, "--targets", "cursor"], runtime);
+    await runInstallSkillsLocked(runtime, sourceCheckout, { builtInTargetKinds: ["cursor"] });
     expect(existsSync(path.join(osHome, ".cursor", "skills", "monke-tools"))).toBe(true);
 
     expect(readFileSync(path.join(osHome, ".codex", "AGENTS.md"), "utf-8")).toBe(
@@ -269,10 +228,9 @@ describe("skills CLI", () => {
       "Personal Claude guidance.\n"
     );
     writeGlobalInstructionsSource(sourceCheckout);
-    await runCliAsync(
-      ["skills", "local-install", sourceCheckout, "--targets", "codex", "claude"],
-      runtime
-    );
+    await runInstallSkillsLocked(runtime, sourceCheckout, {
+      builtInTargetKinds: ["codex", "claude"]
+    });
 
     expect(loadGlobalMonkeConfig(monkeHome).skillInstallPreference).toStrictEqual({
       targets: [{ kind: "codex" }, { kind: "claude" }]
@@ -280,7 +238,7 @@ describe("skills CLI", () => {
     expect(existsSync(path.join(osHome, ".cursor", "skills", "monke-tools"))).toBe(false);
   });
 
-  it("preserves user guidance while mt skills local-install refreshes its Managed instruction section", async () => {
+  it("preserves user guidance while a Local install refreshes its Managed instruction section", async () => {
     const sandbox = makeTempDir("skills-local-install-instructions-refresh");
     const monkeHome = path.join(sandbox, "monke-home");
     const osHome = path.join(sandbox, "home");
@@ -298,13 +256,12 @@ describe("skills CLI", () => {
       onStdout() {}
     });
 
-    await runCliAsync(
-      ["skills", "local-install", sourceCheckout, "--targets", "codex", "claude", "antigravity"],
-      runtime
-    );
+    await runInstallSkillsLocked(runtime, sourceCheckout, {
+      builtInTargetKinds: ["codex", "claude", "antigravity"]
+    });
     writeGlobalInstructionsSource(sourceCheckout, "Updated team baseline.\n");
 
-    await runCliAsync(["skills", "local-install", sourceCheckout], runtime);
+    await runInstallSkillsLocked(runtime, sourceCheckout);
 
     const managed = managedInstructions("Updated team baseline.\n");
     expect(readFileSync(path.join(osHome, ".codex", "AGENTS.md"), "utf-8")).toBe(
@@ -319,7 +276,7 @@ describe("skills CLI", () => {
   });
 
   it.each(["refresh", "remove"] as const)(
-    "consumes a CRLF boundary after Managed instructions during mt skills local-install %s",
+    "consumes a CRLF boundary after Managed instructions during a Local install %s",
     async (operation) => {
       const sandbox = makeTempDir(`skills-local-install-instructions-crlf-${operation}`);
       const monkeHome = path.join(sandbox, "monke-home");
@@ -337,20 +294,15 @@ describe("skills CLI", () => {
       });
       selectActiveLocalInstall(monkeHome, sourceCheckout);
 
-      await runCliAsync(
-        [
-          "skills",
-          "local-install",
-          sourceCheckout,
-          "--targets",
-          operation === "refresh" ? "codex" : "cursor"
-        ],
+      await runInstallSkillsLocked(
         createTestRuntime({
           cwd: sandbox,
           env: skillsEnvironment(osHome, monkeHome),
           onStderr() {},
           onStdout() {}
-        })
+        }),
+        sourceCheckout,
+        { builtInTargetKinds: [operation === "refresh" ? "codex" : "cursor"] }
       );
 
       const expected =
@@ -361,47 +313,6 @@ describe("skills CLI", () => {
       expect(readFileSync(path.join(osHome, ".codex", "AGENTS.md"), "utf-8")).toBe(expected);
     }
   );
-
-  it("adopts only a whole-file Codex instructions match during mt skills local-install", async () => {
-    const sandbox = makeTempDir("skills-local-install-instructions-adopt");
-    const sourceCheckout = path.join(sandbox, "source");
-    writeSkillSource(sourceCheckout);
-
-    const exactHome = path.join(sandbox, "exact-home");
-    const exactMonkeHome = path.join(sandbox, "exact-monke-home");
-    write(exactHome, ".codex/AGENTS.md", "Team baseline.\n");
-    selectActiveLocalInstall(exactMonkeHome, sourceCheckout);
-    await runCliAsync(
-      ["skills", "local-install", sourceCheckout, "--targets", "codex"],
-      createTestRuntime({
-        cwd: sandbox,
-        env: skillsEnvironment(exactHome, exactMonkeHome),
-        onStderr() {},
-        onStdout() {}
-      })
-    );
-
-    const managed = managedInstructions("Team baseline.\n");
-    expect(readFileSync(path.join(exactHome, ".codex", "AGENTS.md"), "utf-8")).toBe(managed);
-
-    const partialHome = path.join(sandbox, "partial-home");
-    const partialMonkeHome = path.join(sandbox, "partial-monke-home");
-    write(partialHome, ".codex/AGENTS.md", "Team baseline.\nPersonal addition.\n");
-    selectActiveLocalInstall(partialMonkeHome, sourceCheckout);
-    await runCliAsync(
-      ["skills", "local-install", sourceCheckout, "--targets", "codex"],
-      createTestRuntime({
-        cwd: sandbox,
-        env: skillsEnvironment(partialHome, partialMonkeHome),
-        onStderr() {},
-        onStdout() {}
-      })
-    );
-    const partialManaged = managedInstructions("Team baseline.\n");
-    expect(readFileSync(path.join(partialHome, ".codex", "AGENTS.md"), "utf-8")).toBe(
-      `Team baseline.\nPersonal addition.\n${partialManaged}`
-    );
-  });
 
   it("preserves matching Claude instructions after deselection", async () => {
     const sandbox = makeTempDir("skills-local-install-matching-claude");
@@ -421,10 +332,10 @@ describe("skills CLI", () => {
     });
 
     const instructions = path.join(osHome, ".claude", "CLAUDE.md");
-    await runCliAsync(["skills", "local-install", sourceCheckout, "--targets", "claude"], runtime);
+    await runInstallSkillsLocked(runtime, sourceCheckout, { builtInTargetKinds: ["claude"] });
     expect(readFileSync(instructions, "utf-8")).toBe(personal + managedInstructions(personal));
     expect(existsSync(path.join(osHome, ".codex", "AGENTS.md"))).toBe(false);
-    await runCliAsync(["skills", "local-install", sourceCheckout, "--targets", "cursor"], runtime);
+    await runInstallSkillsLocked(runtime, sourceCheckout, { builtInTargetKinds: ["cursor"] });
     expect(readFileSync(instructions, "utf-8")).toBe(personal);
   });
 
@@ -463,10 +374,9 @@ describe("skills CLI", () => {
         onStdout() {}
       });
 
-      await runCliAsync(
-        ["skills", "local-install", sourceCheckout, "--targets", "codex", "claude", "antigravity"],
-        runtime
-      );
+      await runInstallSkillsLocked(runtime, sourceCheckout, {
+        builtInTargetKinds: ["codex", "claude", "antigravity"]
+      });
 
       for (const [file, content] of Object.entries(originals)) {
         expect(readFileSync(path.join(osHome, file), "utf-8")).toBe(
@@ -474,10 +384,7 @@ describe("skills CLI", () => {
         );
       }
 
-      await runCliAsync(
-        ["skills", "local-install", sourceCheckout, "--targets", "cursor"],
-        runtime
-      );
+      await runInstallSkillsLocked(runtime, sourceCheckout, { builtInTargetKinds: ["cursor"] });
 
       for (const [file, content] of Object.entries(originals)) {
         expect(readFileSync(path.join(osHome, file), "utf-8")).toBe(content);
@@ -485,7 +392,7 @@ describe("skills CLI", () => {
     }
   );
 
-  it("honors Codex and Claude config dirs, ignores GEMINI_HOME, and preserves instruction symlinks during mt skills local-install", async () => {
+  it("honors Codex and Claude config dirs, ignores GEMINI_HOME, and preserves instruction symlinks during a Local install", async () => {
     const sandbox = makeTempDir("skills-local-install-instructions-config");
     const monkeHome = path.join(sandbox, "monke-home");
     const osHome = path.join(sandbox, "home");
@@ -500,8 +407,7 @@ describe("skills CLI", () => {
     symlinkSync(dotfileTarget, path.join(codexHome, "AGENTS.md"));
     selectActiveLocalInstall(monkeHome, sourceCheckout);
 
-    await runCliAsync(
-      ["skills", "local-install", sourceCheckout, "--targets", "codex", "claude", "antigravity"],
+    await runInstallSkillsLocked(
       createTestRuntime({
         cwd: sandbox,
         env: {
@@ -512,7 +418,9 @@ describe("skills CLI", () => {
         },
         onStderr() {},
         onStdout() {}
-      })
+      }),
+      sourceCheckout,
+      { builtInTargetKinds: ["codex", "claude", "antigravity"] }
     );
 
     expect(lstatSync(path.join(codexHome, "AGENTS.md")).isSymbolicLink()).toBe(true);
@@ -531,34 +439,32 @@ describe("skills CLI", () => {
   it.each([
     ["CODEX_HOME", "codex"],
     ["CLAUDE_CONFIG_DIR", "claude"]
-  ] as const)(
-    "rejects whitespace-only %s during mt skills local-install",
-    async (variable, target) => {
-      const sandbox = makeTempDir("skills-local-install-instructions-empty-config");
-      const monkeHome = path.join(sandbox, "monke-home");
-      const osHome = path.join(sandbox, "home");
-      const sourceCheckout = path.join(sandbox, "source");
-      writeSkillSource(sourceCheckout);
-      selectActiveLocalInstall(monkeHome, sourceCheckout);
+  ] as const)("rejects whitespace-only %s during a Local install", async (variable, target) => {
+    const sandbox = makeTempDir("skills-local-install-instructions-empty-config");
+    const monkeHome = path.join(sandbox, "monke-home");
+    const osHome = path.join(sandbox, "home");
+    const sourceCheckout = path.join(sandbox, "source");
+    writeSkillSource(sourceCheckout);
+    selectActiveLocalInstall(monkeHome, sourceCheckout);
 
-      await expect(
-        runCliAsync(
-          ["skills", "local-install", sourceCheckout, "--targets", target],
-          createTestRuntime({
-            cwd: sandbox,
-            env: {
-              ...skillsEnvironment(osHome, monkeHome),
-              [variable]: " \t "
-            },
-            onStderr() {},
-            onStdout() {}
-          })
-        )
-      ).rejects.toThrow(`Invalid ${variable} environment variable`);
-    }
-  );
+    await expect(
+      runInstallSkillsLocked(
+        createTestRuntime({
+          cwd: sandbox,
+          env: {
+            ...skillsEnvironment(osHome, monkeHome),
+            [variable]: " \t "
+          },
+          onStderr() {},
+          onStdout() {}
+        }),
+        sourceCheckout,
+        { builtInTargetKinds: [target] }
+      )
+    ).rejects.toThrow(`Invalid ${variable} environment variable`);
+  });
 
-  it("keeps an instruction symlink valid during mt skills local-install when deselection empties its target", async () => {
+  it("keeps an instruction symlink valid during a Local install when deselection empties its target", async () => {
     const sandbox = makeTempDir("skills-local-install-instructions-symlink-deselect");
     const monkeHome = path.join(sandbox, "monke-home");
     const osHome = path.join(sandbox, "home");
@@ -578,16 +484,16 @@ describe("skills CLI", () => {
       onStdout() {}
     });
 
-    await runCliAsync(["skills", "local-install", sourceCheckout, "--targets", "codex"], runtime);
+    await runInstallSkillsLocked(runtime, sourceCheckout, { builtInTargetKinds: ["codex"] });
     expect(readFileSync(dotfileTarget, "utf-8")).toBe(managedInstructions("Team baseline.\n"));
-    await runCliAsync(["skills", "local-install", sourceCheckout, "--targets", "cursor"], runtime);
+    await runInstallSkillsLocked(runtime, sourceCheckout, { builtInTargetKinds: ["cursor"] });
 
     expect(lstatSync(destinationPath).isSymbolicLink()).toBe(true);
     expect(readFileSync(dotfileTarget, "utf-8")).toBe("");
   });
 
   it.each(["broken", "cyclic", "non-file"] as const)(
-    "refuses a %s instruction symlink during mt skills local-install and continues other targets",
+    "refuses a %s instruction symlink during a Local install and continues other targets",
     async (symlinkState) => {
       const sandbox = makeTempDir(`skills-local-install-instructions-${symlinkState}`);
       const monkeHome = path.join(sandbox, "monke-home");
@@ -611,14 +517,15 @@ describe("skills CLI", () => {
       selectActiveLocalInstall(monkeHome, sourceCheckout);
 
       await expect(
-        runCliAsync(
-          ["skills", "local-install", sourceCheckout, "--targets", "codex", "claude"],
+        runInstallSkillsLocked(
           createTestRuntime({
             cwd: sandbox,
             env: skillsEnvironment(osHome, monkeHome),
             onStderr() {},
             onStdout() {}
-          })
+          }),
+          sourceCheckout,
+          { builtInTargetKinds: ["codex", "claude"] }
         )
       ).rejects.toThrow(
         `Refusing to modify Global agent instructions at ${destinationPath}: destination symlink must resolve to a regular file`
@@ -642,7 +549,7 @@ describe("skills CLI", () => {
       "<!-- monke-rules:start -->\nOne.\n<!-- monke-rules:end -->\n<!-- monke-rules:start -->\nTwo.\n<!-- monke-rules:end -->\n"
     ]
   ] as const)(
-    "refuses %s Managed instruction markers during mt skills local-install without stopping other targets",
+    "refuses %s Managed instruction markers during a Local install without stopping other targets",
     async (_markerState, malformedContent) => {
       const sandbox = makeTempDir("skills-local-install-instructions-markers");
       const monkeHome = path.join(sandbox, "monke-home");
@@ -654,14 +561,15 @@ describe("skills CLI", () => {
       selectActiveLocalInstall(monkeHome, sourceCheckout);
 
       await expect(
-        runCliAsync(
-          ["skills", "local-install", sourceCheckout, "--targets", "codex", "claude"],
+        runInstallSkillsLocked(
           createTestRuntime({
             cwd: sandbox,
             env: skillsEnvironment(osHome, monkeHome),
             onStderr() {},
             onStdout() {}
-          })
+          }),
+          sourceCheckout,
+          { builtInTargetKinds: ["codex", "claude"] }
         )
       ).rejects.toThrow("Global agent instructions have invalid management markers");
       expect(readFileSync(codexInstructions, "utf-8")).toBe(malformedContent);
@@ -771,24 +679,16 @@ describe("skills CLI", () => {
     expect(prompt?.initialValues).toStrictEqual(["all"]);
   });
 
-  it("keeps all saved across refreshes after mt skills local-install --targets all", async () => {
+  it("keeps all saved across refreshes after a Local install with --targets all", async () => {
     const sandbox = makeTempDir("skills-local-install-all");
     const monkeHome = path.join(sandbox, "monke-home");
     const osHome = path.join(sandbox, "home");
     const sourceCheckout = path.join(sandbox, "source");
     writeSkillSource(sourceCheckout);
-    selectActiveLocalInstall(monkeHome, sourceCheckout);
-
-    const runtime = createTestRuntime({
-      cwd: sandbox,
-      env: skillsEnvironment(osHome, monkeHome),
-      onStderr() {},
-      onStdout() {}
-    });
-
-    await runCliAsync(["skills", "local-install", sourceCheckout, "--targets", "all"], runtime);
+    const installation = { home: osHome, monkeHome, sourceCheckout };
+    await activateLocal({ ...installation, installId: "local-all", targetKinds: ["all"] });
     writeGlobalInstructionsSource(sourceCheckout, "Updated team baseline.\n");
-    await runCliAsync(["skills", "local-install", sourceCheckout], runtime);
+    await activateLocal({ ...installation, installId: "local-refresh", targetKinds: [] });
 
     expect(loadGlobalMonkeConfig(monkeHome).skillInstallPreference).toStrictEqual({
       targets: [{ kind: "all" }]
@@ -851,7 +751,7 @@ describe("skills CLI", () => {
     expect(existsSync(path.join(customRoot, "monke-tools"))).toBe(false);
   });
 
-  it("configures skills during mt skills local-install without duplicating Active install identity", async () => {
+  it("configures skills during a Local install without duplicating Active install identity", async () => {
     const sandbox = makeTempDir("skills-local-install-first");
     const monkeHome = path.join(sandbox, "monke-home");
     const osHome = path.join(sandbox, "home");
@@ -859,15 +759,15 @@ describe("skills CLI", () => {
     writeSkillSource(sourceCheckout);
     selectActiveLocalInstall(monkeHome, sourceCheckout);
 
-    await runCliAsync(
-      ["skills", "local-install", sourceCheckout],
+    await runInstallSkillsLocked(
       createTestRuntime({
         cwd: sandbox,
         env: skillsEnvironment(osHome, monkeHome),
         multiSelectValues: [["codex"]],
         onStderr() {},
         onStdout() {}
-      })
+      }),
+      sourceCheckout
     );
 
     expect(loadGlobalMonkeConfig(monkeHome)).toStrictEqual({
@@ -881,7 +781,7 @@ describe("skills CLI", () => {
     );
   });
 
-  it("accepts built-in targets during mt skills local-install without prompting", async () => {
+  it("accepts built-in targets during a Local install without prompting", async () => {
     const sandbox = makeTempDir("skills-local-install-targets");
     const monkeHome = path.join(sandbox, "monke-home");
     const osHome = path.join(sandbox, "home");
@@ -889,17 +789,7 @@ describe("skills CLI", () => {
     writeSkillSource(sourceCheckout);
     selectActiveLocalInstall(monkeHome, sourceCheckout);
 
-    await runCliAsync(
-      [
-        "skills",
-        "local-install",
-        sourceCheckout,
-        "--targets",
-        "claude",
-        "cursor",
-        "codex",
-        "antigravity"
-      ],
+    await runInstallSkillsLocked(
       createTestRuntime({
         cwd: sandbox,
         env: skillsEnvironment(osHome, monkeHome),
@@ -908,7 +798,9 @@ describe("skills CLI", () => {
         },
         onStderr() {},
         onStdout() {}
-      })
+      }),
+      sourceCheckout,
+      { builtInTargetKinds: ["claude", "cursor", "codex", "antigravity"] }
     );
 
     expect(loadGlobalMonkeConfig(monkeHome)).toStrictEqual({
@@ -938,7 +830,7 @@ describe("skills CLI", () => {
     expect(existsSync(path.join(osHome, ".cursor", "AGENTS.md"))).toBe(false);
   });
 
-  it("reuses an existing preference during mt skills local-install and relinks after a checkout move", async () => {
+  it("reuses an existing preference during a Local install and relinks after a checkout move", async () => {
     const sandbox = makeTempDir("skills-local-install-refresh");
     const monkeHome = path.join(sandbox, "monke-home");
     const osHome = path.join(sandbox, "home");
@@ -956,7 +848,7 @@ describe("skills CLI", () => {
       onStdout() {}
     });
 
-    await runCliAsync(["skills", "local-install", oldCheckout, "--targets", "codex"], runtime);
+    await runInstallSkillsLocked(runtime, oldCheckout, { builtInTargetKinds: ["codex"] });
     expect(readlinkSync(path.join(namespacePath, "internal"))).toBe(
       path.join(oldCheckout, "skills", "internal")
     );
@@ -965,7 +857,7 @@ describe("skills CLI", () => {
     rmSync(path.join(monkeHome, "installs"), { recursive: true });
     selectActiveLocalInstall(monkeHome, newCheckout);
 
-    await runCliAsync(["skills", "local-install", newCheckout], runtime);
+    await runInstallSkillsLocked(runtime, newCheckout);
 
     expect(loadGlobalMonkeConfig(monkeHome)).toStrictEqual({
       skillInstallPreference: { targets: [{ kind: "codex" }] },
@@ -977,7 +869,7 @@ describe("skills CLI", () => {
     );
   });
 
-  it("rejects overlapping Custom destinations in mt skills configure and mt skills local-install without saving", async () => {
+  it("rejects overlapping Custom destinations in mt skills configure and a Local install without saving", async () => {
     const sandbox = makeTempDir("skills-cli-overlapping-targets");
     const monkeHome = path.join(sandbox, "monke-home");
     const osHome = path.join(sandbox, "home");
@@ -1002,22 +894,18 @@ describe("skills CLI", () => {
     expect(existsSync(path.join(osHome, ".gemini", "config", "skills"))).toBe(false);
 
     await expect(
-      runCliAsync(
-        [
-          "skills",
-          "local-install",
-          sourceCheckout,
-          "--targets",
-          "antigravity",
-          "--custom-target",
-          "~/.gemini/config/skills/monke-tools-core"
-        ],
+      runInstallSkillsLocked(
         createTestRuntime({
           cwd: sandbox,
           env: skillsEnvironment(osHome, monkeHome),
           onStderr() {},
           onStdout() {}
-        })
+        }),
+        sourceCheckout,
+        {
+          builtInTargetKinds: ["antigravity"],
+          customTargetPath: "~/.gemini/config/skills/monke-tools-core"
+        }
       )
     ).rejects.toThrow(/Custom Agent skill root .* overlaps Antigravity/u);
     expect(loadGlobalMonkeConfig(monkeHome).skillInstallPreference).toBeUndefined();
