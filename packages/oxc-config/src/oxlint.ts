@@ -18,9 +18,14 @@ import {
 
 const localRequire = createRequire(import.meta.url);
 
+// The in-repo preset runs from TypeScript source; the published preset runs from `dist/`.
+const jsdocPluginFile = import.meta.url.endsWith(".ts")
+  ? "./jsdoc-plugin.ts"
+  : "./jsdoc-plugin.mjs";
+
 const jsdocPlugin = {
   name: "jsdoc-js",
-  specifier: localRequire.resolve("eslint-plugin-jsdoc")
+  specifier: fileURLToPath(new URL(jsdocPluginFile, import.meta.url))
 } as const;
 
 const perfectionistPlugin = {
