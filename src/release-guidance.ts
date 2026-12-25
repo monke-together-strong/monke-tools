@@ -2,6 +2,7 @@ import { lstatSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 
 import { MonkeError } from "./errors.ts";
+import { resolveManagedDirectory } from "./path-boundary.ts";
 import { sha256 } from "./sha256.ts";
 
 export const BUNDLED_GUIDANCE_FOLDERS = ["codex", "imported", "internal", "references"] as const;
@@ -14,39 +15,25 @@ const RECIPE_FILENAMES = ["monke.yml", "skills.lock.json"];
  * entries.
  */
 export function hashReleaseGuidance(bundleRoot: string) {
-  const globalInstructions = path.join(bundleRoot, "instructions", "GLOBAL.md");
-  const globalStat = lstatSync(globalInstructions, { throwIfNoEntry: false });
-
-  if (!globalStat?.isFile() || globalStat.isSymbolicLink()) {
-    throw new MonkeError(`Release guidance file is missing: ${globalInstructions}`);
-  }
-
-  const hashes = new Map([["instructions/GLOBAL.md", sha256(readFileSync(globalInstructions))]]);
-
-  for (const filename of RECIPE_FILENAMES) {
-    const recipe = path.join(bundleRoot, filename);
-    const recipeStat = lstatSync(recipe, { throwIfNoEntry: false });
-
-    if (recipeStat) {
-      if (!recipeStat.isFile() || recipeStat.isSymbolicLink()) {
-        throw new MonkeError(`Release Skill recipes must be a regular file: ${recipe}`);
-      }
-
-      hashes.set(filename, sha256(readFileSync(recipe)));
-    }
-  }
-
   for (const folder of BUNDLED_GUIDANCE_FOLDERS) {
-    const root = path.join(bundleRoot, "skills", folder);
-    assertGuidanceDirectory(root);
-
-    for (const filePath of listRegularFiles(root)) {
-      const relativePath = path.relative(bundleRoot, filePath).replaceAll(path.sep, "/");
-      hashes.set(relativePath, sha256(readFileSync(filePath)));
-    }
+    resolveManagedDirectory(path.join(bundleRoot, "skills", folder), "Release guidance folder");
   }
 
-  return Object.fromEntries([...hashes].toSorted(([left], [right]) => left.localeCompare(right)));
+  const hashes: Record<string, string> = {};
+
+  for (const [filePath, hash] of [...collectGuidanceHashes(bundleRoot)].toSorted(
+    ([left], [right]) => left.localeCompare(right)
+  )) {
+    if (hash === null) {
+      throw new MonkeError(
+        `Release guidance is not a regular file: ${path.join(bundleRoot, filePath)}`
+      );
+    }
+
+    hashes[filePath] = hash;
+  }
+
+  return hashes;
 }
 
 export function assertReleaseGuidanceHashes(
@@ -68,86 +55,55 @@ export function findChangedReleaseGuidancePaths(
   bundleRoot: string,
   expected: Record<string, string>
 ) {
-  const actual = new Map<string, string | null>();
-  const globalInstructions = path.join(bundleRoot, "instructions", "GLOBAL.md");
-  const globalStat = lstatSync(globalInstructions, { throwIfNoEntry: false });
-  actual.set(
-    "instructions/GLOBAL.md",
-    globalStat?.isFile() && !globalStat.isSymbolicLink()
-      ? sha256(readFileSync(globalInstructions))
-      : null
-  );
-
-  for (const filename of RECIPE_FILENAMES) {
-    const recipe = path.join(bundleRoot, filename);
-    const recipeStat = lstatSync(recipe, { throwIfNoEntry: false });
-
-    if (recipeStat) {
-      actual.set(
-        filename,
-        recipeStat.isFile() && !recipeStat.isSymbolicLink() ? sha256(readFileSync(recipe)) : null
-      );
-    }
-  }
-
-  for (const folder of BUNDLED_GUIDANCE_FOLDERS) {
-    collectGuidanceEntries(path.join(bundleRoot, "skills", folder), bundleRoot, actual);
-  }
+  const actual = collectGuidanceHashes(bundleRoot);
 
   return [...new Set([...Object.keys(expected), ...actual.keys()])]
     .filter((filePath) => actual.get(filePath) !== expected[filePath])
     .toSorted((left, right) => left.localeCompare(right));
 }
 
-function collectGuidanceEntries(
-  root: string,
-  bundleRoot: string,
-  entries: Map<string, string | null>
-) {
-  const stat = lstatSync(root, { throwIfNoEntry: false });
+/** Hash each bundled guidance path, or record null when it is not a regular file. */
+function collectGuidanceHashes(bundleRoot: string) {
+  const hashes = new Map([
+    ["instructions/GLOBAL.md", hashRegularFile(path.join(bundleRoot, "instructions", "GLOBAL.md"))]
+  ]);
 
-  if (!stat?.isDirectory() || stat.isSymbolicLink()) {
+  for (const filename of RECIPE_FILENAMES) {
+    const recipe = path.join(bundleRoot, filename);
+
+    if (lstatSync(recipe, { throwIfNoEntry: false })) {
+      hashes.set(filename, hashRegularFile(recipe));
+    }
+  }
+
+  for (const folder of BUNDLED_GUIDANCE_FOLDERS) {
+    collectFolderHashes(path.join(bundleRoot, "skills", folder), bundleRoot, hashes);
+  }
+
+  return hashes;
+}
+
+function hashRegularFile(filePath: string) {
+  return lstatSync(filePath, { throwIfNoEntry: false })?.isFile()
+    ? sha256(readFileSync(filePath))
+    : null;
+}
+
+function collectFolderHashes(root: string, bundleRoot: string, hashes: Map<string, string | null>) {
+  if (!lstatSync(root, { throwIfNoEntry: false })?.isDirectory()) {
     return;
   }
 
   for (const entry of readdirSync(root, { withFileTypes: true })) {
     const entryPath = path.join(root, entry.name);
-    const relativePath = path.relative(bundleRoot, entryPath).replaceAll(path.sep, "/");
-
-    if (entry.isDirectory() && !entry.isSymbolicLink()) {
-      collectGuidanceEntries(entryPath, bundleRoot, entries);
-    } else if (entry.isFile()) {
-      entries.set(relativePath, sha256(readFileSync(entryPath)));
-    } else {
-      entries.set(relativePath, null);
-    }
-  }
-}
-
-function listRegularFiles(root: string): string[] {
-  const files: string[] = [];
-
-  for (const entry of readdirSync(root, { withFileTypes: true })) {
-    const entryPath = path.join(root, entry.name);
 
     if (entry.isDirectory()) {
-      for (const filePath of listRegularFiles(entryPath)) {
-        files.push(filePath);
-      }
-    } else if (entry.isFile()) {
-      files.push(entryPath);
+      collectFolderHashes(entryPath, bundleRoot, hashes);
     } else {
-      throw new MonkeError(`Release guidance contains an unsupported entry: ${entryPath}`);
+      hashes.set(
+        path.relative(bundleRoot, entryPath).replaceAll(path.sep, "/"),
+        hashRegularFile(entryPath)
+      );
     }
-  }
-
-  return files;
-}
-
-function assertGuidanceDirectory(directory: string) {
-  const stat = lstatSync(directory, { throwIfNoEntry: false });
-
-  if (!stat?.isDirectory() || stat.isSymbolicLink()) {
-    throw new MonkeError(`Release guidance folder is missing: ${directory}`);
   }
 }

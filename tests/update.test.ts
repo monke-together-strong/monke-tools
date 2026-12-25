@@ -691,7 +691,7 @@ describe("Release update", () => {
       "archive structure",
       /Release archive verification failed: [\s\S]*(?:archive format|gzip format|tar archive)/iu
     ],
-    ["manifest provenance", /source commit does not match/u],
+    ["manifest provenance", /does not match the selected GitHub Release/u],
     ["manifest platform", /platform does not match linux-x64/u]
   ])(
     "preserves the complete previous installation after a %s failure",

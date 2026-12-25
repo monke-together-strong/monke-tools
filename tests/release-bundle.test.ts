@@ -174,7 +174,7 @@ describe("Release bundle verifier", () => {
 
   const invalidBundles = [
     {
-      expected: /artifact digest does not match/u,
+      expected: /executable digest does not match/u,
       fixture: { manifest: { artifactDigest: "0".repeat(64) } },
       name: "mismatched executable digest"
     },
@@ -189,7 +189,7 @@ describe("Release bundle verifier", () => {
       name: "missing required content"
     },
     {
-      expected: /Tool build identity does not match 1\.2\.3/u,
+      expected: /Tool build identity does not match its version/u,
       fixture: { manifest: { toolBuildIdentity: "9.9.9" } },
       name: "mismatched manifest build identity"
     },
@@ -199,7 +199,7 @@ describe("Release bundle verifier", () => {
       name: "mismatched executable build identity"
     },
     {
-      expected: /executable Tool build identity does not match 1\.2\.3.*ENOENT/u,
+      expected: /Failed to run .*mt --version: .*ENOENT/u,
       fixture: { executableContents: "#!/definitely-missing-monke-interpreter\n" },
       name: "an executable that cannot be started"
     },
@@ -413,31 +413,37 @@ describe("Release bundle verifier", () => {
     RELEASE_BUNDLE_BUILD_TIMEOUT_MS
   );
 
-  it("reports the compiler message when the executable does not build", async () => {
-    const directory = makeTempDir("release-build-failure");
-    const entrypoint = path.join(directory, "index.ts");
-    writeFileSync(entrypoint, 'import "./missing.ts";\n', "utf-8");
+  it(
+    "reports the compiler message when the executable does not build",
+    async () => {
+      const directory = makeTempDir("release-build-failure");
+      const entrypoint = path.join(directory, "index.ts");
+      writeFileSync(entrypoint, 'import "./missing.ts";\n', "utf-8");
 
-    const { build } = Bun;
+      const { build } = Bun;
 
-    // The real compiler runs with the production settings. Only the source it compiles is broken.
-    const compiler = vi
-      .spyOn(Bun, "build")
-      .mockImplementation(async (config) => await build({ ...config, entrypoints: [entrypoint] }));
+      // The real compiler runs with the production settings. Only the source it compiles is broken.
+      const compiler = vi
+        .spyOn(Bun, "build")
+        .mockImplementation(
+          async (config) => await build({ ...config, entrypoints: [entrypoint] })
+        );
 
-    try {
-      await expect(
-        buildReleaseBundle({
-          outputDirectory: directory,
-          platform: process.platform === "darwin" ? "macos-arm64" : "linux-x64",
-          sourceCommit: SOURCE_COMMIT,
-          version: RELEASE_VERSION
-        })
-      ).rejects.toThrow('bun build failed: Could not resolve: "./missing.ts"');
-    } finally {
-      compiler.mockRestore();
-    }
-  });
+      try {
+        await expect(
+          buildReleaseBundle({
+            outputDirectory: directory,
+            platform: process.platform === "darwin" ? "macos-arm64" : "linux-x64",
+            sourceCommit: SOURCE_COMMIT,
+            version: RELEASE_VERSION
+          })
+        ).rejects.toThrow('bun build failed: Could not resolve: "./missing.ts"');
+      } finally {
+        compiler.mockRestore();
+      }
+    },
+    RELEASE_BUNDLE_BUILD_TIMEOUT_MS
+  );
 });
 
 describe("Mainline Release selection", () => {
