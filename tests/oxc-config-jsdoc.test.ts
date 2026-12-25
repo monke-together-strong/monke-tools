@@ -122,6 +122,30 @@ export const read = (input: ${name}) => input.value;
     }
   });
 
+  it("does not share parsed comments with other rules", () => {
+    // The `require-example` fixer edits a parsed comment in a way that crashes `prefer-import-tag`.
+    const lint = lintFiles(
+      {
+        "src/shared.ts": `/** @param {MissingFirst} value - First input. */
+export function first(value: number) {
+  return value;
+}
+
+/** @param {MissingSecond} value - Second input. */
+export function second(value: number) {
+  return value;
+}
+`
+      },
+      { rules: { "jsdoc-js/prefer-import-tag": "error", "jsdoc-js/require-example": "error" } }
+    );
+
+    expect(undefinedTypes(lint, "src/shared.ts")).toStrictEqual([
+      "The type 'MissingFirst' is undefined.",
+      "The type 'MissingSecond' is undefined."
+    ]);
+  });
+
   it("parses each JSDoc comment once per file", async () => {
     const presetRequire = createRequire(
       path.resolve(import.meta.dirname, "../packages/oxc-config/package.json")
