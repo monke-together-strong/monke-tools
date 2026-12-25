@@ -8,7 +8,6 @@ import {
   createCleanupEvidenceCache,
   decideCleanupEligibility,
   prefetchRevalidation,
-  relevantPullRequests,
   revalidateCleanupEvidence,
   sourceReads
 } from "./cleanup-eligibility.ts";
@@ -244,12 +243,7 @@ function decideSessionCleanupMember(member: SessionCleanupMember): SessionCleanu
     return { code: "owned-worktree-gone", eligible: true, evidence: [], status: "eligible" };
   }
 
-  if (
-    member.mode !== "live" ||
-    !member.evidence ||
-    !samePath(member.evidence.candidate.sourceRoot, member.sourceRoot) ||
-    !samePath(member.evidence.candidate.worktreePath, member.worktreePath)
-  ) {
+  if (member.mode !== "live" || !member.evidence) {
     return {
       code: "member-missing-or-unverified",
       eligible: false,
@@ -258,38 +252,7 @@ function decideSessionCleanupMember(member: SessionCleanupMember): SessionCleanu
     };
   }
 
-  return decideCleanupEligibility({
-    ...member.evidence,
-    candidate: {
-      sessionBranch: member.evidence.candidate.sessionBranch,
-      sourceRoot: member.sourceRoot,
-      worktreePath: member.worktreePath
-    }
-  });
-}
-
-function withRelevantPullRequests(snapshot: SessionCleanupEvidence): SessionCleanupEvidence {
-  return {
-    ...snapshot,
-    members: snapshot.members.map((member) => {
-      const { evidence } = member;
-
-      return {
-        ...member,
-        evidence: evidence
-          ? {
-              ...evidence,
-              repository: evidence.repository
-                ? {
-                    ...evidence.repository,
-                    pullRequests: relevantPullRequests(evidence, evidence.repository)
-                  }
-                : null
-            }
-          : null
-      };
-    })
-  };
+  return decideCleanupEligibility(member.evidence);
 }
 
 const MAX_CONCURRENT_MEMBERS = 8;
@@ -534,19 +497,15 @@ export async function inspectSessionCleanup(
 
   return {
     inspectedAt: new Date().toISOString(),
-    sessions: snapshots.map((collected) => {
-      const snapshot = withRelevantPullRequests(collected);
-
-      return {
-        decision: decideSessionCleanupEligibility(snapshot),
-        snapshot,
-        state:
-          states.find(
-            (state) =>
-              state.session === snapshot.session && state.rootSourceRoot === snapshot.rootSourceRoot
-          ) ?? null
-      };
-    }),
+    sessions: snapshots.map((snapshot) => ({
+      decision: decideSessionCleanupEligibility(snapshot),
+      snapshot,
+      state:
+        states.find(
+          (state) =>
+            state.session === snapshot.session && state.rootSourceRoot === snapshot.rootSourceRoot
+        ) ?? null
+    })),
     sourceRoots,
     sources,
     stateFingerprint: scan.fingerprint,

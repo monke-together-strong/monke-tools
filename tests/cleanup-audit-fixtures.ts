@@ -6,7 +6,7 @@ const oid = z.string().regex(/^[\da-f]{40}$/u);
 const repo = z.object({ full_name: z.string().min(1) }).nullable();
 const branch = z.object({ ref: z.string(), repo });
 
-// The two inventories record the evidence available during the September 2026 audit.
+// The Session inventory records the evidence available during the September 2026 audit.
 export const AuditEvidenceSchema = z.object({
   ancestorOfDefault: z.boolean().nullable(),
   branch: z.string().nullable(),

@@ -1,4 +1,3 @@
-import { existsSync } from "node:fs";
 import path from "node:path";
 
 import { createCleanupEvidenceCache, RECENT_WORKTREE_MS } from "./cleanup-eligibility.ts";
@@ -159,15 +158,6 @@ function prepareCleanup(runtime: Runtime, options: CleanupOptions) {
   for (const candidate of [runtime.cwd, ...(targets ?? []), ...sources]) {
     const explicit = sources.includes(candidate);
 
-    if (!existsSync(candidate)) {
-      if (explicit) {
-        knownSources.add(candidate);
-        explicitSources.add(candidate);
-      }
-
-      continue;
-    }
-
     try {
       const source = resolveRepoContext(runtime, candidate, null, {
         inferSessionName: false
@@ -317,6 +307,9 @@ async function executeInventory(
     if (result.globalFailure) {
       throw new GlobalCleanupError(result.globalFailure);
     }
+
+    // Finalization runs Git after its last lock check, and the last Session has no later check.
+    assertGlobalSafety(lock, fresh);
   }
 }
 
@@ -622,12 +615,6 @@ function executeSession(
   );
 
   if (result.outcome === "removed") {
-    try {
-      assertGlobalSafety(lock, inventory);
-    } catch (cause) {
-      return failedReport(row, planned, result.completed, cause);
-    }
-
     return {
       globalFailure: null,
       report: createSessionCleanupReport(
@@ -661,32 +648,6 @@ function executeSession(
   return {
     globalFailure: result.cause instanceof GlobalCleanupError ? message : null,
     report: createSessionCleanupReport(row, execution, { plannedActions: planned.plannedActions })
-  };
-}
-
-/** Removal completed, but the global lock or retained state no longer allows continuing. */
-function failedReport(
-  row: Inventory["sessions"][number],
-  planned: SessionReport,
-  completedActions: SessionAction[],
-  cause: unknown
-) {
-  const message = errorMessage(ThrownValueSchema.parse(cause));
-
-  return {
-    globalFailure: cause instanceof GlobalCleanupError ? message : null,
-    report: createSessionCleanupReport(
-      row,
-      {
-        completedActions,
-        message,
-        outcome: "failed",
-        remainingActions: [],
-        sourceRoot: row.snapshot.rootSourceRoot ?? "",
-        step: "revalidation"
-      },
-      { plannedActions: planned.plannedActions }
-    )
   };
 }
 

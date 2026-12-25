@@ -1,5 +1,5 @@
-import { ok, strictEqual } from "node:assert/strict";
-import { chmodSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { ok } from "node:assert/strict";
+import { chmodSync, rmSync, symlinkSync } from "node:fs";
 import path from "node:path";
 
 import { describe, expect, it } from "vite-plus/test";
@@ -10,24 +10,10 @@ import {
   provePendingWork,
   readDefaultHistory
 } from "../src/cleanup-pending-work.ts";
-import { isPnpmBootstrapDeletion } from "../src/cleanup-pnpm-bootstrap.ts";
 import { readOnlyCleanupRuntime } from "../src/cleanup-reads.ts";
 import type { Runtime } from "../src/types.ts";
 import { createRepo, git, makeTempDir, write } from "./helpers.ts";
 import { createTestRuntime } from "./runtime-fixture.ts";
-
-// Raw text fixtures preserve the exact pnpm bytes required by this recognizer.
-const before = readFileSync(
-  new URL("fixtures/cleanup-pnpm-bootstrap-before.txt", import.meta.url),
-  "utf-8"
-);
-
-const after = readFileSync(
-  new URL("fixtures/cleanup-pnpm-bootstrap-after.txt", import.meta.url),
-  "utf-8"
-);
-
-const manifest = { packageManager: "pnpm@12.1.0" };
 
 function fixture(files: Record<string, string> = { "a.txt": "old a\n", "b.txt": "old b\n" }) {
   const sandbox = makeTempDir("cleanup-pending", {
@@ -52,14 +38,7 @@ function fixture(files: Record<string, string> = { "a.txt": "old a\n", "b.txt": 
     const pending = inspectPendingWork(runtime, root, head);
     ok(pending, "Expected supported pending work");
 
-    return provePendingWork(
-      runtime,
-      source,
-      root,
-      head,
-      git(source, ["rev-parse", "HEAD"]),
-      pending
-    );
+    return provePendingWork(runtime, source, head, git(source, ["rev-parse", "HEAD"]), pending);
   };
 
   return { commit, head, proof, root, runtime, source };
@@ -129,7 +108,17 @@ describe("cleanup preservation proofs", () => {
       const head = git(f.root, ["rev-parse", "HEAD"]);
       const pending = inspectPendingWork(f.runtime, f.root, head);
       ok(pending);
-      expect(provePendingWork(f.runtime, f.source, f.root, head, head, pending)).toBe(false);
+      expect(provePendingWork(f.runtime, f.source, head, head, pending)).toBe(false);
+    });
+
+    it("proves a lockfile edit like any other file when the root has no package.json", () => {
+      const f = fixture({ "apps/app/package.json": "{}\n", "pnpm-lock.yaml": "old lock\n" });
+      write(f.source, "pnpm-lock.yaml", "new lock\n");
+      const witness = f.commit();
+      write(f.root, "pnpm-lock.yaml", "unsaved lock\n");
+      expect(f.proof()).toBe(false);
+      write(f.root, "pnpm-lock.yaml", "new lock\n");
+      expect(f.proof()).toMatchObject({ kind: "forward-bundle", witness });
     });
 
     it("records the newest preserving commit without a Git process per commit", () => {
@@ -151,7 +140,7 @@ describe("cleanup preservation proofs", () => {
       const prove = () => {
         processes = 0;
         const defaultHead = git(f.source, ["rev-parse", "HEAD"]);
-        const result = provePendingWork(counted, f.source, f.root, f.head, defaultHead, pending);
+        const result = provePendingWork(counted, f.source, f.head, defaultHead, pending);
 
         return { processes, result };
       };
@@ -199,7 +188,7 @@ describe("cleanup preservation proofs", () => {
         }
       };
 
-      expect(provePendingWork(misleading, f.source, f.root, f.head, commit, pending)).toBe(false);
+      expect(provePendingWork(misleading, f.source, f.head, commit, pending)).toBe(false);
       expect(forged).toBe(1);
     });
 
@@ -322,41 +311,6 @@ describe("cleanup preservation proofs", () => {
       f.commit();
       expect(() => git(f.root, ["merge", "main"])).toThrow(/CONFLICT/u);
       expect(inspectPendingWork(f.runtime, f.root, git(f.root, ["rev-parse", "HEAD"]))).toBeNull();
-    });
-
-    it("requires pnpm to be the only dirty path and rejects staged/disk disagreement", () => {
-      const f = fixture({ "package.json": JSON.stringify(manifest), "pnpm-lock.yaml": before });
-      write(f.root, "pnpm-lock.yaml", after);
-      expect(f.proof()).toMatchObject({ kind: "pnpm-bootstrap", witness: null });
-      write(f.root, "work.txt", "unpreserved work\n");
-      strictEqual(f.proof(), false);
-      rmSync(path.join(f.root, "work.txt"));
-      write(f.root, "pnpm-lock.yaml", `${before}\n`);
-      git(f.root, ["add", "pnpm-lock.yaml"]);
-      write(f.root, "pnpm-lock.yaml", after);
-      expect(inspectPendingWork(f.runtime, f.root, f.head)).toBeNull();
-    });
-  });
-
-  describe("exact pnpm bootstrap deletion", () => {
-    it.each([
-      [after, before, manifest],
-      [before, `${after}\n`, manifest],
-      [before, after.replace("specifier: 1.0.0", "specifier: 2.0.0"), manifest],
-      [before, after, { packageManager: "pnpm@12.0.0" }],
-      [
-        before.replace("packageManagerDependencies:", "dependencies:"),
-        after.replace("packageManagerDependencies:", "dependencies:"),
-        manifest
-      ],
-      [before.replace("---\n", ""), after.replace("---\n", ""), manifest],
-      [
-        `---\nlockfileVersion: '9.0'\n\nimporters: {}\n${before}`,
-        `---\nlockfileVersion: '9.0'\n\nimporters: {}\n${after}`,
-        manifest
-      ]
-    ])("rejects reverse, application, version, importer, and document changes", (a, b, pin) => {
-      expect(isPnpmBootstrapDeletion(a, b, pin)).toBe(false);
     });
   });
 
