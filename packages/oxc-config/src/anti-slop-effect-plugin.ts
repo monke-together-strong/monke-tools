@@ -14,117 +14,9 @@
  * that Node's type stripping cannot erase.
  */
 
-interface AstNode {
-  readonly parent?: AstNode | null;
-  readonly type: string;
-}
+import type { ESTree, Rule } from "vite-plus/lint/plugins";
 
-interface Identifier extends AstNode {
-  readonly name: string;
-  readonly type: "Identifier";
-}
-
-interface Literal extends AstNode {
-  readonly type: "Literal";
-  readonly value: unknown;
-}
-
-interface StringLiteral extends AstNode {
-  readonly type: "Literal";
-  readonly value: string;
-}
-
-interface TemplateLiteral extends AstNode {
-  readonly expressions: readonly AstNode[];
-  readonly type: "TemplateLiteral";
-}
-
-interface MemberExpression extends AstNode {
-  readonly computed: boolean;
-  readonly object: AstNode;
-  readonly property: AstNode;
-  readonly type: "MemberExpression";
-}
-
-interface CallExpression extends AstNode {
-  readonly arguments: readonly AstNode[];
-  readonly callee: AstNode;
-  readonly type: "CallExpression";
-}
-
-interface BinaryExpression extends AstNode {
-  readonly left: AstNode;
-  readonly operator: string;
-  readonly right: AstNode;
-  readonly type: "BinaryExpression";
-}
-
-interface ConditionalExpression extends AstNode {
-  readonly alternate: AstNode;
-  readonly consequent: AstNode;
-  readonly test: AstNode;
-  readonly type: "ConditionalExpression";
-}
-
-interface SwitchStatement extends AstNode {
-  readonly discriminant: AstNode;
-  readonly type: "SwitchStatement";
-}
-
-interface ObjectExpression extends AstNode {
-  readonly properties: readonly AstNode[];
-  readonly type: "ObjectExpression";
-}
-
-interface Property extends AstNode {
-  readonly computed: boolean;
-  readonly key: AstNode;
-  readonly type: "Property";
-  readonly value: AstNode;
-}
-
-interface ImportSpecifier extends AstNode {
-  readonly imported: Identifier | StringLiteral;
-  readonly importKind?: "type" | "value";
-  readonly type: "ImportSpecifier";
-}
-
-interface ImportDeclaration extends AstNode {
-  readonly importKind?: "type" | "value";
-  readonly source: StringLiteral;
-  readonly specifiers: readonly AstNode[];
-  readonly type: "ImportDeclaration";
-}
-
-interface ReportDescriptor {
-  readonly data?: Readonly<Record<string, string>>;
-  readonly messageId: string;
-  readonly node: AstNode;
-}
-
-interface RuleContext {
-  readonly filename: string;
-  readonly report: (descriptor: ReportDescriptor) => void;
-  readonly sourceCode: { readonly getText: (node: AstNode) => string };
-}
-
-interface RuleVisitor {
-  readonly BinaryExpression?: (node: BinaryExpression) => void;
-  readonly ConditionalExpression?: (node: ConditionalExpression) => void;
-  readonly ImportDeclaration?: (node: ImportDeclaration) => void;
-  readonly ObjectExpression?: (node: ObjectExpression) => void;
-  readonly SwitchStatement?: (node: SwitchStatement) => void;
-}
-
-interface RuleMeta {
-  readonly docs: { readonly description: string };
-  readonly messages: Readonly<Record<string, string>>;
-  readonly type: "problem" | "suggestion";
-}
-
-type Rule =
-  | { readonly create: (context: RuleContext) => RuleVisitor; readonly meta: RuleMeta }
-  | { readonly createOnce: (context: RuleContext) => RuleVisitor; readonly meta: RuleMeta };
+type AstNode = ESTree.Node;
 
 const equalityOperators = new Set(["==", "===", "!=", "!=="]);
 const broadEffectCatchMethods = new Set(["catch", "catchAll", "catchIf"]);
@@ -133,59 +25,21 @@ const partialMatcherMethods = new Set(["objectContaining", "toMatchObject"]);
 const SERVICE_CONSTRUCTOR_NAME = /^make[A-Z]/u;
 const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/u;
 
-function isString(value: unknown): value is string {
-  return typeof value === "string";
+function isStringLiteral(node: AstNode | null | undefined): node is ESTree.StringLiteral {
+  return node?.type === "Literal" && typeof node.value === "string";
 }
 
-function isIdentifier(node: AstNode | null | undefined): node is Identifier {
-  return node?.type === "Identifier";
-}
-
-function isLiteral(node: AstNode | null | undefined): node is Literal {
-  return node?.type === "Literal";
-}
-
-function isStringLiteral(node: AstNode | null | undefined): node is StringLiteral {
-  return isLiteral(node) && isString(node.value);
-}
-
-function isTemplateLiteral(node: AstNode | null | undefined): node is TemplateLiteral {
-  return node?.type === "TemplateLiteral";
-}
-
-function isMemberExpression(node: AstNode | null | undefined): node is MemberExpression {
-  return node?.type === "MemberExpression";
-}
-
-function isCallExpression(node: AstNode | null | undefined): node is CallExpression {
-  return node?.type === "CallExpression";
-}
-
-function isBinaryExpression(node: AstNode | null | undefined): node is BinaryExpression {
-  return node?.type === "BinaryExpression";
-}
-
-function isConditionalExpression(node: AstNode | null | undefined): node is ConditionalExpression {
-  return node?.type === "ConditionalExpression";
-}
-
-function isProperty(node: AstNode | null | undefined): node is Property {
-  return node?.type === "Property";
-}
-
-function isImportSpecifier(node: AstNode | null | undefined): node is ImportSpecifier {
-  return node?.type === "ImportSpecifier";
-}
-
-function isTagMember(node: AstNode | null | undefined): node is MemberExpression {
+function isTagMember(node: AstNode | null | undefined): node is ESTree.MemberExpression {
   return (
-    isMemberExpression(node) &&
-    ((!node.computed && isIdentifier(node.property) && node.property.name === "_tag") ||
+    node?.type === "MemberExpression" &&
+    ((!node.computed && node.property.type === "Identifier" && node.property.name === "_tag") ||
       (node.computed && isStringLiteral(node.property) && node.property.value === "_tag"))
   );
 }
 
-function tagMemberFromComparison(node: BinaryExpression): MemberExpression | undefined {
+function tagMemberFromComparison(
+  node: ESTree.BinaryExpression
+): ESTree.MemberExpression | undefined {
   if (!equalityOperators.has(node.operator)) {
     return undefined;
   }
@@ -201,14 +55,14 @@ function tagMemberFromComparison(node: BinaryExpression): MemberExpression | und
   return undefined;
 }
 
-function isBroadEffectCatchCall(node: AstNode | null | undefined): node is CallExpression {
+function isBroadEffectCatchCall(node: AstNode | null | undefined): node is ESTree.CallExpression {
   return (
-    isCallExpression(node) &&
-    isMemberExpression(node.callee) &&
-    isIdentifier(node.callee.object) &&
+    node?.type === "CallExpression" &&
+    node.callee.type === "MemberExpression" &&
+    node.callee.object.type === "Identifier" &&
     node.callee.object.name === "Effect" &&
     !node.callee.computed &&
-    isIdentifier(node.callee.property) &&
+    node.callee.property.type === "Identifier" &&
     broadEffectCatchMethods.has(node.callee.property.name)
   );
 }
@@ -227,11 +81,11 @@ function isInsideBroadEffectHandler(node: AstNode): boolean {
   return false;
 }
 
-function isReasonTagMember(node: MemberExpression): boolean {
+function isReasonTagMember(node: ESTree.MemberExpression): boolean {
   return (
-    isMemberExpression(node.object) &&
+    node.object.type === "MemberExpression" &&
     ((!node.object.computed &&
-      isIdentifier(node.object.property) &&
+      node.object.property.type === "Identifier" &&
       node.object.property.name === "reason") ||
       (node.object.computed &&
         isStringLiteral(node.object.property) &&
@@ -239,8 +93,10 @@ function isReasonTagMember(node: MemberExpression): boolean {
   );
 }
 
-function propertyName(property: Property): string | undefined {
-  if (!property.computed && isIdentifier(property.key)) {
+function propertyName(
+  property: ESTree.ObjectMethodProperty | ESTree.ObjectProperty
+): string | undefined {
+  if (!property.computed && property.key.type === "Identifier") {
     return property.key.name;
   }
 
@@ -251,13 +107,13 @@ function propertyName(property: Property): string | undefined {
   return undefined;
 }
 
-function isPatternObject(node: ObjectExpression): boolean {
+function isPatternObject(node: ESTree.ObjectExpression): boolean {
   let current: AstNode = node;
 
   while (current.parent !== null && current.parent !== undefined) {
-    const { parent } = current;
+    const parent: AstNode = current.parent;
 
-    if (isProperty(parent) && parent.value === current) {
+    if (parent.type === "Property" && parent.value === current) {
       current = parent;
       continue;
     }
@@ -272,18 +128,22 @@ function isPatternObject(node: ObjectExpression): boolean {
 
   const call = current.parent;
 
-  if (!isCallExpression(call) || !call.arguments.includes(current)) {
+  if (call?.type !== "CallExpression" || !call.arguments.some((argument) => argument === current)) {
     return false;
   }
 
   const { callee } = call;
 
-  if (!isMemberExpression(callee) || callee.computed || !isIdentifier(callee.property)) {
+  if (
+    callee.type !== "MemberExpression" ||
+    callee.computed ||
+    callee.property.type !== "Identifier"
+  ) {
     return false;
   }
 
   if (
-    isIdentifier(callee.object) &&
+    callee.object.type === "Identifier" &&
     callee.object.name === "Match" &&
     (callee.property.name === "when" || callee.property.name === "not")
   ) {
@@ -297,8 +157,10 @@ function isProjectLocalImport(source: string): boolean {
   return source.startsWith("./") || source.startsWith("../");
 }
 
-function getImportedName(specifier: ImportSpecifier): string {
-  return isIdentifier(specifier.imported) ? specifier.imported.name : specifier.imported.value;
+function getImportedName(specifier: ESTree.ImportSpecifier): string {
+  return specifier.imported.type === "Identifier"
+    ? specifier.imported.name
+    : specifier.imported.value;
 }
 
 const noManualEffectErrorTagRule: Rule = {
@@ -385,7 +247,7 @@ const noManualTaggedConstructionRule: Rule = {
 
         const tag = node.properties.find(
           (property) =>
-            isProperty(property) &&
+            property.type === "Property" &&
             propertyName(property) === "_tag" &&
             isStringLiteral(property.value)
         );
@@ -420,7 +282,7 @@ const noServiceConstructorImportsRule: Rule = {
         }
 
         for (const specifier of node.specifiers) {
-          if (!isImportSpecifier(specifier) || specifier.importKind === "type") {
+          if (specifier.type !== "ImportSpecifier" || specifier.importKind === "type") {
             continue;
           }
 
@@ -453,13 +315,15 @@ const noServiceConstructorImportsRule: Rule = {
 };
 
 function isStaticLiteral(node: AstNode): boolean {
-  return isLiteral(node) || (isTemplateLiteral(node) && node.expressions.length === 0);
+  return (
+    node.type === "Literal" || (node.type === "TemplateLiteral" && node.expressions.length === 0)
+  );
 }
 
 const preferEffectMatchRule: Rule = {
   createOnce(context) {
     function comparedValue(node: AstNode): string | undefined {
-      if (!isBinaryExpression(node) || !equalityOperators.has(node.operator)) {
+      if (node.type !== "BinaryExpression" || !equalityOperators.has(node.operator)) {
         return undefined;
       }
 
@@ -486,7 +350,7 @@ const preferEffectMatchRule: Rule = {
         const { parent } = node;
 
         if (
-          isConditionalExpression(parent) &&
+          parent.type === "ConditionalExpression" &&
           parent.alternate === node &&
           comparedValue(parent.test) === value
         ) {
@@ -496,7 +360,7 @@ const preferEffectMatchRule: Rule = {
         let { alternate } = node;
         let literalChecks = 1;
 
-        while (isConditionalExpression(alternate)) {
+        while (alternate.type === "ConditionalExpression") {
           if (comparedValue(alternate.test) !== value) {
             return;
           }

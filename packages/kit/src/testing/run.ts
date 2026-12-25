@@ -14,7 +14,8 @@ import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 
 import { getErrnoCode, waitUntil } from "../internal.ts";
-import { reapProcessGroup } from "../process-group.ts";
+import { readLinuxCommandLine, reapProcessGroup } from "../process-group.ts";
+import type { DiscoveredProcess } from "../process-group.ts";
 import { removeDirWithRetry } from "../temp.ts";
 
 export const MONKE_TEST_RUN_DIR_ENV = "MONKE_TEST_RUN_DIR";
@@ -62,13 +63,6 @@ while kill -0 "$5" 2>/dev/null; do
 done
 exec "$1" "$2" --reap "$3" "$4" $group
 `;
-
-export interface DiscoveredProcess {
-  readonly command: string;
-  readonly pgid: number;
-  readonly pid: number;
-  readonly ppid: number;
-}
 
 export interface RunEnv {
   readonly [MONKE_TEST_RUN_DIR_ENV]: string;
@@ -126,16 +120,6 @@ function stripTrailingSlashes(dirPath: string): string {
   const normalized = dirPath.replace(/\/+$/u, "");
 
   return normalized.length === 0 ? dirPath : normalized;
-}
-
-function parsePositiveInteger(value: string | undefined): number | undefined {
-  if (value === undefined || value.length === 0) {
-    return undefined;
-  }
-
-  const parsed = Math.trunc(Number(value));
-
-  return Number.isInteger(parsed) && parsed >= 0 ? parsed : undefined;
 }
 
 function getCurrentUid(): number | undefined {
@@ -228,18 +212,6 @@ function resolveBaseDir(explicitBaseDir?: string): string {
   return resolveDefaultBaseDir();
 }
 
-function collectRunDirVariants(runDir: string): string[] {
-  const variants = new Set<string>([stripTrailingSlashes(runDir)]);
-
-  try {
-    variants.add(stripTrailingSlashes(realpathSync.native(runDir)));
-  } catch {
-    // The directory may already be removed while reaping lingering processes.
-  }
-
-  return [...variants];
-}
-
 function collectProtectedPidsAndPgids(
   entries: readonly ProcessIdentityEntry[]
 ): ProtectedProcessScope {
@@ -252,26 +224,11 @@ function collectProtectedPidsAndPgids(
   }
 
   const excludedPids = new Set<number>([process.pid]);
+  let ancestor = ppidByPid.get(process.pid) ?? process.ppid;
 
-  if (process.ppid > 1) {
-    excludedPids.add(process.ppid);
-  }
-
-  const seeds = [...excludedPids];
-
-  for (const seed of seeds) {
-    let cursor = seed;
-
-    for (let depth = 0; depth < 128; depth += 1) {
-      const parent = ppidByPid.get(cursor);
-
-      if (parent === undefined || parent <= 1 || excludedPids.has(parent)) {
-        break;
-      }
-
-      excludedPids.add(parent);
-      cursor = parent;
-    }
+  while (ancestor > 1 && !excludedPids.has(ancestor)) {
+    excludedPids.add(ancestor);
+    ancestor = ppidByPid.get(ancestor) ?? 0;
   }
 
   const protectedPgids = new Set<number>();
@@ -314,11 +271,10 @@ function fetchSafeDarwinArgs(pids: readonly number[]): Map<number, string> {
         continue;
       }
 
-      const pid = parsePositiveInteger(groups.pid);
       const command = (groups.command ?? "").trim();
 
-      if (pid !== undefined && command.length > 0) {
-        argsByPid.set(pid, command);
+      if (command.length > 0) {
+        argsByPid.set(Number(groups.pid), command);
       }
     }
   } catch {
@@ -328,7 +284,7 @@ function fetchSafeDarwinArgs(pids: readonly number[]): Map<number, string> {
   return argsByPid;
 }
 
-function scanDarwinProcesses(runDirVariants: readonly string[]): ProcessScanResult {
+function scanDarwinProcesses(runDir: string): ProcessScanResult {
   const uid = getCurrentUid();
 
   if (uid === undefined) {
@@ -362,30 +318,23 @@ function scanDarwinProcesses(runDirVariants: readonly string[]): ProcessScanResu
       continue;
     }
 
-    const pid = parsePositiveInteger(groups.pid);
-    const ppid = parsePositiveInteger(groups.ppid);
-    const pgid = parsePositiveInteger(groups.pgid);
-    const rawCommandWithEnv = groups.rest ?? "";
-
-    if (pid !== undefined && ppid !== undefined && pgid !== undefined) {
-      entries.push({ pgid, pid, ppid, rawCommandWithEnv });
-    }
+    entries.push({
+      pgid: Number(groups.pgid),
+      pid: Number(groups.pid),
+      ppid: Number(groups.ppid),
+      rawCommandWithEnv: groups.rest ?? ""
+    });
   }
 
   const { excludedPids, protectedPgids } = collectProtectedPidsAndPgids(entries);
 
-  const matchers: RegExp[] = runDirVariants.map(
-    (dir) =>
-      new RegExp(
-        String.raw`(?:^|\s)(?:${MONKE_TEST_RUN_DIR_ENV}|TMPDIR|TEMP|TMP|HOME)=${escapeRegExp(dir)}\/?(?=\s|$)`,
-        "u"
-      )
+  const matcher = new RegExp(
+    String.raw`(?:^|\s)(?:${MONKE_TEST_RUN_DIR_ENV}|TMPDIR|TEMP|TMP|HOME)=${escapeRegExp(runDir)}\/?(?=\s|$)`,
+    "u"
   );
 
   const matchedEntries = entries.filter(
-    (entry) =>
-      !excludedPids.has(entry.pid) &&
-      matchers.some((matcher) => matcher.test(entry.rawCommandWithEnv))
+    (entry) => !excludedPids.has(entry.pid) && matcher.test(entry.rawCommandWithEnv)
   );
 
   const safeArgsByPid = fetchSafeDarwinArgs(matchedEntries.map((entry) => entry.pid));
@@ -406,12 +355,6 @@ function readLinuxProcEntry(name: string, uid: number | undefined): LinuxProcess
     return undefined;
   }
 
-  const pid = parsePositiveInteger(name);
-
-  if (pid === undefined) {
-    return undefined;
-  }
-
   const procDir = `/proc/${name}`;
 
   try {
@@ -420,29 +363,16 @@ function readLinuxProcEntry(name: string, uid: number | undefined): LinuxProcess
     }
 
     const statText = readFileSync(`${procDir}/stat`, "utf-8");
-    const closeParenIndex = statText.lastIndexOf(")");
-
-    if (closeParenIndex === -1) {
-      return undefined;
-    }
-
-    const fields = statText.slice(closeParenIndex + 2).split(" ");
-    const ppid = parsePositiveInteger(fields.at(1));
-    const pgid = parsePositiveInteger(fields.at(2));
-
-    if (ppid === undefined || pgid === undefined) {
-      return undefined;
-    }
-
+    const [, ppid, pgid] = statText.slice(statText.lastIndexOf(")") + 2).split(" ");
     const environ = readFileSync(`${procDir}/environ`, "utf-8");
 
-    return { environ, pgid, pid, ppid };
+    return { environ, pgid: Number(pgid), pid: Number(name), ppid: Number(ppid) };
   } catch {
     return undefined;
   }
 }
 
-function linuxEnvironMatches(environ: string, normalizedTargets: ReadonlySet<string>): boolean {
+function linuxEnvironMatches(environ: string, runDir: string): boolean {
   for (const pair of environ.split("\0")) {
     const eqIndex = pair.indexOf("=");
 
@@ -453,7 +383,7 @@ function linuxEnvironMatches(environ: string, normalizedTargets: ReadonlySet<str
     const key = pair.slice(0, eqIndex);
     const value = pair.slice(eqIndex + 1);
 
-    if (LINUX_ENV_PATH_KEYS.has(key) && normalizedTargets.has(stripTrailingSlashes(value))) {
+    if (LINUX_ENV_PATH_KEYS.has(key) && stripTrailingSlashes(value) === runDir) {
       return true;
     }
   }
@@ -461,20 +391,7 @@ function linuxEnvironMatches(environ: string, normalizedTargets: ReadonlySet<str
   return false;
 }
 
-function readLinuxCmdline(pid: number): string {
-  try {
-    const cmdline = readFileSync(`/proc/${String(pid)}/cmdline`, "utf-8")
-      .split("\0")
-      .filter((segment) => segment.length > 0)
-      .join(" ");
-
-    return cmdline.length > 0 ? cmdline : "(exited)";
-  } catch {
-    return "(exited)";
-  }
-}
-
-function scanLinuxProcesses(runDirVariants: readonly string[]): ProcessScanResult {
+function scanLinuxProcesses(runDir: string): ProcessScanResult {
   const uid = getCurrentUid();
   let procEntries: string[];
 
@@ -494,18 +411,15 @@ function scanLinuxProcesses(runDirVariants: readonly string[]): ProcessScanResul
     }
   }
 
-  const normalizedTargets = new Set(runDirVariants);
-
   const { excludedPids, protectedPgids } = collectProtectedPidsAndPgids(candidates);
 
   const matched = candidates
     .filter(
       (candidate) =>
-        !excludedPids.has(candidate.pid) &&
-        linuxEnvironMatches(candidate.environ, normalizedTargets)
+        !excludedPids.has(candidate.pid) && linuxEnvironMatches(candidate.environ, runDir)
     )
     .map((candidate) => ({
-      command: readLinuxCmdline(candidate.pid),
+      command: readLinuxCommandLine(candidate.pid) || "(exited)",
       pgid: candidate.pgid,
       pid: candidate.pid,
       ppid: candidate.ppid
@@ -519,14 +433,12 @@ function scanLinuxProcesses(runDirVariants: readonly string[]): ProcessScanResul
  * calling process and its ancestors.
  */
 function scanProcessesForRunDir(runDir: string): ProcessScanResult {
-  const variants = collectRunDirVariants(runDir);
-
   if (process.platform === "darwin") {
-    return scanDarwinProcesses(variants);
+    return scanDarwinProcesses(runDir);
   }
 
   if (process.platform === "linux") {
-    return scanLinuxProcesses(variants);
+    return scanLinuxProcesses(runDir);
   }
 
   return { matched: [], protectedPgids: new Set() };

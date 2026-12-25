@@ -4,6 +4,7 @@ import { constants as osConstants } from "node:os";
 import { isatty } from "node:tty";
 
 import { reapProcessGroup } from "../process-group.ts";
+import type { DiscoveredProcess } from "../process-group.ts";
 import {
   cleanupRun,
   DEFAULT_GRACEFUL_TIMEOUT_MS,
@@ -13,7 +14,6 @@ import {
   startRun,
   sweepAbandonedRuns
 } from "../testing/run.ts";
-import type { DiscoveredProcess } from "../testing/run.ts";
 
 interface ParsedCliArgs {
   readonly allowLeakedProcesses: boolean;
@@ -129,13 +129,6 @@ function parseArgs(argv: readonly string[]): ParsedCliArgs {
     gracefulTimeoutMs,
     help
   };
-}
-
-function getSignalExitCode(signal: NodeJS.Signals): number {
-  const signalNumber =
-    Object.entries(osConstants.signals).find(([name]) => name === signal)?.[1] ?? 1;
-
-  return 128 + signalNumber;
 }
 
 function readProcessEnv(): NodeJS.ProcessEnv {
@@ -282,19 +275,7 @@ async function run(): Promise<number> {
         });
 
         child.once("exit", (code, signal) => {
-          if (code !== null) {
-            resolve(code);
-
-            return;
-          }
-
-          if (signal !== null) {
-            resolve(getSignalExitCode(signal));
-
-            return;
-          }
-
-          resolve(forwardedSignal ? getSignalExitCode(forwardedSignal) : 1);
+          resolve(signal === null ? (code ?? 1) : 128 + osConstants.signals[signal]);
         });
       });
     } finally {

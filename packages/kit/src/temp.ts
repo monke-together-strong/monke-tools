@@ -7,7 +7,7 @@ import {
   realpathSync,
   rmSync
 } from "node:fs";
-import { chmod, lstat, mkdir, mkdtemp, readdir, realpath, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -65,58 +65,6 @@ function normalizeOptions(
     prefix,
     resolveRealpath: options.realpath ?? true
   };
-}
-
-async function makeWritableRecursive(targetPath: string): Promise<void> {
-  let stats;
-
-  try {
-    stats = await lstat(targetPath);
-  } catch (cause) {
-    if (getErrnoCode(cause) === "ENOENT") {
-      return;
-    }
-
-    throw cause;
-  }
-
-  if (stats.isSymbolicLink()) {
-    return;
-  }
-
-  if (stats.isDirectory()) {
-    try {
-      await chmod(targetPath, 0o700);
-    } catch (cause) {
-      if (getErrnoCode(cause) === "ENOENT") {
-        return;
-      }
-    }
-
-    let entries: string[];
-
-    try {
-      entries = await readdir(targetPath);
-    } catch (cause) {
-      if (getErrnoCode(cause) === "ENOENT") {
-        return;
-      }
-
-      throw cause;
-    }
-
-    await Promise.all(entries.map((entry) => makeWritableRecursive(path.join(targetPath, entry))));
-
-    return;
-  }
-
-  try {
-    await chmod(targetPath, 0o600);
-  } catch (cause) {
-    if (getErrnoCode(cause) !== "ENOENT") {
-      throw cause;
-    }
-  }
 }
 
 function makeWritableRecursiveSync(targetPath: string): void {
@@ -191,7 +139,7 @@ export async function removeDirWithRetry(targetPath: string): Promise<void> {
     }
   }
 
-  await makeWritableRecursive(targetPath);
+  makeWritableRecursiveSync(targetPath);
   await rm(targetPath, { force: true, maxRetries: 5, recursive: true, retryDelay: 50 });
 }
 
