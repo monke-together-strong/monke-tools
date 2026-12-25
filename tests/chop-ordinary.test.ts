@@ -1,4 +1,12 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync
+} from "node:fs";
 import path from "node:path";
 
 import { describe, expect, it } from "vite-plus/test";
@@ -572,6 +580,122 @@ describe("chop", () => {
 
     expect(existsSync(fixture.worktreePath)).toBe(true);
   });
+
+  // Git keeps listing the path a worktree was registered under after Monke home moves.
+  it.each(["before", "after"] as const)(
+    "protects managed worktrees when Monke home becomes a symlink %s they are created",
+    (linked) => {
+      const fixture = createOrdinaryFixture(`chop-managed-area-linked-${linked}`, {
+        worktreePath: ({ home, sandbox }) => {
+          if (linked === "before") {
+            mkdirSync(path.join(sandbox, "physical-home"));
+            symlinkSync(path.join(sandbox, "physical-home"), home, "dir");
+          }
+
+          return path.join(home, "worktrees", "root", "feature");
+        }
+      });
+
+      if (linked === "after") {
+        renameSync(fixture.home, path.join(fixture.sandbox, "physical-home"));
+        symlinkSync(path.join(fixture.sandbox, "physical-home"), fixture.home, "dir");
+      }
+
+      expect(() => {
+        runMonke({
+          args: ["chop", "feature"],
+          cwd: fixture.sourceRoot,
+          monkeHome: fixture.home
+        });
+      }).toThrow(/Ordinary worktree because it is inside Monke home/u);
+      expect(existsSync(fixture.worktreePath)).toBe(true);
+      expect(() => {
+        runMonke({ args: ["chop"], cwd: fixture.worktreePath, monkeHome: fixture.home });
+      }).toThrow(/inside Monke home but has no valid owning Session state/u);
+      expect(existsSync(fixture.worktreePath)).toBe(true);
+    }
+  );
+
+  it("protects a managed worktree created through a symlinked repo directory", () => {
+    const fixture = createOrdinaryFixture("chop-managed-area-linked-repo", {
+      worktreePath: ({ home, sandbox }) => {
+        const otherDisk = path.join(sandbox, "other-disk");
+        mkdirSync(otherDisk);
+        mkdirSync(path.join(home, "worktrees"), { recursive: true });
+        symlinkSync(otherDisk, path.join(home, "worktrees", "root"), "dir");
+
+        return path.join(home, "worktrees", "root", "feature");
+      }
+    });
+
+    expect(() => {
+      runMonke({ args: ["chop", "feature"], cwd: fixture.sourceRoot, monkeHome: fixture.home });
+    }).toThrow(/Ordinary worktree because it is inside Monke home/u);
+    expect(() => {
+      runMonke({ args: ["chop"], cwd: fixture.worktreePath, monkeHome: fixture.home });
+    }).toThrow(/inside Monke home but has no valid owning Session state/u);
+    expect(existsSync(fixture.worktreePath)).toBe(true);
+  });
+
+  it.each([
+    { error: /because Session state records the same directory as/u, state: "valid" },
+    { error: /Unsupported Session state version 0/u, state: "unreadable" }
+  ])("does not chop a worktree as Ordinary when a symlink hides its $state Session", (testCase) => {
+    const sandbox = makeTempDir(`chop-linked-session-${testCase.state}`);
+    const home = path.join(sandbox, "home");
+    const root = createRepo(path.join(sandbox, "root"), { "README.md": "root\n" });
+    const otherDisk = path.join(sandbox, "other-disk");
+    mkdirSync(otherDisk);
+    mkdirSync(path.join(home, "worktrees", "root"), { recursive: true });
+    symlinkSync(otherDisk, path.join(home, "worktrees", "root", "feature"), "dir");
+    runMonke({ args: ["spawn", "feature/topic"], cwd: root, monkeHome: home });
+
+    if (testCase.state === "unreadable") {
+      const statePath = getSessionStateFilePath(home, root, "feature/topic");
+      writeFileSync(
+        statePath,
+        readFileSync(statePath, "utf-8").replace(/^version: .*$/mu, "version: 0")
+      );
+    }
+
+    expect(() => {
+      runMonke({ args: ["chop"], cwd: path.join(otherDisk, "topic"), monkeHome: home });
+    }).toThrow(testCase.error);
+    expect(existsSync(path.join(otherDisk, "topic"))).toBe(true);
+  });
+
+  it.each(["directory", "symlink"] as const)(
+    "protects a missing managed worktree whose repo directory moved out of a Monke home %s",
+    (homeKind) => {
+      const fixture = createOrdinaryFixture(`chop-managed-area-moved-${homeKind}`, {
+        worktreePath: ({ home, sandbox }) => {
+          if (homeKind === "symlink") {
+            mkdirSync(path.join(sandbox, "physical-home"));
+            symlinkSync(path.join(sandbox, "physical-home"), home, "dir");
+          }
+
+          return path.join(home, "worktrees", "root", "feature");
+        }
+      });
+
+      const repoWorktrees = path.dirname(fixture.worktreePath);
+      const otherDisk = path.join(fixture.sandbox, "other-disk");
+      renameSync(repoWorktrees, otherDisk);
+      symlinkSync(otherDisk, repoWorktrees, "dir");
+      rmSync(fixture.worktreePath, { recursive: true });
+
+      expect(() => {
+        runMonke({
+          args: ["chop", "feature"],
+          cwd: fixture.sourceRoot,
+          monkeHome: fixture.home
+        });
+      }).toThrow(/Ordinary worktree because it is inside Monke home/u);
+      expect(git(fixture.sourceRoot, ["worktree", "list", "--porcelain"])).toContain(
+        "refs/heads/feature"
+      );
+    }
+  );
 
   it.each(["current", "registered path"] as const)(
     "removes a detached Ordinary worktree selected by %s",

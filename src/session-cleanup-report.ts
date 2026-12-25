@@ -140,6 +140,25 @@ function committedWorkCheck(
   return report;
 }
 
+function explainRepositoryFailure(
+  committedWork: CleanupCheckReport,
+  evidence: SessionCleanupMember["evidence"]
+): CleanupCheckReport {
+  const failure = evidence?.repositoryFailure;
+
+  if (!failure || evidence?.repository) {
+    return committedWork;
+  }
+
+  const originNeedsFix = failure.kind === "renamed" || failure.kind === "unrecognized-origin";
+
+  return {
+    // Only a failed GitHub lookup turns a skipped check into a failed inspection.
+    ...(originNeedsFix ? committedWork : check("unknown", "repository-unavailable")),
+    details: repositoryFailureDetails(failure)
+  };
+}
+
 function memberReport(
   snapshot: SessionCleanupEvidence,
   member: SessionCleanupMember,
@@ -202,15 +221,11 @@ function memberReport(
     };
   }
 
-  if (member.evidence?.repositoryFailure && !member.evidence.repository) {
-    committedWork = {
-      ...check("unknown", "repository-unavailable"),
-      details: repositoryFailureDetails(member.evidence.repositoryFailure)
-    };
-  }
-
   return {
-    checks: { committedWork, local },
+    checks: {
+      committedWork: explainRepositoryFailure(committedWork, member.evidence),
+      local
+    },
     problems,
     sourceRoot: member.sourceRoot,
     worktreePath: member.worktreePath

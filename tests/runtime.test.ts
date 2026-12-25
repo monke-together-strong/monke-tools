@@ -172,11 +172,14 @@ describe("runtime", () => {
     }
   });
 
-  it("surfaces signal-terminated createRuntime commands as failures", () => {
-    const runtime = createRuntime();
-
-    expect(() => runtime.exec("sh", ["-c", "kill -TERM $$"])).toThrow(
-      /terminated by signal SIGTERM/u
+  it.each([
+    ["exec", "exit 7", "exit code 7"],
+    ["execAsync", "exit 7", "exit code 7"],
+    ["exec", "kill -TERM $$", "terminated by signal SIGTERM"],
+    ["execAsync", "kill -TERM $$", "terminated by signal SIGTERM"]
+  ] as const)("%s reports silent failure of `%s` as %s", async (method, script, reason) => {
+    await expect(Promise.try(createRuntime()[method], "sh", ["-c", script])).rejects.toThrow(
+      `Command failed: sh -c ${script}\n${reason}`
     );
   });
 
