@@ -1680,7 +1680,7 @@ function setupHookEnablesFakeSetTimeout(statement: AstNode): boolean {
     return false;
   }
 
-  const name = rootCalleeName(expression.callee);
+  const name = calleeName(expression.callee);
 
   if (name === undefined || !SETUP_HOOK_NAMES.has(name)) {
     return false;
