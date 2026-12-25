@@ -5,7 +5,7 @@ import { parseDocument, stringify, visit } from "yaml";
 import * as z from "zod";
 
 import { MonkeError } from "./errors.ts";
-import { resolvePhysicalPath, samePath } from "./path-identity.ts";
+import { containsPath, resolvePhysicalPath, samePath } from "./path-identity.ts";
 import { replacePrivateFile } from "./private-file.ts";
 import { hashKey, isPortAvailable } from "./runtime.ts";
 import { RepoReservationSchema, SessionStateSchema } from "./state-schema.ts";
@@ -124,7 +124,8 @@ export function scanSessionStates(home: string) {
 
 /** Open under the global lock; owns the retained-state view for that operation. */
 export class SessionStateStore {
-  readonly #states: Map<string, SessionState>;
+  /** Undefined until read again, once another command could have changed a Session. */
+  #states: Map<string, SessionState> | undefined;
 
   constructor(
     readonly home: string,
@@ -135,22 +136,36 @@ export class SessionStateStore {
     );
   }
 
+  /**
+   * Forget the view after releasing the global lock. Reading every Session is slow, so wait for a
+   * use.
+   */
+  invalidate() {
+    this.#states = undefined;
+  }
+
+  private states() {
+    this.#states ??= new Map(listSessionStates(this.home).map((state) => [this.key(state), state]));
+
+    return this.#states;
+  }
+
   get(rootSourceRoot: string, session: string): SessionState | undefined {
-    return structuredClone(this.#states.get(this.key({ rootSourceRoot, session })));
+    return structuredClone(this.states().get(this.key({ rootSourceRoot, session })));
   }
 
   list(): SessionState[] {
-    return structuredClone([...this.#states.values()]);
+    return structuredClone([...this.states().values()]);
   }
 
   checkpoint(state: SessionState) {
     const committed = saveSessionState(this.home, state);
-    this.#states.set(this.key(committed), committed);
+    this.#states?.set(this.key(committed), committed);
   }
 
   remove(state: SessionState) {
     removeSessionState(this.home, state.rootSourceRoot, state.session);
-    this.#states.delete(this.key(state));
+    this.#states?.delete(this.key(state));
   }
 
   assignedPortsOutsideRepo(current: {
@@ -160,7 +175,7 @@ export class SessionStateStore {
   }) {
     const ports = new Set<number>();
 
-    for (const state of this.#states.values()) {
+    for (const state of this.states().values()) {
       for (const repo of state.repos) {
         if (this.key(state) === this.key(current) && repo.sourceRoot === current.sourceRoot) {
           continue;
@@ -185,14 +200,18 @@ export class SessionStateStore {
  * read, any matching scalar value counts. Global Cleanup also blocks removal when it cannot
  * determine the scope of an invalid record.
  */
-export function listSessionStatesRelevantToWorktrees(home: string, worktreePaths: string[]) {
+export function listSessionStatesRelevantToWorktrees(
+  home: string,
+  worktreePaths: string[],
+  matches = recordsWorktree
+) {
   const states: SessionState[] = [];
 
   for (const filePath of listSessionStateFiles(home)) {
     try {
       states.push(parseSessionStateFile(home, filePath));
     } catch (cause) {
-      if (invalidSessionStateReferencesWorktree(filePath, worktreePaths)) {
+      if (invalidSessionStateReferencesWorktree(filePath, worktreePaths, matches)) {
         throw cause;
       }
     }
@@ -207,6 +226,22 @@ function recordsWorktree(recorded: string, worktreePath: string) {
     samePath(recorded, worktreePath) ||
     (path.isAbsolute(recorded) &&
       samePath(resolvePhysicalPath(recorded), resolvePhysicalPath(worktreePath)))
+  );
+}
+
+/**
+ * Removing a worktree also deletes what is below it, so invalid records that name a path there
+ * count.
+ */
+export function listSessionStatesRelevantToRemoval(home: string, worktreePaths: string[]) {
+  return listSessionStatesRelevantToWorktrees(
+    home,
+    worktreePaths,
+    (recorded, worktreePath) =>
+      recordsWorktree(recorded, worktreePath) ||
+      (path.isAbsolute(recorded) &&
+        (containsPath(worktreePath, recorded) ||
+          containsPath(resolvePhysicalPath(worktreePath), resolvePhysicalPath(recorded))))
   );
 }
 
@@ -235,8 +270,8 @@ export function findSessionOwner(
  * Refuse a worktree whose directory Session state records under another path, or under this path
  * for another Source checkout.
  */
-export function assertNoSessionRecordsDirectory(home: string, worktreePath: string) {
-  for (const state of listSessionStatesRelevantToWorktrees(home, [worktreePath])) {
+export function assertNoSessionRecordsDirectory(states: SessionState[], worktreePath: string) {
+  for (const state of states) {
     const recorded = state.repos.find((repo) => recordsWorktree(repo.worktreePath, worktreePath));
 
     if (recorded) {
@@ -435,12 +470,16 @@ function listSessionStateFiles(home: string) {
     .map((entry) => path.join(directoryPath, entry));
 }
 
-function invalidSessionStateReferencesWorktree(filePath: string, worktreePaths: string[]) {
+function invalidSessionStateReferencesWorktree(
+  filePath: string,
+  worktreePaths: string[],
+  matches: typeof recordsWorktree
+) {
   try {
     const partial = parseOwnedYamlFile(filePath, SessionStateWorktreePathsSchema);
 
     return partial.repos.some((repo) =>
-      worktreePaths.some((worktreePath) => recordsWorktree(repo.worktreePath, worktreePath))
+      worktreePaths.some((worktreePath) => matches(repo.worktreePath, worktreePath))
     );
   } catch {
     const text = readFileSync(filePath, "utf-8");
@@ -459,7 +498,7 @@ function invalidSessionStateReferencesWorktree(filePath: string, worktreePaths: 
         if (
           key !== "key" &&
           scalarValue.success &&
-          worktreePaths.some((candidate) => recordsWorktree(scalarValue.data, candidate))
+          worktreePaths.some((candidate) => matches(scalarValue.data, candidate))
         ) {
           referencesWorktree = true;
         }

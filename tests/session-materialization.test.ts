@@ -2,11 +2,13 @@ import path from "node:path";
 
 import { describe, expect, it } from "vite-plus/test";
 
+import { MaterializationLock } from "../src/materialization-lock.ts";
 import { runSessionMaterialization } from "../src/session-materialization.ts";
 import type { SessionMaterializationNode } from "../src/session-materialization.ts";
 import { SessionStateStore } from "../src/session-state-store.ts";
 import type { SessionState } from "../src/types.ts";
 import { makeTempDir, materializedRepoState } from "./helpers.ts";
+import { createTestRuntime } from "./runtime-fixture.ts";
 
 /** Saves until `failing` is set, as when the disk fills up during a Spawn. */
 class FailingStore extends SessionStateStore {
@@ -83,19 +85,22 @@ describe("Session materialization", () => {
       });
 
       await expect(
-        runSessionMaterialization({
-          nodes,
-          retryCommand: "mt spawn full",
-          rootSourceRoot: path.join(home, "other"),
-          state: {
-            generation: { number: 0, status: "not-started" },
-            repos,
+        MaterializationLock.use(createTestRuntime({ cwd: home }), home, "brief", (lock) =>
+          runSessionMaterialization({
+            lock,
+            nodes,
+            retryCommand: "mt spawn full",
             rootSourceRoot: path.join(home, "other"),
-            session: "full",
-            version: 3
-          },
-          store
-        })
+            state: {
+              generation: { number: 0, status: "not-started" },
+              repos,
+              rootSourceRoot: path.join(home, "other"),
+              session: "full",
+              version: 3
+            },
+            store
+          })
+        )
       ).rejects.toThrow("No space left on device");
 
       expect(otherFinished).toBe(true);

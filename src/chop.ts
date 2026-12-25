@@ -14,11 +14,13 @@ import { createLogger } from "./logger.ts";
 import { containsPath, resolvePhysicalPath, samePath } from "./path-identity.ts";
 import { getMonkeHome, withGlobalLock } from "./runtime.ts";
 import { removeSession } from "./session-removal.ts";
+import { assertOrdinaryWorktreeRemovable } from "./session-safety.ts";
 import {
   assertNoSessionRecordsDirectory,
   findSessionOwner,
   getSessionStateFilePath,
   listSessionStates,
+  listSessionStatesRelevantToRemoval,
   listSessionStatesRelevantToWorktrees,
   loadSessionState
 } from "./session-state-store.ts";
@@ -28,6 +30,7 @@ import type { Runtime, SessionState } from "./types.ts";
 import { removeWorktreeContainers } from "./worktree-containers.ts";
 import {
   assertCanonicalSourceCheckout,
+  assertNoOverlappingCheckouts,
   assertWorktreeUnlocked,
   preflightWorktreeRemoval
 } from "./worktree-safety.ts";
@@ -72,6 +75,12 @@ export function runChop(runtime: Runtime, target: string | undefined, options: C
     }
 
     if (selected.kind === "session") {
+      assertNoOverlappingCheckouts(
+        runtime,
+        listKnownSourceRoots(selected.allStates, invocation.sourceRoot),
+        selected.state.repos.map((repo) => repo.worktreePath)
+      );
+
       const result = removeSession(runtime, home, selected, {
         ...options,
         invocationPath: invocation.worktreeRoot
@@ -84,7 +93,14 @@ export function runChop(runtime: Runtime, target: string | undefined, options: C
       return { kind: "session" as const, session: selected.state.session };
     }
 
-    assertNoSessionRecordsDirectory(home, selected.worktreePath);
+    const states = listSessionStatesRelevantToRemoval(home, [selected.worktreePath]);
+    assertNoSessionRecordsDirectory(states, selected.worktreePath);
+    assertOrdinaryWorktreeRemovable(runtime, home, {
+      sourceRoot: invocation.sourceRoot,
+      sources: listKnownSourceRoots(states, invocation.sourceRoot),
+      states,
+      worktreePath: selected.worktreePath
+    });
 
     const preflight = inspectOrdinaryWorktree(
       runtime,
@@ -137,6 +153,21 @@ export function runChop(runtime: Runtime, target: string | undefined, options: C
       requestShellDirectoryAfterRemoval(runtime, removed.sourceRoot);
     }
   }
+}
+
+/**
+ * Source checkouts whose registered worktrees Chop must not reach. A deleted repository has none,
+ * and an old record can name a path that another Session's worktree now uses.
+ */
+function listKnownSourceRoots(states: SessionState[], sourceRoot: string) {
+  const recorded = states.flatMap((state) => state.repos);
+  const sources = new Set([sourceRoot, ...recorded.map((repo) => repo.sourceRoot)]);
+
+  return [...sources].filter(
+    (source) =>
+      existsSync(path.join(source, ".git")) &&
+      !recorded.some((repo) => samePath(repo.worktreePath, source))
+  );
 }
 
 function inspectOrdinaryWorktree(
@@ -278,7 +309,7 @@ function resolveChopTarget(
 
 function validateSessionChopTarget(home: string, state: SessionState): SessionChopTarget {
   return {
-    allStates: listSessionStatesRelevantToWorktrees(
+    allStates: listSessionStatesRelevantToRemoval(
       home,
       state.repos.map((repo) => repo.worktreePath)
     ),
