@@ -44,7 +44,6 @@ import {
   assertManagedGuidanceRoots,
   bundledReferenceFallbacks,
   copyStagedGuidanceToManagedRoots,
-  importedGuidancePath,
   IMPORTED_REFERENCES_ROOT,
   IMPORTED_SKILLS_ROOT
 } from "./import-guidance.ts";
@@ -415,21 +414,16 @@ async function updateSkills(
     store
   });
 
-  let reconciled: SkillImportRecipeSkill[] = [];
-
   if (collection.kind === "global") {
     // Live owned guidance can change an Import kind between installations.
-    reconciled = followBundledImports(runtime, repoRoot, collection.guidance);
-    acceptedGuidance.push(...reconciled);
+    acceptedGuidance.push(...followBundledImports(runtime, repoRoot, collection.guidance));
     store = readStore(repoRoot);
   }
 
   const { recipes } = store;
 
   const prepare = createGitSkillPreparer({
-    before,
     recipes,
-    reconciled,
     repo,
     repoRoot,
     revisions,
@@ -680,15 +674,13 @@ function skillUpdateFailure(failures: string[], ...otherFailures: (string | unde
 }
 
 function createGitSkillPreparer(options: {
-  before: string;
   recipes: SkillImportRecipe[];
-  reconciled: readonly SkillImportRecipeSkill[];
   repo?: boolean;
   repoRoot: string;
   revisions: Map<string, ReturnType<typeof resolveSkillRevision>>;
   runtime: Runtime;
 }) {
-  const { before, recipes, repoRoot, runtime } = options;
+  const { recipes, repoRoot, runtime } = options;
   const limit = pLimit(8);
 
   const prepared = new Map<
@@ -702,15 +694,7 @@ function createGitSkillPreparer(options: {
       recipe.source,
       Promise.allSettled([
         limit(() =>
-          prepareGitSkillUpdate(
-            repoRoot,
-            recipe,
-            before,
-            runtime,
-            options.revisions,
-            options.reconciled,
-            options.repo
-          )
+          prepareGitSkillUpdate(repoRoot, recipe, runtime, options.revisions, options.repo)
         )
       ])
     );
@@ -763,33 +747,16 @@ function isRemoteSkillSource(recipe: SkillImportRecipe, repoRoot: string) {
 async function prepareGitSkillUpdate(
   repoRoot: string,
   recipe: SkillImportRecipe,
-  before: string,
   runtime: Runtime,
   revisions: Map<string, ReturnType<typeof resolveSkillRevision>>,
-  reconciled: readonly SkillImportRecipeSkill[],
   repo?: boolean
 ) {
   const stagingDirectory = mkdtempSync(path.join(tmpdir(), "monke-skills-update-"));
 
   try {
-    // Hand-edited repo selections may not exist at the accepted pin, so preserve
-    // the captured review baseline instead of restoring that selection first.
+    // Hand-edited repo selections may not exist at the accepted pin.
     if (recipe.commit && !repo) {
       await restoreLockedRecipe(repoRoot, recipe, true, runtime);
-
-      for (const item of recipe.skills) {
-        // Reconciled guidance keeps its captured baseline so the comparison shows the change.
-        if (reconciled.some((other) => other.kind === item.kind && other.slug === item.slug)) {
-          continue;
-        }
-
-        const target = importedGuidancePath(before, item);
-        rmSync(target, { force: true, recursive: true });
-        cpSync(importedGuidancePath(repoRoot, item), target, {
-          recursive: true,
-          verbatimSymlinks: true
-        });
-      }
     }
 
     const revisionKey = JSON.stringify([

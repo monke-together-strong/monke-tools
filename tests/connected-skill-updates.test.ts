@@ -864,20 +864,32 @@ exec ${shellQuote(Bun.which("bun") ?? "bun")} ${shellQuote(path.resolve(import.m
     }
   });
 
-  it("retains the previous baseline for retry when comparison saving fails", async () => {
-    const f = fixture();
-    await runCliAsync(["skills", "add", f.upstream, "--skill", "base"], f.runtime);
-    f.advance();
-    write(f.monkeHome, "skill-reviews", "Obstructed comparison storage.\n");
+  it.each([
+    { kind: "linked", ref: "" },
+    { kind: "Git", ref: "#HEAD" }
+  ])(
+    "retains the previous baseline of a $kind source for retry when comparison saving fails",
+    async ({ ref }) => {
+      const f = fixture();
+      await runCliAsync(["skills", "add", `${f.upstream}${ref}`], f.runtime);
+      write(
+        f.upstream,
+        "skills/added/SKILL.md",
+        "---\nname: added\ndescription: Added.\n---\nAdded version.\n"
+      );
+      f.advance();
+      write(f.monkeHome, "skill-reviews", "Obstructed comparison storage.\n");
 
-    await expect(runCliAsync(["skills", "update"], f.runtime)).rejects.toThrow(/skill-reviews/u);
-    rmSync(path.join(f.monkeHome, "skill-reviews"));
-    await runCliAsync(["skills", "update"], f.runtime);
+      await expect(runCliAsync(["skills", "update"], f.runtime)).rejects.toThrow(/skill-reviews/u);
+      rmSync(path.join(f.monkeHome, "skill-reviews"));
+      await runCliAsync(["skills", "update"], f.runtime);
 
-    const diff = reviewDiff(f.reviewLog);
-    expect(diff).toContain("-First version.");
-    expect(diff).toContain("+Second version.");
-  });
+      const diff = reviewDiff(f.reviewLog);
+      expect(diff).toContain("-First version.");
+      expect(diff).toContain("+Second version.");
+      expect(diff).toContain("+Added version.");
+    }
+  );
 
   it("retains publisher YAML and guidance for retry when comparison saving fails", async () => {
     const f = fixture();
