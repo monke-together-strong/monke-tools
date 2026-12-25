@@ -18,6 +18,14 @@ interface MockResponse {
 }
 
 async function runWithResponses(args: string[], ...responses: MockResponse[]) {
+  return await runWithEnv({}, args, ...responses);
+}
+
+async function runWithEnv(
+  env: Record<string, string | undefined>,
+  args: string[],
+  ...responses: MockResponse[]
+) {
   const cwd = makeTempDir("betterstack-responses");
   const preload = path.join(cwd, "fetch.ts");
   await Bun.write(
@@ -37,7 +45,8 @@ async function runWithResponses(args: string[], ...responses: MockResponse[]) {
       ...process.env,
       BETTER_STACK_TOKEN: "",
       BETTERSTACK_API_TOKEN: "",
-      BETTERSTACK_ENV_FILE: undefined
+      BETTERSTACK_ENV_FILE: undefined,
+      ...env
     },
     stderr: "pipe",
     stdout: "pipe"
@@ -189,6 +198,26 @@ describe("Better Stack content I/O", () => {
 
     expect(result).toStrictEqual(expected);
   });
+
+  it.each([
+    { args: ["--env-file", "missing.env"], env: {}, label: "--env-file" },
+    { args: [], env: { BETTERSTACK_ENV_FILE: "missing.env" }, label: "BETTERSTACK_ENV_FILE" }
+  ])(
+    "rejects a missing file named by $label instead of using inherited credentials",
+    async ({ args, env }) => {
+      const result = await runWithEnv(
+        { ...env, BETTER_STACK_TOKEN: "inherited-token" },
+        ["source", "list", ...args],
+        { body: '{"data":[]}' }
+      );
+
+      expect(result).toStrictEqual({
+        exitCode: 1,
+        stderr: "Env file not found: missing.env\n",
+        stdout: ""
+      });
+    }
+  );
 
   it("ignores missing Better Stack env files and propagates other read errors", async () => {
     const directory = makeTempDir("betterstack-env-read-errors");

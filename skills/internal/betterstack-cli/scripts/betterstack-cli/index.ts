@@ -136,7 +136,7 @@ function parseIntegerOption(value: string) {
 
 async function initializeEnvironment(envFilePath?: string) {
   if (envFilePath !== undefined && envFilePath !== "") {
-    await loadEnvFileIfPresent(envFilePath);
+    await loadNamedEnvFile(envFilePath);
 
     return;
   }
@@ -144,7 +144,7 @@ async function initializeEnvironment(envFilePath?: string) {
   const defaultEnvFile = process.env.BETTERSTACK_ENV_FILE;
 
   if (defaultEnvFile !== undefined && defaultEnvFile !== "") {
-    await loadEnvFileIfPresent(defaultEnvFile);
+    await loadNamedEnvFile(defaultEnvFile);
 
     return;
   }
@@ -152,6 +152,14 @@ async function initializeEnvironment(envFilePath?: string) {
   if (existsSync(".env.demo")) {
     await loadEnvFileIfPresent(".env.demo");
   }
+}
+
+async function loadNamedEnvFile(filePath: string) {
+  if (!existsSync(filePath)) {
+    fail(`Env file not found: ${filePath}`);
+  }
+
+  await loadEnvFileIfPresent(filePath);
 }
 
 async function handleSourceList(options: PaginationOptions) {
