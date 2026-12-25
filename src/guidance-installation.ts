@@ -48,7 +48,7 @@ async function runSkillsConfigureLocked(runtime: Runtime, guidanceSourceRootOver
   }
 
   if (!guidanceSourceRootOverride && activeInstall?.manifest.installKind === "local") {
-    await restoreRepoSkillImports(guidanceSourceRoot);
+    await restoreRepoSkillImports(guidanceSourceRoot, runtime);
   }
 
   resolveSkillSourceTree(guidanceSourceRoot);

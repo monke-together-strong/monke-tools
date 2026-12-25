@@ -6,6 +6,7 @@ import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { writeImportRecipeStore } from "../scripts/skill-import-recipes.ts";
 import { rememberRestoredRecipe, restoreSkillImports } from "../scripts/skill-lock.ts";
 import { errorMessage, ThrownValueSchema } from "../src/errors.ts";
+import { createRuntime } from "../src/runtime.ts";
 import { createRepo, git, makeTempDir, read, write, writeExecutable } from "./helpers.ts";
 
 describe("parallel locked skill restore", () => {
@@ -43,7 +44,7 @@ cp -R "$4/skills/shared" .agents/skills/shared
     vi.stubEnv("MONKE_HOME", path.join(sandbox, "home"));
     vi.stubEnv("PATH", `${bin}${path.delimiter}${process.env.PATH}`);
 
-    await restoreSkillImports(target);
+    await restoreSkillImports(target, createRuntime());
 
     expect(read(target, "skills/imported/shared/SKILL.md")).toContain("Distinct skill bytes.");
     expect(read(target, "skills/imported/shared/SKILL.md")).toContain(
@@ -56,7 +57,7 @@ cp -R "$4/skills/shared" .agents/skills/shared
     const marker = read(target, "skills/.monke-restored.json");
     writeExecutable(path.join(bin, "git"), "#!/bin/sh\nexit 42\n");
     writeExecutable(path.join(bin, "npx"), "#!/bin/sh\nexit 42\n");
-    await restoreSkillImports(target);
+    await restoreSkillImports(target, createRuntime());
     expect(read(target, "skills/.monke-restored.json")).toBe(marker);
     expect(read(target, "skills/imported/shared/SKILL.md")).toBe(skillBytes);
     expect(read(target, "skills/references/imported/shared/MAIN.md")).toBe(
@@ -117,7 +118,7 @@ cp -R checkout/skills/remote .agents/skills/remote
       vi.stubEnv("MONKE_HOME", path.join(sandbox, "home"));
       vi.stubEnv("PATH", `${bin}${path.delimiter}${process.env.PATH}`);
 
-      await restoreSkillImports(target);
+      await restoreSkillImports(target, createRuntime());
     } finally {
       vi.unstubAllEnvs();
     }
@@ -255,7 +256,7 @@ writeFileSync(marker(phase + "-done-" + index), "");
         let failure: string | null = null;
 
         try {
-          await restoreSkillImports(sandbox);
+          await restoreSkillImports(sandbox, createRuntime());
         } catch (cause) {
           failure = errorMessage(ThrownValueSchema.parse(cause)).split("\n").at(-1) ?? null;
         }

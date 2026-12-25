@@ -177,7 +177,7 @@ export async function buildReleaseBundle(options: BuildReleaseBundleOptions) {
   const bundleRoot = path.join(temporaryRoot, "bundle");
 
   try {
-    await restoreRepoSkillImports(repositoryRoot);
+    await restoreRepoSkillImports(repositoryRoot, createRuntime());
     mkdirSync(bundleRoot, { recursive: true });
     mkdirSync(outputDirectory, { recursive: true });
     await compileExecutable(path.join(bundleRoot, "mt"), platform, version);
