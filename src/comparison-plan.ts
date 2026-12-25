@@ -3,6 +3,10 @@ import type { RepoContext, Runtime } from "./types.ts";
 
 const LOCAL_DEFAULT_BRANCH_REF_PATTERN = /^refs\/heads\/(?:main|master)$/u;
 const REMOTE_DEFAULT_BRANCH_REF_PATTERN = /^refs\/remotes\/[^/]+\/(?:main|master)$/u;
+const OBJECT_ID_PATTERN = /^[\da-f]+$/u;
+
+/** `git merge-base` takes tips only as arguments, so cap them well below the OS argument limit. */
+const MERGE_BASE_TIP_LIMIT = 5000;
 
 export interface BranchComparisonPlan {
   baseRef: string;
@@ -281,40 +285,55 @@ export function listDefaultBranchRefs(runtime: Runtime, context: RepoContext) {
   return listBranchRefs(runtime, context).filter(isDefaultBranchRef);
 }
 
+/**
+ * Report whether another branch shares HEAD history that the default merge base lacks, or Git
+ * cannot tell. Given several tips, Git finds the best common ancestors of HEAD and their
+ * hypothetical merge. With the default merge base among them, the answer is that commit alone
+ * unless a branch holds newer HEAD history.
+ */
 function hasCompetingBranchBase(
   runtime: Runtime,
   context: RepoContext,
   head: string,
   defaultMergeBase: string
 ) {
-  for (const ref of listBranchRefs(runtime, context)) {
-    if (isDefaultBranchRef(ref) || isCurrentBranchRef(ref, context.currentBranch)) {
-      continue;
-    }
+  const refs = listBranchRefs(runtime, context).filter(
+    (ref) => !isDefaultBranchRef(ref) && !isCurrentBranchRef(ref, context.currentBranch)
+  );
 
-    const commit = resolveCommit(runtime, context, ref);
+  if (refs.length === 0) {
+    return false;
+  }
 
-    if (commit === undefined || commit === head) {
-      continue;
-    }
+  const resolved = runtime.exec("git", ["cat-file", "--batch-check=%(objectname)"], {
+    allowFailure: true,
+    cwd: context.worktreeRoot,
+    stdin: refs.map((ref) => `${ref}^{commit}\n`).join("")
+  });
 
-    const mergeBases = resolveMergeBases(runtime, context, ref);
+  if (resolved.exitCode !== 0) {
+    return true;
+  }
 
-    if (mergeBases === undefined || mergeBases.length === 0) {
-      continue;
-    }
+  // Refs without a commit are reported as "<ref> missing" and cannot be a base.
+  const tips = [...new Set(resolved.stdout.split("\n"))].filter(
+    (line) => OBJECT_ID_PATTERN.test(line) && line !== head
+  );
 
-    if (mergeBases.length !== 1) {
-      return true;
-    }
+  for (let start = 0; start < tips.length; start += MERGE_BASE_TIP_LIMIT) {
+    const shared = runtime.exec(
+      "git",
+      [
+        "merge-base",
+        "--all",
+        head,
+        defaultMergeBase,
+        ...tips.slice(start, start + MERGE_BASE_TIP_LIMIT)
+      ],
+      { allowFailure: true, cwd: context.worktreeRoot }
+    );
 
-    const [mergeBase] = mergeBases;
-
-    if (
-      mergeBase !== undefined &&
-      mergeBase !== defaultMergeBase &&
-      !isAncestor(runtime, context, mergeBase, defaultMergeBase)
-    ) {
+    if (shared.exitCode !== 0 || shared.stdout.trim() !== defaultMergeBase) {
       return true;
     }
   }
