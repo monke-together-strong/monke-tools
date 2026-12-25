@@ -1,10 +1,10 @@
-import { existsSync } from "node:fs";
+import { existsSync, renameSync } from "node:fs";
 import path from "node:path";
 
 import { describe, expect, it } from "vite-plus/test";
 import * as z from "zod";
 
-import { getSessionStateFilePath } from "../src/session-state-store.ts";
+import { getSessionStateFilePath, saveSessionState } from "../src/session-state-store.ts";
 import type { SessionState } from "../src/types.ts";
 import { fixture } from "./global-cleanup-fixtures.ts";
 import { ageWorktree, git, write } from "./helpers.ts";
@@ -214,6 +214,71 @@ describe("Cleanup GitHub evidence", () => {
     expect(report.sessions).toMatchObject([{ outcome: "cleaned" }]);
     expect(existsSync(worktreeOf(state))).toBe(false);
   }, 30_000);
+
+  it("asks GitHub again when a request failed for a Session that is held anyway", async () => {
+    const f = setup();
+    const [state] = f.addSessions("feature/a");
+    const { execAsync } = f.runtime;
+    let failed = false;
+
+    if (!state) {
+      throw new Error("Missing Session");
+    }
+
+    saveSessionState(f.home, { ...state, cleanupHold: true });
+
+    f.runtime.execAsync = async (command, args, options) => {
+      if (command === "gh" && !failed) {
+        failed = true;
+
+        return { exitCode: 1, stderr: "gh: HTTP 503", stdout: "" };
+      }
+
+      return await execAsync(command, args, options);
+    };
+
+    const { report } = await f.run();
+
+    expect(report.sessions).toMatchObject([{ inspectionFailed: false, outcome: "skipped" }]);
+    expect(report.exitCode).toBe(0);
+  }, 30_000);
+
+  it.each([
+    ["damages", (file: string) => `printf broken > '${file}'; exit 1`],
+    ["deletes", (file: string) => `rm '${file}'; exit 1`]
+  ])(
+    "stops before Ordinary worktrees when a cleanup command %s a kept Session's state",
+    async (_, command) => {
+      const f = setup();
+      const [first, kept] = f.addSessions("feature/a", "feature/b");
+      const ordinary = f.addOrdinary("ordinary-a");
+
+      if (!first || !kept) {
+        throw new Error("Missing Sessions");
+      }
+
+      const [repo] = first.repos;
+      const keptFile = getSessionStateFilePath(f.home, f.source, kept.session);
+      saveSessionState(f.home, { ...kept, cleanupHold: true });
+
+      if (repo) {
+        repo.cleanupObligated = true;
+        repo.cleanupCommand = command(keptFile);
+      }
+
+      saveSessionState(f.home, first);
+
+      // Its registration is stale, so Cleanup can remove it without a recovery command.
+      renameSync(ordinary, path.join(f.cwd, "moved"));
+
+      const { report } = await f.run(false, f.source, ["--include-unowned"]);
+
+      expect(report.globalFailure).not.toBeNull();
+      expect(report.sessions[0]?.outcome).toBe("failed");
+      expect(git(f.source, ["worktree", "list"])).toContain("ordinary-a");
+    },
+    30_000
+  );
 
   it("downloads each repository's PR list once to report, however many worktrees it keeps", async () => {
     const f = setup();

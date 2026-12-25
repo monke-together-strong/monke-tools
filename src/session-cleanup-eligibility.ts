@@ -291,7 +291,10 @@ export async function inspectSessionCleanup(
 
   // Collection shares per-Source-checkout structure; revalidation and discovery below read fresh.
   const collector = shareStructureReads(runtime, sharedSources);
-  const cache = options.evidence ?? createCleanupEvidenceCache();
+
+  const cache =
+    (options.operationLock ? undefined : options.evidence) ?? createCleanupEvidenceCache();
+
   const limit = pLimit(MAX_CONCURRENT_MEMBERS);
 
   const lockPresent = () => {

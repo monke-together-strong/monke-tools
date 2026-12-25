@@ -1,4 +1,5 @@
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 
 import { createCleanupEvidenceCache, RECENT_WORKTREE_MS } from "./cleanup-eligibility.ts";
 import type { CleanupEvidenceCache } from "./cleanup-eligibility.ts";
@@ -266,11 +267,15 @@ async function executeInventory(
   options: CleanupOptions
 ) {
   for (const original of inventory.sessions) {
-    // Reusing a definite "ineligible" can only keep more. Unknown evidence, such as a failed GitHub
-    // request, is worth another try.
-    if (original.decision.status === "ineligible") {
-      sessions.push(reportSession(original, { outcome: "not-attempted" }, false, runtime.cwd));
-      continue;
+    if (original.decision.status === "ineligible" && ownershipUnchanged(home, lock, original)) {
+      const report = reportSession(original, { outcome: "not-attempted" }, false, runtime.cwd);
+
+      // Reusing a definite "ineligible" can only keep more. A check that failed, such as a GitHub
+      // request, is worth another try.
+      if (!report.inspectionFailed) {
+        sessions.push(report);
+        continue;
+      }
     }
 
     // oxlint-disable-next-line no-await-in-loop -- Earlier Cleanup commands may change later Sessions, Git refs, or provider evidence.
@@ -427,6 +432,27 @@ function summarizeCleanup(report: CleanupReport & { summary: ReturnType<typeof c
   ].filter((note) => note !== null);
 
   return `Inspected ${quantity(report.summary.sourcesInspected, "Source checkout")}, ${quantity(report.summary.registeredWorktrees, "registered worktree")}, ${quantity(sessions.length, "Session")}${parts.length > 0 ? `: ${parts.join(", ")}` : "."}${notes.length > 0 ? ` (${notes.join("; ")})` : ""}`;
+}
+
+/**
+ * An earlier Session's cleanup command can damage Session state. Later removals rely on that state
+ * to know what is owned, so any change needs a full inspection, which can stop Cleanup.
+ */
+function ownershipUnchanged(
+  home: string,
+  lock: OperationLock,
+  { snapshot, state }: Inventory["sessions"][number]
+) {
+  const { records } = scanSessionStates(home);
+
+  return (
+    lock.isHeld() &&
+    records.every((record) => record.state !== null) &&
+    records.some(
+      (record) =>
+        samePath(record.filePath, snapshot.filePath) && isDeepStrictEqual(record.state, state)
+    )
+  );
 }
 
 function assertGlobalSafety(lock: OperationLock, inventory: Inventory) {
