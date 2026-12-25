@@ -460,40 +460,64 @@ describe("whole-Session read-only eligibility", () => {
     expect(report.members[0]?.checks.committedWork.status).toBe("unknown");
   });
 
-  it("does not run the filters of a repository that replaces a member during a GitHub lookup", async () => {
-    const f = fixture();
-    const { execAsync } = f.runtime;
-    const filterLog = path.join(f.sandbox, "filter.log");
+  it.each([
+    { name: "a member", oldRecord: false },
+    { name: "a member at a path an old record calls its Source checkout", oldRecord: true }
+  ])(
+    "does not run the filters of a repository that replaces $name during a GitHub lookup",
+    async ({ oldRecord }) => {
+      const f = fixture();
+      const { execAsync } = f.runtime;
+      const filterLog = path.join(f.sandbox, "filter.log");
 
-    f.runtime.execAsync = async (command, args, options) => {
-      const result = await execAsync(command, args, options);
-
-      if (args?.[1]?.includes("owner/dependency/pulls?")) {
-        renameSync(f.dependencyPath, path.join(f.sandbox, "moved"));
-        createRepo(f.dependencyPath, {
-          ".gitattributes": "*.txt filter=log\n",
-          "file.txt": "before\n"
+      if (oldRecord) {
+        const [repo] = f.state.repos;
+        ok(repo);
+        saveSessionState(f.home, {
+          ...f.state,
+          repos: [
+            {
+              ...repo,
+              sourceRoot: f.dependencyPath,
+              worktreePath: path.join(f.sandbox, "old-worktree")
+            }
+          ],
+          rootSourceRoot: f.dependencyPath,
+          session: "old"
         });
-        git(f.dependencyPath, [
-          "config",
-          "filter.log.clean",
-          `echo ran >> ${shellQuote(filterLog)}; cat`
-        ]);
-        write(f.dependencyPath, "file.txt", "after!\n");
       }
 
-      return result;
-    };
+      f.runtime.execAsync = async (command, args, options) => {
+        const result = await execAsync(command, args, options);
 
-    const result = await decisionFor(f);
-    expect(result.decision.eligible).toBe(false);
-    expect(result.decision.reasons).toContain("member-changed-during-inspection");
-    expect(existsSync(filterLog)).toBe(false);
+        if (args?.[1]?.includes("owner/dependency/pulls?")) {
+          renameSync(f.dependencyPath, path.join(f.sandbox, "moved"));
+          createRepo(f.dependencyPath, {
+            ".gitattributes": "*.txt filter=log\n",
+            "file.txt": "before\n"
+          });
+          git(f.dependencyPath, [
+            "config",
+            "filter.log.clean",
+            `echo ran >> ${shellQuote(filterLog)}; cat`
+          ]);
+          write(f.dependencyPath, "file.txt", "after!\n");
+        }
 
-    // Status in that repository does run the filter.
-    git(f.dependencyPath, ["status"]);
-    expect(existsSync(filterLog)).toBe(true);
-  });
+        return result;
+      };
+
+      const { sessions } = await inspectSessionCleanup(f.runtime, f.home);
+      const result = sessions.find(({ snapshot }) => snapshot.session === f.state.session);
+      expect(result?.decision.eligible).toBe(false);
+      expect(result?.decision.reasons).toContain("member-changed-during-inspection");
+      expect(existsSync(filterLog)).toBe(false);
+
+      // Status in that repository does run the filter.
+      git(f.dependencyPath, ["status"]);
+      expect(existsSync(filterLog)).toBe(true);
+    }
+  );
 
   it("inspects members at the same time, without a synchronous Git read", async () => {
     const f = fixture();

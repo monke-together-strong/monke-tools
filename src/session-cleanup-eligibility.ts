@@ -306,12 +306,16 @@ export async function inspectSessionCleanup(
   const scan = scanSessionStates(home);
   const states = scan.records.flatMap((record) => (record.state ? [record.state] : []));
 
-  const recordedSources = new Set(
-    states.flatMap((state) => state.repos.map((repo) => repo.sourceRoot))
+  const recorded = states.flatMap((state) => state.repos);
+  const worktreePaths = new Set(recorded.map((repo) => repo.worktreePath));
+
+  // An old record can name a Source checkout where another Session's worktree now is.
+  const sharedSources = new Set(
+    recorded.map((repo) => repo.sourceRoot).filter((source) => !worktreePaths.has(source))
   );
 
   // Collection shares per-Source-checkout structure; revalidation and discovery below read fresh.
-  const collector = shareStructureReads(runtime, recordedSources);
+  const collector = shareStructureReads(runtime, sharedSources);
   const cache = createCleanupEvidenceCache();
   const limit = pLimit(MAX_CONCURRENT_MEMBERS);
 
@@ -452,7 +456,7 @@ export async function inspectSessionCleanup(
 
   // A dependency can change while a later member waits for GitHub. Once no member waits any more,
   // recheck all of them against fresh reads. Removal still reads Git directly before each effect.
-  const recheck = shareStructureReads(runtime, recordedSources);
+  const recheck = shareStructureReads(runtime, sharedSources);
 
   const rechecked = await Promise.all(
     snapshots.map(async (snapshot) => {
