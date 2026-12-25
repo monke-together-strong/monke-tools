@@ -345,7 +345,9 @@ async function compileExecutable(
       "process.env.MONKE_TOOLS_BUILD_IDENTITY": JSON.stringify(version)
     },
     entrypoints: [path.join(repositoryRoot, "src", "index.ts")],
-    root: repositoryRoot
+    root: repositoryRoot,
+    // Bun otherwise rejects with "Bundle failed" and leaves the reason out of the message.
+    throw: false
   };
 
   const result = await Bun.build(buildConfig);

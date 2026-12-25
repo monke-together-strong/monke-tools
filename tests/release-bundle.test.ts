@@ -3,7 +3,7 @@ import { hash } from "node:crypto";
 import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   buildReleaseBundle,
@@ -377,6 +377,32 @@ describe("Release bundle verifier", () => {
     },
     RELEASE_BUNDLE_BUILD_TIMEOUT_MS
   );
+
+  it("reports the compiler message when the executable does not build", async () => {
+    const directory = makeTempDir("release-build-failure");
+    const entrypoint = path.join(directory, "index.ts");
+    writeFileSync(entrypoint, 'import "./missing.ts";\n', "utf-8");
+
+    const { build } = Bun;
+
+    // The real compiler runs with the production settings. Only the source it compiles is broken.
+    const compiler = vi
+      .spyOn(Bun, "build")
+      .mockImplementation(async (config) => await build({ ...config, entrypoints: [entrypoint] }));
+
+    try {
+      await expect(
+        buildReleaseBundle({
+          outputDirectory: directory,
+          platform: process.platform === "darwin" ? "macos-arm64" : "linux-x64",
+          sourceCommit: SOURCE_COMMIT,
+          version: RELEASE_VERSION
+        })
+      ).rejects.toThrow('bun build failed: Could not resolve: "./missing.ts"');
+    } finally {
+      compiler.mockRestore();
+    }
+  });
 });
 
 describe("Mainline Release selection", () => {
