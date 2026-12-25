@@ -135,6 +135,8 @@ fi
 
 mkdir -p "$MONKE_HOME/install-staging"
 STAGED_INSTALL=$(mktemp -d "$MONKE_HOME/install-staging/local-$SHORT_COMMIT-XXXXXX")
+# Activation moves the staged install out, so only a failure leaves a copy to remove.
+trap 'rm -rf -- "$STAGED_INSTALL"; rm -f -- "$untracked_names"; release_installation_lock' 0
 INSTALL_ID=$(basename "$STAGED_INSTALL")
 STAGED_MT="$STAGED_INSTALL/mt"
 

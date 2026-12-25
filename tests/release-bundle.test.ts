@@ -1,6 +1,13 @@
 import { spawnSync } from "node:child_process";
 import { hash } from "node:crypto";
-import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync
+} from "node:fs";
 import path from "node:path";
 
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -334,7 +341,7 @@ describe("Release bundle verifier", () => {
   );
 
   it(
-    "builds an official bundle whose executable reports the selected version",
+    "builds an official bundle whose executable runs commands without Bun on PATH",
     async () => {
       const platform = process.platform === "darwin" ? "macos-arm64" : "linux-x64";
       const outputDirectory = makeTempDir("release-build");
@@ -372,6 +379,34 @@ describe("Release bundle verifier", () => {
       expect(manifest.toolBuildIdentity).toBe(RELEASE_VERSION);
       expect(manifest.artifactDigest).toMatch(/^[0-9a-f]{64}$/u);
       expect(Date.parse(manifest.createdAt)).not.toBeNaN();
+
+      const bundleRoot = path.join(outputDirectory, "bundle");
+      const bin = path.join(outputDirectory, "bin");
+      mkdirSync(bundleRoot);
+      mkdirSync(bin);
+      expect(spawnSync("tar", ["-xzf", archivePath, "-C", bundleRoot]).status).toBe(0);
+
+      for (const command of ["git", "sh"]) {
+        symlinkSync(Bun.which(command) ?? command, path.join(bin, command));
+      }
+
+      const repo = createRepo(path.join(outputDirectory, "repo"), { "monke.yml": "apps: {}\n" });
+
+      const executed = spawnSync(
+        path.join(bundleRoot, "mt"),
+        ["resources", "exec", "--", "sh", "-c", 'printf "%s|" "$@"; exit 7', "sh", "--help", "a b"],
+        {
+          cwd: repo,
+          encoding: "utf-8",
+          env: {
+            HOME: path.join(outputDirectory, "home"),
+            MONKE_HOME: path.join(outputDirectory, "monke-home"),
+            PATH: bin
+          }
+        }
+      );
+
+      expect(executed).toMatchObject({ status: 7, stderr: "", stdout: "--help|a b|" });
       // This test compiles the CLI into a native executable. The default 5s budget leaves almost
       // no headroom over the local compile time, so a slower CI runner times out.
     },

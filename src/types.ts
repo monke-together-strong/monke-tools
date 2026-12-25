@@ -17,6 +17,7 @@ export interface Runtime {
   readonly releaseDistribution: ReleaseDistribution;
   select: (prompt: SelectPrompt) => Promise<string>;
   readonly stderrIsTTY: boolean;
+  readonly stdinIsTTY: boolean;
   /** Identity compiled into this mt executable. */
   readonly toolBuildIdentity: string;
   /** Root of the versioned tool install resolved once when the command starts. */

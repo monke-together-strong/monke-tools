@@ -31,6 +31,8 @@ export interface TestRuntimeOptions {
   releaseDistribution?: Runtime["releaseDistribution"];
   selectValues?: string[];
   stderrIsTTY?: boolean;
+  /** Defaults to true so prompts reach the scripted answers. */
+  stdinIsTTY?: boolean;
   stdinText?: string;
   toolBuildIdentity?: string;
   toolInstallRoot?: string;
@@ -114,6 +116,7 @@ export function createTestRuntime(options: TestRuntimeOptions = {}): Runtime {
       return selected;
     },
     stderrIsTTY: options.stderrIsTTY ?? runtime.stderrIsTTY,
+    stdinIsTTY: options.stdinIsTTY ?? true,
     toolBuildIdentity: options.toolBuildIdentity ?? runtime.toolBuildIdentity,
     toolInstallRoot: options.toolInstallRoot ?? runtime.toolInstallRoot,
     writeStderr: options.onStderr ?? runtime.writeStderr,

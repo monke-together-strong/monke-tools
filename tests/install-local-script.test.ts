@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   readlinkSync,
   realpathSync,
@@ -242,6 +243,7 @@ esac
     );
     expect(existsSync(monkeToolsLog)).toBe(false);
     expect(existsSync(path.join(monkeHome, "current"))).toBe(false);
+    expect(readdirSync(path.join(monkeHome, "install-staging"))).toStrictEqual([]);
   });
 
   it("aborts the install when an untracked file cannot be checksummed", () => {
