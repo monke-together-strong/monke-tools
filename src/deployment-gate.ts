@@ -248,7 +248,7 @@ async function pollRailway(
     return { detail: `no ${gate.context} status on ${gate.sha} yet`, status: "pending" };
   }
 
-  const detail = `${gate.context}: ${latest.description ?? latest.state}: ${latest.target_url}`;
+  const detail = `${gate.context}: ${latest.description ?? latest.state}${latest.target_url ? `: ${latest.target_url}` : ""}`;
 
   switch (latest.state) {
     case "pending": {
