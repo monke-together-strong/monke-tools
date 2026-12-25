@@ -91,6 +91,24 @@ describe("Worktree preparation", () => {
     }
   });
 
+  it("asks to switch the Source checkout when it is on the Session branch", async () => {
+    const sandbox = makeTempDir("worktree-preparation-source-branch");
+    const sourceRoot = createRepo(path.join(sandbox, "root"), { "README.md": "base\n" });
+    const runtime = createRuntime({ cwd: sourceRoot });
+    const home = path.join(sandbox, "home");
+
+    git(sourceRoot, ["switch", "-c", session]);
+
+    await expect(prepareFromSessionBranch(runtime, home, sourceRoot, session)).rejects.toThrow(
+      /Source checkout .* is already on that branch\. Switch the Source checkout to another branch/u
+    );
+    git(sourceRoot, ["switch", "-"]);
+
+    const prepared = await prepareFromSessionBranch(runtime, home, sourceRoot, session);
+
+    expect(git(prepared.state.worktreePath, ["rev-parse", "--abbrev-ref", "HEAD"])).toBe(session);
+  });
+
   it("rejects invalid session names before worktree operations", async () => {
     const sandbox = makeTempDir("worktree-preparation-invalid-session");
     const sourceRoot = createRepo(path.join(sandbox, "root"), { "README.md": "base\n" });

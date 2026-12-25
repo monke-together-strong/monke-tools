@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import path from "node:path";
 
 import { RECENT_WORKTREE_MS } from "./cleanup-eligibility.ts";
@@ -60,6 +61,9 @@ export interface WorktreeProcessScan {
 
 const TERM_GRACE_MS = 2000;
 
+/** Linux appends this to a process's working directory once that directory is deleted. */
+const DELETED_SUFFIX = " (deleted)";
+
 /**
  * Snapshot every process rooted under the supplied checkout paths. `lsof -d cwd` avoids walking
  * directory trees, so the cost is one pass over the process table.
@@ -81,7 +85,7 @@ export function scanWorktreeProcesses(runtime: Runtime, roots: string[]): Worktr
     if (line.startsWith("p")) {
       pid = Number(line.slice(1));
     } else if (line.startsWith("n") && pid !== null) {
-      const cwd = line.slice(1);
+      const cwd = originalDirectory(line.slice(1));
 
       if (roots.some((root) => containsPath(root, cwd))) {
         cwdByPid.set(pid, cwd);
@@ -134,6 +138,12 @@ export function scanWorktreeProcesses(runtime: Runtime, roots: string[]): Worktr
       return groupTrees(inside);
     }
   };
+}
+
+function originalDirectory(cwd: string) {
+  return cwd.endsWith(DELETED_SUFFIX) && !existsSync(cwd)
+    ? cwd.slice(0, -DELETED_SUFFIX.length)
+    : cwd;
 }
 
 /**

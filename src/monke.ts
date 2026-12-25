@@ -969,16 +969,22 @@ function initializeMaterialization(
     );
   }
 
-  const pendingDirtyCarryRepo = retainedState?.repos.find(
-    (repo) => repo.dirtyCarryStatus === "pending"
-  );
+  const pendingDirtyCarryRepos =
+    retainedState?.repos.filter((repo) => repo.dirtyCarryStatus === "pending") ?? [];
+
+  const [pendingDirtyCarryRepo] = pendingDirtyCarryRepos;
 
   if (pendingDirtyCarryRepo !== undefined) {
     const carryOrigin =
       pendingDirtyCarryRepo.dirtyCarrySource?.checkoutRoot ?? pendingDirtyCarryRepo.sourceRoot;
 
+    // Spawn from a dependency checkout would start a different Session.
+    const retryRoot =
+      pendingDirtyCarryRepos.find((repo) => samePath(repo.sourceRoot, context.sourceRoot))
+        ?.dirtyCarrySource?.checkoutRoot ?? context.sourceRoot;
+
     throw new MonkeError(
-      `Session ${session} has a pending dirty carry from ${carryOrigin}; retry mt spawn ${shellQuote(session)} from ${carryOrigin} instead of mt materialize.`
+      `Session ${session} has a pending dirty carry from ${carryOrigin}; retry mt spawn ${shellQuote(session)} from ${retryRoot} instead of mt materialize.`
     );
   }
 

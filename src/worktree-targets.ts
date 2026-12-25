@@ -3,7 +3,10 @@ import path from "node:path";
 
 import { listWorktrees, resolveRepoContext } from "./git.ts";
 import { samePath } from "./path-identity.ts";
-import { getSessionStateFilePath, listSessionStates } from "./session-state-store.ts";
+import {
+  getSessionStateFilePath,
+  listSessionStatesRelevantToWorktrees
+} from "./session-state-store.ts";
 import type { Runtime } from "./types.ts";
 
 export interface LocalWorktreeTarget {
@@ -29,7 +32,12 @@ export function listLocalWorktreeTargets(runtime: Runtime, home: string, sourceR
   const candidates: LocalWorktreeTarget[] = [];
   const claimedPaths = new Set<string>();
 
-  for (const state of listSessionStates(home)) {
+  const states = listSessionStatesRelevantToWorktrees(
+    home,
+    worktrees.map((entry) => entry.path)
+  );
+
+  for (const state of states) {
     const repo = state.repos.find((candidate) => samePath(candidate.sourceRoot, sourceRoot));
 
     if (repo === undefined) {
@@ -103,8 +111,6 @@ export function resolveLocalWorktreeTarget(
   gitCommonDir: string,
   selected: Pick<LocalWorktreeTarget, "branch" | "path">
 ) {
-  let resolvedTarget: LocalWorktreeTarget | undefined;
-
   try {
     const context = resolveRepoContext(runtime, selected.path, null, { inferSessionName: false });
 
@@ -114,15 +120,14 @@ export function resolveLocalWorktreeTarget(
     ) {
       return;
     }
-
-    resolvedTarget = listLocalWorktreeTargets(runtime, home, sourceRoot).find(
-      (target) => samePath(target.path, selected.path) && target.branch === selected.branch
-    );
   } catch {
     // A checkout can disappear while the picker is open. The caller can choose again.
+    return;
   }
 
-  return resolvedTarget;
+  return listLocalWorktreeTargets(runtime, home, sourceRoot).find(
+    (target) => samePath(target.path, selected.path) && target.branch === selected.branch
+  );
 }
 
 /** Resolve an attached target to a full ref and a detached target to its exact commit. */

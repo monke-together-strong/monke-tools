@@ -3,12 +3,13 @@ import path from "node:path";
 
 import { requireSafeStaleRegistration } from "./cleanup-stale-registration.ts";
 import { MonkeError } from "./errors.ts";
-import { branchExists, listWorktrees, resolveRepoContext } from "./git.ts";
+import { branchExists, getExpectedSessionRoot, listWorktrees, resolveRepoContext } from "./git.ts";
 import { createLogger } from "./logger.ts";
-import { containsPath, samePath } from "./path-identity.ts";
+import { containsPath, resolvePhysicalPath, samePath } from "./path-identity.ts";
 import { getMonkeHome, withGlobalLock } from "./runtime.ts";
 import { assertSessionIdentity, removeSession } from "./session-removal.ts";
 import {
+  assertNoSessionRecordsDirectory,
   findSessionOwner,
   getSessionStateFilePath,
   listSessionStates,
@@ -78,6 +79,8 @@ export function runChop(runtime: Runtime, target: string | undefined, options: C
 
       return { kind: "session" as const, session: selected.state.session };
     }
+
+    assertNoSessionRecordsDirectory(home, selected.worktreePath);
 
     const preflight = inspectOrdinaryWorktree(
       runtime,
@@ -187,7 +190,10 @@ function resolveChopTarget(
       invocation.sourceRoot
     );
 
-    if (invocationOwner === null && isManagedWorktreePath(home, invocation.worktreeRoot)) {
+    if (
+      invocationOwner === null &&
+      isManagedWorktreePath(home, invocation.sourceRoot, invocation.worktreeRoot)
+    ) {
       // Preserve fail-closed behavior when invalid state may be the missing owner.
       listSessionStates(home);
       throw new MonkeError(
@@ -239,7 +245,12 @@ function resolveChopTarget(
   }
 
   const ordinaryCandidate = resolveOrdinaryTarget(runtime, invocation, target);
-  const managedCandidate = isManagedWorktreePath(home, ordinaryCandidate.path);
+
+  const managedCandidate = isManagedWorktreePath(
+    home,
+    invocation.sourceRoot,
+    ordinaryCandidate.path
+  );
 
   const selectedOwner = findSessionOwner(
     listSessionStatesRelevantToWorktrees(home, [ordinaryCandidate.path]),
@@ -263,7 +274,7 @@ function resolveChopTarget(
     listSessionStates(home);
   }
 
-  assertOutsideManagedWorktrees(home, ordinaryCandidate.path);
+  assertOutsideManagedWorktrees(home, invocation.sourceRoot, ordinaryCandidate.path);
 
   if (!ordinaryCandidate.registered) {
     throw new MonkeError(
@@ -368,16 +379,24 @@ function resolveOrdinaryTarget(
   };
 }
 
-function assertOutsideManagedWorktrees(home: string, worktreePath: string) {
-  if (isManagedWorktreePath(home, worktreePath)) {
+function assertOutsideManagedWorktrees(home: string, sourceRoot: string, worktreePath: string) {
+  if (isManagedWorktreePath(home, sourceRoot, worktreePath)) {
     throw new MonkeError(
       `Cannot Chop ${worktreePath} as an Ordinary worktree because it is inside Monke home. Target its owning Session, or inspect Session state if the record is missing.`
     );
   }
 }
 
-function isManagedWorktreePath(home: string, worktreePath: string) {
-  return containsPath(path.join(home, "worktrees"), worktreePath);
+function isManagedWorktreePath(home: string, sourceRoot: string, worktreePath: string) {
+  const managedRoot = path.join(home, "worktrees");
+  const candidates = [worktreePath, resolvePhysicalPath(worktreePath)];
+
+  // Symlinks above or below the managed root can hide a managed worktree from either path form.
+  return [
+    managedRoot,
+    resolvePhysicalPath(managedRoot),
+    resolvePhysicalPath(getExpectedSessionRoot(home, sourceRoot))
+  ].some((root) => candidates.some((candidate) => containsPath(root, candidate)));
 }
 
 function removeWorktree(

@@ -458,7 +458,7 @@ class AsyncCommandExecution {
         const reason =
           this.#stderr.trim() ||
           this.#stdout.trim() ||
-          `terminated by signal ${signal ?? "unknown"}`;
+          (signal === null ? `exit code ${exitCode}` : `terminated by signal ${signal}`);
 
         this.rejectOnce(
           new MonkeError(`Command failed: ${formatCommand(this.command, this.args)}\n${reason}`)

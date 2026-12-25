@@ -7,6 +7,7 @@ import { loadSessionState, saveSessionState } from "../src/session-state-store.t
 import {
   createRepo,
   git,
+  installGitShim,
   makeTempDir,
   read,
   runMonke,
@@ -189,6 +190,39 @@ describe("adopting an Ordinary worktree", () => {
 
     expect(result.error?.message).toContain("pending dirty carry");
     expect(result.error?.message).toContain(`mt spawn '${SESSION}'`);
+  });
+
+  it("names the Root repo checkout for retrying a dependency's pending dirty carry", () => {
+    const { depRoot, home, root } = createAdoptionFixture("adopt-pending-dep-carry");
+    const session = "dep-carry";
+    const depWorktree = path.join(home, "worktrees", "dep", session);
+    const binDirectory = path.join(path.dirname(root), "bin");
+    write(depRoot, "notes.txt", "dependency notes\n");
+    installGitShim(binDirectory, {
+      failCommand: { args: `worktree add ${depWorktree} ${session}` }
+    });
+
+    const spawned = runMonkeCapturingFailure({
+      args: ["spawn", session],
+      binDirectory,
+      cwd: root,
+      monkeHome: home
+    });
+
+    expect(spawned.error?.message).toContain("injected Git failure");
+
+    const result = runMonkeCapturingFailure({
+      args: ["materialize"],
+      cwd: path.join(home, "worktrees", "root", session),
+      monkeHome: home
+    });
+
+    expect(result.error?.message).toContain(
+      `pending dirty carry from ${depRoot}; retry mt spawn '${session}' from ${root} instead`
+    );
+
+    runMonke({ args: ["spawn", session], cwd: root, monkeHome: home });
+    expect(read(depWorktree, "notes.txt")).toBe("dependency notes\n");
   });
 
   it("chops an adopted Session from inside its worktree and keeps the branches", () => {

@@ -911,6 +911,29 @@ printf '${prUrl(661)}\\n'`
     await expect(mt(sandbox, ["prs", "list"])).resolves.toContain(prUrl(4));
   });
 
+  it("matches a tracked PR when its URL is typed in another letter case", async () => {
+    const sandbox = createSandbox();
+    const retyped = prUrl(1).replace("/o/r/", "/O/R/");
+    await track(sandbox, 1);
+    await mt(sandbox, [
+      "prs",
+      "track",
+      retyped,
+      "--thread",
+      "thread-2",
+      "--checkout",
+      sandbox.worktree
+    ]);
+    await expect(mt(sandbox, ["prs", "list"])).resolves.toBe(
+      `${retyped}\tthread thread-2\tcheckout ${sandbox.worktree}\n`
+    );
+
+    await expect(mt(sandbox, ["prs", "untrack", prUrl(1)])).resolves.toContain(
+      `Untracked ${prUrl(1)} (thread thread-2`
+    );
+    await expect(mt(sandbox, ["prs", "list"])).resolves.toBe("");
+  });
+
   it("schedules the poll with launchd while any PR is tracked", async () => {
     const sandbox = createSandbox();
 
