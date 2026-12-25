@@ -112,7 +112,7 @@ export async function runSpawn(
   }
 
   const home = getMonkeHome(runtime);
-  const context = resolveRepoContext(runtime, runtime.cwd, home, { inferSessionName: false });
+  const context = resolveRepoContext(runtime, runtime.cwd, null);
 
   const rootWorktreePath = await withGlobalLockAsync(home, () =>
     spawnSessionLocked({
@@ -520,7 +520,7 @@ function createStartRefResolver(
 }
 
 function resolveDefaultStartRef(runtime: Runtime, sourceRoot: string) {
-  const { ref } = resolveDefaultBranchRef(runtime, sourceRoot);
+  const ref = resolveDefaultBranchRef(runtime, sourceRoot);
 
   return { pinnedRef: runGit(runtime, sourceRoot, ["rev-parse", `${ref}^{commit}`]).trim(), ref };
 }

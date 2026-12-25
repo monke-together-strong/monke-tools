@@ -13,7 +13,13 @@ import {
 } from "./comparison-plan.ts";
 import type { ComparisonPlan } from "./comparison-plan.ts";
 import { MonkeError } from "./errors.ts";
-import { describeSessionBranchMismatch, resolveCommit, resolveRepoContext } from "./git.ts";
+import {
+  branchExists,
+  describeSessionBranchMismatch,
+  refExists,
+  resolveCommit,
+  resolveRepoContext
+} from "./git.ts";
 import { loadGlobalMonkeConfig, saveGlobalMonkeConfig } from "./global-config.ts";
 import { launchMs, resolveMs } from "./ms.ts";
 import { samePath } from "./path-identity.ts";
@@ -126,9 +132,7 @@ export async function runDiffInteractive(runtime: Runtime, options: DiffOptions 
       : { ...runtime, cwd: path.resolve(runtime.cwd, options.path) };
 
   if (selectors > 0) {
-    const context = resolveRepoContext(selectedRuntime, selectedRuntime.cwd, null, {
-      inferSessionName: false
-    });
+    const context = resolveRepoContext(selectedRuntime, selectedRuntime.cwd, null);
 
     const plan = resolveExplicitComparison(selectedRuntime, context, options);
     const present = await prepareDiffPresenter(selectedRuntime, adapter);
@@ -229,14 +233,8 @@ function resolveExplicitComparison(
   }
 
   const branch =
-    runtime.exec("git", ["show-ref", "--verify", "--quiet", `refs/heads/${target}`], {
-      allowFailure: true,
-      cwd: worktreePath
-    }).exitCode === 0 ||
-    runtime.exec("git", ["show-ref", "--verify", "--quiet", `refs/remotes/${target}`], {
-      allowFailure: true,
-      cwd: worktreePath
-    }).exitCode === 0;
+    branchExists(runtime, worktreePath, target) ||
+    refExists(runtime, worktreePath, `refs/remotes/${target}`);
 
   return resolveExplicitComparison(
     runtime,
@@ -578,7 +576,7 @@ async function launchLocalChanges(runtime: Runtime, present: DiffPresenter, cont
 
 function resolveRememberedDiff(runtime: Runtime) {
   const home = getMonkeHome(runtime);
-  const context = resolveRepoContext(runtime, runtime.cwd, null, { inferSessionName: false });
+  const context = resolveRepoContext(runtime, runtime.cwd, null);
 
   const isCurrentCheckout = (repo: SessionRepoState) =>
     samePath(repo.sourceRoot, context.sourceRoot) &&

@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
 
+import { hasWorkingTreeChanges } from "./comparison-plan.ts";
 import { seedWorktreeFiles } from "./env.ts";
 import { errorMessage, MonkeError, ThrownValueSchema } from "./errors.ts";
 import {
@@ -245,13 +246,7 @@ async function seedWorktree(
 }
 
 function ensureCleanCheckout(runtime: Runtime, sourceRoot: string, label = "Source checkout") {
-  const status = runGit(runtime, sourceRoot, [
-    "status",
-    "--porcelain",
-    "--untracked-files=normal"
-  ]).trim();
-
-  if (status) {
+  if (hasWorkingTreeChanges(runtime, sourceRoot)) {
     throw new MonkeError(
       `${label} is dirty: ${sourceRoot}. Commit or stash the changes, or drop --no-dirty to carry them into the new Session worktree.`
     );

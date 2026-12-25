@@ -271,12 +271,7 @@ function executeCommand(
       timeout: options?.timeoutSeconds === undefined ? undefined : options.timeoutSeconds * 1000
     });
   } catch (cause) {
-    throw new MonkeError(
-      `Failed to run ${formatCommand(command, args)}: ${errorMessage(ThrownValueSchema.parse(cause))}`,
-      {
-        cause
-      }
-    );
+    throw failedToRunError(command, args, cause);
   }
 
   return handleCompletedCommand(result, command, args, options?.allowFailure === true);
@@ -326,14 +321,7 @@ function executeCommandAsync(
       });
     } catch (cause) {
       detachParentTerminationHandlersIfIdle();
-      reject(
-        new MonkeError(
-          `Failed to run ${formatCommand(command, args)}: ${errorMessage(ThrownValueSchema.parse(cause))}`,
-          {
-            cause
-          }
-        )
-      );
+      reject(failedToRunError(command, args, cause));
 
       return;
     }
@@ -404,7 +392,6 @@ class AsyncCommandExecution {
   #forceKill: ReturnType<typeof setTimeout> | undefined;
   #input: Promise<void> | undefined;
   #output: Promise<void> | undefined;
-  #settled = false;
   #stderr = "";
   #stdinError: Error | undefined;
   #stdout = "";
@@ -438,12 +425,7 @@ class AsyncCommandExecution {
         return;
       }
 
-      this.rejectOnce(
-        new MonkeError(
-          `Failed to run ${formatCommand(this.command, this.args)}: ${errorMessage(ThrownValueSchema.parse(cause))}`,
-          { cause }
-        )
-      );
+      this.rejectOnce(failedToRunError(this.command, this.args, cause));
       unregisterAsyncChild(this.child);
     }
   }
@@ -459,13 +441,8 @@ class AsyncCommandExecution {
   }
 
   private clearTimers() {
-    if (this.#timeout !== undefined) {
-      clearTimeout(this.#timeout);
-    }
-
-    if (this.#forceKill !== undefined) {
-      clearTimeout(this.#forceKill);
-    }
+    clearTimeout(this.#timeout);
+    clearTimeout(this.#forceKill);
   }
 
   private async forceTimeoutCompletion() {
@@ -474,10 +451,7 @@ class AsyncCommandExecution {
     });
     await Promise.allSettled([this.child.exited, this.#output, this.#input]);
 
-    if (this.child.pid !== undefined) {
-      timedOutProcessGroups.delete(this.child.pid);
-    }
-
+    timedOutProcessGroups.delete(this.child.pid);
     unregisterAsyncChild(this.child);
     this.settleTimeout();
     finishParentTerminationAfterEscalation();
@@ -524,21 +498,11 @@ class AsyncCommandExecution {
   }
 
   private rejectOnce(error: Error) {
-    if (this.#settled) {
-      return;
-    }
-
-    this.#settled = true;
     this.clearTimers();
     this.reject(error);
   }
 
   private resolveOnce(result: ExecResult) {
-    if (this.#settled) {
-      return;
-    }
-
-    this.#settled = true;
     this.clearTimers();
     this.resolve(result);
   }
@@ -565,11 +529,7 @@ class AsyncCommandExecution {
 
     this.#timeout = setTimeout(() => {
       this.#timedOut = true;
-
-      if (this.child.pid !== undefined) {
-        timedOutProcessGroups.set(this.child.pid, this.child);
-      }
-
+      timedOutProcessGroups.set(this.child.pid, this.child);
       terminateChildProcessTree(this.child.pid, "SIGTERM", () => {
         this.child.kill("SIGTERM");
       });
@@ -671,11 +631,7 @@ function forwardParentTermination(signal: NodeJS.Signals) {
   finishParentTerminationAfterEscalation();
 }
 
-function terminateActiveChild(
-  pid: number | undefined,
-  child: ManagedChild,
-  signal: NodeJS.Signals
-) {
+function terminateActiveChild(pid: number, child: ManagedChild, signal: NodeJS.Signals) {
   terminateChildProcessTree(pid, signal, () => {
     child.kill(signal);
   });
@@ -699,12 +655,8 @@ function terminateActiveChild(
   escalation.unref();
 }
 
-function terminateChildProcessTree(
-  pid: number | undefined,
-  signal: NodeJS.Signals,
-  fallback: () => void
-) {
-  if (pid === undefined || process.platform === "win32") {
+function terminateChildProcessTree(pid: number, signal: NodeJS.Signals, fallback: () => void) {
+  if (process.platform === "win32") {
     fallback();
 
     return;
@@ -747,6 +699,13 @@ function handleCompletedCommand(
   }
 
   return { exitCode, stderr, stdout };
+}
+
+function failedToRunError(command: string, args: string[], cause: unknown) {
+  return new MonkeError(
+    `Failed to run ${formatCommand(command, args)}: ${errorMessage(ThrownValueSchema.parse(cause))}`,
+    { cause }
+  );
 }
 
 export function formatCommand(command: string, args: string[]) {

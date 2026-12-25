@@ -13,6 +13,7 @@ import {
   getSessionWorktreePath,
   listWorktrees,
   resolveRepoContext,
+  runGit,
   validateWorktreeForSession
 } from "./git.ts";
 import { createLogger } from "./logger.ts";
@@ -403,18 +404,13 @@ function ensurePullRequestSessionBranch(
       cwd: rootSourceRoot
     });
 
-    const pullRequestHead = runtime
-      .exec("git", ["rev-parse", temporaryRef], {
-        cwd: rootSourceRoot
-      })
-      .stdout.trim();
+    const pullRequestHead = runGit(runtime, rootSourceRoot, ["rev-parse", temporaryRef]).trim();
 
     if (branchExists(runtime, rootSourceRoot, session)) {
-      const localHead = runtime
-        .exec("git", ["rev-parse", `refs/heads/${session}`], {
-          cwd: rootSourceRoot
-        })
-        .stdout.trim();
+      const localHead = runGit(runtime, rootSourceRoot, [
+        "rev-parse",
+        `refs/heads/${session}`
+      ]).trim();
 
       if (localHead !== pullRequestHead) {
         throw new MonkeError(
@@ -557,9 +553,7 @@ function validateOrdinaryWorktreeTarget(
     );
   }
 
-  const sourceContext = resolveRepoContext(runtime, rootSourceRoot, null, {
-    inferSessionName: false
-  });
+  const sourceContext = resolveRepoContext(runtime, rootSourceRoot, null);
 
   const resolved = resolveLocalWorktreeTarget(
     runtime,

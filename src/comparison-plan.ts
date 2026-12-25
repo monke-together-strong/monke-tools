@@ -357,7 +357,7 @@ function resolvePreferredDefaultBranchRef(runtime: Runtime, context: RepoContext
   let ref: string | undefined;
 
   try {
-    ({ ref } = resolveDefaultBranchRef(runtime, context.sourceRoot, { refresh: false }));
+    ref = resolveDefaultBranchRef(runtime, context.sourceRoot, { refresh: false });
   } catch {
     // The caller can still compare candidate refs without a preferred default.
   }

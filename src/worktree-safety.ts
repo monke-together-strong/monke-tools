@@ -54,9 +54,7 @@ export function assertCanonicalSourceCheckout(runtime: Runtime, sourceRoot: stri
   let context: ReturnType<typeof resolveRepoContext>;
 
   try {
-    context = resolveRepoContext(runtime, sourceRoot, null, {
-      inferSessionName: false
-    });
+    context = resolveRepoContext(runtime, sourceRoot, null);
   } catch (cause) {
     throw new MonkeError(
       `Cannot verify Source checkout ${sourceRoot}: ${errorMessage(ThrownValueSchema.parse(cause))}`
@@ -211,9 +209,7 @@ function assertWorktreeIdentity(runtime: Runtime, sourceRoot: string, worktreePa
   let context: ReturnType<typeof resolveRepoContext>;
 
   try {
-    context = resolveRepoContext(runtime, worktreePath, null, {
-      inferSessionName: false
-    });
+    context = resolveRepoContext(runtime, worktreePath, null);
   } catch (cause) {
     throw new MonkeError(
       `Cannot verify registered worktree ${worktreePath}: ${errorMessage(ThrownValueSchema.parse(cause))}`
