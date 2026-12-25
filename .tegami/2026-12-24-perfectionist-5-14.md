@@ -4,8 +4,12 @@ packages:
     type: minor
 ---
 
-## Sort checks run faster and honor explained suppressions
+## Run sort checks faster and honor explained suppressions
 
-`eslint-plugin-perfectionist` moves from 5.10.1 to 5.14.0, which reads disable comments once per file and skips objects it cannot report.
+`eslint-plugin-perfectionist` moves from 5.10.1 to 5.14.0. It caches disable comments for each file and rule and skips objects it cannot report.
 
-Sort rules now honor `eslint-disable` comments that carry a `-- reason`. Fixes keep the suppressed member in place, which can surface a sorting error in its neighbors.
+The upgrade can report new errors:
+
+- Sort rules honor `eslint-disable` comments that carry a `-- reason`. Fixes keep the suppressed member in place, which can surface a sorting error in its neighbors.
+- `perfectionist/sort-objects` counts references inside callbacks as dependencies. In `{ a = useMemo(() => b), b = 2 }`, `b` must now come before `a`.
+- Invalid `settings.perfectionist` values fail the lint run. Earlier versions ignored some of them.
