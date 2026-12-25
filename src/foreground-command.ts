@@ -38,6 +38,21 @@ process.once("message", (message) => {
 });
 `;
 
+const LAUNCHER_COMMAND = "foreground-launcher";
+
+/** Run the launcher if a compiled mt started itself for that purpose. */
+export async function runForegroundLauncher() {
+  if (!Bun.isStandaloneExecutable || process.argv[2] !== LAUNCHER_COMMAND) {
+    return false;
+  }
+
+  // Match the arguments that `bun --eval` gives the launcher.
+  process.argv.splice(1, 2);
+  await import(`data:text/javascript,${encodeURIComponent(LAUNCHER)}`);
+
+  return true;
+}
+
 /**
  * A separate process group in the same Unix session preserves the controlling terminal. Spawn the
  * returned command with IPC. If the caller owns a checkout lock, record the PID before sending
@@ -65,16 +80,16 @@ export function prepareForegroundCommand(command: string, args: string[]) {
 
   return {
     args: [
-      "--no-env-file",
-      "--eval",
-      LAUNCHER,
-      "--",
+      // A compiled mt has no Bun command line, and its users may not have Bun.
+      ...(Bun.isStandaloneExecutable
+        ? [LAUNCHER_COMMAND]
+        : ["--no-env-file", "--eval", LAUNCHER, "--"]),
       library,
       JSON.stringify(POSIX_SYMBOLS),
       command,
       ...args
     ],
-    command: "bun",
+    command: process.execPath,
     restore() {
       try {
         if (terminal !== undefined && originalGroup !== undefined && originalGroup > 0) {

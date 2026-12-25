@@ -5,7 +5,15 @@ import path from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
 import { getExpectedWorktreePath } from "../src/git.ts";
-import { createRepo, makeTempDir, read, runMonke, write, writeExecutable } from "./helpers.ts";
+import {
+  createRepo,
+  makeTempDir,
+  read,
+  runMonke,
+  runMonkeCapturingFailure,
+  write,
+  writeExecutable
+} from "./helpers.ts";
 
 type SupportedShell = "bash" | "zsh";
 
@@ -226,6 +234,35 @@ printf '%s %s\\n' "$?" "$PWD"`,
       "Automatic switching was unavailable. In Bash or Zsh, restart your shell and run mt through the shell integration."
     );
   });
+
+  it.each([["install"], ["init", "bash"]])(
+    "requires --binary for shell %s when mt is not on PATH",
+    (...shellArgs) => {
+      const sandbox = makeTempDir("shell-without-mt");
+      const shellHome = path.join(sandbox, "shell-home");
+      const emptyPath = path.join(sandbox, "empty-path");
+      const startupContents = "# user settings\n";
+      mkdirSync(emptyPath);
+      write(shellHome, ".bashrc", startupContents);
+
+      const result = runMonkeCapturingFailure({
+        args: ["shell", ...shellArgs],
+        cwd: sandbox,
+        extraEnv: {
+          HOME: shellHome,
+          MONKE_TOOLS_BINARY: undefined,
+          PATH: emptyPath,
+          SHELL: "/bin/bash"
+        },
+        monkeHome: path.join(sandbox, "monke-home")
+      });
+
+      expect(read(shellHome, ".bashrc")).toBe(startupContents);
+      expect(result.stdout).toBe("");
+      expect(result.error?.message).toContain("mt was not found on PATH");
+      expect(result.error?.message).toContain("--binary");
+    }
+  );
 
   it("leaves startup files untouched on shell install for an unsupported current shell", () => {
     const sandbox = makeTempDir("shell-install-unsupported");

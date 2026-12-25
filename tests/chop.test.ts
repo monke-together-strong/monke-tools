@@ -9,7 +9,11 @@ import {
   loadSessionState,
   saveSessionState
 } from "../src/session-state-store.ts";
-import { createMultiRepoSessionFixture, dirtyWorktree } from "./chop-fixtures.ts";
+import {
+  createMultiRepoSessionFixture,
+  dirtyWorktree,
+  REPO_CONTEXT_READ
+} from "./chop-fixtures.ts";
 import {
   createConfiguredRepo as createRepo,
   git,
@@ -572,7 +576,7 @@ apps: {}
 
       const gitLog = installGitShim(fixture.binDirectory, {
         afterCommand: {
-          args: "rev-parse --symbolic-full-name HEAD",
+          args: REPO_CONTEXT_READ,
           cwd: fixture.rootWorktree,
           script: scripts[raceKind]
         }

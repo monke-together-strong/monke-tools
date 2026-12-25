@@ -441,13 +441,12 @@ export function watchOwnerPipe(options: WatchOwnerPipeOptions = {}): () => void 
     if (getProcessGroupId(process.pid) === process.pid) {
       try {
         process.kill(-process.pid, "SIGKILL");
-
-        return;
       } catch {
         // Fall back to direct exit below.
       }
     }
 
+    // The group signal ends this process too, except as PID 1, which Linux spares.
     process.exit(exitCode);
   };
 

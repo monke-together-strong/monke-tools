@@ -12,6 +12,10 @@ import {
   write
 } from "./helpers.ts";
 
+/** Git command that reads a checkout's roots and branch. A race after it is too late for that read. */
+export const REPO_CONTEXT_READ =
+  "rev-parse --path-format=absolute --show-toplevel --// --git-common-dir --// --symbolic-full-name HEAD";
+
 export type DirtyKind = "modified" | "staged" | "untracked";
 
 export function dirtyWorktree(worktreePath: string, dirtyKind: DirtyKind) {

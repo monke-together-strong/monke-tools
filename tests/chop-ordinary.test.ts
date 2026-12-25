@@ -5,7 +5,11 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { getExpectedWorktreePath } from "../src/git.ts";
 import { getSessionStateFilePath } from "../src/session-state-store.ts";
-import { createMultiRepoSessionFixture, dirtyWorktree } from "./chop-fixtures.ts";
+import {
+  createMultiRepoSessionFixture,
+  dirtyWorktree,
+  REPO_CONTEXT_READ
+} from "./chop-fixtures.ts";
 import {
   createConfiguredRepo as createRepo,
   git,
@@ -270,7 +274,7 @@ describe("chop", () => {
 
     const gitLog = installGitShim(binDirectory, {
       afterCommand: {
-        args: "rev-parse --symbolic-full-name HEAD",
+        args: REPO_CONTEXT_READ,
         cwd: fixture.worktreePath,
         script: `"$MONKE_TEST_REAL_GIT" -C ${JSON.stringify(fixture.worktreePath)} switch -c raced >/dev/null`
       }

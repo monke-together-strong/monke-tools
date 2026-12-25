@@ -181,7 +181,7 @@ function parseSecurityRiskAssessment(output: string) {
       break;
     }
 
-    if (!line || line.includes("Gen") || line.includes("Socket") || line.includes("Snyk")) {
+    if (!line) {
       continue;
     }
 
@@ -190,6 +190,7 @@ function parseSecurityRiskAssessment(output: string) {
       continue;
     }
 
+    // The column header has no skill name, so it does not parse as a row.
     const row = parseSecurityRiskRow(line);
 
     if (row) {
