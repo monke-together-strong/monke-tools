@@ -1,6 +1,4 @@
 import {
-  accessSync,
-  constants as fsConstants,
   cpSync,
   existsSync,
   lstatSync,
@@ -18,6 +16,7 @@ import pLimit from "p-limit";
 import * as z from "zod";
 
 import { MonkeError } from "../src/errors.ts";
+import { assertDirectoryMutationAccess } from "../src/path-boundary.ts";
 import { containsPath } from "../src/path-identity.ts";
 import { createRuntime, formatCommand, getMonkeHome, withScopedLockAsync } from "../src/runtime.ts";
 import { parseSkillFrontmatterDocument } from "../src/skill-metadata.ts";
@@ -51,7 +50,6 @@ import type { SecurityRiskAssessment } from "./skill-import.ts";
 import {
   buildSkillsInstallArgs,
   listStagedSkillSlugs,
-  skillsCliCommand,
   runSkillsCapturedAsync,
   SKILLS_CLI_VERSION
 } from "./skills-cli.ts";
@@ -75,27 +73,15 @@ function assertSkillRestoreMarkerEntry(repoRoot: string) {
 /** Require a replaceable marker and parent access before publishing accepted guidance. */
 export function assertSkillRestoreMarker(repoRoot: string) {
   const file = assertSkillRestoreMarkerEntry(repoRoot);
-  let parent = path.dirname(file);
-
-  while (!lstatSync(parent, { throwIfNoEntry: false })) {
-    parent = path.dirname(parent);
-  }
-
-  try {
-    accessSync(parent, fsConstants.W_OK + fsConstants.X_OK);
-  } catch (cause) {
-    throw new MonkeError(
-      `Skill restore marker parent is not writable and searchable: ${parent}. Restore write and search permissions and retry.`,
-      { cause }
-    );
-  }
-
+  const parent = path.dirname(file);
+  assertDirectoryMutationAccess(parent, "Skill restore marker parent");
   const entry = lstatSync(file, { throwIfNoEntry: false });
-  const directory = lstatSync(parent);
+  const directory = lstatSync(parent, { throwIfNoEntry: false });
   const uid = process.geteuid?.();
 
   if (
     entry &&
+    directory &&
     uid !== undefined &&
     uid !== 0 &&
     // oxlint-disable-next-line no-bitwise -- Sticky directories restrict replacement by entry ownership.
@@ -982,9 +968,7 @@ async function installPublisherSkills(options: {
   const reason =
     installed.stderr.trim() || installed.stdout.trim() || `exit code ${installed.exitCode}`;
 
-  throw new MonkeError(
-    `Command failed: ${formatCommand(skillsCliCommand(runtime), args)}\n${reason}`
-  );
+  throw new MonkeError(`Command failed: ${formatCommand("npx", args)}\n${reason}`);
 }
 
 function isEmptyPublisherCollection(output: ExecResult) {

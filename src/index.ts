@@ -479,12 +479,10 @@ function createProgram(runtime: Runtime) {
     .option("--skill <slugs...>", "Select skills to import (re-adding extends the selection)")
     .option("--replace", "Replace the source's selection with --skill")
     .option("--ref", "Import --skill selections as references in repo scope")
-    .option("--accept-openclaw-risks", "Accept upstream OpenClaw security risks")
     .action((source, options) =>
       runSkillsRegistry(
         runtime,
         {
-          acceptOpenClawRisks: options.acceptOpenclawRisks,
           action: "add",
           command: options.command,
           cwd: options.cwd,

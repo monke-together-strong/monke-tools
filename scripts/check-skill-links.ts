@@ -121,22 +121,11 @@ function importedReferenceSlug(file: string) {
   return slug || null;
 }
 
-function internalSkillEntrySlug(file: string) {
-  if (!file.startsWith(INTERNAL_SKILL_PREFIX)) {
-    return null;
-  }
-
-  const parts = file.slice(INTERNAL_SKILL_PREFIX.length).split("/");
-
-  return parts.length === 2 && parts[0] && parts[1] === "SKILL.md" ? parts[0] : null;
-}
-
 function buildGuidanceIndex(files: readonly string[]) {
   const flatSkillDirectories = collectFlatSkillDirectories(files);
   const targets = new Set<string>();
   const flatTargets = new Set<string>();
   const importedReferenceSlugs = new Set<string>();
-  const internalSkillSlugs = new Set<string>();
 
   for (const file of files) {
     addWithAncestors(targets, file);
@@ -158,27 +147,24 @@ function buildGuidanceIndex(files: readonly string[]) {
     if (referenceSlug) {
       importedReferenceSlugs.add(referenceSlug);
     }
-
-    const skillSlug = internalSkillEntrySlug(file);
-
-    if (skillSlug) {
-      internalSkillSlugs.add(skillSlug);
-    }
   }
 
   return {
     flatSkillDirectories,
     flatTargets,
     importedReferenceSlugs,
-    internalSkillSlugs,
     targets
   };
 }
 
-function checkInvocationPolicyParity(root: string, internalSkillSlugs: ReadonlySet<string>) {
+function checkInvocationPolicyParity(root: string, flatSkillDirectories: ReadonlySet<string>) {
   const failures: string[] = [];
 
-  for (const slug of [...internalSkillSlugs].toSorted((left, right) => left.localeCompare(right))) {
+  const slugs = [...flatSkillDirectories]
+    .filter((directory) => directory.startsWith("internal/"))
+    .map((directory) => directory.slice("internal/".length));
+
+  for (const slug of slugs.toSorted((left, right) => left.localeCompare(right))) {
     const skillDirectory = path.join(root, INTERNAL_SKILL_PREFIX, slug);
 
     const { disableModelInvocation, disallowCodexImplicitInvocation } =
@@ -201,7 +187,7 @@ function checkInvocationPolicyParity(root: string, internalSkillSlugs: ReadonlyS
 async function checkSkillLinks(root: string) {
   const files = Object.keys(hashReleaseGuidance(root));
 
-  const { flatSkillDirectories, flatTargets, importedReferenceSlugs, internalSkillSlugs, targets } =
+  const { flatSkillDirectories, flatTargets, importedReferenceSlugs, targets } =
     buildGuidanceIndex(files);
 
   const documents = await Promise.all(
@@ -255,7 +241,7 @@ async function checkSkillLinks(root: string) {
     }
   }
 
-  failures.push(...checkInvocationPolicyParity(root, internalSkillSlugs));
+  failures.push(...checkInvocationPolicyParity(root, flatSkillDirectories));
 
   return failures;
 }

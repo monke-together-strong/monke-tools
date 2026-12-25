@@ -9,7 +9,6 @@ import {
 } from "node:fs";
 import path from "node:path";
 
-import { parseDocument } from "yaml";
 import * as z from "zod";
 
 import { runDiffInteractive } from "../src/diff.ts";
@@ -25,6 +24,7 @@ import {
   IMPORTED_SKILLS_ROOT
 } from "./import-guidance.ts";
 import {
+  declaresSkillImports,
   readImportRecipeStore,
   SKILL_LOCK_PATH,
   writeImportRecipeStore
@@ -124,18 +124,12 @@ export function snapshotSkillGuidance(
     store.recipes.filter((recipe) => recipe.localSource).flatMap((recipe) => recipe.skills),
     store
   );
-  rmSync(path.join(destination, IMPORTED_SKILLS_ROOT, ".monke-imports.json"), { force: true });
   writeImportRecipeStore(destination, store);
 }
 
-/**
- * Without a saved baseline, a migration retry uses the committed copies of previously tracked
- * imports.
- */
 export function snapshotSkillUpdateBaseline(
   repoRoot: string,
   destination: string,
-  migrating: boolean,
   store = readImportRecipeStore(repoRoot)
 ) {
   const accepted = path.join(repoRoot, ACCEPTED_GUIDANCE_DIRECTORY);
@@ -166,49 +160,7 @@ export function snapshotSkillUpdateBaseline(
     return;
   }
 
-  const runtime = createRuntime({ cwd: repoRoot });
-
-  const trackedImports = migrating
-    ? runtime.exec(
-        "git",
-        [
-          "ls-tree",
-          "-r",
-          "--name-only",
-          "HEAD",
-          "--",
-          IMPORTED_SKILLS_ROOT,
-          IMPORTED_REFERENCES_ROOT
-        ],
-        { allowFailure: true }
-      )
-    : undefined;
-
-  if (!trackedImports || trackedImports.exitCode !== 0 || !trackedImports.stdout.trim()) {
-    snapshotSkillGuidance(repoRoot, destination, store);
-
-    return;
-  }
-
-  mkdirSync(path.join(repoRoot, "tmp"), { recursive: true });
-  const checkout = mkdtempSync(path.join(repoRoot, "tmp", "skill-migration-base-"));
-
-  try {
-    const commit = runtime.exec("git", ["rev-parse", "HEAD"]).stdout.trim();
-    runtime.exec("git", [
-      "clone",
-      "--quiet",
-      "--shared",
-      "--no-checkout",
-      "--",
-      repoRoot,
-      checkout
-    ]);
-    runtime.exec("git", ["checkout", "--quiet", "--detach", commit], { cwd: checkout });
-    snapshotSkillGuidance(checkout, destination, store);
-  } finally {
-    rmSync(checkout, { force: true, recursive: true });
-  }
+  snapshotSkillGuidance(repoRoot, destination, store);
 }
 
 function reviewPaths(runtime: Runtime) {
@@ -452,15 +404,8 @@ export async function reviewSkillRevisions(
           checkout
         ]);
         runtime.exec("git", ["checkout", "--quiet", "--detach", commit], { cwd: checkout });
-        const config = path.join(checkout, "monke.yml");
 
-        if (
-          existsSync(path.join(checkout, SKILL_LOCK_PATH)) ||
-          (existsSync(config) &&
-            parseDocument(Buffer.from(await Bun.file(config).bytes()).toString("utf-8")).has(
-              "skills"
-            ))
-        ) {
+        if (existsSync(path.join(checkout, SKILL_LOCK_PATH)) || declaresSkillImports(checkout)) {
           await restoreSkillImports(checkout);
         }
 

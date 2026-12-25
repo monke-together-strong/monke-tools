@@ -15,10 +15,6 @@ import type { ExecOptions, Runtime } from "../src/types.ts";
 
 export const SKILLS_CLI_VERSION = "1.7.0";
 
-export function skillsCliCommand(runtime: Runtime) {
-  return runtime.platform === "win32" ? "npx.cmd" : "npx";
-}
-
 export function buildSkillsInstallArgs(options: { selectors: readonly string[]; source: string }) {
   return [
     "--yes",
@@ -64,13 +60,14 @@ export function listStagedSkillSlugs(stagingDirectory: string) {
 // npm can re-extract a cold npx installation while another process is running it.
 // Share downloaded tarballs, but publish the pinned CLI tree only after a real add succeeds.
 function prepareSkillsCache(runtime: Runtime, cwd: string, cleanup: DisposableStack) {
-  const npm = runtime.platform === "win32" ? "npm.cmd" : "npm";
   const configuredCache = runtime.env.npm_config_cache;
 
   const cache =
     configuredCache && path.isAbsolute(configuredCache) && !runtime.env.NPM_CONFIG_CACHE
       ? configuredCache
-      : runtime.exec(npm, ["config", "get", "cache", "--workspaces=false"], { cwd }).stdout.trim();
+      : runtime
+          .exec("npm", ["config", "get", "cache", "--workspaces=false"], { cwd })
+          .stdout.trim();
 
   const root = path.join(cache, "_monke-skills");
   const ready = path.join(root, SKILLS_CLI_VERSION);
@@ -113,7 +110,7 @@ export function runSkillsCaptured(args: string[], cwd: string) {
   using cleanup = new DisposableStack();
   const cache = prepareSkillsCache(runtime, cwd, cleanup);
 
-  const result = runtime.exec(skillsCliCommand(runtime), args, {
+  const result = runtime.exec("npx", args, {
     env: { NPM_CONFIG_CACHE: undefined, npm_config_cache: cache.path }
   });
 
@@ -130,7 +127,7 @@ export async function runSkillsCapturedAsync(
   using cleanup = new DisposableStack();
   const cache = prepareSkillsCache(runtime, options.cwd, cleanup);
 
-  const result = await runtime.execAsync(skillsCliCommand(runtime), args, {
+  const result = await runtime.execAsync("npx", args, {
     ...options,
     env: { ...options.env, NPM_CONFIG_CACHE: undefined, npm_config_cache: cache.path }
   });

@@ -15,13 +15,12 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { parseDocument } from "yaml";
-
 import {
   copyStagedGuidanceToManagedRoots,
   importedGuidancePath
 } from "../scripts/import-guidance.ts";
 import {
+  declaresSkillImports,
   normalizeImportRecipeStore,
   readRepoImportRecipeStore,
   writeImportRecipeStore
@@ -384,15 +383,10 @@ async function discoverLocalGuidance(
         async () => {
           const store = readRepoImportRecipeStore(publisher);
 
-          const declaresImports =
-            existsSync(path.join(publisher, "monke.yml")) &&
-            parseDocument(
-              Buffer.from(await Bun.file(path.join(publisher, "monke.yml")).bytes()).toString(
-                "utf-8"
-              )
-            ).has("skills");
-
-          if (existsSync(path.join(publisher, SKILL_RESTORE_MARKER)) || declaresImports) {
+          if (
+            existsSync(path.join(publisher, SKILL_RESTORE_MARKER)) ||
+            declaresSkillImports(publisher)
+          ) {
             validateDeclaredSlugs(
               discoverSourceSkills(
                 resolveLocalSourceRoot(recipe.localSource, workingDirectory),
@@ -498,14 +492,8 @@ export async function updateLocalSkillSource(options: {
 
     if (localSource.command && options.executeCommand !== false) {
       mkdirSync(localSource.workingDirectory, { recursive: true });
-      const shell = runtime.platform === "win32" ? "cmd.exe" : "sh";
 
-      const args =
-        runtime.platform === "win32"
-          ? ["/d", "/s", "/c", localSource.command]
-          : ["-c", localSource.command];
-
-      const result = await runtime.execAsync(shell, args, {
+      const result = await runtime.execAsync("sh", ["-c", localSource.command], {
         cwd: localSource.workingDirectory,
         inheritStdio: true
       });

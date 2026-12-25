@@ -61,7 +61,6 @@ type SkillsRequest =
   | { action: "create"; description?: string; name: string }
   | { action: "adopt"; name?: string; skills?: string[]; source: string }
   | {
-      acceptOpenClawRisks?: boolean;
       action: "add";
       command?: string;
       cwd?: string;
@@ -580,8 +579,7 @@ function gitSourceRecipe(
     name: request.name ?? previous?.name,
     skills: previous?.skills ?? [],
     source,
-    ...(repo ? {} : { selection }),
-    ...(request.acceptOpenClawRisks ? { acceptOpenClawRisks: true as const } : {})
+    ...(repo ? {} : { selection })
   };
 }
 

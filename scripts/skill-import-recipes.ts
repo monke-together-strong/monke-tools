@@ -9,12 +9,10 @@ import * as z from "zod";
 
 import { MonkeError } from "../src/errors.ts";
 import { unwrapBoundaryResult } from "../src/validation.ts";
-import { IMPORTED_SKILLS_ROOT } from "./import-guidance.ts";
 import { writeSkillImportState } from "./skill-import-state.ts";
 
 export const SKILL_LOCK_PATH = "skills.lock.json";
 const SKILL_IMPORT_RECIPE_STORE_VERSION = 4 as const;
-const LEGACY_IMPORT_RECIPE_STORE_PATH = path.join(IMPORTED_SKILLS_ROOT, ".monke-imports.json");
 
 const SkillImportRecipeSkillSchema = z.strictObject(
   {
@@ -227,17 +225,20 @@ const LegacyStoreSchema = z
     version: SKILL_IMPORT_RECIPE_STORE_VERSION
   }));
 
-/** Read repo declarations or machine recipes, migrating legacy machine JSON by default. */
-export function readImportRecipeStore(repoRoot: string, migrate = true): SkillImportRecipeStore {
+/** Whether the repo's monke.yml declares Skill imports and so outranks its lock file. */
+export function declaresSkillImports(repoRoot: string) {
   const config = path.join(repoRoot, "monke.yml");
 
-  if (existsSync(config) && parseDocument(readFileSync(config, "utf-8")).has("skills")) {
+  return existsSync(config) && parseDocument(readFileSync(config, "utf-8")).has("skills");
+}
+
+/** Read repo declarations or machine recipes, migrating legacy machine JSON by default. */
+export function readImportRecipeStore(repoRoot: string, migrate = true): SkillImportRecipeStore {
+  if (declaresSkillImports(repoRoot)) {
     return readRepoImportRecipeStore(repoRoot);
   }
 
-  const storePath = existsSync(path.join(repoRoot, SKILL_LOCK_PATH))
-    ? path.join(repoRoot, SKILL_LOCK_PATH)
-    : path.join(repoRoot, LEGACY_IMPORT_RECIPE_STORE_PATH);
+  const storePath = path.join(repoRoot, SKILL_LOCK_PATH);
 
   if (!existsSync(storePath)) {
     return readRepoImportRecipeStore(repoRoot);
@@ -478,15 +479,7 @@ export function normalizeImportRecipeStore(input: SkillImportRecipeStore): Skill
     .toSorted(compareSkillLockStrings);
 
   return {
-    recipes: recipes.toSorted((left, right) => {
-      const sourceOrder = compareSkillLockStrings(left.source, right.source);
-
-      if (sourceOrder !== 0) {
-        return sourceOrder;
-      }
-
-      return Number(Boolean(left.acceptOpenClawRisks)) - Number(Boolean(right.acceptOpenClawRisks));
-    }),
+    recipes: recipes.toSorted((left, right) => compareSkillLockStrings(left.source, right.source)),
     ...(removedSources.length > 0 ? { removedSources } : {}),
     version: SKILL_IMPORT_RECIPE_STORE_VERSION
   };

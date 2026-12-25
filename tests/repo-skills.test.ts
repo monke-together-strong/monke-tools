@@ -2019,7 +2019,7 @@ else console.log(table);
     }
   );
 
-  it("obeys YAML over both legacy import files for repo restore and update", async () => {
+  it("obeys YAML over a lock file for repo restore and update", async () => {
     const { bin, repo, runtime, upstream } = repoFixture();
     const commit = git(upstream, ["rev-parse", "HEAD"]);
 
@@ -2035,7 +2035,6 @@ else console.log(table);
     });
 
     write(repo, "skills.lock.json", legacy);
-    write(repo, "skills/imported/.monke-imports.json", legacy);
 
     const config = stringify({
       skills: [

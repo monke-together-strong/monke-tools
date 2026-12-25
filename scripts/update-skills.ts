@@ -406,11 +406,8 @@ async function updateSkills(
     ignoreRepoImports(repoRoot, runtime);
   }
 
-  const migrating = store.recipes.some((recipe) => !recipe.localSource && !recipe.commit);
-
   const forgetBefore = snapshotUpdateBefore({
     before,
-    migrating,
     repo,
     repoRoot,
     reviewOwner,
@@ -590,17 +587,16 @@ async function updateSkills(
 
 function snapshotUpdateBefore(options: {
   before: string;
-  migrating: boolean;
   repo?: boolean;
   repoRoot: string;
   reviewOwner: string;
   runtime: Runtime;
   store: SkillImportRecipeStore;
 }) {
-  const { before, migrating, repoRoot, runtime, store } = options;
+  const { before, repoRoot, runtime, store } = options;
 
   if (!options.repo) {
-    snapshotSkillUpdateBaseline(repoRoot, before, migrating, store);
+    snapshotSkillUpdateBaseline(repoRoot, before, store);
 
     return;
   }
@@ -616,7 +612,7 @@ function snapshotUpdateBefore(options: {
     const staging = mkdtempSync(`${retained}-`);
 
     try {
-      snapshotSkillUpdateBaseline(repoRoot, staging, migrating, store);
+      snapshotSkillUpdateBaseline(repoRoot, staging, store);
       snapshotRepoDeclaration(repoRoot, staging, true);
       renameSync(staging, retained);
     } finally {
@@ -662,14 +658,6 @@ function finalizeUpdatedImports(options: {
       for (const recipe of pendingMarkers) {
         rememberRestoredRecipe(repoRoot, recipe);
       }
-    }
-
-    if (
-      store.recipes.every(
-        (recipe) => recipe.localSource !== undefined || recipe.commit !== undefined
-      )
-    ) {
-      rmSync(path.join(repoRoot, IMPORTED_SKILLS_ROOT, ".monke-imports.json"), { force: true });
     }
   } catch (cause) {
     failure = `Skill update finalization failed: ${cause instanceof Error ? cause.message : String(cause)}`;
