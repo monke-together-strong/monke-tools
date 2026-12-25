@@ -205,24 +205,27 @@ export async function runPrsTrack(
   };
 
   await withTrackedPrs(runtime, (prs, file) => {
-    writeTrackedPrs(file, [...prs.filter((tracked) => tracked.url !== record.url), record]);
+    writeTrackedPrs(file, [
+      ...prs.filter((tracked) => !isSamePullRequest(tracked, record)),
+      record
+    ]);
     schedulePoll(runtime);
   });
   runtime.writeStdout(`Tracking ${record.url}\n`);
 }
 
 export async function runPrsUntrack(runtime: Runtime, url: string) {
-  const { url: canonicalUrl } = parsePullRequestUrl(url);
+  const pullRequest = parsePullRequestUrl(url);
 
   await withTrackedPrs(runtime, (prs, file) => {
-    const removed = prs.find((tracked) => tracked.url === canonicalUrl);
-    const kept = prs.filter((tracked) => tracked.url !== canonicalUrl);
+    const removed = prs.find((tracked) => isSamePullRequest(tracked, pullRequest));
+    const kept = prs.filter((tracked) => !isSamePullRequest(tracked, pullRequest));
     writeTrackedPrs(file, kept);
 
     runtime.writeStdout(
       removed === undefined
-        ? `Not tracked: ${canonicalUrl}\n`
-        : `Untracked ${canonicalUrl} (thread ${removed.thread}, checkout ${removed.checkout})\n`
+        ? `Not tracked: ${pullRequest.url}\n`
+        : `Untracked ${pullRequest.url} (thread ${removed.thread}, checkout ${removed.checkout})\n`
     );
     unscheduleIfIdle(runtime, kept);
   });
@@ -585,14 +588,9 @@ function selectBatch(prs: TrackedPr[], batch: string, urls: string[]) {
   const selected = new Set<TrackedPr>();
 
   for (const url of urls) {
-    const { number, repo } = parsePullRequestUrl(url);
+    const pullRequest = parsePullRequestUrl(url);
 
-    const member = prs.find(
-      (pr) =>
-        pr.batch?.id === batch &&
-        pr.number === number &&
-        pr.repo.toLowerCase() === repo.toLowerCase()
-    );
+    const member = prs.find((pr) => pr.batch?.id === batch && isSamePullRequest(pr, pullRequest));
 
     if (!member) {
       throw new MonkeError(`${url} is not in batch ${batch}.`);
@@ -686,6 +684,14 @@ function parsePullRequestUrl(url: string) {
     repo: `${owner}/${name}`,
     url: `https://github.com/${owner}/${name}/pull/${number}`
   };
+}
+
+/** GitHub owner and repo names ignore letter case. */
+function isSamePullRequest(
+  left: Pick<TrackedPr, "number" | "repo">,
+  right: Pick<TrackedPr, "number" | "repo">
+) {
+  return left.number === right.number && left.repo.toLowerCase() === right.repo.toLowerCase();
 }
 
 function gitOutput(runtime: Runtime, cwd: string, args: string[]) {
