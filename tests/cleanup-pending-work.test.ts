@@ -174,6 +174,34 @@ describe("cleanup preservation proofs", () => {
       expect(far.processes).toBe(near.processes);
     });
 
+    it("does not trust a commit that only appears to preserve pending work", () => {
+      const f = fixture();
+      write(f.root, "a.txt", "pending\n");
+      const pending = inspectPendingWork(f.runtime, f.root, f.head);
+      const [entry] = pending?.paths ?? [];
+      ok(pending && entry?.head && entry.disk);
+      const change = `:100644 100644 ${entry.head.oid} ${entry.disk.oid} M`;
+      write(f.source, "b.txt", "unrelated\n");
+      const commit = f.commit();
+      let forged = 0;
+
+      const misleading: Runtime = {
+        ...f.runtime,
+        exec(command, args, options) {
+          if (!args?.includes("diff-tree")) {
+            return f.runtime.exec(command, args, options);
+          }
+
+          forged += 1;
+
+          return { exitCode: 0, stderr: "", stdout: `${commit}\0${change}\0a.txt\0` };
+        }
+      };
+
+      expect(provePendingWork(misleading, f.source, f.root, f.head, commit, pending)).toBe(false);
+      expect(forged).toBe(1);
+    });
+
     it("matches unusual names and paths that were a directory or submodule in other commits", () => {
       const names = [" lead", "-dash", "co:lon", "new\nline", 'quo"te', "tab\there", "ünï/ç.txt"];
       const f = fixture({ "a.txt": "old\n", swap: "file\n" });
