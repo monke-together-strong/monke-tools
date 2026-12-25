@@ -47,4 +47,46 @@ export const typedef = 1;
       "This typedef was not used within the file"
     ]);
   });
+
+  it("skips files where no JSDoc comment has a tag or link", () => {
+    // Upstream reports an invalid preferred type in every file it checks.
+    const lint = lintFiles(
+      {
+        "src/plain.ts": `/** Has no tag. */
+export const plain = 1;
+`,
+        "src/tagged.ts": `/** @see plain */
+export const tagged = 1;
+`
+      },
+      { settings: { jsdoc: { preferredTypes: { Foo: 123 } } } }
+    );
+
+    expect(undefinedTypes(lint, "src/plain.ts")).toStrictEqual([]);
+    expect(undefinedTypes(lint, "src/tagged.ts")).not.toStrictEqual([]);
+  });
+
+  it("knows each file's own names when several files are linted", () => {
+    // Oxlint reuses one rule context for every file, which breaks plugin versions that cache names by context.
+    const names = ["First", "Second", "Third"];
+
+    const lint = lintFiles(
+      Object.fromEntries(
+        names.map((name) => [
+          `src/${name.toLowerCase()}.ts`,
+          `interface ${name} {
+  value: number;
+}
+
+/** Reads {@link ${name}}. */
+export const read = (input: ${name}) => input.value;
+`
+        ])
+      )
+    );
+
+    for (const name of names) {
+      expect(undefinedTypes(lint, `src/${name.toLowerCase()}.ts`)).toStrictEqual([]);
+    }
+  });
 });

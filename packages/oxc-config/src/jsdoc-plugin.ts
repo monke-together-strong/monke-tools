@@ -21,7 +21,6 @@ if (!upstreamRule) {
  * and inline links. Skip the walk in files where no JSDoc comment contains `@`.
  */
 const noUndefinedTypes = {
-  ...upstreamRule,
   create(context: RuleContext) {
     // Creating the visitor also reports invalid `structuredTags` settings, so do it before skipping.
     const visitor = upstreamRule.create(context);
@@ -32,7 +31,9 @@ const noUndefinedTypes = {
       .some(({ value }) => value.startsWith("*") && value.includes("@"));
 
     return mayHaveTag ? visitor : {};
-  }
+  },
+  // Copy only `meta`: Oxlint would run an inherited `createOnce` instead of this `create`.
+  meta: upstreamRule.meta
 };
 
 const jsdocPlugin = {
