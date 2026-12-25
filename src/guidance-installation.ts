@@ -119,36 +119,6 @@ function loadFixedToolInstall(runtime: Runtime, monkeHome: string) {
   return loadToolInstall(fixedRoot);
 }
 
-/** Reconcile guidance from the Installed source checkout under the Installation mutation lock. */
-export function runLocalInstallSkills(
-  runtime: Runtime,
-  sourceCheckout: string,
-  explicitTargets?: ExplicitSkillTargetSelection
-) {
-  const monkeHome = getMonkeHome(runtime);
-
-  return withInstallMutationLockAsync(monkeHome, async () => {
-    const activeInstall = loadFixedToolInstall(runtime, monkeHome);
-
-    if (activeInstall?.manifest.installKind !== "local") {
-      throw new MonkeError(
-        "mt skills local-install requires an Active Local tool install; run vpr install:local from the Source checkout"
-      );
-    }
-
-    const requestedCheckout = path.resolve(sourceCheckout);
-
-    if (activeInstall.manifest.sourceCheckout !== requestedCheckout) {
-      throw new MonkeError(
-        `${requestedCheckout} does not match the Installed source checkout ${activeInstall.manifest.sourceCheckout}; run vpr install:local from ${requestedCheckout} first`
-      );
-    }
-
-    await restoreRepoSkillImports(requestedCheckout);
-    await runInstallSkillsLocked(runtime, requestedCheckout, explicitTargets);
-  });
-}
-
 /**
  * Reconcile guidance from a Source checkout or Release install while the Installation mutation lock
  * is held.

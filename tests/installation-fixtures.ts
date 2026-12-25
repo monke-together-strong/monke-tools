@@ -128,6 +128,7 @@ export async function activateLocal(options: {
       architecture: "x64",
       cwd: options.sourceCheckout,
       env: {
+        CLAUDE_CONFIG_DIR: path.join(options.home, ".claude"),
         CODEX_HOME: path.join(options.home, ".codex"),
         HOME: options.home,
         MONKE_HOME: options.monkeHome,

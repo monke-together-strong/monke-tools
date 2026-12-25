@@ -156,16 +156,6 @@ describe("versioned installation lifecycle", () => {
           readFileSync(path.join(monkeHome, "skill-registry", "skills.lock.json"), "utf-8")
         )
       ).toMatchObject({ recipes: [], version: 4 });
-
-      write(sourceCheckout, "skills/imported/alpha/SKILL.md", "Leftover imported bytes.\n");
-      await runCliAsync(["skills", "local-install", sourceCheckout], runtime);
-      expect(existsSync(path.join(sourceCheckout, "skills/imported/alpha"))).toBe(false);
-      expect(existsSync(projectedEntry)).toBe(false);
-      expect(
-        JSON.parse(
-          readFileSync(path.join(monkeHome, "skill-registry", "skills.lock.json"), "utf-8")
-        )
-      ).toMatchObject({ recipes: [], version: 4 });
     } finally {
       process.chdir(originalCwd);
       vi.unstubAllEnvs();
