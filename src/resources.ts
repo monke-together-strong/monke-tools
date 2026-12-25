@@ -15,8 +15,7 @@ import type {
   ResourceCommandConfig,
   ResourceCommandState,
   ResourceValueState,
-  Runtime,
-  SessionRepoState
+  Runtime
 } from "./types.ts";
 
 type ResourceCommandInput = Record<string, string[]>;
@@ -57,9 +56,7 @@ const ResourceCommandReturnSchema = z.record(
 
 export function resolveResourceValues(options: {
   env: Record<string, string | undefined>;
-  existingRepoState:
-    | Pick<SessionRepoState, "resourceValues" | "resourceCommandOutputs">
-    | undefined;
+  existingRepoState: Pick<CheckoutResources, "resourceCommandOutputs" | "resourceValues">;
   preserveValues?: boolean;
   repoConfig: RepoConfig;
   rootSourceRoot: string;
@@ -71,7 +68,7 @@ export function resolveResourceValues(options: {
     options.repoConfig.resourceValuesInOrder.map((resource) => resource.env)
   );
 
-  const existingValues = options.existingRepoState?.resourceValues ?? [];
+  const existingValues = options.existingRepoState.resourceValues;
 
   const rememberedValues = new Map(
     existingValues
@@ -105,10 +102,7 @@ export function resolveResourceValues(options: {
   });
 
   // Retain teardown inputs for allocations whose declaration was removed.
-  if (
-    options.preserveValues ||
-    (options.existingRepoState?.resourceCommandOutputs?.length ?? 0) > 0
-  ) {
+  if (options.preserveValues || options.existingRepoState.resourceCommandOutputs.length > 0) {
     values.push(...existingValues.filter((entry) => !declaredEnvNames.has(entry.env)));
   }
 
@@ -129,9 +123,7 @@ export function resolveResourceValues(options: {
 
 export async function resolveResourceCommands(options: {
   acquireExplicit?: boolean;
-  existingRepoState:
-    | Pick<SessionRepoState, "resourceValues" | "resourceCommandOutputs">
-    | undefined;
+  existingRepoState: Pick<CheckoutResources, "resourceCommandOutputs">;
   onCommandExecutionStarting?: () => void;
   onResolvedCommandOutputs: (commands: ResourceCommandState[]) => void;
   repoConfig: RepoConfig;
@@ -142,7 +134,7 @@ export async function resolveResourceCommands(options: {
   store: CheckoutResourceStore;
   worktreePath: string;
 }) {
-  const existingCommands = options.existingRepoState?.resourceCommandOutputs ?? [];
+  const existingCommands = options.existingRepoState.resourceCommandOutputs;
   const existingByName = new Map(existingCommands.map((command) => [command.name, command]));
   const currentByName = new Map<string, ResourceCommandState>();
 

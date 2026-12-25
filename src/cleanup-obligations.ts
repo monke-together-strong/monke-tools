@@ -16,7 +16,7 @@ export function inspectCleanupObligations(
   state: SessionState,
   options: CleanupObligationOptions = {}
 ) {
-  const store = new CheckoutResourceStore(home, [state]);
+  const store = new CheckoutResourceStore(home);
 
   const repos = state.repos
     .toReversed()

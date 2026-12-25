@@ -47,7 +47,7 @@ function resolveCheckout(runtime: Runtime) {
   }
 
   const owner = resourceOwner(context.sourceRoot, context.worktreeRoot, session?.session);
-  const store = new CheckoutResourceStore(home, sessions.list());
+  const store = new CheckoutResourceStore(home);
 
   // Resource modules and declarations belong to the checkout being executed.
   const configRoot = (sourceRoot: string) =>

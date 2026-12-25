@@ -548,7 +548,7 @@ function runCleanupObligations(
   progress: SessionRemovalProgress,
   effect: Effect
 ) {
-  const store = new CheckoutResourceStore(home, [state]);
+  const store = new CheckoutResourceStore(home);
 
   for (const repo of state.repos) {
     progress.step(memberRevalidation(repo));

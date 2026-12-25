@@ -12,7 +12,6 @@ import path from "node:path";
 import { parseDocument, stringify, visit } from "yaml";
 import * as z from "zod";
 
-import { checkoutResourceFile } from "./checkout-resource-store.ts";
 import { MonkeError } from "./errors.ts";
 import { resolvePhysicalPath, samePath } from "./path-identity.ts";
 import { hashKey, isPortAvailable } from "./runtime.ts";
@@ -171,16 +170,7 @@ export class SessionStateStore {
   }
 
   checkpoint(state: SessionState) {
-    const updated = structuredClone(state);
-
-    for (const repo of updated.repos) {
-      if (existsSync(checkoutResourceFile(this.home, repo.sourceRoot, repo.worktreePath))) {
-        delete repo.resourceValues;
-        delete repo.resourceCommandOutputs;
-      }
-    }
-
-    const committed = saveSessionState(this.home, updated);
+    const committed = saveSessionState(this.home, state);
     this.#states.set(this.key(committed), committed);
   }
 

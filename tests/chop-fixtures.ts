@@ -1,6 +1,7 @@
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 
+import { CheckoutResourceStore, resourceOwner } from "../src/checkout-resource-store.ts";
 import { getExpectedWorktreePath } from "../src/git.ts";
 import { getSessionStateFilePath, saveSessionState } from "../src/session-state-store.ts";
 import {
@@ -53,35 +54,53 @@ export function createMultiRepoSessionFixture(prefix: string, session = "banana"
   git(depRoot, ["worktree", "add", depWorktree, session]);
   git(root, ["branch", session]);
   git(root, ["worktree", "add", rootWorktree, session]);
-  saveSessionState(
-    home,
-    completeSessionState({
-      repos: [
-        materializedRepoState({
-          cleanupCommand: `printf "dep|%s|%s|%s\\n" "$PWD" "$DEP_RESOURCE" "$MONKE_SESSION" >> "${cleanupLog}"`,
-          cleanupObligated: true,
-          resourceValues: [{ env: "DEP_RESOURCE", value: `dep-${session}` }],
-          sourceRoot: depRoot,
-          worktreePath: depWorktree
-        }),
-        materializedRepoState({
-          cleanupCommand: `printf "root|%s|%s|%s|%s\\n" "$PWD" "$ROOT_RESOURCE" "$ROOT_DYNAMIC" "$MONKE_SESSION" >> "${cleanupLog}"`,
-          cleanupObligated: true,
-          resourceCommandOutputs: [
-            {
-              name: "root-dynamic",
-              outputs: [{ env: "ROOT_DYNAMIC", value: `dynamic-${session}` }]
-            }
-          ],
-          resourceValues: [{ env: "ROOT_RESOURCE", value: `root-${session}` }],
-          sourceRoot: root,
-          worktreePath: rootWorktree
-        })
+
+  /** Save the Session as Spawn does when legacy resource modules hand release to cleanupCommand. */
+  const recordCleanup = ({
+    dep = `printf "dep|%s|%s|%s\\n" "$PWD" "$DEP_RESOURCE" "$MONKE_SESSION" >> "${cleanupLog}"`,
+    root: rootCommand = `printf "root|%s|%s|%s|%s\\n" "$PWD" "$ROOT_RESOURCE" "$ROOT_DYNAMIC" "$MONKE_SESSION" >> "${cleanupLog}"`
+  } = {}) => {
+    const resources = new CheckoutResourceStore(home);
+    resources.save({
+      legacyCleanupCommand: dep,
+      owner: resourceOwner(depRoot, depWorktree, session),
+      resourceCommandOutputs: [],
+      resourceValues: [{ env: "DEP_RESOURCE", value: `dep-${session}` }],
+      version: 1
+    });
+    resources.save({
+      legacyCleanupCommand: rootCommand,
+      owner: resourceOwner(root, rootWorktree, session),
+      resourceCommandOutputs: [
+        { name: "root-dynamic", outputs: [{ env: "ROOT_DYNAMIC", value: `dynamic-${session}` }] }
       ],
-      rootSourceRoot: root,
-      session
-    })
-  );
+      resourceValues: [{ env: "ROOT_RESOURCE", value: `root-${session}` }],
+      version: 1
+    });
+    saveSessionState(
+      home,
+      completeSessionState({
+        repos: [
+          materializedRepoState({
+            cleanupCommand: dep,
+            cleanupObligated: true,
+            sourceRoot: depRoot,
+            worktreePath: depWorktree
+          }),
+          materializedRepoState({
+            cleanupCommand: rootCommand,
+            cleanupObligated: true,
+            sourceRoot: root,
+            worktreePath: rootWorktree
+          })
+        ],
+        rootSourceRoot: root,
+        session
+      })
+    );
+  };
+
+  recordCleanup();
 
   return {
     binDirectory,
@@ -89,6 +108,7 @@ export function createMultiRepoSessionFixture(prefix: string, session = "banana"
     depRoot,
     depWorktree,
     home,
+    recordCleanup,
     root,
     rootWorktree,
     sandbox,

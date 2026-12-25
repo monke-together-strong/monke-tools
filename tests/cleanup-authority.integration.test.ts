@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { CheckoutResourceStore, resourceOwner } from "../src/checkout-resource-store.ts";
 import { getExpectedWorktreePath } from "../src/git.ts";
 import { hashKey } from "../src/runtime.ts";
-import { loadSessionState, saveSessionState } from "../src/session-state-store.ts";
+import { loadSessionState } from "../src/session-state-store.ts";
 import { createRepo, git, makeTempDir, runMonke, spawnMonkeWorker, write } from "./helpers.ts";
 
 const STATE_POLL_TIMEOUT_MS = 2000;
@@ -18,30 +18,11 @@ describe("Cleanup authority", () => {
     runMonke({ args: ["spawn", "retained"], cwd: fixture.repoRoot, monkeHome: fixture.home });
     const store = new CheckoutResourceStore(fixture.home);
     const owner = resourceOwner(fixture.repoRoot, fixture.worktreeRoot, "retained");
-    const record = store.get(owner);
-    const legacy = loadSessionState(fixture.home, fixture.repoRoot, "retained");
-    const [repo] = legacy.repos;
-
-    if (!repo) {
-      throw new Error("Missing fixture repo");
-    }
-
-    Object.assign(repo, {
-      resourceCommandOutputs: record.resourceCommandOutputs.map(({ name, outputs }) => ({
-        name,
-        outputs
-      })),
-      resourceValues: record.resourceValues
-    });
-    store.remove(owner);
-    saveSessionState(fixture.home, legacy);
     runMonke({
       args: ["resources", "release"],
       cwd: fixture.worktreeRoot,
       monkeHome: fixture.home
     });
-    // A stale Session snapshot left by interruption must not revive released allocations.
-    saveSessionState(fixture.home, legacy);
     runMonke({
       args: ["resources", "release"],
       cwd: fixture.worktreeRoot,

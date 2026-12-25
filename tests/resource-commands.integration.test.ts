@@ -235,26 +235,27 @@ export default function ({ previous }) {
     });
 
     const retain = (session: string, outputs: { env: string; value: string }[]) => {
+      new CheckoutResourceStore(scenario.home).save({
+        owner: resourceOwner(scenario.repoRoot, scenario.worktree(session), session),
+        resourceCommandOutputs: [
+          { name: "e2e-symbols", outputs },
+          { name: "renamed-symbols", outputs: [{ env: "E2E_FLOW2_SYMBOL", value: "renamed" }] }
+        ],
+        resourceValues:
+          session === "current"
+            ? []
+            : [
+                { env: "E2E_FLOW2_SYMBOL", value: "deterministic" },
+                { env: "DISCORD_CHANNEL", value: `discord-${session}` }
+              ],
+        version: 1
+      });
       saveSessionState(
         scenario.home,
         completeSessionState({
           repos: [
             materializedRepoState({
               cleanupObligated: true,
-              resourceCommandOutputs: [
-                { name: "e2e-symbols", outputs },
-                {
-                  name: "renamed-symbols",
-                  outputs: [{ env: "E2E_FLOW2_SYMBOL", value: "renamed" }]
-                }
-              ],
-              resourceValues:
-                session === "current"
-                  ? []
-                  : [
-                      { env: "E2E_FLOW2_SYMBOL", value: "deterministic" },
-                      { env: "DISCORD_CHANNEL", value: `discord-${session}` }
-                    ],
               sourceRoot: scenario.repoRoot,
               worktreePath: scenario.worktree(session)
             })
@@ -384,7 +385,7 @@ export default function () {
     expect(scenario.readWorktree("banana", "command-order.log")).toBe("first\nsecond\n");
   });
 
-  it("includes retained Session state outputs from a Session with a missing worktree in Resource command input until Cleanup removes them", () => {
+  it("includes retained outputs from a Session with a missing worktree in Resource command input until Cleanup removes them", () => {
     const scenario = createResourceCommandScenario({
       module: `import { writeFileSync } from "node:fs";
 
@@ -402,6 +403,14 @@ export default function ({ previous }) {
       name: "single-repo-resource-command-cleanup-boundary"
     });
 
+    new CheckoutResourceStore(scenario.home).save({
+      owner: resourceOwner(scenario.repoRoot, scenario.worktree("first"), "first"),
+      resourceCommandOutputs: [
+        { name: "e2e-symbols", outputs: [{ env: "E2E_FLOW1_SYMBOL", value: "SOL/USDT:USDT" }] }
+      ],
+      resourceValues: [],
+      version: 1
+    });
     saveSessionState(scenario.home, {
       generation: { number: 1, status: "complete" },
       repos: [
@@ -413,12 +422,6 @@ export default function ({ previous }) {
           materializationStatus: "materialized",
 
           preparationStatus: "prepared",
-          resourceCommandOutputs: [
-            {
-              name: "e2e-symbols",
-              outputs: [{ env: "E2E_FLOW1_SYMBOL", value: "SOL/USDT:USDT" }]
-            }
-          ],
           sourceRoot: scenario.repoRoot,
           worktreePath: getExpectedWorktreePath(scenario.home, scenario.repoRoot, "first")
         }

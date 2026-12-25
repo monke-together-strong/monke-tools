@@ -16,7 +16,7 @@ describe("resources", () => {
 
     const resolve = () =>
       resolveResourceCommands({
-        existingRepoState: undefined,
+        existingRepoState: { resourceCommandOutputs: [] },
         onResolvedCommandOutputs() {},
         repoConfig: resourceRepoConfig(sourceRoot, [
           { name: "example", outputs: ["VALUE"], run: "example.ts", timeoutSeconds: 60 }
@@ -80,7 +80,7 @@ export default function ({ previous }) {
     );
 
     const resolved = await resolveResourceCommands({
-      existingRepoState: undefined,
+      existingRepoState: { resourceCommandOutputs: [] },
       onResolvedCommandOutputs(commands) {
         persistenceSawLock = existsSync(lockPath);
         expect(commands).toMatchObject([

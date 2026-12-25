@@ -84,7 +84,7 @@ apps: {}
       return ["feature/x", "fix/x"].map((session) => {
         const options = {
           env: {},
-          existingRepoState: undefined,
+          existingRepoState: { resourceCommandOutputs: [], resourceValues: [] },
           repoConfig,
           rootSourceRoot: root,
           session,

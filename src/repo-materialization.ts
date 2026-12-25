@@ -75,7 +75,7 @@ async function materializeRepoLocked(options: MaterializeRepoOptions) {
 }
 
 function beginRepoMaterialization(options: MaterializeRepoOptions): RepoMaterializationContext {
-  const resourceStore = new CheckoutResourceStore(options.store.home, options.store.list());
+  const resourceStore = new CheckoutResourceStore(options.store.home);
 
   const resources = resourceStore.get(
     resourceOwner(options.repoConfig.sourceRoot, options.worktreePath, options.session)
@@ -270,25 +270,19 @@ function persistRepoMaterializationState(
 function createRepoMaterializationState(
   context: RepoMaterializationContext,
   checkpoint: RepoMaterializationCheckpoint & Pick<SessionRepoState, "materializationStatus">
-) {
+): SessionRepoState {
   const { existingState, repoConfig } = context;
 
   const retainExistingCleanupCommand =
     existingState.cleanupObligated && !context.replacementCleanupAuthorityEstablished;
 
-  const state: SessionRepoState = {
+  return {
     ...existingState,
     ...checkpoint,
     cleanupCommand: retainExistingCleanupCommand
       ? existingState.cleanupCommand
       : (repoConfig.cleanupCommand ?? existingState.cleanupCommand)
   };
-
-  // Resource records are authoritative; never copy legacy arrays back into Session state.
-  delete state.resourceValues;
-  delete state.resourceCommandOutputs;
-
-  return state;
 }
 
 function repoHasMaterializationExternalEffect(context: RepoMaterializationContext) {

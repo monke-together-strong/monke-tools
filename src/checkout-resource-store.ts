@@ -15,7 +15,7 @@ import { MonkeError } from "./errors.ts";
 import { samePath } from "./path-identity.ts";
 import { hashKey } from "./runtime.ts";
 import { ResourceCommandStateSchema, ResourceValueStateSchema } from "./state-schema.ts";
-import type { ResourceCommandConfig, ResourceValueState, SessionState } from "./types.ts";
+import type { ResourceCommandConfig, ResourceValueState } from "./types.ts";
 
 export const ResourceOwnerSchema = z.object({
   checkoutPath: z.string().refine(path.isAbsolute),
@@ -53,34 +53,9 @@ export function resourceOwner(
   };
 }
 
-/** One authority for source and Session allocations. Empty records also supersede legacy state. */
+/** One authority for source and Session allocations. */
 export class CheckoutResourceStore {
-  constructor(
-    readonly home: string,
-    private readonly legacyStates: SessionState[] = []
-  ) {}
-
-  private legacyRecords(): CheckoutResources[] {
-    return this.legacyStates.flatMap((state) =>
-      state.repos.flatMap((repo) => {
-        if (!repo.resourceValues && !repo.resourceCommandOutputs) {
-          return [];
-        }
-
-        return [
-          {
-            owner: resourceOwner(repo.sourceRoot, repo.worktreePath, state.session),
-            resourceCommandOutputs: repo.resourceCommandOutputs ?? [],
-            resourceValues: repo.resourceValues ?? [],
-            version: 1 as const,
-            ...(repo.cleanupObligated && repo.cleanupCommand
-              ? { legacyCleanupCommand: repo.cleanupCommand }
-              : {})
-          }
-        ];
-      })
-    );
-  }
+  constructor(readonly home: string) {}
 
   read(owner: ResourceOwner): CheckoutResources | undefined {
     const file = this.file(owner);
@@ -106,8 +81,7 @@ export class CheckoutResourceStore {
 
   get(owner: ResourceOwner): CheckoutResources {
     return (
-      this.read(owner) ??
-      this.legacyRecords().find((record) => record.owner.id === owner.id) ?? {
+      this.read(owner) ?? {
         owner,
         resourceCommandOutputs: [],
         resourceValues: [],
@@ -192,7 +166,7 @@ export class CheckoutResourceStore {
   private list() {
     const directory = path.join(this.home, "resources");
 
-    const records = (existsSync(directory) ? readdirSync(directory) : [])
+    return (existsSync(directory) ? readdirSync(directory) : [])
       .filter((name) => name.endsWith(".json"))
       .map((name) => {
         const record = CheckoutResourcesSchema.parse(
@@ -207,10 +181,6 @@ export class CheckoutResourceStore {
 
         return record;
       });
-
-    const ids = new Set(records.map((record) => record.owner.id));
-
-    return [...records, ...this.legacyRecords().filter((record) => !ids.has(record.owner.id))];
   }
 
   private file(owner: ResourceOwner) {

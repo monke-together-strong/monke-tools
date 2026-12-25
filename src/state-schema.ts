@@ -60,8 +60,6 @@ const SessionRepoStateFieldsSchema = z.strictObject({
   pinnedRef: GitObjectIdSchema.optional(),
   preparationStatus: z.enum(["pending", "prepared", "warning", "failed"]),
   preparationWarnings: z.array(NonEmptyStringSchema).optional(),
-  resourceCommandOutputs: z.array(ResourceCommandStateSchema).optional(),
-  resourceValues: z.array(ResourceValueStateSchema).optional(),
   sourceRoot: NonEmptyStringSchema,
   worktreePath: NonEmptyStringSchema
 });
@@ -77,14 +75,7 @@ const SessionRepoStateSchema = SessionRepoStateFieldsSchema.check((context) => {
 
   validateMaterializationLifecycle(context.value, issue);
   validatePreparationLifecycle(context.value, issue);
-  validateCleanupLifecycle(context.value, issue);
 });
-
-function validateCleanupLifecycle(repo: ParsedSessionRepoState, issue: LifecycleIssue) {
-  if ((repo.resourceCommandOutputs?.length ?? 0) > 0 && !repo.cleanupObligated) {
-    issue("Resource command outputs require a Cleanup obligation", ["cleanupObligated"]);
-  }
-}
 
 function validateMaterializationLifecycle(repo: ParsedSessionRepoState, issue: LifecycleIssue) {
   const preparationComplete = isPreparationComplete(repo);
