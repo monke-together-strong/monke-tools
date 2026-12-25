@@ -868,7 +868,7 @@ exec ${shellQuote(Bun.which("bun") ?? "bun")} ${shellQuote(path.resolve(import.m
     { kind: "linked", ref: "" },
     { kind: "Git", ref: "#HEAD" }
   ])(
-    "retains the previous baseline of a $kind source for retry when comparison saving fails",
+    "retries a $kind source's failed comparison from the previous baseline and reports removals once",
     async ({ ref }) => {
       const f = fixture();
       await runCliAsync(["skills", "add", `${f.upstream}${ref}`], f.runtime);
@@ -878,6 +878,8 @@ exec ${shellQuote(Bun.which("bun") ?? "bun")} ${shellQuote(path.resolve(import.m
         "---\nname: added\ndescription: Added.\n---\nAdded version.\n"
       );
       f.advance();
+      git(f.upstream, ["rm", "-r", "--quiet", "skills/extra"]);
+      git(f.upstream, ["commit", "-m", "Remove extra"]);
       write(f.monkeHome, "skill-reviews", "Obstructed comparison storage.\n");
 
       await expect(runCliAsync(["skills", "update"], f.runtime)).rejects.toThrow(/skill-reviews/u);
@@ -888,6 +890,11 @@ exec ${shellQuote(Bun.which("bun") ?? "bun")} ${shellQuote(path.resolve(import.m
       expect(diff).toContain("-First version.");
       expect(diff).toContain("+Second version.");
       expect(diff).toContain("+Added version.");
+      expect(diff).toContain("-Extra first.");
+      expect(f.output()).not.toContain("No skill changes.");
+
+      await runCliAsync(["skills", "update"], f.runtime);
+      expect(f.output()).toContain("No skill changes.");
     }
   );
 
