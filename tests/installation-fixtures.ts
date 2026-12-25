@@ -95,6 +95,7 @@ export async function activateLocal(options: {
   monkeHome: string;
   onMutationOutput?: () => void;
   sourceCheckout: string;
+  stdinIsTTY?: boolean;
   targetKinds?: string[];
 }) {
   const stagedInstall = prepareStagedInstall(options.monkeHome, options.installId);
@@ -146,6 +147,7 @@ export async function activateLocal(options: {
         // Only stderr triggers the fixture's mutation callback.
       },
       platform: "linux",
+      stdinIsTTY: options.stdinIsTTY,
       toolBuildIdentity: options.dirty ? "local+0123456-dirty" : "local+0123456"
     })
   );

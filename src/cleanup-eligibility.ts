@@ -6,16 +6,23 @@ import * as z from "zod";
 import { inspectMatchingMergeDiff } from "./cleanup-diff-evidence.ts";
 import type { MatchingMergeDiff } from "./cleanup-diff-evidence.ts";
 import {
+  hasCompleteHistory,
   inspectDefaultTree,
   inspectPendingWork,
-  provePendingWork
+  pendingWorkReads,
+  provePendingWork,
+  readDefaultHistory
 } from "./cleanup-pending-work.ts";
-import type { PendingWork, PendingWorkProof } from "./cleanup-pending-work.ts";
+import type { DefaultHistory, PendingWork, PendingWorkProof } from "./cleanup-pending-work.ts";
+import { prefetchGitReads, readOnlyCleanupRuntime } from "./cleanup-reads.ts";
+import { repoContextRead, revParse, revParseRead, worktreeListRead } from "./git.ts";
+import type { GitRead } from "./git.ts";
 import { samePath } from "./path-identity.ts";
 import type { ExecResult, Runtime } from "./types.ts";
 import {
   assertCanonicalSourceCheckout,
   hasHiddenWorktreeIndexEntries,
+  indexEntriesRead,
   validateRegisteredWorktreeForRemoval
 } from "./worktree-safety.ts";
 
@@ -110,8 +117,8 @@ export interface CleanupEvidence {
   localBlock: CleanupDecision | null;
   pendingWork?: PendingWorkProof;
   repository: CleanupRepositoryEvidence | null;
-  /** Sanitized provider failure; never contains command output or credentials. */
-  repositoryFailure?: GitHubFailure & { repository: string };
+  /** Why the repository could not be verified; never contains raw command output or credentials. */
+  repositoryFailure?: RepositoryFailure;
   /**
    * Age in milliseconds estimated from `.git` timestamps. Null when unknown and absent in older
    * evidence.
@@ -141,8 +148,13 @@ interface GitHubFailure {
   kind: "authentication" | "http" | "timeout" | "unavailable";
 }
 
+type RepositoryFailure =
+  | (GitHubFailure & { repository: string })
+  | { currentName: string; kind: "renamed"; repository: string }
+  | { kind: "unrecognized-origin" };
+
 interface RepositoryInspection {
-  failure?: GitHubFailure;
+  failure?: RepositoryFailure;
   repository: CleanupRepositoryEvidence | null;
 }
 
@@ -153,10 +165,14 @@ interface RepositoryInspection {
  */
 export const RECENT_WORKTREE_MS = 24 * 60 * 60 * 1000;
 
-/** One audit's remote snapshots; never cache local identity, HEAD, or cleanliness. */
+/**
+ * One audit's remote snapshots and immutable history; never cache local identity, HEAD, or
+ * cleanliness.
+ */
 export function createCleanupEvidenceCache() {
   return {
     commitPullRequests: new Map<string, Promise<CommitPullRequestEvidence[] | null>>(),
+    defaultHistories: new Map<string, Promise<DefaultHistory | null>>(),
     repositories: new Map<string, Promise<RepositoryInspection>>()
   };
 }
@@ -519,7 +535,9 @@ export async function collectCleanupEvidence(
   cache: CleanupEvidenceCache = createCleanupEvidenceCache()
 ): Promise<CleanupEvidence> {
   const readOnly = readOnlyCleanupRuntime(runtime);
-  const local = inspectLocal(readOnly, candidate);
+  const prefetched = readOnlyCleanupRuntime(await prefetchLocalReads(runtime, candidate));
+
+  const local = inspectLocal(prefetched, candidate);
 
   const snapshot: CleanupEvidence = {
     ...local,
@@ -530,7 +548,7 @@ export async function collectCleanupEvidence(
     worktreeAgeMs: worktreeAge(candidate.worktreePath)
   };
 
-  const pending = inspectCandidatePending(readOnly, candidate, local);
+  const pending = await inspectCandidatePending(runtime, candidate, local);
   acceptArchiveCandidate(snapshot, pending);
 
   if (local.localBlock && !pending) {
@@ -538,9 +556,11 @@ export async function collectCleanupEvidence(
   }
 
   snapshot.committedWorkAttempted = snapshot.localBlock === null;
-  const repositoryName = readRepositoryName(readOnly, candidate.sourceRoot);
+  const repositoryName = readRepositoryName(prefetched, candidate.sourceRoot);
 
   if (!repositoryName) {
+    snapshot.repositoryFailure = { kind: "unrecognized-origin" };
+
     return snapshot;
   }
 
@@ -556,14 +576,16 @@ export async function collectCleanupEvidence(
   snapshot.repository = inspection.repository;
 
   if (inspection.failure) {
-    snapshot.repositoryFailure = { ...inspection.failure, repository: repositoryName };
+    snapshot.repositoryFailure = inspection.failure;
   }
 
   if (snapshot.repository && snapshot.head) {
     acceptPendingProof(readOnly, snapshot, pending, snapshot.head, snapshot.repository.defaultHead);
 
     if (snapshot.localBlock) {
-      snapshot.localBlock = revalidateCleanupEvidence(runtime, snapshot) ?? snapshot.localBlock;
+      snapshot.localBlock =
+        revalidateCleanupEvidence(await prefetchRevalidation(runtime, snapshot), snapshot) ??
+        snapshot.localBlock;
       await inspectArchiveReadiness(runtime, snapshot, cache);
 
       return snapshot;
@@ -578,11 +600,11 @@ export async function collectCleanupEvidence(
     );
 
     if (allowsDetached(candidate) && snapshot.ancestorOfDefault !== true) {
-      snapshot.defaultTree = inspectDefaultTree(
+      snapshot.defaultTree = await inspectDefaultTree(
         readOnly,
         candidate.sourceRoot,
         snapshot.head,
-        snapshot.repository.defaultHead
+        await defaultHistory(readOnly, candidate.sourceRoot, snapshot.repository, cache)
       );
     }
 
@@ -601,7 +623,8 @@ export async function collectCleanupEvidence(
           readOnly,
           candidate.sourceRoot,
           snapshot.head,
-          snapshot.repository
+          snapshot.repository,
+          cache
         );
         cache.commitPullRequests.set(commitKey, commitPullRequests);
       }
@@ -611,16 +634,34 @@ export async function collectCleanupEvidence(
   }
 
   // Provider lookups can take seconds. Never attach old proof to a changed checkout.
-  snapshot.localBlock = revalidateCleanupEvidence(runtime, snapshot) ?? snapshot.localBlock;
+  const current = await prefetchRevalidation(runtime, snapshot);
+  snapshot.localBlock = revalidateCleanupEvidence(current, snapshot) ?? snapshot.localBlock;
 
   if (
-    readRepositoryName(readOnly, candidate.sourceRoot)?.toLowerCase() !==
+    readRepositoryName(readOnlyCleanupRuntime(current), candidate.sourceRoot)?.toLowerCase() !==
     repositoryName.toLowerCase()
   ) {
     snapshot.localBlock ??= decision("unknown", "repository-changed-during-inspection");
   }
 
   return snapshot;
+}
+
+function defaultHistory(
+  readOnly: Runtime,
+  sourceRoot: string,
+  { defaultHead }: CleanupRepositoryEvidence,
+  cache: CleanupEvidenceCache
+) {
+  const key = `${sourceRoot}\0${defaultHead}`;
+  let history = cache.defaultHistories.get(key);
+
+  if (!history) {
+    history = readDefaultHistory(readOnly, sourceRoot, defaultHead);
+    cache.defaultHistories.set(key, history);
+  }
+
+  return history;
 }
 
 async function inspectArchiveReadiness(
@@ -691,14 +732,63 @@ function acceptPendingProof(
   }
 }
 
-function inspectCandidatePending(
+async function inspectCandidatePending(
+  runtime: Runtime,
+  { sessionBranch, worktreePath }: CleanupCandidate,
+  { head, localBlock }: Pick<CleanupEvidence, "head" | "localBlock">
+) {
+  if (localBlock?.code !== "dirty-worktree" || !sessionBranch || !head) {
+    return null;
+  }
+
+  const prefetched = await prefetchGitReads(runtime, pendingWorkReads(worktreePath, head));
+
+  return inspectPendingWork(readOnlyCleanupRuntime(prefetched), worktreePath, head);
+}
+
+/** Git reads that verify a Source checkout and list its worktrees. */
+export function sourceReads(sourceRoot: string): GitRead[] {
+  return [repoContextRead(sourceRoot), worktreeListRead(sourceRoot)];
+}
+
+/**
+ * Take the Git reads of one local inspection concurrently, in two steps. Status can run a
+ * repository's filters, so first make every check that comes before it.
+ */
+async function prefetchLocalReads(
   runtime: Runtime,
   candidate: CleanupCandidate,
-  local: Pick<CleanupEvidence, "head" | "localBlock">
+  pendingReads: GitRead[] = []
 ) {
-  return local.localBlock?.code === "dirty-worktree" && candidate.sessionBranch && local.head
-    ? inspectPendingWork(runtime, candidate.worktreePath, local.head)
-    : null;
+  const { sourceRoot, worktreePath } = candidate;
+
+  const identified = await prefetchGitReads(runtime, [
+    ...sourceReads(sourceRoot),
+    repoContextRead(worktreePath),
+    revParseRead(worktreePath, LOCAL_IDENTITY_QUERIES),
+    { args: ORIGIN_URL, cwd: sourceRoot }
+  ]);
+
+  if (inspectCheckout(readOnlyCleanupRuntime(identified), candidate).localBlock !== null) {
+    return identified;
+  }
+
+  return await prefetchGitReads(identified, [
+    { args: LOCAL_STATUS, cwd: worktreePath },
+    indexEntriesRead(worktreePath),
+    ...pendingReads
+  ]);
+}
+
+/** Take the Git reads of {@link revalidateCleanupEvidence} concurrently, for one call to it. */
+export async function prefetchRevalidation(runtime: Runtime, snapshot: CleanupEvidence) {
+  const { candidate, head, localBlock, pendingWork } = snapshot;
+
+  return await prefetchLocalReads(
+    runtime,
+    candidate,
+    pendingWork && !localBlock && head ? pendingWorkReads(candidate.worktreePath, head) : []
+  );
 }
 
 /**
@@ -747,66 +837,97 @@ export function revalidateCleanupEvidence(
   return null;
 }
 
-function inspectLocal(runtime: Runtime, candidate: CleanupCandidate) {
-  const local: Pick<CleanupEvidence, "branch" | "head" | "localBlock"> = {
-    branch: null,
-    head: null,
-    localBlock: null
-  };
+const LOCAL_IDENTITY_QUERIES = [
+  ["--git-path", "info/grafts"],
+  ["HEAD"],
+  ["--abbrev-ref", "HEAD"]
+] as const;
 
+const LOCAL_STATUS = [
+  "status",
+  "--porcelain=v1",
+  "--untracked-files=all",
+  "--ignore-submodules=none"
+];
+
+const ORIGIN_URL = ["remote", "get-url", "origin"];
+
+/** Check that the path holds the registered checkout. Returns a blocking decision or null. */
+function checkIdentity(runtime: Runtime, candidate: CleanupCandidate) {
   if (samePath(candidate.sourceRoot, candidate.worktreePath)) {
-    local.localBlock = decision("ineligible", "source-checkout");
-
-    return local;
+    return decision("ineligible", "source-checkout");
   }
 
   if (!existsSync(candidate.worktreePath)) {
-    local.localBlock = decision("unknown", "missing-worktree");
-
-    return local;
+    return decision("unknown", "missing-worktree");
   }
 
   try {
     assertCanonicalSourceCheckout(runtime, candidate.sourceRoot);
     validateRegisteredWorktreeForRemoval(runtime, candidate.sourceRoot, candidate.worktreePath);
   } catch {
-    local.localBlock = decision("unknown", "identity-unverified");
+    return decision("unknown", "identity-unverified");
+  }
 
+  return null;
+}
+
+type LocalInspection = Pick<CleanupEvidence, "branch" | "head" | "localBlock">;
+
+/** Everything a local inspection must establish before it may run status. */
+function inspectCheckout(runtime: Runtime, candidate: CleanupCandidate) {
+  const local: LocalInspection = {
+    branch: null,
+    head: null,
+    localBlock: checkIdentity(runtime, candidate)
+  };
+
+  if (local.localBlock) {
     return local;
   }
 
   try {
-    const git = (args: string[]) =>
-      runtime.exec("git", args, { cwd: candidate.worktreePath }).stdout.trim();
-
-    const grafts = git(["rev-parse", "--path-format=absolute", "--git-path", "info/grafts"]);
+    const [grafts, head, branch] = revParse(
+      runtime,
+      candidate.worktreePath,
+      LOCAL_IDENTITY_QUERIES
+    );
 
     if (existsSync(grafts)) {
       throw new Error("Grafted history cannot prove cleanup eligibility");
     }
 
-    const branch = git(["rev-parse", "--abbrev-ref", "HEAD"]);
     local.branch = branch === "HEAD" ? null : branch;
-    local.head = OidSchema.parse(git(["rev-parse", "HEAD"]));
+    local.head = OidSchema.parse(head);
 
     if (!local.branch && !allowsDetached(candidate)) {
       local.localBlock = decision("ineligible", "detached-head");
-    } else {
-      // Keep leading status columns; trimming would corrupt " M path" entries.
-      const changes = runtime
-        .exec(
-          "git",
-          ["status", "--porcelain=v1", "--untracked-files=all", "--ignore-submodules=none"],
-          { cwd: candidate.worktreePath }
-        )
-        .stdout.split("\n")
-        .filter(Boolean);
+    }
+  } catch {
+    local.localBlock = decision("unknown", "local-evidence-unavailable");
+  }
 
-      if (hasHiddenWorktreeIndexEntries(runtime, candidate.worktreePath)) {
-        local.localBlock = decision("unknown", "hidden-index-entries");
-      } else if (changes.length > 0) {
-        local.localBlock = decision("ineligible", "dirty-worktree", summarizeChanges(changes));
-      }
+  return local;
+}
+
+function inspectLocal(runtime: Runtime, candidate: CleanupCandidate) {
+  const local = inspectCheckout(runtime, candidate);
+
+  if (local.localBlock) {
+    return local;
+  }
+
+  try {
+    // Keep leading status columns; trimming would corrupt " M path" entries.
+    const changes = runtime
+      .exec("git", LOCAL_STATUS, { cwd: candidate.worktreePath })
+      .stdout.split("\n")
+      .filter(Boolean);
+
+    if (hasHiddenWorktreeIndexEntries(runtime, candidate.worktreePath)) {
+      local.localBlock = decision("unknown", "hidden-index-entries");
+    } else if (changes.length > 0) {
+      local.localBlock = decision("ineligible", "dirty-worktree", summarizeChanges(changes));
     }
   } catch {
     local.localBlock = decision("unknown", "local-evidence-unavailable");
@@ -825,84 +946,6 @@ function summarizeChanges(lines: string[]) {
     : shown;
 }
 
-type StructureMemo = { ok: true; result: ExecResult } | { error: unknown; ok: false };
-
-/**
- * Cache repository-structure reads (worktree listings, top-level and common-dir lookups) for one
- * collection pass. Branch, HEAD, status, and index reads stay live. Start with a fresh structure
- * cache for revalidation, and read directly from Git before removal.
- */
-export function memoizeRepoStructure(runtime: Runtime): Runtime {
-  const cache = new Map<string, StructureMemo>();
-
-  return {
-    ...runtime,
-    exec(command, args, options) {
-      const structural =
-        command === "git" &&
-        args !== undefined &&
-        (args.includes("--show-toplevel") ||
-          args.includes("--git-common-dir") ||
-          (args.includes("worktree") && args.includes("list")));
-
-      if (!structural) {
-        return runtime.exec(command, args, options);
-      }
-
-      const key = JSON.stringify([args, options?.cwd]);
-      let memo = cache.get(key);
-
-      if (!memo) {
-        try {
-          memo = { ok: true, result: runtime.exec(command, args, options) };
-        } catch (cause) {
-          memo = { error: cause, ok: false };
-        }
-
-        cache.set(key, memo);
-      }
-
-      if (!memo.ok) {
-        throw memo.error;
-      }
-
-      return memo.result;
-    }
-  };
-}
-
-export function readOnlyCleanupRuntime(runtime: Runtime): Runtime {
-  return {
-    ...runtime,
-    exec(command, args, options) {
-      return runtime.exec(
-        command,
-        command === "git"
-          ? [
-              "-c",
-              "core.fsmonitor=false",
-              "-c",
-              "core.untrackedCache=false",
-              "-c",
-              "core.fileMode=true",
-              ...(args ?? [])
-            ]
-          : args,
-        {
-          ...options,
-          env: {
-            ...options?.env,
-            GIT_NO_LAZY_FETCH: "1",
-            GIT_NO_REPLACE_OBJECTS: "1",
-            GIT_OPTIONAL_LOCKS: "0"
-          },
-          timeoutSeconds: 30
-        }
-      );
-    }
-  };
-}
-
 export function repositoryFailureDetails(failure: CleanupEvidence["repositoryFailure"]) {
   if (!failure) {
     return [];
@@ -911,6 +954,19 @@ export function repositoryFailureDetails(failure: CleanupEvidence["repositoryFai
   if (failure.kind === "authentication") {
     return [
       "GitHub authentication failed or is unavailable; run gh auth status --hostname github.com in the same environment."
+    ];
+  }
+
+  if (failure.kind === "renamed") {
+    return [
+      `GitHub reports that ${failure.repository} is now ${failure.currentName}; update the Source checkout's origin with git remote set-url origin.`
+    ];
+  }
+
+  if (failure.kind === "unrecognized-origin") {
+    // Do not print the URL: it can contain credentials.
+    return [
+      "The Source checkout's origin is missing or is not a plain github.com HTTPS or SSH URL (SSH host aliases and embedded credentials are not supported); check it with git remote get-url origin."
     ];
   }
 
@@ -993,9 +1049,7 @@ async function github(runtime: Runtime, sourceRoot: string, endpoint: string, pa
 
 export function readRepositoryName(runtime: Runtime, sourceRoot: string) {
   try {
-    const remote = runtime
-      .exec("git", ["remote", "get-url", "origin"], { cwd: sourceRoot })
-      .stdout.trim();
+    const remote = runtime.exec("git", ORIGIN_URL, { cwd: sourceRoot }).stdout.trim();
 
     // Bind API calls to this checkout's remote, never gh's default repo or GH_REPO.
     const match =
@@ -1018,7 +1072,10 @@ async function inspectRepository(
     const metadata = RepositorySchema.parse(await github(runtime, sourceRoot, `repos/${name}`));
 
     if (metadata.full_name.toLowerCase() !== name.toLowerCase()) {
-      return { repository: null };
+      return {
+        failure: { currentName: metadata.full_name, kind: "renamed", repository: name },
+        repository: null
+      };
     }
 
     const [ref, pages] = await Promise.all([
@@ -1039,10 +1096,10 @@ async function inspectRepository(
       }
     };
   } catch (cause) {
-    return {
-      failure: cause instanceof GitHubEvidenceError ? cause.failure : { kind: "unavailable" },
-      repository: null
-    };
+    const failure: GitHubFailure =
+      cause instanceof GitHubEvidenceError ? cause.failure : { kind: "unavailable" };
+
+    return { failure: { ...failure, repository: name }, repository: null };
   }
 }
 
@@ -1053,7 +1110,7 @@ async function inspectAncestry(
   repository: CleanupRepositoryEvidence
 ): Promise<boolean | null> {
   try {
-    const result = runtime.exec(
+    const result = await runtime.execAsync(
       "git",
       ["merge-base", "--is-ancestor", head, repository.defaultHead],
       {
@@ -1068,12 +1125,7 @@ async function inspectAncestry(
 
     // Exit 1 means both commits are present and head is not an ancestor. Trust it unless
     // history is shallow, where a cut-off could hide the ancestry.
-    if (
-      result.exitCode === 1 &&
-      runtime
-        .exec("git", ["rev-parse", "--is-shallow-repository"], { cwd: sourceRoot })
-        .stdout.trim() === "false"
-    ) {
+    if (result.exitCode === 1 && (await hasCompleteHistory(runtime, sourceRoot))) {
       return false;
     }
 
@@ -1105,7 +1157,8 @@ async function inspectCommitPullRequests(
   runtime: Runtime,
   sourceRoot: string,
   head: string,
-  repository: CleanupRepositoryEvidence
+  repository: CleanupRepositoryEvidence,
+  cache: CleanupEvidenceCache
 ): Promise<CommitPullRequestEvidence[] | null> {
   try {
     const pages = await github(
@@ -1138,7 +1191,12 @@ async function inspectCommitPullRequests(
 
         const mergeTree =
           ancestorOfDefault !== true && pr.head.sha === head && pr.merge_commit_sha !== null
-            ? inspectDefaultTree(runtime, sourceRoot, pr.merge_commit_sha, repository.defaultHead)
+            ? await inspectDefaultTree(
+                runtime,
+                sourceRoot,
+                pr.merge_commit_sha,
+                await defaultHistory(runtime, sourceRoot, repository, cache)
+              )
             : undefined;
 
         const matchingDiff =

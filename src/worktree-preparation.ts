@@ -321,6 +321,12 @@ async function ensureSessionWorktree(
       existsSync(entry.path)
   );
 
+  if (branchMatch && samePath(branchMatch.path, sourceRoot)) {
+    throw new MonkeError(
+      `Cannot create the Session worktree for "${session}" because the Source checkout ${sourceRoot} is already on that branch. Switch the Source checkout to another branch, then retry.`
+    );
+  }
+
   if (branchMatch && path.normalize(branchMatch.path) !== path.normalize(expectedPath)) {
     throw new MonkeError(
       `Session "${session}" already exists at unexpected path ${branchMatch.path}; expected ${expectedPath}. Move or remove that worktree, or use a different Session name.`
@@ -344,12 +350,6 @@ async function ensureSessionWorktree(
   }
 
   const sourceContext = resolveRepoContext(runtime, sourceRoot, home);
-
-  if (sourceContext.currentBranch === session && !branchMatch) {
-    throw new MonkeError(
-      `Cannot create the Session worktree for "${session}" because the Source checkout ${sourceRoot} is already on that branch. Switch the Source checkout to another branch, then retry.`
-    );
-  }
 
   if (!branchExists(runtime, sourceRoot, session)) {
     if (options.sourceMode === "session-branch") {

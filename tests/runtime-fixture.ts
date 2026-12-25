@@ -1,9 +1,10 @@
+import { equal, ok } from "node:assert/strict";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { MonkeError } from "../src/errors.ts";
 import { createRuntime } from "../src/runtime.ts";
-import type { MultiSelectPrompt, Runtime, SelectPrompt } from "../src/types.ts";
+import type { ExecOptions, MultiSelectPrompt, Runtime, SelectPrompt } from "../src/types.ts";
 
 /**
  * PATH directory with a no-op `docker` executable, so tests do not depend on the host Docker daemon
@@ -31,6 +32,8 @@ export interface TestRuntimeOptions {
   releaseDistribution?: Runtime["releaseDistribution"];
   selectValues?: string[];
   stderrIsTTY?: boolean;
+  /** Defaults to true so prompts reach the scripted answers. */
+  stdinIsTTY?: boolean;
   stdinText?: string;
   toolBuildIdentity?: string;
   toolInstallRoot?: string;
@@ -114,9 +117,47 @@ export function createTestRuntime(options: TestRuntimeOptions = {}): Runtime {
       return selected;
     },
     stderrIsTTY: options.stderrIsTTY ?? runtime.stderrIsTTY,
+    stdinIsTTY: options.stdinIsTTY ?? true,
     toolBuildIdentity: options.toolBuildIdentity ?? runtime.toolBuildIdentity,
     toolInstallRoot: options.toolInstallRoot ?? runtime.toolInstallRoot,
     writeStderr: options.onStderr ?? runtime.writeStderr,
     writeStdout
+  };
+}
+
+/** Fail a Git command that could fetch or write to the repository during Cleanup inspection. */
+export function assertReadOnlyGit(args: string[] = [], options: ExecOptions = {}) {
+  equal(options.env?.GIT_NO_LAZY_FETCH, "1");
+  equal(options.env?.GIT_OPTIONAL_LOCKS, "0");
+  ok(args.includes("core.fsmonitor=false"));
+  ok(!args.includes("fetch"));
+  // Status can run a user's clean filter, which must see the usual environment.
+  ok(!(args.includes("status") && options.skipGitLauncher));
+}
+
+/**
+ * Call `before` ahead of each Git command, whether it runs synchronously or concurrently. A throw
+ * fails that command.
+ */
+export function beforeEachGit(
+  runtime: Runtime,
+  before: (args: string[], cwd: string | undefined) => void
+) {
+  const { exec, execAsync } = runtime;
+
+  runtime.exec = (command, args, options) => {
+    if (command === "git") {
+      before(args ?? [], options?.cwd);
+    }
+
+    return exec(command, args, options);
+  };
+
+  runtime.execAsync = async (command, args, options) => {
+    if (command === "git") {
+      before(args ?? [], options?.cwd);
+    }
+
+    return await execAsync(command, args, options);
   };
 }

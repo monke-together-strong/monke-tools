@@ -150,7 +150,8 @@ export interface CreateOxlintConfigOptions extends OxlintConfig {
    * Files receiving Playwright lint rules when a scanned manifest declares `@playwright/test`.
    * Defaults to files under any `e2e` directory in detected packages. Config-relative globs replace
    * those defaults. Matches skip Vitest rules and production-only test guards. Pass `[]` to disable
-   * the Playwright preset and its exclusions.
+   * the Playwright preset and its exclusions. Either way, files under any `e2e` directory still
+   * skip the production-only test guards.
    */
   playwrightFiles?: readonly string[];
   /**

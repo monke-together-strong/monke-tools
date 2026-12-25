@@ -5,7 +5,7 @@ import path from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
 import { inspectMatchingMergeDiff } from "../src/cleanup-diff-evidence.ts";
-import { readOnlyCleanupRuntime } from "../src/cleanup-eligibility.ts";
+import { readOnlyCleanupRuntime } from "../src/cleanup-reads.ts";
 import { createRepo, git, makeTempDir, write } from "./helpers.ts";
 import { createTestRuntime } from "./runtime-fixture.ts";
 

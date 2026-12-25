@@ -4,13 +4,15 @@ import path from "node:path";
 
 import { describe, expect, it } from "vite-plus/test";
 
-import { readOnlyCleanupRuntime } from "../src/cleanup-eligibility.ts";
 import {
   inspectDefaultTree,
   inspectPendingWork,
-  provePendingWork
+  provePendingWork,
+  readDefaultHistory
 } from "../src/cleanup-pending-work.ts";
 import { isPnpmBootstrapDeletion } from "../src/cleanup-pnpm-bootstrap.ts";
+import { readOnlyCleanupRuntime } from "../src/cleanup-reads.ts";
+import type { Runtime } from "../src/types.ts";
 import { createRepo, git, makeTempDir, write } from "./helpers.ts";
 import { createTestRuntime } from "./runtime-fixture.ts";
 
@@ -61,6 +63,10 @@ function fixture(files: Record<string, string> = { "a.txt": "old a\n", "b.txt": 
   };
 
   return { commit, head, proof, root, runtime, source };
+}
+
+function looseObject(source: string, id: string) {
+  return path.join(source, ".git", "objects", id.slice(0, 2), id.slice(2));
 }
 
 describe("cleanup preservation proofs", () => {
@@ -124,6 +130,128 @@ describe("cleanup preservation proofs", () => {
       const pending = inspectPendingWork(f.runtime, f.root, head);
       ok(pending);
       expect(provePendingWork(f.runtime, f.source, f.root, head, head, pending)).toBe(false);
+    });
+
+    it("records the newest preserving commit without a Git process per commit", () => {
+      const f = fixture();
+      write(f.root, "a.txt", "pending\n");
+      const pending = inspectPendingWork(f.runtime, f.root, f.head);
+      ok(pending);
+      let processes = 0;
+
+      const counted: Runtime = {
+        ...f.runtime,
+        exec(...args) {
+          processes += 1;
+
+          return f.runtime.exec(...args);
+        }
+      };
+
+      const prove = () => {
+        processes = 0;
+        const defaultHead = git(f.source, ["rev-parse", "HEAD"]);
+        const result = provePendingWork(counted, f.source, f.root, f.head, defaultHead, pending);
+
+        return { processes, result };
+      };
+
+      write(f.source, "a.txt", "pending\n");
+      f.commit();
+      const near = prove();
+      write(f.source, "b.txt", "new b\n");
+      const witness = f.commit();
+
+      // Same content under another mode must not cost an exact check per commit.
+      chmodSync(path.join(f.source, "a.txt"), 0o755);
+
+      for (let i = 0; i < 8; i += 1) {
+        write(f.source, "b.txt", `later ${i}\n`);
+        f.commit();
+      }
+
+      const far = prove();
+      expect(far.result).toMatchObject({ kind: "forward-bundle", witness });
+      expect(far.processes).toBe(near.processes);
+    });
+
+    it("does not trust a commit that only appears to preserve pending work", () => {
+      const f = fixture();
+      write(f.root, "a.txt", "pending\n");
+      const pending = inspectPendingWork(f.runtime, f.root, f.head);
+      const [entry] = pending?.paths ?? [];
+      ok(pending && entry?.head && entry.disk);
+      const change = `:100644 100644 ${entry.head.oid} ${entry.disk.oid} M`;
+      write(f.source, "b.txt", "unrelated\n");
+      const commit = f.commit();
+      let forged = 0;
+
+      const misleading: Runtime = {
+        ...f.runtime,
+        exec(command, args, options) {
+          if (!args?.includes("diff-tree")) {
+            return f.runtime.exec(command, args, options);
+          }
+
+          forged += 1;
+
+          return { exitCode: 0, stderr: "", stdout: `${commit}\0${change}\0a.txt\0` };
+        }
+      };
+
+      expect(provePendingWork(misleading, f.source, f.root, f.head, commit, pending)).toBe(false);
+      expect(forged).toBe(1);
+    });
+
+    it("matches unusual names and paths that were a directory or submodule in other commits", () => {
+      const names = [" lead", "-dash", "co:lon", "new\nline", 'quo"te', "tab\there", "ünï/ç.txt"];
+      const f = fixture({ "a.txt": "old\n", swap: "file\n" });
+
+      for (const name of names) {
+        write(f.source, name, `${name}\n`);
+        write(f.root, name, `${name}\n`);
+      }
+
+      rmSync(path.join(f.root, "swap"));
+      rmSync(path.join(f.source, "swap"));
+      write(f.source, "swap/inner.txt", "directory\n");
+      const witness = f.commit();
+      rmSync(path.join(f.source, "swap"), { recursive: true });
+      git(f.source, ["rm", "--cached", "swap/inner.txt"]);
+      git(f.source, ["update-index", "--add", "--cacheinfo", `160000,${f.head},swap`]);
+      git(f.source, ["commit", "-m", "submodule"]);
+      expect(f.proof()).toMatchObject({ kind: "forward-bundle", witness });
+    });
+
+    it("proves without reading blobs that a partial clone lacks", () => {
+      const f = fixture();
+      write(f.root, "a.txt", "pending\n");
+      write(f.source, "a.txt", "pending\n");
+      const witness = f.commit();
+      write(f.source, "a.txt", "later\n");
+      f.commit();
+
+      for (const spec of [`${witness}:a.txt`, "HEAD:a.txt"]) {
+        rmSync(looseObject(f.source, git(f.source, ["rev-parse", spec])));
+      }
+
+      expect(f.proof()).toMatchObject({ kind: "forward-bundle", witness });
+    });
+
+    it("reports unavailable evidence when a commit between HEAD and the default branch is unreadable", () => {
+      const f = fixture();
+      write(f.root, "a.txt", "pending\n");
+      write(f.source, "b.txt", "first\n");
+      f.commit();
+      write(f.source, "b.txt", "second\n");
+      const unreadable = f.commit();
+      write(f.source, "b.txt", "third\n");
+      f.commit();
+      expect(f.proof()).toBe(false);
+      // The commit-graph lets Git list the commit without its object.
+      git(f.source, ["commit-graph", "write", "--reachable"]);
+      rmSync(looseObject(f.source, unreadable));
+      expect(f.proof()).toBeNull();
     });
 
     it("rejects staged content distinct from both HEAD and disk, intent-to-add, and hidden index entries", () => {
@@ -232,7 +360,7 @@ describe("cleanup preservation proofs", () => {
     });
   });
 
-  it("prevents replacement objects from making a unique HEAD tree equal default history", () => {
+  it("prevents replacement objects from making a unique HEAD tree equal default history", async () => {
     const f = fixture();
     write(f.root, "a.txt", "unique committed work\n");
     git(f.root, ["add", "."]);
@@ -242,24 +370,27 @@ describe("cleanup preservation proofs", () => {
     expect(git(f.source, ["rev-parse", `${head}^{tree}`])).toBe(
       git(f.source, ["rev-parse", `${f.head}^{tree}`])
     );
-    expect(inspectDefaultTree(f.runtime, f.source, head, f.head)).toBe(false);
+    const history = await readDefaultHistory(f.runtime, f.source, f.head);
+    expect(history).not.toBeNull();
+    await expect(inspectDefaultTree(f.runtime, f.source, head, history)).resolves.toBe(false);
   });
 
-  it("includes path and mode in whole tree equality and records the historical witness", () => {
+  it("includes path and mode in whole tree equality and records the historical witness", async () => {
     const f = fixture();
     git(f.root, ["commit", "--allow-empty", "-m", "different commit same tree"]);
     const head = git(f.root, ["rev-parse", "HEAD"]);
     write(f.source, "a.txt", "later change\n");
     const latest = f.commit();
-    expect(inspectDefaultTree(f.runtime, f.source, head, latest)).toStrictEqual({
+    const history = await readDefaultHistory(f.runtime, f.source, latest);
+    await expect(inspectDefaultTree(f.runtime, f.source, head, history)).resolves.toStrictEqual({
       tree: git(f.root, ["rev-parse", "HEAD^{tree}"]),
       witness: f.head
     });
     chmodSync(path.join(f.root, "b.txt"), 0o755);
     git(f.root, ["add", "."]);
     git(f.root, ["commit", "-m", "unique mode"]);
-    expect(
-      inspectDefaultTree(f.runtime, f.source, git(f.root, ["rev-parse", "HEAD"]), latest)
-    ).toBe(false);
+    await expect(
+      inspectDefaultTree(f.runtime, f.source, git(f.root, ["rev-parse", "HEAD"]), history)
+    ).resolves.toBe(false);
   });
 });

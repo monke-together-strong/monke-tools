@@ -15,6 +15,7 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
+import { isatty } from "node:tty";
 
 import { autocomplete, autocompleteMultiselect, isCancel } from "@clack/prompts";
 import * as z from "zod";
@@ -77,6 +78,7 @@ export function createRuntime(options: RuntimeOptions = {}): Runtime {
   // oxlint-disable-next-line node/no-process-env -- This adapter centralizes access to the process environment.
   const runtimeEnv = { ...process.env, ...options.env };
   const runtimeCwd = options.cwd ?? process.cwd();
+  let launchedGit: string | undefined;
 
   return {
     architecture: process.arch,
@@ -86,7 +88,14 @@ export function createRuntime(options: RuntimeOptions = {}): Runtime {
       return executeCommand(runtimeEnv, runtimeCwd, command, args, execOptions);
     },
     execAsync(command: string, args: string[] = [], execOptions?: ExecOptions) {
-      return executeCommandAsync(runtimeEnv, runtimeCwd, command, args, execOptions);
+      let executable = command;
+
+      if (command === "git" && execOptions?.skipGitLauncher) {
+        launchedGit ??= findLaunchedGit(runtimeEnv);
+        executable = launchedGit;
+      }
+
+      return executeCommandAsync(runtimeEnv, runtimeCwd, command, args, execOptions, executable);
     },
     async multiSelect(prompt) {
       const selected = await autocompleteMultiselect({
@@ -118,6 +127,7 @@ export function createRuntime(options: RuntimeOptions = {}): Runtime {
       return selected;
     },
     stderrIsTTY: process.stderr.isTTY,
+    stdinIsTTY: isatty(0),
     toolBuildIdentity: DEFAULT_TOOL_BUILD_IDENTITY,
     toolInstallRoot: resolveRunningToolInstallRoot(),
     writeStderr(text) {
@@ -127,6 +137,35 @@ export function createRuntime(options: RuntimeOptions = {}): Runtime {
       process.stdout.write(text);
     }
   };
+}
+
+const APPLE_GIT_LAUNCHER = "/usr/bin/git";
+
+/**
+ * Ask Apple's launcher which git it starts, so DEVELOPER_DIR, xcode-select, and license checks
+ * still apply. Any other git, or any failure, keeps plain `git`, which reports its own error.
+ */
+function findLaunchedGit(env: Record<string, string | undefined>) {
+  if (
+    process.platform !== "darwin" ||
+    env.GIT_EXEC_PATH !== undefined ||
+    // A relative entry can select another git in each working directory.
+    !(env.PATH ?? "").split(path.delimiter).every((entry) => path.isAbsolute(entry)) ||
+    findExecutable("git", env) !== APPLE_GIT_LAUNCHER
+  ) {
+    return "git";
+  }
+
+  const result = executeCommand(env, "/", APPLE_GIT_LAUNCHER, ["--exec-path"], {
+    allowFailure: true,
+    timeoutSeconds: 10
+  });
+
+  const executable = path.join(result.stdout.trim(), "git");
+
+  return result.exitCode === 0 && path.isAbsolute(executable) && existsSync(executable)
+    ? executable
+    : "git";
 }
 
 function createGitHubReleaseDistribution(
@@ -248,7 +287,8 @@ function executeCommandAsync(
   runtimeCwd: string,
   command: string,
   args: string[],
-  options: ExecOptions | undefined
+  options: ExecOptions | undefined,
+  executable: string
 ): Promise<ExecResult> {
   if (forwardedTerminationSignal !== undefined) {
     return Promise.reject(
@@ -276,7 +316,7 @@ function executeCommandAsync(
 
     try {
       child = Bun.spawn({
-        cmd: [command, ...args],
+        cmd: [executable, ...args],
         cwd: options?.cwd ?? runtimeCwd,
         detached: process.platform !== "win32",
         env: childEnv,
@@ -456,7 +496,7 @@ class AsyncCommandExecution {
         const reason =
           this.#stderr.trim() ||
           this.#stdout.trim() ||
-          `terminated by signal ${signal ?? "unknown"}`;
+          (signal === null ? `exit code ${exitCode}` : `terminated by signal ${signal}`);
 
         this.rejectOnce(
           new MonkeError(`Command failed: ${formatCommand(this.command, this.args)}\n${reason}`)

@@ -50,6 +50,28 @@ export function resolveCheckoutSource(runtime: Runtime, checkoutRoot: string): C
   };
 }
 
+/** One Git command and its directory, so callers can run it ahead of the check that needs it. */
+export interface GitRead {
+  args: string[];
+  cwd: string;
+}
+
+const REPO_CONTEXT_QUERIES = [
+  ["--show-toplevel"],
+  ["--git-common-dir"],
+  ["--symbolic-full-name", "HEAD"]
+] as const;
+
+/** The Git read behind {@link resolveRepoContext}. */
+export function repoContextRead(cwd: string) {
+  return revParseRead(cwd, REPO_CONTEXT_QUERIES);
+}
+
+/** The Git read behind {@link listWorktrees}. */
+export function worktreeListRead(sourceRoot: string): GitRead {
+  return { args: ["worktree", "list", "--porcelain"], cwd: sourceRoot };
+}
+
 interface ResolveRepoContextOptions {
   /** Allow `sessionName: null` for a linked worktree with no recorded owner. */
   allowOrdinaryWorktree?: boolean;
@@ -63,22 +85,9 @@ export function resolveRepoContext(
   home?: string | null,
   options: ResolveRepoContextOptions = {}
 ) {
-  const worktreeRoot = runGit(runtime, cwd, [
-    "rev-parse",
-    "--path-format=absolute",
-    "--show-toplevel"
-  ]).trim();
+  const [worktreeRoot, gitCommonDir, headRef] = revParse(runtime, cwd, REPO_CONTEXT_QUERIES);
 
-  const gitCommonDir = runGit(runtime, cwd, [
-    "rev-parse",
-    "--path-format=absolute",
-    "--git-common-dir"
-  ]).trim();
-
-  const currentBranch = runGit(runtime, cwd, ["rev-parse", "--symbolic-full-name", "HEAD"])
-    .trim()
-    .replace(/^refs\/heads\//u, "");
-
+  const currentBranch = headRef.replace(/^refs\/heads\//u, "");
   const sourceRoot = path.dirname(gitCommonDir);
   const isSourceCheckout = path.normalize(worktreeRoot) === path.normalize(sourceRoot);
   const shouldInferSessionName = options.inferSessionName ?? true;
@@ -166,7 +175,7 @@ export function resolveGitRepoRoot(runtime: Runtime, checkoutPath: string) {
 }
 
 export function listWorktrees(runtime: Runtime, sourceRoot: string) {
-  const output = runGit(runtime, sourceRoot, ["worktree", "list", "--porcelain"]);
+  const output = runGit(runtime, sourceRoot, worktreeListRead(sourceRoot).args);
   const entries: WorktreeEntry[] = [];
   let current: Partial<WorktreeEntry> = {};
 
@@ -437,6 +446,42 @@ export function validateWorktreeForSession(
   }
 
   return context;
+}
+
+/** `rev-parse` echoes this flag. Git's normalized paths never contain `//`, so none can imitate it. */
+const REV_PARSE_SEPARATOR = "--//";
+
+export function revParseRead(cwd: string, queries: readonly (readonly string[])[]): GitRead {
+  return {
+    args: [
+      "rev-parse",
+      "--path-format=absolute",
+      ...queries.flatMap((query, index) => (index === 0 ? query : [REV_PARSE_SEPARATOR, ...query]))
+    ],
+    cwd
+  };
+}
+
+/**
+ * Answer several `git rev-parse` queries in one process, with absolute paths. Mode flags such as
+ * `--abbrev-ref` also apply to later queries, so put those queries last.
+ */
+export function revParse<const Queries extends readonly (readonly string[])[]>(
+  runtime: Runtime,
+  cwd: string,
+  queries: Queries
+) {
+  const answers = runGit(runtime, cwd, revParseRead(cwd, queries).args)
+    .replace(/\n$/u, "")
+    .split(`\n${REV_PARSE_SEPARATOR}\n`);
+
+  if (answers.length !== queries.length) {
+    throw new MonkeError(`Git returned an unexpected rev-parse result in ${cwd}`);
+  }
+
+  // SAFETY: The length check proves there is one answer per query.
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- TypeScript cannot relate an array length to a mapped tuple.
+  return answers as { [Index in keyof Queries]: string };
 }
 
 export function runGit(runtime: Runtime, cwd: string, args: string[]) {

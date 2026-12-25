@@ -79,10 +79,10 @@ Run `vp check` or `vp check --fix`.
 ## Standalone Oxc
 
 ```sh
-bun add -D @monke-together-strong/oxc-config oxfmt oxlint
+bun add -D @monke-together-strong/oxc-config oxfmt oxlint oxlint-tsgolint
 ```
 
-Install `oxlint-tsgolint` alongside standalone `oxlint` if you run type-aware rules outside Vite+ 1.7+.
+The preset enables type-aware rules and type checks by default. Oxlint runs them through `oxlint-tsgolint`.
 
 ```ts
 // oxfmt.config.ts
@@ -170,7 +170,7 @@ For named imports from `better-result`, use tagged errors in `Result.err`, `new 
 
 When you extend a named `TaggedError` import from `better-result`, declare the class in an errors file such as `errors.ts` or `network.errors.ts`. Use your module's JavaScript or TypeScript extension. Test and spec files can declare the classes they exercise.
 
-Playwright covers JavaScript and TypeScript files under `**/e2e/**` in detected packages. Matching files skip Vitest rules and production-only test guards. Set `playwrightFiles` to config-relative globs to replace those paths or to `[]` to disable the preset and its exclusions.
+Playwright covers JavaScript and TypeScript files under `**/e2e/**` in detected packages. Matching files skip Vitest rules and production-only test guards. Set `playwrightFiles` to config-relative globs to replace those paths or to `[]` to disable the preset and its exclusions. Either way, files under `**/e2e/**` still skip the production-only test guards.
 
 Register custom `test.extend(...)` aliases under `settings: { playwright: { globalAliases: { test: ["isolatedTest"] } } }`.
 

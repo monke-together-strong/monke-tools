@@ -1,11 +1,11 @@
 import path from "node:path";
 
+import type { DiscoveredProcess } from "../process-group.ts";
 import { readInheritedRunDir, startRun } from "./run.ts";
-import type { DiscoveredProcess } from "./run.ts";
 
 export { MONKE_TEST_RUN_DIR_ENV } from "./run.ts";
 
-export type { DiscoveredProcess } from "./run.ts";
+export type { DiscoveredProcess } from "../process-group.ts";
 
 // The `mts-test-run` entry sits beside this module's directory in both the source tree and the build.
 const REAP_ENTRY = path.resolve(

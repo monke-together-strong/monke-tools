@@ -14,6 +14,7 @@ import {
   processIn
 } from "./global-cleanup-fixtures.ts";
 import { ageWorktree, createRepo, git, write } from "./helpers.ts";
+import { beforeEachGit } from "./runtime-fixture.ts";
 
 describe("global Session cleanup stale registrations and preview", () => {
   it("prunes only selected stale registrations, preserving their unmerged branches", async () => {
@@ -78,6 +79,8 @@ describe("global Session cleanup stale registrations and preview", () => {
     git(detached, ["checkout", "--detach"]);
     const operation = checkout("operation");
     const missing = checkout("missing");
+    const busy = checkout("busy");
+    processIn(busy, false);
 
     const blockers = new Map([
       [staged, `Stale registration has staged changes: ${staged}`],
@@ -86,7 +89,8 @@ describe("global Session cleanup stale registrations and preview", () => {
       [locked, "preserved branch"],
       [detached, "preserved branch"],
       [operation, "recovery metadata"],
-      [missing, "/index"]
+      [missing, "/index"],
+      [busy, "Stale registration still has running processes"]
     ]);
 
     const admin = (dir: string) => git(dir, ["rev-parse", "--absolute-git-dir"]);
@@ -224,19 +228,11 @@ describe("global Session cleanup stale registrations and preview", () => {
     const invocation = kind.startsWith("source") ? nested : dependency;
 
     if (kind.endsWith("unavailable")) {
-      const original = f.runtime.exec;
-      f.runtime.exec = (command, args, options) => {
-        if (
-          command === "git" &&
-          options?.cwd === invocation &&
-          args?.includes("worktree") &&
-          args.includes("list")
-        ) {
+      beforeEachGit(f.runtime, (args, cwd) => {
+        if (cwd === invocation && args.includes("worktree") && args.includes("list")) {
           throw new Error("Known Source registration inspection failed");
         }
-
-        return original(command, args, options);
-      };
+      });
     }
 
     const result = await f.run(false, invocation, [
@@ -353,19 +349,11 @@ describe("global Session cleanup stale registrations and preview", () => {
 
       write(nested, "unfinished.txt", "unique work");
       const invocation = kind === "source" ? nested : dependency;
-      const original = f.runtime.exec;
-      f.runtime.exec = (command, args, options) => {
-        if (
-          command === "git" &&
-          options?.cwd === invocation &&
-          args?.includes("worktree") &&
-          args.includes("list")
-        ) {
+      beforeEachGit(f.runtime, (args, cwd) => {
+        if (cwd === invocation && args.includes("worktree") && args.includes("list")) {
           throw new Error("Known Source registration inspection failed");
         }
-
-        return original(command, args, options);
-      };
+      });
 
       const result = await f.run(false, invocation, [root.worktreePath]);
       expect(readFileSync(path.join(nested, "unfinished.txt"), "utf-8")).toBe("unique work");
@@ -467,7 +455,12 @@ describe("global Session cleanup stale registrations and preview", () => {
       git(f.root, ["worktree", "add", "-b", "ordinary", selected]);
       ageWorktree(selected);
       const secret = "synthetic-credential-must-not-appear";
-      f.runtime.execAsync = async () => {
+      const { execAsync } = f.runtime;
+      f.runtime.execAsync = async (command, args, options) => {
+        if (command === "git") {
+          return await execAsync(command, args, options);
+        }
+
         if (dirty) {
           write(selected, "notes.md", "arrived during lookup\n");
         }

@@ -55,11 +55,16 @@ async function runSkillsConfigureLocked(runtime: Runtime, guidanceSourceRootOver
 
   const previousPreference = config.skillInstallPreference ?? null;
 
-  const nextPreference = await promptForSkillInstallPreference(
-    runtime,
-    previousPreference,
-    homeDirectory
-  );
+  // Without a terminal the prompt can hang or exit 0 with no answer.
+  const nextPreference = runtime.stdinIsTTY
+    ? await promptForSkillInstallPreference(runtime, previousPreference, homeDirectory)
+    : previousPreference;
+
+  if (!nextPreference) {
+    throw new MonkeError(
+      "No Skill install targets are saved. Run mt skills configure in a terminal to select them."
+    );
+  }
 
   reconcileSkillNamespaces({
     cwd: runtime.cwd,
@@ -81,7 +86,9 @@ async function runSkillsConfigureLocked(runtime: Runtime, guidanceSourceRootOver
   };
 
   saveGlobalMonkeConfig(monkeHome, nextConfig);
-  createLogger(runtime).success("Configured monke-tools skills");
+  createLogger(runtime).success(
+    runtime.stdinIsTTY ? "Configured monke-tools skills" : "Refreshed monke-tools skills"
+  );
 }
 
 function loadFixedToolInstall(runtime: Runtime, monkeHome: string) {

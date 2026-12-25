@@ -3,7 +3,11 @@ import path from "node:path";
 
 import { describe, expect, it } from "vite-plus/test";
 
-import { rewriteManagedEnvFiles, seedWorktreeFiles } from "../src/env.ts";
+import {
+  rewriteManagedEnvFiles,
+  seedWorktreeFiles,
+  syncRootEnvFileWithRemovals
+} from "../src/env.ts";
 import type { AppConfig, RepoConfig } from "../src/types.ts";
 import { captureThrowMessage, makeTempDir, read, write } from "./helpers.ts";
 
@@ -70,6 +74,43 @@ DATABASE_URL='postgres://user:pass@localhost:11001/app-two'
 API_URL=http://localhost:11002/path?x=1
 IGNORED=keep
 # DATABASE_URL=postgres://localhost:9999/ignored
+`);
+  });
+
+  it("removes and rewrites empty root values in a CRLF file", () => {
+    const sandbox = makeTempDir("env-root-empty-crlf");
+    write(sandbox, ".env", "SLOT_ID=\r\nAPI_PORT=\r\nKEEP=ok\r\n");
+
+    syncRootEnvFileWithRemovals(sandbox, [{ env: "API_PORT", value: "10000" }], ["SLOT_ID"]);
+
+    expect(read(sandbox, ".env")).toBe("API_PORT=10000\nKEEP=ok\r\n");
+  });
+
+  it("keeps inline comments separate from values with syncRootEnvFileWithRemovals", () => {
+    const sandbox = makeTempDir("env-root-comments");
+    write(
+      sandbox,
+      ".env",
+      `API_PORT=3000 # api port
+WEB_PORT="3001"\t# web port
+EMPTY_PORT= # assigned by Monke
+PLACEHOLDER_PORT=#placeholder
+KEEP=1 # untouched
+`
+    );
+
+    syncRootEnvFileWithRemovals(sandbox, [
+      { env: "API_PORT", value: "10000" },
+      { env: "WEB_PORT", value: "10001" },
+      { env: "EMPTY_PORT", value: "10002" },
+      { env: "PLACEHOLDER_PORT", value: "10003" }
+    ]);
+
+    expect(read(sandbox, ".env")).toBe(`API_PORT=10000 # api port
+WEB_PORT=10001\t# web port
+EMPTY_PORT=10002 # assigned by Monke
+PLACEHOLDER_PORT=10003 #placeholder
+KEEP=1 # untouched
 `);
   });
 

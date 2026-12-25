@@ -14,7 +14,7 @@ import * as z from "zod";
 
 import { checkoutResourceFile } from "./checkout-resource-store.ts";
 import { MonkeError } from "./errors.ts";
-import { samePath } from "./path-identity.ts";
+import { resolvePhysicalPath, samePath } from "./path-identity.ts";
 import { hashKey, isPortAvailable } from "./runtime.ts";
 import { RepoReservationSchema, SessionStateSchema } from "./state-schema.ts";
 import type { RepoConfig, RepoReservation, SessionRepoState, SessionState } from "./types.ts";
@@ -237,6 +237,15 @@ export function listSessionStatesRelevantToWorktrees(home: string, worktreePaths
   return states;
 }
 
+/** Git can report a symlinked worktree by another path than the one Session state recorded. */
+function recordsWorktree(recorded: string, worktreePath: string) {
+  return (
+    samePath(recorded, worktreePath) ||
+    (path.isAbsolute(recorded) &&
+      samePath(resolvePhysicalPath(recorded), resolvePhysicalPath(worktreePath)))
+  );
+}
+
 /** Return the matching Session, or null. Throw if multiple Sessions match. */
 export function findSessionOwner(
   states: SessionState[],
@@ -256,6 +265,19 @@ export function findSessionOwner(
   }
 
   return owners[0] ?? null;
+}
+
+/** Refuse a worktree that Session state records under another path to the same directory. */
+export function assertNoSessionRecordsDirectory(home: string, worktreePath: string) {
+  for (const state of listSessionStatesRelevantToWorktrees(home, [worktreePath])) {
+    const recorded = state.repos.find((repo) => recordsWorktree(repo.worktreePath, worktreePath));
+
+    if (recorded) {
+      throw new MonkeError(
+        `Cannot Chop ${worktreePath} as an Ordinary worktree because Session state records the same directory as ${recorded.worktreePath} for the Source checkout ${recorded.sourceRoot}. A symlink or a moved Source checkout hides its Session.`
+      );
+    }
+  }
 }
 
 export function findRecordedSessionOwner(home: string, sourceRoot: string, worktreePath: string) {
@@ -451,7 +473,7 @@ function invalidSessionStateReferencesWorktree(filePath: string, worktreePaths: 
     const partial = parseOwnedYamlFile(filePath, SessionStateWorktreePathsSchema);
 
     return partial.repos.some((repo) =>
-      worktreePaths.some((worktreePath) => samePath(repo.worktreePath, worktreePath))
+      worktreePaths.some((worktreePath) => recordsWorktree(repo.worktreePath, worktreePath))
     );
   } catch {
     const text = readFileSync(filePath, "utf-8");
@@ -470,7 +492,7 @@ function invalidSessionStateReferencesWorktree(filePath: string, worktreePaths: 
         if (
           key !== "key" &&
           scalarValue.success &&
-          worktreePaths.some((candidate) => samePath(scalarValue.data, candidate))
+          worktreePaths.some((candidate) => recordsWorktree(scalarValue.data, candidate))
         ) {
           referencesWorktree = true;
         }

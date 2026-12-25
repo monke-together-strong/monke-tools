@@ -1,4 +1,5 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
@@ -250,6 +251,79 @@ setTimeout(() => {}, 100);
       ]);
 
       expect(outcome).toBe(0);
+    }
+  );
+
+  it.each(RUNTIMES)(
+    "exits a watchOwnerPipe child that its own group signal spares ($label)",
+    async ({ runtime }) => {
+      await using dir = await createTempDir("kit-owner-pipe-spared");
+      const childScriptPath = path.join(dir.path, "child.mjs");
+
+      // Leading its group as PID 1, a process signals group -1. Linux delivers that to every other
+      // process and reports success, so the sender survives its own SIGKILL.
+      writeFileSync(
+        childScriptPath,
+        `import { watchOwnerPipe } from ${JSON.stringify(PROCESS_MODULE_PATH)};
+
+process.kill = () => true;
+watchOwnerPipe({ exitCode: 7 });
+setInterval(() => {}, 60_000);
+`,
+        "utf-8"
+      );
+
+      await using child = spawnManagedProcess(runtime, [childScriptPath], {
+        ownerPipe: true,
+        stdio: "ignore"
+      });
+
+      child.child.stdio[3]?.destroy();
+
+      const outcome = await Promise.race([
+        child.exited.then((exit) => exit.code),
+        delay(3000).then(() => "still running")
+      ]);
+
+      expect(outcome).toBe(7);
+    }
+  );
+
+  it.each(RUNTIMES)(
+    "signals no group from a watchOwnerPipe child that does not lead one ($label)",
+    async ({ runtime }) => {
+      await using dir = await createTempDir("kit-owner-pipe-member");
+      const childScriptPath = path.join(dir.path, "child.mjs");
+
+      // A process can leave the group it led. Members that stay behind keep its PID as their group ID.
+      writeFileSync(
+        childScriptPath,
+        `import { watchOwnerPipe } from ${JSON.stringify(PROCESS_MODULE_PATH)};
+
+process.kill = (pid) => {
+  process.stdout.write(String(pid));
+  return true;
+};
+watchOwnerPipe({ exitCode: 7, fd: 0 });
+setInterval(() => {}, 60_000);
+`,
+        "utf-8"
+      );
+
+      const child = spawn(runtime, [childScriptPath], {
+        stdio: ["pipe", "pipe", "ignore"],
+        timeout: 3000
+      });
+
+      const signaled: string[] = [];
+      child.stdout.on("data", (chunk: Buffer) => {
+        signaled.push(chunk.toString());
+      });
+      child.stdin.end();
+      await once(child, "close");
+
+      expect(child.exitCode).toBe(7);
+      expect(signaled).toStrictEqual([]);
     }
   );
 

@@ -145,6 +145,7 @@ export const plainTemplate = R.err(\`missing\`);
 export const plainArray = R.err(["a"]);
 export const builtInError = R.err(new Error("boom"));
 export const builtInTypeError = R.err(new TypeError("boom"));
+export const optionalCall = R.err(Error?.("boom"));
 export const asserted = R.err({ code: "X" } as const);
 export const satisfied = R.err({ code: "X" } satisfies object);
 export const constructed = new Err({ code: "X" });
@@ -371,6 +372,22 @@ describe("oxc-config frameworks", () => {
       );
     }
   );
+
+  it.each([
+    { kind: "React", manifest: JSON.stringify({ peerDependencies: { react: "*" } }) },
+    { kind: "malformed", manifest: "{" }
+  ])("ignores $kind manifests in node_modules under a recursive workspace glob", ({ manifest }) => {
+    const root = makeTempDir("oxc-frameworks");
+    write(root, "package.json", JSON.stringify({ workspaces: ["components/**"] }));
+    write(root, "components/a/package.json", JSON.stringify({ dependencies: { react: "*" } }));
+    write(root, "components/a/node_modules/dep/package.json", manifest);
+
+    const overrides = createOxlintConfig({ root }).overrides?.filter(
+      (override) => override.rules?.["react-doctor/no-array-index-as-key"] !== undefined
+    );
+
+    expect(overrides?.map((override) => override.files)).toStrictEqual([["components/a/**"]]);
+  });
 
   it("allows companion value and type declarations in the base config", () => {
     const root = makeTempDir("oxc-frameworks");
@@ -692,6 +709,7 @@ export type Status = (typeof Status)[keyof typeof Status];
         'export const plainArray = R.err(["a"]);',
         'export const builtInError = R.err(new Error("boom"));',
         'export const builtInTypeError = R.err(new TypeError("boom"));',
+        'export const optionalCall = R.err(Error?.("boom"));',
         'export const asserted = R.err({ code: "X" } as const);',
         'export const satisfied = R.err({ code: "X" } satisfies object);',
         'export const constructed = new Err({ code: "X" });',

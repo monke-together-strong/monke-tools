@@ -5,8 +5,8 @@ import { Socket } from "node:net";
 import type { Readable, Writable } from "node:stream";
 import { Worker } from "node:worker_threads";
 
-import { getErrnoCode, sleepAsync, waitUntil } from "./internal.ts";
-import { isProcessGroupRunning } from "./process-group.ts";
+import { sleepAsync, waitUntil } from "./internal.ts";
+import { isProcessGroupRunning, signalProcessGroup } from "./process-group.ts";
 
 const DEFAULT_GRACEFUL_TIMEOUT_MS = 3000;
 const DEFAULT_OWNER_EXIT_TIMEOUT_MS = 2000;
@@ -73,7 +73,10 @@ export interface SpawnManagedProcessOptions extends Omit<SpawnOptions, "detached
 }
 
 export interface WatchOwnerPipeOptions {
-  /** Exit code used when this process does not lead its process group. Defaults to `1`. */
+  /**
+   * Exit code used when this process does not lead its process group, or runs as PID 1. Defaults to
+   * `1`.
+   */
   readonly exitCode?: number;
   /**
    * Socket or FIFO to watch, such as `0` for piped stdin. Defaults to the owner pipe from
@@ -86,31 +89,9 @@ export interface WatchOwnerPipeOptions {
   readonly timeoutMs?: number;
 }
 
-function signalProcessGroup(pgid: number, signal: NodeJS.Signals): boolean {
-  try {
-    process.kill(-pgid, signal);
-
-    return true;
-  } catch (cause) {
-    const code = getErrnoCode(cause);
-
-    if (code === "ESRCH" || code === "EPERM") {
-      return false;
-    }
-
-    throw cause;
-  }
-}
-
 function cleanupActiveProcessesOnExit(): void {
   for (const pgid of activeProcessGroups) {
-    if (isProcessGroupRunning(pgid)) {
-      try {
-        signalProcessGroup(pgid, "SIGKILL");
-      } catch {
-        // Best-effort process group cleanup during exit.
-      }
-    }
+    signalProcessGroup(pgid, "SIGKILL");
   }
 
   activeProcessGroups.clear();
@@ -439,15 +420,10 @@ export function watchOwnerPipe(options: WatchOwnerPipeOptions = {}): () => void 
 
   const terminateNow = (): void => {
     if (getProcessGroupId(process.pid) === process.pid) {
-      try {
-        process.kill(-process.pid, "SIGKILL");
-
-        return;
-      } catch {
-        // Fall back to direct exit below.
-      }
+      signalProcessGroup(process.pid, "SIGKILL");
     }
 
+    // The group signal ends this process too, except as PID 1, which Linux spares.
     process.exit(exitCode);
   };
 

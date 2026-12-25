@@ -724,6 +724,27 @@ describe("versioned installation lifecycle", () => {
     expect(existsSync(path.join(monkeHome, "current"))).toBe(false);
   });
 
+  it("leaves no staged copy when the Release install is already active", async () => {
+    const sandbox = makeTempDir("release-install-already-active");
+    const home = path.join(sandbox, "home");
+    const monkeHome = path.join(sandbox, "monke-home");
+    const { bundleRoot } = prepareReleaseBundle(sandbox);
+
+    const activate = () =>
+      activateRelease({ args: ["--targets", "codex"], bundleRoot, home, monkeHome, sandbox });
+
+    await activate();
+    const stagingRoot = path.join(monkeHome, "install-staging");
+    mkdirSync(stagingRoot, { recursive: true });
+
+    await expect(activate()).rejects.toThrow("release-1.2.3-linux-x64 is already active");
+
+    expect(readdirSync(stagingRoot)).toStrictEqual([]);
+    expect(readlinkSync(path.join(monkeHome, "current"))).toBe(
+      path.join("installs", "release-1.2.3-linux-x64")
+    );
+  });
+
   it("rejects a manifest outside the selected catalog identity during Release install activation", async () => {
     const sandbox = makeTempDir("release-install-catalog-mismatch");
     const home = path.join(sandbox, "home");
@@ -748,6 +769,26 @@ describe("versioned installation lifecycle", () => {
     ).rejects.toThrow("does not match the selected GitHub Release");
     expect(existsSync(monkeHome)).toBe(false);
   });
+
+  it.each(["mt", "monke"])(
+    "keeps the user's own ~/.local/bin/%s file and refuses activation",
+    async (command) => {
+      const sandbox = makeTempDir("local-install-own-command");
+      const home = path.join(sandbox, "home");
+      const monkeHome = path.join(sandbox, "monke-home");
+      const sourceCheckout = path.join(sandbox, "source");
+      const ownScript = path.join(home, ".local", "bin", command);
+      prepareSource(sourceCheckout);
+      write(path.dirname(ownScript), command, "my own script\n");
+
+      await expect(
+        activateLocal({ home, installId: "local-first", monkeHome, sourceCheckout })
+      ).rejects.toThrow(`Refusing to replace ${ownScript}`);
+
+      expect(readFileSync(ownScript, "utf-8")).toBe("my own script\n");
+      expect(existsSync(path.join(monkeHome, "current"))).toBe(false);
+    }
+  );
 
   it("rejects an unwritable stable command destination during Local install refresh before activation", async () => {
     const sandbox = makeTempDir("local-install-stable-command-preflight");
@@ -1564,7 +1605,7 @@ describe("versioned installation lifecycle", () => {
         })
       )
     ).rejects.toThrow(
-      /Local tool install is active[\s\S]*Retry with: mt shell install[\s\S]*Retry with: mt install-dependencies/u
+      /Local tool install is active[\s\S]*Retry with: '[^']+\/\.local\/bin\/mt' shell install --binary '[^']+\/\.local\/bin\/mt'[\s\S]*Retry with: mt install-dependencies/u
     );
 
     expect(readlinkSync(path.join(monkeHome, "current"))).toBe(path.join("installs", installId));
@@ -1623,6 +1664,70 @@ describe("versioned installation lifecycle", () => {
     );
     expect(collisionInjected).toBe(true);
     expect(readlinkSync(path.join(monkeHome, "current"))).toBe(path.join("installs", installId));
+  });
+
+  it("fails a first Local install that has no terminal and no targets", async () => {
+    const sandbox = makeTempDir("local-install-no-terminal");
+    const home = path.join(sandbox, "home");
+    const monkeHome = path.join(sandbox, "monke-home");
+    const sourceCheckout = path.join(sandbox, "source");
+    prepareSource(sourceCheckout);
+
+    await expect(
+      activateLocal({
+        home,
+        installId: "local-first",
+        monkeHome,
+        sourceCheckout,
+        stdinIsTTY: false,
+        targetKinds: []
+      })
+    ).rejects.toThrow(
+      /Local tool install is active[\s\S]*No Skill install targets are saved[\s\S]*mt skills configure/u
+    );
+
+    expect(readlinkSync(path.join(monkeHome, "current"))).toBe(
+      path.join("installs", "local-first")
+    );
+  });
+
+  it("refreshes saved targets when mt skills configure runs without a terminal", async () => {
+    const sandbox = makeTempDir("skills-configure-no-terminal");
+    const home = path.join(sandbox, "home");
+    const monkeHome = path.join(sandbox, "monke-home");
+    const sourceCheckout = path.join(sandbox, "source");
+    prepareSource(sourceCheckout);
+    await activateLocal({
+      home,
+      installId: "local-first",
+      monkeHome,
+      sourceCheckout,
+      targetKinds: ["claude"]
+    });
+    write(sourceCheckout, "skills/internal/added/SKILL.md", "---\nname: added\n---\n");
+
+    const runtime = createTestRuntime({
+      cwd: sandbox,
+      env: { HOME: home, MONKE_HOME: monkeHome },
+      onMultiSelect() {
+        throw new Error("mt skills configure must not prompt without a terminal");
+      },
+      onStderr() {},
+      onStdout() {},
+      stdinIsTTY: false
+    });
+
+    await runCliAsync(["skills", "configure"], runtime);
+
+    expect(existsSync(path.join(home, ".claude", "skills", "added", "SKILL.md"))).toBe(true);
+    expect(loadGlobalMonkeConfig(monkeHome).skillInstallPreference).toStrictEqual({
+      targets: [{ kind: "claude" }]
+    });
+
+    saveGlobalMonkeConfig(monkeHome, { version: 1 });
+    await expect(runCliAsync(["skills", "configure"], runtime)).rejects.toThrow(
+      "No Skill install targets are saved"
+    );
   });
 
   it("rejects a fixed install root in Skills Configure after it stops being Active", async () => {

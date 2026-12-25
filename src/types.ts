@@ -17,6 +17,7 @@ export interface Runtime {
   readonly releaseDistribution: ReleaseDistribution;
   select: (prompt: SelectPrompt) => Promise<string>;
   readonly stderrIsTTY: boolean;
+  readonly stdinIsTTY: boolean;
   /** Identity compiled into this mt executable. */
   readonly toolBuildIdentity: string;
   /** Root of the versioned tool install resolved once when the command starts. */
@@ -38,6 +39,12 @@ export interface ExecOptions {
   env?: Record<string, string | undefined>;
   inheritStdio?: boolean;
   protectProcessGroup?: (pid: number) => void;
+  /**
+   * On macOS, let `execAsync` start git without Apple's `/usr/bin/git` launcher, which takes longer
+   * than most reads. The launcher also sets variables such as SDKROOT, so use this only for Git
+   * commands that never run hooks, filters, or other user commands.
+   */
+  skipGitLauncher?: boolean;
   stdin?: string;
   /** Positive timeout in seconds before the child process is terminated. */
   timeoutSeconds?: number;

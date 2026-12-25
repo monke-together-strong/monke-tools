@@ -198,7 +198,9 @@ function resolveAdapterBinary(runtime: Runtime, binary: string | undefined) {
   const candidate = binary ?? runtime.env.MONKE_TOOLS_BINARY ?? findExecutable("mt", runtime.env);
 
   if (!candidate) {
-    return "mt";
+    throw new MonkeError(
+      "Cannot set up shell integration: mt was not found on PATH. Add mt to PATH or pass --binary <path>, then retry."
+    );
   }
 
   return path.isAbsolute(candidate) ? candidate : path.resolve(runtime.cwd, candidate);

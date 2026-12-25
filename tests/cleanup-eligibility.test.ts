@@ -1,4 +1,5 @@
 import { ok } from "node:assert/strict";
+import { existsSync, renameSync } from "node:fs";
 import path from "node:path";
 
 import { describe, expect, it } from "vite-plus/test";
@@ -6,7 +7,9 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   collectCleanupEvidence,
   createCleanupEvidenceCache,
-  decideCleanupEligibility
+  decideCleanupEligibility,
+  prefetchRevalidation,
+  revalidateCleanupEvidence
 } from "../src/cleanup-eligibility.ts";
 import type { CleanupEvidence, CleanupRepositoryEvidence } from "../src/cleanup-eligibility.ts";
 import { decideSessionCleanupEligibility } from "../src/session-cleanup-eligibility.ts";
@@ -15,10 +18,11 @@ import {
   createSessionCleanupReport,
   formatSessionCleanupReport
 } from "../src/session-cleanup-report.ts";
+import { shellQuote } from "../src/shell-quote.ts";
 import type { Runtime } from "../src/types.ts";
 import { preflightWorktreeRemoval } from "../src/worktree-safety.ts";
 import { ageWorktree, createRepo, git, makeTempDir, write } from "./helpers.ts";
-import { createTestRuntime } from "./runtime-fixture.ts";
+import { assertReadOnlyGit, createTestRuntime } from "./runtime-fixture.ts";
 
 const ONE_DAY_MS = 24 * 60 * 60 * 1000;
 const HEAD = "a".repeat(40);
@@ -825,10 +829,12 @@ describe("cleanup evidence from real Git worktrees", () => {
         cache.repositories.clear();
         cache.commitPullRequests.clear();
         const original = fixture.runtime.execAsync;
-        fixture.runtime.execAsync = async (...args) => {
-          replaceRemote();
+        fixture.runtime.execAsync = async (command, ...rest) => {
+          if (command === "gh") {
+            replaceRemote();
+          }
 
-          return await original(...args);
+          return await original(command, ...rest);
         };
       }
 
@@ -878,11 +884,55 @@ describe("cleanup evidence from real Git worktrees", () => {
     ).toMatchObject({ code, eligible: false });
   });
 
+  it("does not run the filters of a repository that replaced the registered checkout", async () => {
+    const fixture = createFixture();
+    const { worktreePath } = fixture.candidate;
+    const snapshot = await collectCleanupEvidence(fixture.runtime, fixture.candidate);
+    expect(snapshot.localBlock).toBeNull();
+
+    renameSync(worktreePath, `${worktreePath}-moved`);
+    const filterLog = path.join(fixture.sandbox, "filter.log");
+    createRepo(worktreePath, { ".gitattributes": "*.txt filter=log\n", "file.txt": "before\n" });
+    git(worktreePath, ["config", "filter.log.clean", `echo ran >> ${shellQuote(filterLog)}; cat`]);
+    write(worktreePath, "file.txt", "after!\n");
+
+    const collected = await collectCleanupEvidence(fixture.runtime, fixture.candidate);
+    expect(collected.localBlock?.code).toBe("identity-unverified");
+    const prefetched = await prefetchRevalidation(fixture.runtime, snapshot);
+    expect(revalidateCleanupEvidence(prefetched, snapshot)).not.toBeNull();
+    expect(existsSync(filterLog)).toBe(false);
+
+    // Status in that repository does run the filter.
+    git(worktreePath, ["status"]);
+    expect(existsSync(filterLog)).toBe(true);
+  });
+
+  it("rejects grafted history before a read that can run filters", async () => {
+    const fixture = createFixture();
+    const { sourceRoot, worktreePath } = fixture.candidate;
+    const filterLog = path.join(fixture.sandbox, "filter.log");
+    write(sourceRoot, ".git/info/attributes", "*.txt filter=log\n");
+    write(sourceRoot, ".git/info/grafts", "");
+    git(sourceRoot, ["config", "filter.log.clean", `echo ran >> ${shellQuote(filterLog)}; cat`]);
+    write(worktreePath, "tracked.txt", "modified\n");
+
+    const collected = await collectCleanupEvidence(fixture.runtime, fixture.candidate);
+    expect(collected.localBlock?.code).toBe("local-evidence-unavailable");
+    expect(existsSync(filterLog)).toBe(false);
+    git(worktreePath, ["status"]);
+    expect(existsSync(filterLog)).toBe(true);
+  });
+
   it.each(["offline", "malformed"])(
     "classifies %s provider evidence as unknown",
     async (failure) => {
       const fixture = createFixture();
-      fixture.runtime.execAsync = async () => {
+      const original = fixture.runtime.execAsync;
+      fixture.runtime.execAsync = async (command, args, options) => {
+        if (command === "git") {
+          return await original(command, args, options);
+        }
+
         if (failure === "offline") {
           throw new Error("offline");
         }
@@ -980,7 +1030,12 @@ describe("cleanup evidence from real Git worktrees", () => {
 
       const secret = "synthetic-credential-must-not-appear";
       let calls = 0;
-      fixture.runtime.execAsync = async () => {
+      const original = fixture.runtime.execAsync;
+      fixture.runtime.execAsync = async (command, args, options) => {
+        if (command === "git") {
+          return await original(command, args, options);
+        }
+
         calls += 1;
 
         if (failure.dirty === "during") {
@@ -1044,6 +1099,70 @@ describe("cleanup evidence from real Git worktrees", () => {
     }
   );
 
+  it.each([
+    {
+      expected: "owner/repo is now owner/new-name",
+      label: "a renamed repository",
+      origin: `git@github.com:${REPOSITORY}.git`
+    },
+    {
+      expected: "not a plain github.com HTTPS or SSH URL",
+      label: "an SSH host alias",
+      origin: `git@work-github:${REPOSITORY}.git`
+    },
+    {
+      expected: "not a plain github.com HTTPS or SSH URL",
+      label: "a URL with credentials",
+      origin: `https://user:synthetic-credential@github.com/${REPOSITORY}.git`
+    }
+  ])("explains why $label could not be verified", async ({ expected, origin }) => {
+    const fixture = createFixture();
+    const candidate = { ...fixture.candidate, sessionBranch: BRANCH };
+    git(candidate.sourceRoot, ["remote", "set-url", "origin", origin]);
+    // GitHub redirects a renamed repository's old path and answers with its new name.
+    const { execAsync } = fixture.runtime;
+    fixture.runtime.execAsync = async (command, args, options) =>
+      command === "gh"
+        ? {
+            exitCode: 0,
+            stderr: "",
+            stdout: JSON.stringify({ default_branch: "develop", full_name: "owner/new-name" })
+          }
+        : await execAsync(command, args, options);
+
+    const inspect = async () => {
+      const memberEvidence = await collectCleanupEvidence(fixture.runtime, candidate);
+
+      const snapshot: SessionCleanupEvidence = {
+        blockers: [],
+        filePath: "/fixture/session.yml",
+        members: [{ ...candidate, evidence: memberEvidence, mode: "live" }],
+        rootSourceRoot: candidate.sourceRoot,
+        session: BRANCH
+      };
+
+      const decision = decideSessionCleanupEligibility(snapshot);
+
+      return createSessionCleanupReport({ decision, snapshot });
+    };
+
+    const explained = (status: string, inspectionFailed: boolean) => ({
+      eligibility: { eligible: false },
+      inspectionFailed,
+      members: [
+        { checks: { committedWork: { details: [expect.stringContaining(expected)], status } } }
+      ]
+    });
+
+    const clean = await inspect();
+    expect(clean).toMatchObject(explained("unknown", true));
+
+    write(candidate.worktreePath, "notes.md", "untracked notes\n");
+    const dirty = await inspect();
+    expect(dirty).toMatchObject(explained("not-checked", false));
+    expect(JSON.stringify([clean, dirty])).not.toContain("synthetic-credential");
+  });
+
   it.each(["/git/ref/heads/", "/pulls?"])(
     "retains authentication failures after repository metadata succeeds: %s",
     async (failedEndpoint) => {
@@ -1070,10 +1189,10 @@ describe("cleanup evidence from real Git worktrees", () => {
       const fixture = createFixture();
       const original = fixture.runtime.execAsync;
       let changed = false;
-      fixture.runtime.execAsync = async (...args) => {
-        const result = await original(...args);
+      fixture.runtime.execAsync = async (command, ...rest) => {
+        const result = await original(command, ...rest);
 
-        if (!changed) {
+        if (command === "gh" && !changed) {
           changed = true;
           write(fixture.candidate.worktreePath, "tracked.txt", "new work\n");
 
@@ -1174,12 +1293,17 @@ function createFixture() {
     ...baseRuntime,
     exec(command, args, options) {
       expect(command).toBe("git");
-      expect(options?.env).toMatchObject({ GIT_NO_LAZY_FETCH: "1", GIT_OPTIONAL_LOCKS: "0" });
-      expect(args).not.toContain("fetch");
+      assertReadOnlyGit(args, options);
 
       return baseRuntime.exec(command, args, options);
     },
-    async execAsync(command, args) {
+    async execAsync(command, args, options) {
+      if (command === "git") {
+        assertReadOnlyGit(args, options);
+
+        return await baseRuntime.execAsync(command, args, options);
+      }
+
       expect(command).toBe("gh");
       expect(args).toContain("--hostname");
       expect(args).toContain("github.com");

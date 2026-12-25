@@ -12,10 +12,11 @@ import {
   formatSessionCleanupReport
 } from "../src/session-cleanup-report.ts";
 import { getSessionStateFilePath, saveSessionState } from "../src/session-state-store.ts";
+import { shellQuote } from "../src/shell-quote.ts";
 import type { Runtime, SessionState } from "../src/types.ts";
 import { preflightWorktreeRemoval } from "../src/worktree-safety.ts";
 import { ageWorktree, createRepo, git, makeTempDir, write } from "./helpers.ts";
-import { createTestRuntime } from "./runtime-fixture.ts";
+import { assertReadOnlyGit, beforeEachGit, createTestRuntime } from "./runtime-fixture.ts";
 
 function fixture() {
   const sandbox = makeTempDir("session-cleanup", {
@@ -70,12 +71,17 @@ function fixture() {
     ...baseRuntime,
     exec(command, args, options) {
       expect(command).toBe("git");
-      expect(options?.env).toMatchObject({ GIT_NO_LAZY_FETCH: "1", GIT_OPTIONAL_LOCKS: "0" });
-      expect(args).toContain("core.fsmonitor=false");
+      assertReadOnlyGit(args, options);
 
       return baseRuntime.exec(command, args, options);
     },
-    async execAsync(command, args) {
+    async execAsync(command, args, options) {
+      if (command === "git") {
+        assertReadOnlyGit(args, options);
+
+        return await baseRuntime.execAsync(command, args, options);
+      }
+
       expect(command).toBe("gh");
       expect(args).toContain("github.com");
       const endpoint = args?.[1] ?? "";
@@ -283,14 +289,11 @@ describe("whole-Session read-only eligibility", () => {
   it("bounds worktree listings per Source and rejects a dependency locked during provider lookup", async () => {
     const f = fixture();
     const listings: string[] = [];
-    const original = f.runtime.exec;
-    f.runtime.exec = (command, args, options) => {
-      if (args?.includes("worktree") && args.includes("list")) {
-        listings.push(options?.cwd ?? "");
+    beforeEachGit(f.runtime, (args, cwd) => {
+      if (args.includes("worktree") && args.includes("list")) {
+        listings.push(cwd ?? "");
       }
-
-      return original(command, args, options);
-    };
+    });
 
     const provider = f.runtime.execAsync;
     f.runtime.execAsync = async (command, args, options) => {
@@ -427,23 +430,17 @@ describe("whole-Session read-only eligibility", () => {
 
   it("skips the Session and invalidates an earlier member that changes during provider lookup", async () => {
     const f = fixture();
-    const { exec, execAsync } = f.runtime;
+    const { execAsync } = f.runtime;
     const inspected = Promise.withResolvers<undefined>();
     let fetched = false;
 
-    // Hold the Root response until Git rechecks the dependency's remote after its provider read.
-    f.runtime.exec = (command, args, options) => {
-      const result = exec(command, args, options);
-
-      if (fetched && options?.cwd === f.dependency && args?.includes("get-url")) {
-        inspected.resolve(undefined);
-      }
-
-      return result;
-    };
-
+    // Hold the Root response until Git rechecks the dependency after its provider read.
     f.runtime.execAsync = async (command, args, options) => {
       const result = await execAsync(command, args, options);
+
+      if (fetched && options?.cwd === f.dependencyPath && args?.includes("status")) {
+        inspected.resolve(undefined);
+      }
 
       if (args?.[1]?.includes("owner/dependency/pulls?")) {
         fetched = true;
@@ -461,6 +458,94 @@ describe("whole-Session read-only eligibility", () => {
     const report = createSessionCleanupReport(result);
     expect(report.members[0]?.checks.local.status).toBe("unknown");
     expect(report.members[0]?.checks.committedWork.status).toBe("unknown");
+  });
+
+  it.each([
+    { name: "a member", oldRecord: false },
+    { name: "a member at a path an old record calls its Source checkout", oldRecord: true }
+  ])(
+    "does not run the filters of a repository that replaces $name during a GitHub lookup",
+    async ({ oldRecord }) => {
+      const f = fixture();
+      const { execAsync } = f.runtime;
+      const filterLog = path.join(f.sandbox, "filter.log");
+
+      if (oldRecord) {
+        const [repo] = f.state.repos;
+        ok(repo);
+        saveSessionState(f.home, {
+          ...f.state,
+          repos: [
+            {
+              ...repo,
+              sourceRoot: f.dependencyPath,
+              worktreePath: path.join(f.sandbox, "old-worktree")
+            }
+          ],
+          rootSourceRoot: f.dependencyPath,
+          session: "old"
+        });
+      }
+
+      f.runtime.execAsync = async (command, args, options) => {
+        const result = await execAsync(command, args, options);
+
+        if (args?.[1]?.includes("owner/dependency/pulls?")) {
+          renameSync(f.dependencyPath, path.join(f.sandbox, "moved"));
+          createRepo(f.dependencyPath, {
+            ".gitattributes": "*.txt filter=log\n",
+            "file.txt": "before\n"
+          });
+          git(f.dependencyPath, [
+            "config",
+            "filter.log.clean",
+            `echo ran >> ${shellQuote(filterLog)}; cat`
+          ]);
+          write(f.dependencyPath, "file.txt", "after!\n");
+        }
+
+        return result;
+      };
+
+      const { sessions } = await inspectSessionCleanup(f.runtime, f.home);
+      const result = sessions.find(({ snapshot }) => snapshot.session === f.state.session);
+      expect(result?.decision.eligible).toBe(false);
+      expect(result?.decision.reasons).toContain("member-changed-during-inspection");
+      expect(existsSync(filterLog)).toBe(false);
+
+      // Status in that repository does run the filter.
+      git(f.dependencyPath, ["status"]);
+      expect(existsSync(filterLog)).toBe(true);
+    }
+  );
+
+  it("inspects members at the same time, without a synchronous Git read", async () => {
+    const f = fixture();
+    const { execAsync } = f.runtime;
+    const waiting = new Set<string>();
+    const everyMember = Promise.withResolvers<undefined>();
+
+    // Neither member's first status read finishes until the other member's has started.
+    f.runtime.execAsync = async (command, args, options) => {
+      if (args?.includes("status") && options?.cwd) {
+        waiting.add(options.cwd);
+
+        if (waiting.size === 2) {
+          everyMember.resolve(undefined);
+        }
+
+        await everyMember.promise;
+      }
+
+      return await execAsync(command, args, options);
+    };
+
+    f.runtime.exec = (command, args) => {
+      throw new Error(`Synchronous read: ${command} ${args?.join(" ")}`);
+    };
+
+    const result = await decisionFor(f);
+    expect(result.decision).toMatchObject({ eligible: true, kind: "live" });
   });
 
   it("invalidates recovery when a stale member changes registered branches", async () => {
