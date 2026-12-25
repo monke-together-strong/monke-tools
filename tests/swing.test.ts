@@ -61,6 +61,35 @@ describe("Swing", () => {
     expect(back.stderr).toContain(`Switch to ${repoRoot}`);
   });
 
+  it("offers a detached Session but not a detached Ordinary worktree in the swing picker", async () => {
+    const sandbox = makeTempDir("swing-picker-detached");
+    const home = path.join(sandbox, "home");
+
+    const repoRoot = createRepo(path.join(sandbox, "root"), {
+      "README.md": "hello\n"
+    });
+
+    runMonke({ args: ["spawn", "banana"], cwd: repoRoot, monkeHome: home });
+    const worktreeRoot = getExpectedWorktreePath(home, repoRoot, "banana");
+    git(worktreeRoot, ["switch", "--detach"]);
+    git(repoRoot, ["worktree", "add", "--detach", path.join(sandbox, "ordinary")]);
+    let prompt: SelectPrompt | undefined;
+
+    const result = await runMonkeAsync({
+      args: ["swing"],
+      cwd: repoRoot,
+      monkeHome: home,
+      onSelect(value) {
+        prompt = value;
+      },
+      selectValues: ["banana"]
+    });
+
+    expect(prompt?.options.map((option) => option.value)).toStrictEqual(["banana"]);
+    expect(result.stdout.endsWith(`${worktreeRoot}\n`)).toBe(true);
+    expect(result.stderr).toContain("is detached; swinging to it anyway");
+  });
+
   it("includes linked worktrees outside Monke home in the swing picker", async () => {
     const sandbox = makeTempDir("swing-picker-linked-worktree");
     const home = path.join(sandbox, "home");

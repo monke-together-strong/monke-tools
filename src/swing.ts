@@ -188,14 +188,18 @@ function listSwingPickerOptions(
       continue;
     }
 
-    if (candidate.branch === null) {
+    const rawTarget =
+      candidate.kind === "session" ? (candidate.session ?? candidate.label) : candidate.branch;
+
+    // A detached Ordinary worktree has no branch name to swing to.
+    if (rawTarget === null) {
       continue;
     }
 
     const target: SwingHistoryTarget =
       candidate.kind === "session"
-        ? { kind: "session", session: candidate.session ?? candidate.label }
-        : { branch: candidate.branch, kind: "ordinary-worktree", path: candidate.path };
+        ? { kind: "session", session: rawTarget }
+        : { branch: rawTarget, kind: "ordinary-worktree", path: candidate.path };
 
     if (isSameSwingTarget(target, currentTarget)) {
       continue;
@@ -203,8 +207,7 @@ function listSwingPickerOptions(
 
     options.push({
       markers: formatTargetMarkers(target, previousTarget),
-      rawTarget:
-        candidate.kind === "session" ? (candidate.session ?? candidate.label) : candidate.branch,
+      rawTarget,
       target
     });
   }
