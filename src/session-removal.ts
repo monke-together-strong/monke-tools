@@ -1,5 +1,4 @@
 import { existsSync } from "node:fs";
-import path from "node:path";
 
 import { CheckoutResourceStore, resourceOwner } from "./checkout-resource-store.ts";
 import { archiveCleanupFiles, assertCleanupArchive } from "./cleanup-archive.ts";
@@ -12,7 +11,7 @@ import {
 } from "./cleanup-retained-head.ts";
 import { requireSafeStaleRegistration } from "./cleanup-stale-registration.ts";
 import { errorMessage, MonkeError, ThrownValueSchema } from "./errors.ts";
-import { describeSessionBranchMismatch } from "./git.ts";
+import { describeSessionBranchMismatch, removeWorktree } from "./git.ts";
 import { createLogger } from "./logger.ts";
 import { containsPath, samePath } from "./path-identity.ts";
 import { releaseCheckoutResources } from "./resource-lifecycle.ts";
@@ -686,16 +685,12 @@ function preflightSession(
 
   const sessionChecks = [
     () => {
-      assertSessionIdentity(home, state);
+      if (!existsSync(getSessionStateFilePath(home, state.rootSourceRoot, state.session))) {
+        throw new MonkeError(`Session state disappeared for ${state.session}`);
+      }
     },
     () => {
       assertCanonicalSourceCheckout(runtime, state.rootSourceRoot);
-    },
-    () => {
-      assertUniqueSessionRecords(state);
-    },
-    () => {
-      assertSessionMaterializationOrder(state);
     },
     () => {
       assertNoOtherStateOwnsSessionRepos(state, allStates);
@@ -802,66 +797,4 @@ function warnSessionBranchMismatch(
 
 function formatWorktreeBranch(branch: string | null) {
   return branch ?? "detached";
-}
-
-export function assertSessionIdentity(
-  home: string,
-  state: SessionState,
-  expected: { rootSourceRoot: string; session: string } = state
-) {
-  if (
-    !samePath(state.rootSourceRoot, expected.rootSourceRoot) ||
-    state.session !== expected.session ||
-    !existsSync(getSessionStateFilePath(home, state.rootSourceRoot, state.session))
-  ) {
-    throw new MonkeError(`Session state identity is inconsistent for ${expected.session}`);
-  }
-}
-
-function assertSessionMaterializationOrder(state: SessionState) {
-  const rootIndex = state.repos.findIndex((repo) =>
-    samePath(repo.sourceRoot, state.rootSourceRoot)
-  );
-
-  if (rootIndex !== -1 && rootIndex !== state.repos.length - 1) {
-    throw new MonkeError(
-      `Session state records Root repo ${state.rootSourceRoot} before its dependencies`
-    );
-  }
-}
-
-function assertUniqueSessionRecords(state: SessionState) {
-  const sourceRoots = new Set<string>();
-  const worktreePaths = new Set<string>();
-
-  for (const repo of state.repos) {
-    const sourceRoot = path.normalize(repo.sourceRoot);
-    const worktreePath = path.normalize(repo.worktreePath);
-
-    if (sourceRoots.has(sourceRoot)) {
-      throw new MonkeError(
-        `Session state records Source checkout ${repo.sourceRoot} more than once`
-      );
-    }
-
-    if (worktreePaths.has(worktreePath)) {
-      throw new MonkeError(
-        `Session state records worktree path ${repo.worktreePath} more than once`
-      );
-    }
-
-    sourceRoots.add(sourceRoot);
-    worktreePaths.add(worktreePath);
-  }
-}
-
-function removeWorktree(
-  runtime: Runtime,
-  sourceRoot: string,
-  worktreePath: string,
-  options: { force: boolean }
-) {
-  runtime.exec("git", ["worktree", "remove", ...(options.force ? ["--force"] : []), worktreePath], {
-    cwd: sourceRoot
-  });
 }

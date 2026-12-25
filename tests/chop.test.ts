@@ -21,7 +21,8 @@ import {
   makeTempDir,
   runMonke,
   runMonkeCapturingFailure,
-  write
+  write,
+  writeExecutable
 } from "./helpers.ts";
 
 function createFailingCleanupSessionFixture(prefix: string) {
@@ -973,6 +974,26 @@ external:
     expect(result.stdout).toBe("");
     expect(result.stderr).not.toContain("removed worktree");
     expect(existsSync(fixture.statePath)).toBe(true);
+  });
+
+  it("keeps the worktree when the Session state disappears during the T3 Code check", () => {
+    const fixture = createFailingCleanupSessionFixture("chop-state-disappears");
+    const binDirectory = path.join(fixture.sandbox, "bin");
+    writeExecutable(
+      path.join(binDirectory, "t3"),
+      `#!/bin/sh\nmv "${fixture.statePath}" "${fixture.statePath}.moved"\necho "[]"\n`
+    );
+
+    const result = runMonkeCapturingFailure({
+      args: ["chop"],
+      binDirectory,
+      cwd: fixture.worktree,
+      monkeHome: fixture.home
+    });
+
+    expect(result.error?.message).toContain("Session state disappeared for retry");
+    expect(result.error?.message).not.toContain("Cleanup command failed");
+    expect(existsSync(fixture.worktree)).toBe(true);
   });
 
   it("rejects ownership recorded by another Session for explicit Session Chop", () => {

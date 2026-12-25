@@ -90,15 +90,6 @@ export function matchWorktreeContainers(
   allContainers: readonly WorktreeContainer[],
   worktreePath: string
 ): WorktreeContainerInspection {
-  if (allContainers.length === 0) {
-    return {
-      matched: [],
-      missingDirMatches: [],
-      sharedProjects: new Map(),
-      stale: !existsSync(worktreePath)
-    };
-  }
-
   if (!existsSync(worktreePath)) {
     const canonicalTarget = resolvePhysicalPath(worktreePath);
 

@@ -267,7 +267,10 @@ export function findSessionOwner(
   return owners[0] ?? null;
 }
 
-/** Refuse a worktree that Session state records under another path to the same directory. */
+/**
+ * Refuse a worktree whose directory Session state records under another path, or under this path
+ * for another Source checkout.
+ */
 export function assertNoSessionRecordsDirectory(home: string, worktreePath: string) {
   for (const state of listSessionStatesRelevantToWorktrees(home, [worktreePath])) {
     const recorded = state.repos.find((repo) => recordsWorktree(repo.worktreePath, worktreePath));

@@ -10,6 +10,7 @@ import type { CleanupDecision, CleanupEvidenceCache } from "./cleanup-eligibilit
 import { assertRetainedHead, preserveDetachedHead } from "./cleanup-retained-head.ts";
 import { inspectStaleRegistration } from "./cleanup-stale-registration.ts";
 import { errorMessage, MonkeError, ThrownValueSchema } from "./errors.ts";
+import { removeWorktree } from "./git.ts";
 import { containsPath, samePath, worktreePathsOverlap } from "./path-identity.ts";
 import type { OperationLock } from "./runtime.ts";
 import type { UnownedWorktree } from "./session-cleanup-eligibility.ts";
@@ -180,16 +181,9 @@ export async function cleanupOrdinaryWorktrees(
         assertRetainedHead(runtime, worktree.sourceRoot, worktree.worktreePath, evidence.head);
       }
 
-      runtime.exec(
-        "git",
-        [
-          "worktree",
-          "remove",
-          ...(checked.forceGitRemoval ? ["--force"] : []),
-          worktree.worktreePath
-        ],
-        { cwd: worktree.sourceRoot }
-      );
+      removeWorktree(runtime, worktree.sourceRoot, worktree.worktreePath, {
+        force: checked.forceGitRemoval
+      });
 
       if (containsPath(worktree.worktreePath, runtime.cwd)) {
         requestShellDirectoryAfterRemoval(runtime, worktree.sourceRoot);
@@ -384,7 +378,5 @@ function removeStaleRegistration(
   }
 
   beforeRemove();
-  runtime.exec("git", ["worktree", "remove", worktree.worktreePath], {
-    cwd: worktree.sourceRoot
-  });
+  removeWorktree(runtime, worktree.sourceRoot, worktree.worktreePath, { force: false });
 }
