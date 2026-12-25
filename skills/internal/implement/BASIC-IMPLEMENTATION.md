@@ -17,5 +17,9 @@ Round 1. Run `$code-review <review base> <Work target>` (omitting the target
 when absent) directly from the implementation agent, giving reviewers the
 absolute checkout path.
 
+While reviewers work, wait for them. Once no loop-worthy finding is open, run the
+slow checks the Work target asks for (a full browser suite, a benchmark) once, on
+the final `HEAD`. A review fix would discard an earlier run.
+
 Return the [Review handoff](../../references/internal/REVIEW_FIXES.md#review-handoff)
 fields, a concise verification summary, and any remaining integration work.
