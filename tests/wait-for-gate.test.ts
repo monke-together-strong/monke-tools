@@ -153,6 +153,11 @@ describe("mt prs wait-for-gate on a Railway service", () => {
           status("pending", "Railway is deploying the service")
         ]
       ]
+    },
+    {
+      expected: { detail: `${context}: Deploy failed`, status: "failed" },
+      name: "omits the link when the status has no URL",
+      responses: [[{ ...status("failure", "Deploy failed"), target_url: null }]]
     }
   ])("$name", async ({ expected, responses }) => {
     await expect(waitForGate(gate, { status: responses })).resolves.toMatchObject(result(expected));
