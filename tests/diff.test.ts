@@ -553,7 +553,7 @@ describe("Diff", () => {
       setRef("refs/heads/feature", commit("feature", [main]));
       installGitShim(binDirectory, {
         afterCommand: {
-          args: "merge-base --all refs/heads/main HEAD",
+          args: "merge-base --all --end-of-options refs/heads/main HEAD",
           occurrence: 1,
           script: `git update-ref refs/heads/feature ${rebased}`
         }
@@ -1251,14 +1251,6 @@ describe("Diff", () => {
     git(repoRoot, ["branch", "racy"]);
     git(repoRoot, ["worktree", "add", racyWorktree, "racy"]);
     installFakeCodiff(binDirectory);
-    installGitShim(binDirectory, {
-      afterCommand: {
-        args: "rev-parse --verify --quiet --end-of-options refs/heads/racy^{commit}",
-        cwd: sessionWorktree,
-        script: `"$MONKE_TEST_REAL_GIT" -C "${repoRoot}" worktree remove --force "${racyWorktree}"
-"$MONKE_TEST_REAL_GIT" -C "${repoRoot}" branch -D racy`
-      }
-    });
     const prompts: SelectPrompt[] = [];
 
     const result = await runMonkeAsync({
@@ -1267,6 +1259,11 @@ describe("Diff", () => {
       cwd: sessionWorktree,
       monkeHome: home,
       onSelect(value) {
+        if (prompts.length === 0) {
+          const unrelated = git(repoRoot, ["commit-tree", "HEAD^{tree}", "-m", "unrelated"]);
+          git(repoRoot, ["update-ref", "refs/heads/racy", unrelated]);
+        }
+
         prompts.push(value);
       },
       selectValues: [`worktree:${racyWorktree}`, "local"]

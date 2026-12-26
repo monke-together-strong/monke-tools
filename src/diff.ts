@@ -190,15 +190,8 @@ function resolveExplicitComparison(
 
   if (options.branch !== undefined) {
     validateRevision(runtime, context, options.branch);
-    const plan = planBranchComparison(runtime, context, options.branch);
 
-    if (!plan) {
-      throw new MonkeError(
-        `Diff branch ${options.branch} has no merge base with HEAD. Choose a branch with shared history or pass a direct commit range (base..head).`
-      );
-    }
-
-    return plan;
+    return requireBranchComparison(runtime, context, options.branch);
   }
 
   const targets = options.targets ?? [];
@@ -236,11 +229,21 @@ function resolveExplicitComparison(
     branchExists(runtime, worktreePath, target) ||
     refExists(runtime, worktreePath, `refs/remotes/${target}`);
 
-  return resolveExplicitComparison(
-    runtime,
-    context,
-    branch ? { branch: target } : { commit: target }
-  );
+  return branch
+    ? requireBranchComparison(runtime, context, target)
+    : { kind: "commit", ref: target, worktreePath };
+}
+
+function requireBranchComparison(runtime: Runtime, context: RepoContext, ref: string) {
+  const plan = planBranchComparison(runtime, context, ref);
+
+  if (!plan) {
+    throw new MonkeError(
+      `Diff branch ${ref} has no merge base with HEAD. Choose a branch with shared history or pass a direct commit range (base..head).`
+    );
+  }
+
+  return plan;
 }
 
 function validateProviderTarget(

@@ -135,6 +135,35 @@ describe("Desktop Diff", () => {
     }
   );
 
+  it.each([["--branch", "missing"], ["missing"]])(
+    "reports a missing revision for %s",
+    async (...args) => {
+      const { binDirectory, home, log, repo } = fixture();
+      await expect(
+        runMonkeAsync({ args: ["diff", ...args], binDirectory, cwd: repo, monkeHome: home })
+      ).rejects.toThrow("Cannot resolve Diff revision missing to a commit");
+      expect(existsSync(log)).toBe(false);
+    }
+  );
+
+  it("reviews a bare commit but rejects a branch pointing to that unrelated history", async () => {
+    const { binDirectory, home, log, repo } = fixture();
+    const commit = git(repo, ["commit-tree", "HEAD^{tree}", "-m", "unrelated"]);
+    git(repo, ["branch", "unrelated", commit]);
+    const options = { binDirectory, cwd: repo, monkeHome: home };
+
+    await expect(
+      runMonkeAsync({ ...options, args: ["diff", "--branch", "unrelated"] })
+    ).rejects.toThrow("Diff branch unrelated has no merge base with HEAD");
+    await expect(runMonkeAsync({ ...options, args: ["diff", "unrelated"] })).rejects.toThrow(
+      "Diff branch unrelated has no merge base with HEAD"
+    );
+    expect(existsSync(log)).toBe(false);
+
+    await runMonkeAsync({ ...options, args: ["diff", commit] });
+    expect(readFileSync(log, "utf-8")).toBe(`--commit\n${commit}\n${repo}\n`);
+  });
+
   it("rejects older launchers before forwarding a provider URL", async () => {
     const { binDirectory, home, log, repo } = fixture();
     installFakeCodiff(binDirectory, { version: "codiff v1.13.9" });
