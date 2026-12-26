@@ -22,6 +22,7 @@ import {
 } from "../src/session-state-store.ts";
 import { SessionStateSchema } from "../src/state-schema.ts";
 import {
+  assignedPort,
   createRepo,
   git,
   installCodexUrlOpenShim,
@@ -67,20 +68,23 @@ describe("single-repo sessions", () => {
     });
 
     const worktreeRoot = path.join(home, "worktrees", "root", "banana");
+    const sessionState = readSingleYamlFile(path.join(home, "sessions"), SessionStateSchema);
+    const apiPort = assignedPort(sessionState, repoRoot, "API_PORT");
+    const dbPort = assignedPort(sessionState, repoRoot, "DB_PORT");
+    expect(apiPort).not.toBe(dbPort);
     expect(result.stdout).toBe(`${worktreeRoot}\n`);
     expect(result.stderr).toBe(
       `Spawned or updated Session banana\nSwitch to ${worktreeRoot}\nTo enable automatic switching in Bash or Zsh, run mt shell install and restart your shell.\n`
     );
     expect(read(worktreeRoot, ".env.shared")).toBe("ROOT_ONLY=true\n");
     expect(read(worktreeRoot, "apps/api/.env.local")).toBe(
-      "PORT=10000\nDATABASE_URL=postgres://localhost:10001/app\nOTHER=keep\n"
+      `PORT=${apiPort}\nDATABASE_URL=postgres://localhost:${dbPort}/app\nOTHER=keep\n`
     );
     expect(read(repoRoot, "apps/api/.env.local")).toBe(
       "PORT=3000\nDATABASE_URL=postgres://localhost:5432/app\nOTHER=keep\n"
     );
-    expect(read(worktreeRoot, ".env")).toBe("API_PORT=10000\nDB_PORT=10001\n");
+    expect(read(worktreeRoot, ".env")).toBe(`API_PORT=${apiPort}\nDB_PORT=${dbPort}\n`);
 
-    const sessionState = readSingleYamlFile(path.join(home, "sessions"), SessionStateSchema);
     expect(sessionState.repos).toHaveLength(1);
     expect(sessionState.repos[0]?.sourceRoot).toBe(repoRoot);
     expect(sessionState.repos[0]?.worktreePath).toBe(worktreeRoot);
@@ -148,9 +152,16 @@ describe("single-repo sessions", () => {
     });
 
     const worktreeRoot = getExpectedWorktreePath(home, repoRoot, "root-app");
+
+    const webPort = assignedPort(
+      loadSessionState(home, repoRoot, "root-app"),
+      repoRoot,
+      "WEB_PORT"
+    );
+
     expect(result.stdout).toBe(`${worktreeRoot}\n`);
-    expect(read(worktreeRoot, ".env")).toBe("PORT=10000\nOTHER=keep\nWEB_PORT=10000\n");
-    expect(read(worktreeRoot, "api/.env")).toBe("API_URL=http://localhost:10000\n");
+    expect(read(worktreeRoot, ".env")).toBe(`PORT=${webPort}\nOTHER=keep\nWEB_PORT=${webPort}\n`);
+    expect(read(worktreeRoot, "api/.env")).toBe(`API_URL=http://localhost:${webPort}\n`);
     expect(read(repoRoot, ".env")).toBe("PORT=3000\nOTHER=keep\n");
   });
 
@@ -560,13 +571,15 @@ describe("single-repo sessions", () => {
     });
 
     const worktreeRoot = getExpectedWorktreePath(home, repoRoot, "fresh");
+    const apiPort = assignedApiPort(home, repoRoot, "fresh");
+    expect(apiPort).not.toBe(10_000);
     expect(read(worktreeRoot, ".env.demo")).toBe("DEMO=true\n");
     expect(read(worktreeRoot, "apps/api/.env.local")).toBe(
-      "PORT=10001\nAPI_URL=http://localhost:10001\nDEFAULT_ONLY=1\n"
+      `PORT=${apiPort}\nAPI_URL=http://localhost:${apiPort}\nDEFAULT_ONLY=1\n`
     );
     expect(read(worktreeRoot, "apps/api/.env.demo")).toBe("API_DEMO=true\n");
     expect(existsSync(path.join(worktreeRoot, ".envrc"))).toBe(false);
-    expect(read(worktreeRoot, ".env")).toBe("API_PORT=10001\n");
+    expect(read(worktreeRoot, ".env")).toBe(`API_PORT=${apiPort}\n`);
     expect(read(repoRoot, "apps/api/.env.local")).toBe(
       "PORT=10000\nAPI_URL=https://staging.example.com\nLOCAL_ONLY=1\n"
     );
@@ -607,8 +620,10 @@ describe("single-repo sessions", () => {
       const worktreeRoot = getExpectedWorktreePath(home, repoRoot, "fresh");
 
       runMonke({ args, cwd: from === "source" ? repoRoot : worktreeRoot, monkeHome: home });
+      const apiPort = assignedApiPort(home, repoRoot, "fresh");
+      expect(apiPort).not.toBe(10_000);
 
-      expect(read(worktreeRoot, "apps/api/.env.local")).toBe("PORT=10001\nDEFAULT_ONLY=1\n");
+      expect(read(worktreeRoot, "apps/api/.env.local")).toBe(`PORT=${apiPort}\nDEFAULT_ONLY=1\n`);
     }
   );
 
@@ -649,12 +664,15 @@ describe("single-repo sessions", () => {
     });
 
     const worktreeRoot = getExpectedWorktreePath(home, repoRoot, "remote-default");
-    expect(read(worktreeRoot, "apps/api/.env.local")).toBe("PORT=10000\nORIGIN_MAIN=1\n");
+    const apiPort = assignedApiPort(home, repoRoot, "remote-default");
+    expect(read(worktreeRoot, "apps/api/.env.local")).toBe(`PORT=${apiPort}\nORIGIN_MAIN=1\n`);
 
     git(repoRoot, ["remote", "set-url", "origin", path.join(sandbox, "missing-origin.git")]);
     runMonke({ args: ["spawn", "local-default", "-m"], cwd: repoRoot, monkeHome: home });
     const fallback = getExpectedWorktreePath(home, repoRoot, "local-default");
-    expect(read(fallback, "apps/api/.env.local")).toBe("PORT=10001\nLOCAL_MAIN=1\n");
+    const localPort = assignedApiPort(home, repoRoot, "local-default");
+    expect(localPort).not.toBe(apiPort);
+    expect(read(fallback, "apps/api/.env.local")).toBe(`PORT=${localPort}\nLOCAL_MAIN=1\n`);
   });
 
   it("prunes deleted origin main before choosing origin master for spawn -m", () => {
@@ -699,7 +717,8 @@ describe("single-repo sessions", () => {
     });
 
     const worktreeRoot = getExpectedWorktreePath(home, repoRoot, "remote-master");
-    expect(read(worktreeRoot, "apps/api/.env.local")).toBe("PORT=10000\nORIGIN_MASTER=1\n");
+    const apiPort = assignedApiPort(home, repoRoot, "remote-master");
+    expect(read(worktreeRoot, "apps/api/.env.local")).toBe(`PORT=${apiPort}\nORIGIN_MASTER=1\n`);
   });
 
   it("starts spawn --from an origin-only branch or unfetched tag without carrying edits", () => {
@@ -849,8 +868,8 @@ describe("single-repo sessions", () => {
       cwd: repoRoot,
       monkeHome: home
     });
-
-    expect(read(worktreeRoot, "apps/api/.env.local")).toBe("PORT=10000\n");
+    const apiPort = assignedApiPort(home, repoRoot, "retryable");
+    expect(read(worktreeRoot, "apps/api/.env.local")).toBe(`PORT=${apiPort}\n`);
   });
 
   it("does not let Spawn reuse a materialized Root repo whose Session worktree is missing", () => {
@@ -1230,7 +1249,8 @@ apps: {}
     });
 
     const worktreeRoot = getExpectedWorktreePath(home, repoRoot, "local-config");
-    expect(read(worktreeRoot, ".env")).toBe("API_PORT=10000\n");
+    const apiPort = assignedApiPort(home, repoRoot, "local-config");
+    expect(read(worktreeRoot, ".env")).toBe(`API_PORT=${apiPort}\n`);
     expect(read(worktreeRoot, "monke.yml")).toBe(config);
   });
 
@@ -1282,9 +1302,10 @@ apps:
     });
 
     const worktreeRoot = getExpectedWorktreePath(home, repoRoot, "banana");
-    expect(read(worktreeRoot, "apps/api/.env.local")).toBe("PORT=10000\nOTHER=keep\n");
+    const apiPort = assignedApiPort(home, repoRoot, "banana");
+    expect(read(worktreeRoot, "apps/api/.env.local")).toBe(`PORT=${apiPort}\nOTHER=keep\n`);
     expect(read(worktreeRoot, ".env")).toBe(
-      "API_PORT=10000\nDISCORD_CHANNEL=mt-ada-banana\nSTATIC_HANDLE=fixed-banana\n"
+      `API_PORT=${apiPort}\nDISCORD_CHANNEL=mt-ada-banana\nSTATIC_HANDLE=fixed-banana\n`
     );
 
     const resources = new CheckoutResourceStore(home);
@@ -1318,7 +1339,7 @@ apps:
       monkeHome: home
     });
 
-    expect(read(worktreeRoot, ".env")).toBe("API_PORT=10000\nDISCORD_CHANNEL=mt-ada-banana\n");
+    expect(read(worktreeRoot, ".env")).toBe(`API_PORT=${apiPort}\nDISCORD_CHANNEL=mt-ada-banana\n`);
 
     expect(resources.get(owner).resourceValues).toStrictEqual([
       { env: "DISCORD_CHANNEL", value: "mt-ada-banana" }
@@ -1375,7 +1396,7 @@ apps:
 
     const repoRoot = createRepo(path.join(sandbox, "root"), {
       "apps/api/.env.local": "PORT=3000\nDATABASE_URL=postgres://localhost:5432/app\n",
-      "monke.yml": `bootstrapCommand: grep -q 'PORT=10000' apps/api/.env.local && grep -q 'DB_PORT=10001' .env && pwd >> bootstrap-runs
+      "monke.yml": `bootstrapCommand: pwd >> bootstrap-runs && cat apps/api/.env.local .env >> bootstrap-env
 apps:
   api:
     path: apps/api
@@ -1396,6 +1417,10 @@ apps:
     });
 
     const worktreeRoot = getExpectedWorktreePath(home, repoRoot, "banana");
+    const state = loadSessionState(home, repoRoot, "banana");
+    const apiPort = assignedPort(state, repoRoot, "API_PORT");
+    const dbPort = assignedPort(state, repoRoot, "DB_PORT");
+    expect(apiPort).not.toBe(dbPort);
     expect(() => runMonke({ args: ["materialize"], cwd: repoRoot, monkeHome: home })).toThrow(
       /must run inside a Session or Ordinary worktree/u
     );
@@ -1404,8 +1429,10 @@ apps:
       /Session "banana" to match current branch "wrong"/u
     );
     git(worktreeRoot, ["switch", "banana"]);
-    expect(read(worktreeRoot, ".env")).toBe("API_PORT=10000\nDB_PORT=10001\n");
+    expect(read(worktreeRoot, ".env")).toBe(`API_PORT=${apiPort}\nDB_PORT=${dbPort}\n`);
     expect(read(worktreeRoot, "bootstrap-runs")).toBe(`${worktreeRoot}\n`);
+    const bootstrapEnv = `PORT=${apiPort}\nDATABASE_URL=postgres://localhost:${dbPort}/app\nAPI_PORT=${apiPort}\nDB_PORT=${dbPort}\n`;
+    expect(read(worktreeRoot, "bootstrap-env")).toBe(bootstrapEnv);
     expect(
       readSingleYamlFile(path.join(home, "sessions"), SessionStateSchema).generation
     ).toStrictEqual({
@@ -1413,6 +1440,12 @@ apps:
       status: "complete"
     });
 
+    write(
+      worktreeRoot,
+      "apps/api/.env.local",
+      "PORT=3000\nDATABASE_URL=postgres://localhost:5432/app\n"
+    );
+    write(worktreeRoot, ".env", "");
     runMonke({
       args: ["materialize"],
       binDirectory,
@@ -1427,7 +1460,8 @@ apps:
       number: 2,
       status: "complete"
     });
-    expect(read(worktreeRoot, ".env")).toBe("API_PORT=10000\nDB_PORT=10001\n");
+    expect(read(worktreeRoot, ".env")).toBe(`API_PORT=${apiPort}\nDB_PORT=${dbPort}\n`);
+    expect(read(worktreeRoot, "bootstrap-env")).toBe(bootstrapEnv.repeat(2));
     const shellArgs = readFileSync(shLogPath, "utf-8").trim().split("\n");
     expect(shellArgs.filter((arg) => arg === "-c")).toHaveLength(2);
     expect(shellArgs).not.toContain("-lc");
@@ -1681,8 +1715,9 @@ apps:
     });
 
     const worktreeRoot = getExpectedWorktreePath(home, repoRoot, "fresh-seeds");
-    expect(read(worktreeRoot, "apps/api/.env.local")).toBe("PORT=10000\n");
-    expect(read(worktreeRoot, ".env")).toBe("API_PORT=10000\n");
+    const apiPort = assignedApiPort(home, repoRoot, "fresh-seeds");
+    expect(read(worktreeRoot, "apps/api/.env.local")).toBe(`PORT=${apiPort}\n`);
+    expect(read(worktreeRoot, ".env")).toBe(`API_PORT=${apiPort}\n`);
     expect(read(worktreeRoot, "seed-data/fixture.txt")).toBe("fixture\n");
     expect(read(worktreeRoot, "local-settings.txt")).toBe("checkout settings\n");
     expect(read(worktreeRoot, "tracked.txt")).toBe("committed\n");
@@ -1728,6 +1763,7 @@ apps:
     });
 
     const worktreeRoot = getExpectedWorktreePath(home, repoRoot, "respawned");
+    const apiPort = assignedApiPort(home, repoRoot, "respawned");
     git(repoRoot, ["worktree", "remove", "--force", worktreeRoot]);
 
     await spawnSessionLocked({
@@ -1738,11 +1774,15 @@ apps:
       spawnOptions: { mode: "session-branch" }
     });
 
-    expect(read(worktreeRoot, "apps/api/.env.local")).toBe("PORT=10000\n");
-    expect(read(worktreeRoot, ".env")).toBe("API_PORT=10000\n");
+    expect(read(worktreeRoot, "apps/api/.env.local")).toBe(`PORT=${apiPort}\n`);
+    expect(read(worktreeRoot, ".env")).toBe(`API_PORT=${apiPort}\n`);
     expect(read(worktreeRoot, "seed-data/fixture.txt")).toBe("fixture\n");
   });
 });
+
+function assignedApiPort(home: string, repoRoot: string, session: string) {
+  return assignedPort(loadSessionState(home, repoRoot, session), repoRoot, "API_PORT");
+}
 
 function interruptDirtyCarryAfterWorktreeCreation(options: { configless?: boolean; name: string }) {
   const sandbox = makeTempDir(options.name);
