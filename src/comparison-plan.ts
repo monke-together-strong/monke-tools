@@ -66,10 +66,7 @@ export function planBranchComparison(
   context: RepoContext,
   baseRef: string
 ): BranchComparisonPlan | undefined {
-  if (
-    resolveCommit(runtime, context.worktreeRoot, baseRef) === undefined ||
-    resolveMergeBases(runtime, context, baseRef) === undefined
-  ) {
+  if (resolveMergeBases(runtime, context, baseRef) === undefined) {
     return;
   }
 
@@ -237,7 +234,7 @@ export function hasWorkingTreeChanges(runtime: Runtime, worktreePath: string) {
 }
 
 function resolveMergeBases(runtime: Runtime, context: RepoContext, baseRef: string) {
-  const result = runtime.exec("git", ["merge-base", "--all", baseRef, "HEAD"], {
+  const result = runtime.exec("git", ["merge-base", "--all", "--end-of-options", baseRef, "HEAD"], {
     allowFailure: true,
     cwd: context.worktreeRoot
   });
