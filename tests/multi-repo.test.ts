@@ -2,7 +2,6 @@ import { chmodSync, existsSync, mkdirSync, rmSync, symlinkSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { assert } from "@sindresorhus/is";
 import { describe, expect, it } from "vite-plus/test";
 
 import { CheckoutResourceStore, resourceOwner } from "../src/checkout-resource-store.ts";
@@ -14,8 +13,8 @@ import {
   saveSessionState
 } from "../src/session-state-store.ts";
 import { SessionStateSchema } from "../src/state-schema.ts";
-import type { SessionState } from "../src/types.ts";
 import {
+  assignedPort,
   createRepo,
   git,
   installCodexUrlOpenShim,
@@ -39,17 +38,6 @@ function makeRepoTempDir(prefix: string) {
   const testTempRoot = path.join(projectRoot, "tmp", "tests");
 
   return makeTempDir(prefix, { parentDir: testTempRoot });
-}
-
-// The real allocator skips occupied host ports, so propagation checks use persisted assignments.
-function assignedPort(state: SessionState, sourceRoot: string, portKey: string) {
-  const value = state.repos
-    .find((repo) => repo.sourceRoot === sourceRoot)
-    ?.assignedPorts.find((port) => port.key === portKey)?.value;
-
-  assert.number(value, `Missing assigned port ${portKey} for ${sourceRoot}`);
-
-  return value;
 }
 
 describe("multi-repo sessions", () => {
