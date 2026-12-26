@@ -1,7 +1,7 @@
 import { existsSync, rmSync } from "node:fs";
 import path from "node:path";
 
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, inject, it } from "vite-plus/test";
 
 import { CheckoutResourceStore, resourceOwner } from "../src/checkout-resource-store.ts";
 import { createRepo, makeTempDir, read, runMonke, spawnMonkeWorker, write } from "./helpers.ts";
@@ -273,7 +273,7 @@ describe("checkout resources", () => {
       const child = Bun.spawn(
         [
           process.execPath,
-          new URL("run-monke-worker.ts", import.meta.url).pathname,
+          inject("monkeWorkerPath"),
           "resources",
           "exec",
           "--",

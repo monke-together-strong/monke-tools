@@ -38,19 +38,31 @@ export default async function setup(project: TestProject) {
 
 async function buildWorker(outputDirectory: string) {
   const result = await Bun.build({
+    bytecode: true,
+    bytecodeDepth: 1,
     entrypoints: [workerSourcePath],
+    format: "cjs",
+    optimize: { bytecode: false },
     outdir: outputDirectory,
     plugins: [preserveModuleLocations],
     target: "bun"
   });
 
-  const [output] = result.outputs;
+  const output = result.outputs.find((artifact) => artifact.kind === "entry-point");
 
   if (!result.success || output === undefined) {
     throw new AggregateError(result.logs, "Could not bundle the mt test worker");
   }
 
-  return output.path;
+  // Bun emits standalone bytecode files only for CommonJS. Await the worker from ESM so
+  // an unsettled CLI promise still fails the process instead of silently exiting successfully.
+  const entry = path.join(outputDirectory, "worker.mjs");
+  await Bun.write(
+    entry,
+    `import { completion } from "./${path.basename(output.path)}";\nawait completion;\n`
+  );
+
+  return entry;
 }
 
 /**
