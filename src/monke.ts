@@ -23,11 +23,12 @@ import {
   loadToolInstall
 } from "./install-manifest.ts";
 import { createLogger } from "./logger.ts";
-import { samePath } from "./path-identity.ts";
+import { MaterializationLock } from "./materialization-lock.ts";
+import { physicalPathsOverlap, samePath } from "./path-identity.ts";
 import { reconcileProjectSkills } from "./project-skills.ts";
 import { createInitialRepoLifecycleState, materializeRepo } from "./repo-materialization.ts";
 import { runCheckoutSetup } from "./resource-lifecycle.ts";
-import { getMonkeHome, withGlobalLockAsync } from "./runtime.ts";
+import { getMonkeHome, isCheckoutMaterializing } from "./runtime.ts";
 import { formatFailureReceipt, runSessionMaterialization } from "./session-materialization.ts";
 import type { SessionMaterializationNode } from "./session-materialization.ts";
 import { assertSessionWorktreeClaim } from "./session-safety.ts";
@@ -76,6 +77,7 @@ export interface SpawnRunOptions {
 
 interface RepoLifecycleNodeContext {
   home: string;
+  lock: MaterializationLock;
   retryCommand: string;
   rootSourceRoot: string;
   runtime: Runtime;
@@ -98,8 +100,8 @@ interface ConfiguredSpawn {
 }
 
 /**
- * Create or update a Session, running Worktree preparation and Repo materialization under the
- * global lock.
+ * Create or update a Session. Bootstrap commands run outside the global lock; every other step of
+ * Worktree preparation and Repo materialization holds it.
  */
 export async function runSpawn(
   runtime: Runtime,
@@ -114,9 +116,10 @@ export async function runSpawn(
   const home = getMonkeHome(runtime);
   const context = resolveRepoContext(runtime, runtime.cwd, null);
 
-  const rootWorktreePath = await withGlobalLockAsync(home, () =>
+  const rootWorktreePath = await MaterializationLock.use(runtime, home, "patient", (lock) =>
     spawnSessionLocked({
       home,
+      lock,
       rootCheckoutRoot: context.worktreeRoot,
       rootSourceRoot: context.sourceRoot,
       runtime,
@@ -133,9 +136,10 @@ export async function runSpawn(
   }
 }
 
-/** Create or update a Session while the caller holds the Monke global lock. */
+/** Create or update a Session. The global lock is released while bootstrap commands run. */
 export async function spawnSessionLocked(request: {
   home: string;
+  lock: MaterializationLock;
   rootCheckoutRoot?: string;
   rootSourceRoot: string;
   runtime: Runtime;
@@ -155,7 +159,8 @@ export async function spawnSessionLocked(request: {
   );
 
   await runSessionMaterialization({
-    nodes: createSpawnMaterializationNodes(execution),
+    lock: request.lock,
+    nodes: createSpawnMaterializationNodes(execution, request.lock),
     retryCommand: formatSpawnRetryCommand(execution.session, execution.sourcePlan),
     rootSourceRoot: execution.rootSourceRoot,
     state: execution.sessionState,
@@ -177,6 +182,7 @@ async function prepareSpawn(
   const retainedState = store.get(rootSourceRoot, session);
   const sourcePlan = resolveSpawnSourcePlan(retainedState, session, spawnOptions);
   assertSpawnRequest(runtime, rootSourceRoot, session, sourcePlan);
+  assertStartIsSettled(store, rootSourceRoot, rootCheckoutRoot, sourcePlan);
   const rootWorktreePath = getSessionWorktreePath(home, rootSourceRoot, session, retainedState);
 
   const getStartRef = createStartRefResolver(runtime, rootSourceRoot, {
@@ -260,7 +266,7 @@ async function prepareSpawn(
   } satisfies ConfiguredSpawn;
 }
 
-function createSpawnMaterializationNodes(execution: ConfiguredSpawn) {
+function createSpawnMaterializationNodes(execution: ConfiguredSpawn, lock: MaterializationLock) {
   const { sourcePlan } = execution;
 
   return execution.reposInOrder.map((repoConfig) => {
@@ -293,6 +299,7 @@ function createSpawnMaterializationNodes(execution: ConfiguredSpawn) {
     return createRepoLifecycleNode({
       context: {
         home: execution.home,
+        lock,
         retryCommand: formatSpawnRetryCommand(execution.session, sourcePlan),
         rootSourceRoot: execution.rootSourceRoot,
         runtime: execution.runtime,
@@ -331,6 +338,7 @@ function createRepoLifecycleNode(options: {
       return await materializeRepo({
         dependencyState: repoState,
         existingState,
+        lock: context.lock,
         persistRepoState: checkpoint,
         repoConfig,
         retryCommand: context.retryCommand,
@@ -371,6 +379,44 @@ function assertSpawnRequest(
     throw new MonkeError(
       `Session branch "${session}" does not exist for ${rootSourceRoot}; cannot spawn from it`
     );
+  }
+}
+
+/**
+ * A bootstrap command can commit, switch, or edit its checkout until it finishes. Refuse to start
+ * from that checkout or its branch. Do not wait: the bootstrap command itself can run this Spawn.
+ */
+function assertStartIsSettled(
+  store: SessionStateStore,
+  rootSourceRoot: string,
+  checkoutRoot: string,
+  sourcePlan: SpawnSourcePlan
+) {
+  const from =
+    sourcePlan.mode === "default-branch" && sourcePlan.attempt === "fresh"
+      ? sourcePlan.from
+      : undefined;
+
+  if (sourcePlan.mode !== "current-head" && from === undefined) {
+    return;
+  }
+
+  // `topic~2` and `topic^{commit}` still start from the branch.
+  const branch = from?.replace(/(?:[~^:]|@\{).*$/su, "").replace(/^(?:refs\/)?heads\//u, "");
+
+  for (const state of store.list()) {
+    const unsettled = state.repos.find(
+      (repo) =>
+        isCheckoutMaterializing(store.home, repo.worktreePath) &&
+        (physicalPathsOverlap(repo.worktreePath, checkoutRoot) ||
+          (branch === state.session && samePath(repo.sourceRoot, rootSourceRoot)))
+    );
+
+    if (unsettled) {
+      throw new MonkeError(
+        `Session ${state.session} is still being materialized, so ${unsettled.worktreePath} can hold temporary commits or edits. Wait for it to finish, then retry.`
+      );
+    }
   }
 }
 
@@ -839,7 +885,7 @@ export async function runMaterialize(runtime: Runtime) {
   const home = getMonkeHome(runtime);
   let session = "";
 
-  await withGlobalLockAsync(home, async () => {
+  await MaterializationLock.use(runtime, home, "patient", async (lock) => {
     const request = resolveMaterializeRequest(runtime, home);
     ({ session } = request);
     const store = new SessionStateStore(home);
@@ -853,7 +899,8 @@ export async function runMaterialize(runtime: Runtime) {
     }
 
     await runSessionMaterialization({
-      nodes: createMaterializeNodes(execution),
+      lock,
+      nodes: createMaterializeNodes(execution, lock),
       retryCommand: "mt materialize",
       rootSourceRoot: execution.context.sourceRoot,
       state: execution.sessionState,
@@ -962,7 +1009,10 @@ function initializeMaterialization(
   };
 }
 
-function createMaterializeNodes(execution: ReturnType<typeof initializeMaterialization>) {
+function createMaterializeNodes(
+  execution: ReturnType<typeof initializeMaterialization>,
+  lock: MaterializationLock
+) {
   const worktreePlans = planWorktreePreparation(execution.runtime, {
     home: execution.home,
     repos: execution.reposInOrder.map(({ sourceRoot }) => ({
@@ -984,6 +1034,7 @@ function createMaterializeNodes(execution: ReturnType<typeof initializeMateriali
     return createRepoLifecycleNode({
       context: {
         home: execution.home,
+        lock,
         retryCommand: "mt materialize",
         rootSourceRoot: execution.context.sourceRoot,
         runtime: execution.runtime,

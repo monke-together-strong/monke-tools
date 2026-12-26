@@ -1,10 +1,20 @@
-import { existsSync, mkdirSync, readFileSync, rmdirSync, utimesSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmdirSync,
+  statSync,
+  utimesSync,
+  writeFileSync
+} from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
+  acquireCheckoutResourceLock,
   createRuntime,
   findExecutable,
   isProcessRunning,
@@ -439,6 +449,48 @@ await runtime.execAsync(
 
     expect(existsSync(lockPath)).toBe(false);
     expect(existsSync(reclaimPath)).toBe(false);
+  });
+
+  it("does not claim a live lock for reclaim, since a waiter killed with the claim blocks everyone", () => {
+    const home = makeTempDir("runtime-live-lock");
+    const checkout = path.join(home, "checkout");
+    const unlock = acquireCheckoutResourceLock(home, checkout);
+    const lockDirectory = path.join(home, "locks");
+
+    try {
+      // Creating and removing a claim beside the lock would change the directory.
+      utimesSync(lockDirectory, 0, 0);
+      expect(() => acquireCheckoutResourceLock(home, checkout)).toThrow(/in use/u);
+      expect(statSync(lockDirectory).mtimeMs).toBe(0);
+    } finally {
+      unlock();
+    }
+  });
+
+  it("keeps a lock that another command took over while this one was about to evict it", () => {
+    const home = makeTempDir("runtime-evicted-lock");
+    const checkout = path.join(home, "checkout");
+    const unlock = acquireCheckoutResourceLock(home, checkout);
+    const [lockName = ""] = readdirSync(path.join(home, "locks"));
+    const lockPath = path.join(home, "locks", lockName);
+    unlock();
+    const live = JSON.stringify({ acquiredAt: Date.now(), pid: process.pid });
+    writeFileSync(lockPath, JSON.stringify({ acquiredAt: Date.now(), pid: 999_999 }));
+
+    // The owner is found dead, and then the other command replaces its lock.
+    const probe = vi.spyOn(process, "kill").mockImplementationOnce(() => {
+      writeFileSync(lockPath, live);
+      throw Object.assign(new Error("No such process"), { code: "ESRCH" });
+    });
+
+    try {
+      expect(() => acquireCheckoutResourceLock(home, checkout)).toThrow(/in use/u);
+    } finally {
+      probe.mockRestore();
+    }
+
+    expect(readFileSync(lockPath, "utf-8")).toBe(live);
+    expect(existsSync(`${lockPath}.reclaim`)).toBe(false);
   });
 
   it("falls back to the file timestamp in withGlobalLock for invalid lock metadata", () => {

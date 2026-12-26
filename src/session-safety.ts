@@ -5,13 +5,18 @@ import { MonkeError } from "./errors.ts";
 import { getExpectedSessionRoot, listWorktrees } from "./git.ts";
 import {
   containsPath,
+  physicalPathsOverlap,
   resolvePhysicalPath,
   samePath,
   worktreePathsOverlap
 } from "./path-identity.ts";
 import type { SessionStateStore } from "./session-state-store.ts";
 import type { Runtime, SessionRepoState, SessionState } from "./types.ts";
-import { assertCanonicalSourceCheckout, assertWorktreeUnlocked } from "./worktree-safety.ts";
+import {
+  assertCanonicalSourceCheckout,
+  assertNoOverlappingCheckouts,
+  assertWorktreeUnlocked
+} from "./worktree-safety.ts";
 
 /**
  * Callers verify live checkout identity separately. Without explicit force, they must also check
@@ -97,6 +102,45 @@ function assertRecordedWorktreePath(home: string, state: SessionState, repo: Ses
       `Recorded Session worktree path ${repo.worktreePath} is not a valid Session worktree for ${repo.sourceRoot}; expected ${expectedPath}, or an adopted worktree outside Monke home and every participating Source checkout`
     );
   }
+}
+
+/**
+ * Refuse to remove an Ordinary worktree that overlaps a recorded Session worktree, a worktree
+ * registered in `sources`, a Source checkout, or Monke home. Applies even with explicit force.
+ */
+export function assertOrdinaryWorktreeRemovable(
+  runtime: Runtime,
+  home: string,
+  target: {
+    sourceRoot: string;
+    sources: string[];
+    states: SessionState[];
+    worktreePath: string;
+  }
+) {
+  const { sourceRoot, sources, states, worktreePath } = target;
+
+  for (const state of states) {
+    const recorded = state.repos.find((repo) =>
+      physicalPathsOverlap(repo.worktreePath, worktreePath)
+    );
+
+    if (recorded) {
+      throw new MonkeError(
+        `Cannot remove ${worktreePath}: it overlaps ${recorded.worktreePath}, which belongs to Session ${state.session} at ${state.rootSourceRoot}. Remove that Session first.`
+      );
+    }
+  }
+
+  if (samePath(sourceRoot, worktreePath)) {
+    throw new MonkeError(`Cannot remove the Source checkout at ${sourceRoot}.`);
+  }
+
+  if (containsPath(resolvePhysicalPath(worktreePath), resolvePhysicalPath(home))) {
+    throw new MonkeError(`Cannot remove ${worktreePath}: it contains Monke home ${home}.`);
+  }
+
+  assertNoOverlappingCheckouts(runtime, sources, [worktreePath]);
 }
 
 /** Check the entire planned graph before recording any Session worktree or changing its files. */

@@ -11,16 +11,16 @@ import { assertRetainedHead, preserveDetachedHead } from "./cleanup-retained-hea
 import { inspectStaleRegistration } from "./cleanup-stale-registration.ts";
 import { errorMessage, MonkeError, ThrownValueSchema } from "./errors.ts";
 import { removeWorktree } from "./git.ts";
-import { containsPath, samePath, worktreePathsOverlap } from "./path-identity.ts";
+import { containsPath } from "./path-identity.ts";
 import type { OperationLock } from "./runtime.ts";
 import type { UnownedWorktree } from "./session-cleanup-eligibility.ts";
-import { listSessionStatesRelevantToWorktrees, scanSessionStates } from "./session-state-store.ts";
+import { assertOrdinaryWorktreeRemovable } from "./session-safety.ts";
+import { listSessionStatesRelevantToRemoval, scanSessionStates } from "./session-state-store.ts";
 import { requestShellDirectoryAfterRemoval } from "./shell.ts";
 import type { Runtime } from "./types.ts";
 import { inspectWorktreeContainers, removeWorktreeContainers } from "./worktree-containers.ts";
 import { scanWorktreeProcesses, stopStaleWorktreeProcesses } from "./worktree-processes.ts";
 import {
-  assertNoOverlappingCheckouts,
   preflightWorktreeRemoval,
   validateRegisteredWorktreeForRemoval
 } from "./worktree-safety.ts";
@@ -323,24 +323,8 @@ function assertUnowned(
     );
   }
 
-  const owners = listSessionStatesRelevantToWorktrees(home, [worktree.worktreePath]);
-
-  if (
-    owners.some((state) =>
-      state.repos.some((repo) => worktreePathsOverlap(repo.worktreePath, worktree.worktreePath))
-    )
-  ) {
-    throw new MonkeError(`A retained Session owns ${worktree.worktreePath}`);
-  }
-
-  if (
-    samePath(worktree.sourceRoot, worktree.worktreePath) ||
-    containsPath(worktree.worktreePath, home)
-  ) {
-    throw new MonkeError("Cannot remove a Source checkout or the Monke home");
-  }
-
-  assertNoOverlappingCheckouts(runtime, sources, worktree.worktreePath);
+  const states = listSessionStatesRelevantToRemoval(home, [worktree.worktreePath]);
+  assertOrdinaryWorktreeRemovable(runtime, home, { ...worktree, sources, states });
 }
 
 function removeStaleRegistration(

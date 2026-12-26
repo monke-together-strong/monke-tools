@@ -4,6 +4,9 @@ import pLimit from "p-limit";
 import type { LimitFunction } from "p-limit";
 
 import { errorMessage, MonkeError, ThrownValueSchema } from "./errors.ts";
+import type { MaterializationLock } from "./materialization-lock.ts";
+import { acquireCheckoutResourceLock, tryAcquireCheckoutResourceLock } from "./runtime.ts";
+import { loadSessionState } from "./session-state-store.ts";
 import type { SessionStateStore } from "./session-state-store.ts";
 import type { SessionRepoState, SessionState } from "./types.ts";
 
@@ -32,6 +35,7 @@ export interface SessionMaterializationNode {
 }
 
 export interface RunSessionMaterializationOptions {
+  lock: MaterializationLock;
   nodes: SessionMaterializationNode[];
   retryCommand: string;
   rootSourceRoot: string;
@@ -40,7 +44,48 @@ export interface RunSessionMaterializationOptions {
 }
 
 export async function runSessionMaterialization(options: RunSessionMaterializationOptions) {
-  const owner = new SessionStateOwner(options.store, beginGeneration(options.state, options.nodes));
+  const state = beginGeneration(options.state, options.nodes);
+  const unlocks: (() => void)[] = [];
+
+  try {
+    // Hold these until every repo is done. They keep Chop, Cleanup, resource commands, and a second
+    // Spawn off this Session while the global lock is free, including in older mt versions.
+    for (const repo of state.repos) {
+      const acquire =
+        repo.materializationStatus === "materialized"
+          ? tryAcquireCheckoutResourceLock
+          : acquireCheckoutResourceLock;
+
+      const unlock = acquire(options.store.home, repo.worktreePath, { materializing: true });
+
+      if (unlock) {
+        unlocks.push(unlock);
+      } else {
+        // A finished dependency is running a command. That must not block a retry of the others,
+        // but once it ends nothing else keeps resource commands off the dependency.
+        options.lock.holdThroughout();
+      }
+    }
+
+    await materializeSession(options, state);
+  } finally {
+    for (const unlock of unlocks.toReversed()) {
+      unlock();
+    }
+  }
+}
+
+async function materializeSession(
+  options: RunSessionMaterializationOptions,
+  initialState: SessionState
+) {
+  const { lock } = options;
+  const owner = new SessionStateOwner(options.store, lock, initialState);
+
+  lock.onRegained = () => {
+    options.store.invalidate();
+    owner.adoptRecordedDiffBases();
+  };
 
   const reusableRoots = new Set(
     options.nodes
@@ -83,6 +128,10 @@ export async function runSessionMaterialization(options: RunSessionMaterializati
     ])
   );
 
+  // Keep the lock until every worktree exists. Their plans describe the repos as they were when it
+  // was taken, and another command could move a branch or create one with this Session's name.
+  const preparing = lock.hold(() => Promise.allSettled(preparationPromises.values()));
+
   const runRepoMaterialization = pLimit(MAX_CONCURRENT_REPO_MATERIALIZATIONS);
 
   const materializationPromises = new Map<
@@ -107,6 +156,7 @@ export async function runSessionMaterialization(options: RunSessionMaterializati
       node.sourceRoot,
       materializeAfterPrerequisites({
         dependencyPromises,
+        lock,
         node,
         owner,
         preparation,
@@ -116,14 +166,21 @@ export async function runSessionMaterialization(options: RunSessionMaterializati
     );
   }
 
-  const tasks = [...preparationPromises.values(), ...materializationPromises.values()];
+  const tasks = [preparing, ...preparationPromises.values(), ...materializationPromises.values()];
 
   try {
     await Promise.all(tasks);
-  } finally {
-    // A task rejects only when the Session cannot be recorded. The caller then releases the global
-    // lock, so first let the other repos finish: they still choose ports and write state.
+  } catch (cause) {
+    // A task rejects only when the Session cannot be recorded, such as when the global lock does not
+    // come back. Let the others finish first: they still choose ports and write state, and this
+    // Session's checkouts are unlocked next.
     await Promise.allSettled(tasks);
+
+    throw new MonkeError(
+      `${errorMessage(ThrownValueSchema.parse(cause))}
+Retry: ${options.retryCommand}`,
+      { cause }
+    );
   }
 
   const complete = owner.state.repos.every(
@@ -144,6 +201,7 @@ export async function runSessionMaterialization(options: RunSessionMaterializati
 
 async function materializeAfterPrerequisites(options: {
   dependencyPromises: Promise<SessionRepoState["materializationStatus"]>[];
+  lock: MaterializationLock;
   node: SessionMaterializationNode;
   owner: SessionStateOwner;
   preparation: Promise<boolean>;
@@ -168,9 +226,11 @@ async function materializeAfterPrerequisites(options: {
 
     const blockedBy = options.node.dependencyRoots[blockingIndex];
     ok(blockedBy, "A blocked repo must identify its dependency");
-    options.owner.replaceRepo(
-      transitionRepo(options.owner.repo(options.node.sourceRoot), { blockedBy, phase: "blocked" })
-    );
+    await options.lock.hold(() => {
+      options.owner.replaceRepo(
+        transitionRepo(options.owner.repo(options.node.sourceRoot), { blockedBy, phase: "blocked" })
+      );
+    });
 
     return "blocked";
   }
@@ -179,29 +239,31 @@ async function materializeAfterPrerequisites(options: {
     return "materialized";
   }
 
-  return await options.runRepoMaterialization(async () => {
-    try {
-      const completed = await options.node.materialize({
-        checkpoint: (state) => {
-          options.owner.replaceRepo(state);
-        },
-        repoState: (sourceRoot) => options.owner.repo(sourceRoot)
-      });
+  return await options.runRepoMaterialization(() =>
+    options.lock.hold(async () => {
+      try {
+        const completed = await options.node.materialize({
+          checkpoint: (state) => {
+            options.owner.replaceRepo(state);
+          },
+          repoState: (sourceRoot) => options.owner.repo(sourceRoot)
+        });
 
-      options.owner.replaceRepo(transitionRepo(completed, { phase: "materialized" }));
+        options.owner.replaceRepo(transitionRepo(completed, { phase: "materialized" }));
 
-      return "materialized";
-    } catch (cause) {
-      options.owner.replaceRepo(
-        transitionRepo(options.owner.repo(options.node.sourceRoot), {
-          message: errorMessage(ThrownValueSchema.parse(cause)),
-          phase: "materialization-failed"
-        })
-      );
+        return "materialized";
+      } catch (cause) {
+        options.owner.replaceRepo(
+          transitionRepo(options.owner.repo(options.node.sourceRoot), {
+            message: errorMessage(ThrownValueSchema.parse(cause)),
+            phase: "materialization-failed"
+          })
+        );
 
-      return "failed";
-    }
-  });
+        return "failed";
+      }
+    })
+  );
 }
 
 type RepoTransition =
@@ -343,10 +405,27 @@ class SessionStateOwner {
 
   constructor(
     private readonly store: SessionStateStore,
+    private readonly lock: MaterializationLock,
     state: SessionState
   ) {
     this.#state = state;
-    this.store.checkpoint(state);
+    this.replaceState(state);
+  }
+
+  /** The Diff base is the only Session state another command changes during materialization. */
+  adoptRecordedDiffBases() {
+    const { rootSourceRoot, session } = this.#state;
+    const recorded = loadSessionState(this.store.home, rootSourceRoot, session);
+
+    this.#state = {
+      ...this.#state,
+      repos: this.#state.repos.map((repo) => ({
+        ...repo,
+        diffBaseRef:
+          recorded.repos.find((candidate) => candidate.sourceRoot === repo.sourceRoot)
+            ?.diffBaseRef ?? repo.diffBaseRef
+      }))
+    };
   }
 
   get state() {
@@ -367,11 +446,13 @@ class SessionStateOwner {
 
     ok(index !== -1, `Missing Session lifecycle state for ${repo.sourceRoot}`);
     const repos = [...this.#state.repos];
-    repos[index] = repo;
+    // The caller's copy can predate a Diff base recorded during its bootstrap command.
+    repos[index] = { ...repo, diffBaseRef: repos[index]?.diffBaseRef };
     this.replaceState({ ...this.#state, repos });
   }
 
   replaceState(state: SessionState) {
+    this.lock.assertHeld();
     this.store.checkpoint(state);
     this.#state = state;
   }

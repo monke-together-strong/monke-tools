@@ -4,27 +4,49 @@ import path from "node:path";
 import { errorMessage, MonkeError, ThrownValueSchema } from "./errors.ts";
 import { listWorktrees, resolveRepoContext } from "./git.ts";
 import type { GitRead, WorktreeEntry } from "./git.ts";
-import { containsPath, samePath, worktreePathsOverlap } from "./path-identity.ts";
+import {
+  containsPath,
+  physicalPathsOverlap,
+  resolvePhysicalPath,
+  samePath,
+  worktreePathsOverlap
+} from "./path-identity.ts";
 import type { Runtime } from "./types.ts";
 
+/**
+ * Removing a worktree deletes every checkout below it, and its Git status hides those it ignores.
+ * Applies even with explicit force.
+ */
 export function assertNoOverlappingCheckouts(
   runtime: Runtime,
   sources: string[],
-  worktreePath: string
+  worktreePaths: string[]
 ) {
   for (const source of sources) {
-    if (containsPath(worktreePath, source)) {
-      throw new MonkeError(`Worktree ${worktreePath} contains Source checkout ${source}`);
-    }
+    const registered = listWorktrees(runtime, source).filter(
+      (worktree) => !samePath(worktree.path, source)
+    );
 
-    for (const worktree of listWorktrees(runtime, source)) {
+    for (const worktreePath of worktreePaths) {
+      const physicalPath = resolvePhysicalPath(worktreePath);
+
       if (
-        !samePath(worktree.path, source) &&
-        !samePath(worktree.path, worktreePath) &&
-        worktreePathsOverlap(worktree.path, worktreePath)
+        containsPath(worktreePath, source) ||
+        containsPath(physicalPath, resolvePhysicalPath(source))
       ) {
+        throw new MonkeError(`Worktree ${worktreePath} contains Source checkout ${source}`);
+      }
+
+      const overlap = registered.find(
+        (worktree) =>
+          !samePath(worktree.path, worktreePath) &&
+          !samePath(resolvePhysicalPath(worktree.path), physicalPath) &&
+          physicalPathsOverlap(worktree.path, worktreePath)
+      );
+
+      if (overlap) {
         throw new MonkeError(
-          `Worktree ${worktreePath} overlaps registered worktree ${worktree.path}`
+          `Worktree ${worktreePath} overlaps registered worktree ${overlap.path} of ${source}. Remove that worktree first.`
         );
       }
     }

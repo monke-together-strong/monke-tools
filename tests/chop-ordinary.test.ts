@@ -12,17 +12,19 @@ import path from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
 import { getExpectedWorktreePath } from "../src/git.ts";
-import { getSessionStateFilePath } from "../src/session-state-store.ts";
+import { getSessionStateFilePath, saveSessionState } from "../src/session-state-store.ts";
 import {
   createMultiRepoSessionFixture,
   dirtyWorktree,
   REPO_CONTEXT_READ
 } from "./chop-fixtures.ts";
 import {
+  completeSessionState,
   createConfiguredRepo as createRepo,
   git,
   installGitShim,
   makeTempDir,
+  materializedRepoState,
   runMonke,
   runMonkeCapturingFailure,
   write,
@@ -154,6 +156,97 @@ describe("chop", () => {
     expect(existsSync(nestedPath)).toBe(false);
     expect(existsSync(fixture.worktreePath)).toBe(true);
     expect(git(fixture.sourceRoot, ["rev-parse", "--verify", "refs/heads/orphan"])).not.toBe("");
+  });
+
+  describe("with a worktree of another repository inside it", () => {
+    function createNestedFixture(prefix: string, outerSession?: string) {
+      const sandbox = makeTempDir(prefix);
+      const home = path.join(sandbox, "home");
+
+      // Git status does not report the nested worktree, so the outer one looks clean.
+      const outerRoot = createRepo(path.join(sandbox, "outer-repo"), { ".gitignore": "sub/\n" });
+      const innerRoot = createRepo(path.join(sandbox, "inner-repo"), { "README.md": "inner\n" });
+
+      const outer =
+        outerSession === undefined
+          ? path.join(sandbox, "outer")
+          : getExpectedWorktreePath(home, outerRoot, outerSession);
+
+      const inner = path.join(outer, "sub");
+      git(outerRoot, ["worktree", "add", "-b", outerSession ?? "outer", outer]);
+      git(innerRoot, ["worktree", "add", "-b", "inner", inner]);
+      write(inner, "README.md", "precious\n");
+
+      const record = (sourceRoot: string, session: string, worktreePath: string) => {
+        saveSessionState(
+          home,
+          completeSessionState({
+            repos: [materializedRepoState({ sourceRoot, worktreePath })],
+            rootSourceRoot: sourceRoot,
+            session
+          })
+        );
+      };
+
+      if (outerSession !== undefined) {
+        record(outerRoot, outerSession, outer);
+      }
+
+      const chop = (...args: string[]) =>
+        runMonkeCapturingFailure({ args: ["chop", ...args], cwd: outerRoot, monkeHome: home });
+
+      return { chop, home, inner, innerRoot, outer, outerRoot, record, sandbox };
+    }
+
+    it.each([
+      { args: ["outer"], name: "without --force" },
+      { args: ["outer", "--force"], name: "with --force" }
+    ])("keeps a Session's worktree $name", ({ args }) => {
+      const { chop, inner, innerRoot, record } = createNestedFixture("chop-around-session");
+      record(innerRoot, "inner", inner);
+
+      expect(chop(...args).stderr).toContain(
+        `it overlaps ${inner}, which belongs to Session inner at ${innerRoot}`
+      );
+      expect(readFileSync(path.join(inner, "README.md"), "utf-8")).toBe("precious\n");
+    });
+
+    it("keeps a worktree named only by an unreadable Session record", () => {
+      const { chop, home, inner, innerRoot, record } = createNestedFixture("chop-around-invalid");
+      record(innerRoot, "inner", inner);
+      const statePath = getSessionStateFilePath(home, innerRoot, "inner");
+      writeFileSync(
+        statePath,
+        readFileSync(statePath, "utf-8").replace(/^version: .*$/mu, "version: 0")
+      );
+
+      expect(chop("outer", "--force").stderr).toMatch(/Unsupported Session state version 0/u);
+      expect(existsSync(inner)).toBe(true);
+    });
+
+    it.each([
+      { args: ["outer", "--force"], outerSession: undefined, target: "an Ordinary worktree" },
+      { args: ["topic", "--force"], outerSession: "topic", target: "a Session" }
+    ])("keeps an unowned worktree when removing $target", ({ args, outerSession }) => {
+      const { chop, inner, innerRoot, outer, record, sandbox } = createNestedFixture(
+        "chop-around-unowned",
+        outerSession
+      );
+
+      // Another Session makes the nested worktree's repository known.
+      const elsewhere = path.join(sandbox, "elsewhere");
+      git(innerRoot, ["worktree", "add", "-b", "elsewhere", elsewhere]);
+      record(innerRoot, "elsewhere", elsewhere);
+
+      expect(chop(...args).stderr).toContain(
+        `${outer} overlaps registered worktree ${inner} of ${innerRoot}`
+      );
+      expect(readFileSync(path.join(inner, "README.md"), "utf-8")).toBe("precious\n");
+
+      git(innerRoot, ["worktree", "remove", "--force", inner]);
+      expect(chop(...args).error).toBeNull();
+      expect(existsSync(outer)).toBe(false);
+    });
   });
 
   it("rejects a locked Ordinary worktree before removal", () => {
