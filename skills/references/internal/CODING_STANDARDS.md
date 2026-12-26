@@ -14,5 +14,5 @@
 - Use `ok(...)` from `node:assert/strict` for internal boolean invariants
   that lack a more specific assertion.
 - Use a Standard Schema-compatible validation library (such as `zod`) for complete validation of untrusted payloads, persisted data, configuration, and external responses.
-- Follow non-conflicting rules in the [Ultracite coding standards](../imported/ultracite/references/code-standards.md).
+- Follow the [Ultracite coding standards](../imported/ultracite/references/code-standards.md), except rules that conflict with this file or that the repository's lint configuration turns off. Function declarations, functions used before they are defined, nested ternaries, and `TODO` comments are allowed.
 - Use `try/catch` only for meaningful handling, cleanup, logging, fallback, or preserving `cause`, never only to rethrow.

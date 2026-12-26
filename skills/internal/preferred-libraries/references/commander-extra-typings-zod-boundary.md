@@ -20,94 +20,112 @@ import is a runtime dependency even though Commander provides the parser.
 
 ```ts
 import { readFile } from "node:fs/promises";
-import {
-  Command,
-  CommanderError,
-  type OutputConfiguration,
-} from "@commander-js/extra-typings";
+
+import { Command, CommanderError } from "@commander-js/extra-typings";
+import type { OutputConfiguration } from "@commander-js/extra-typings";
 import * as z from "zod";
 
-class AppError extends Error {}
-
-const ConfigSchema = z.strictObject({
-  sourceRoot: z.string().min(1),
-  concurrency: z.number().int().positive(),
-});
-
-interface ConfigurableCliParser {
-  configureOutput(configuration: OutputConfiguration): unknown;
-  exitOverride(callback?: (error: CommanderError) => never): unknown;
-  showSuggestionAfterError(displaySuggestion?: boolean): unknown;
+class AppError extends Error {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = "AppError";
+  }
 }
 
-function configureCliParser<T extends ConfigurableCliParser>(program: T): T {
+const ConfigSchema = z.strictObject({
+  concurrency: z.number().int().positive(),
+  sourceRoot: z.string().min(1)
+});
+
+// Keeps an Error as it is and turns any other thrown value into a string.
+const ThrownValueSchema = z.union([z.instanceof(Error), z.unknown().transform(String)]);
+
+interface ConfigurableCliParser {
+  configureOutput: (configuration: OutputConfiguration) => void;
+  exitOverride: (callback?: (error: CommanderError) => never) => void;
+  showSuggestionAfterError: (displaySuggestion?: boolean) => void;
+}
+
+function configureCliParser<T extends ConfigurableCliParser>(program: T) {
   let errorOutput = "";
 
   program.showSuggestionAfterError(false);
   program.configureOutput({
     writeErr: (message) => {
       errorOutput += message;
-    },
+    }
   });
   program.exitOverride((error) => {
     throw new CommanderError(error.exitCode, error.code, errorOutput.trimEnd() || error.message);
   });
+
   return program;
 }
 
-function reportCliFailure(error: unknown): void {
-  if (error instanceof CommanderError && error.exitCode === 0) return; // explicit help, version
+function reportCliFailure(error: Error | string) {
+  // Explicit help and version requests exit with 0.
+  if (error instanceof CommanderError && error.exitCode === 0) {
+    return;
+  }
 
   process.stderr.write(`${formatCliFailure(error)}\n`);
   process.exitCode = 1;
 }
 
-function formatCliFailure(error: unknown): string {
+function formatCliFailure(error: Error | string) {
   if (error instanceof z.ZodError) {
     return `error: invalid input\n${z.prettifyError(error)}`;
   }
+
   // Expected failures carry a message already written for the user.
   if (error instanceof AppError || error instanceof CommanderError) {
     return error.message;
   }
+
   // Anything else is a bug, so keep the stack for whoever debugs it.
   if (error instanceof Error) {
     return error.stack ?? `${error.name}: ${error.message}`;
   }
-  return String(error);
+
+  return error;
 }
 
-function parseJson(text: string, label: string): unknown {
+function parseJson<T extends z.ZodType>(schema: T, text: string, label: string) {
+  let value: unknown;
+
   try {
-    return JSON.parse(text);
+    value = JSON.parse(text);
   } catch (cause) {
-    if (!(cause instanceof SyntaxError)) throw cause;
-    throw new AppError(`Invalid JSON in ${label}: ${cause.message}`);
-  }
-}
+    if (!(cause instanceof SyntaxError)) {
+      throw cause;
+    }
 
-function parseBoundaryValue<T extends z.ZodType>(
-  schema: T,
-  value: unknown,
-  label: string,
-): z.output<T> {
+    throw new AppError(`Invalid JSON in ${label}: ${cause.message}`, { cause });
+  }
+
   const result = schema.safeParse(value);
-  if (result.success) return result.data;
-  throw new AppError(`Invalid ${label}:\n${z.prettifyError(result.error)}`);
+
+  if (!result.success) {
+    throw new AppError(`Invalid ${label}:\n${z.prettifyError(result.error)}`, {
+      cause: result.error
+    });
+  }
+
+  return result.data;
 }
 
 const program = configureCliParser(new Command())
   .requiredOption("--config <path>")
   .action(async (options) => {
-    const text = await readFile(options.config, "utf8");
-    const config = parseBoundaryValue(ConfigSchema, parseJson(text, options.config), options.config);
+    const text = await readFile(options.config, "utf-8");
+    const config = parseJson(ConfigSchema, text, options.config);
     process.stdout.write(`${config.sourceRoot} (concurrency ${config.concurrency})\n`);
   });
 
 try {
   await program.parseAsync();
-} catch (error) {
-  reportCliFailure(error);
+} catch (cause) {
+  reportCliFailure(ThrownValueSchema.parse(cause));
 }
 ```
 

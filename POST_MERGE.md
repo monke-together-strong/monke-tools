@@ -2,20 +2,53 @@
 
 <!-- mt: routine-ci docs/ tests/ AGENTS.md CLAUDE.md GLOSSARY.md README.md -->
 
-- **Scope:** merges and direct pushes to `main` that change a release input, as
-  decided by `hasReleaseOwnedChangesBetween` in `src/release-bundle.ts`. Other
-  changes need only routine cleanup.
-- **Authority:** a change in scope authorizes refreshing the Active tool install
-  on this machine and on every reachable linked host. This includes switching a
-  clean Installed source checkout to `main` without asking for approval. Stop for
-  the user only for a Customized release install, uncommitted changes, local
-  `main` commits missing from `origin/main` after the pull, or a concrete risk
-  this contract misses.
+- **Scope:** merges and direct pushes to `main` that meet either condition.
+  Other changes need only routine cleanup.
+  - A release input changed in this commit, or in an earlier one that no Release
+    includes yet, as decided by `hasUnreleasedChanges` in
+    `src/release-bundle.ts`: refresh and verify each host.
+  - The `version` changed in `packages/kit/package.json` or
+    `packages/oxc-config/package.json`, as in a `Version Packages` PR:
+    [confirm the npm packages](#confirm-the-npm-packages).
+- **Authority:** a release input change authorizes refreshing the Active tool
+  install on this machine and on every reachable linked host. This includes
+  switching a clean Installed source checkout to `main` without asking for
+  approval. Stop for the user only for a Customized release install, uncommitted
+  changes, local `main` commits missing from `origin/main` after the pull, or a
+  concrete risk this contract misses.
 - **Hosts:** this machine and each reachable environment from
   `t3_environment_links`. On a linked host, pipe each command below to
   `ssh <label> '$SHELL -lis'`. A non-interactive ssh `PATH` can miss
   `~/.local/bin/mt` or find an unrelated `mt`. Report an unreachable host or a
   host without `mt` as pending.
+
+## Confirm the npm packages
+
+1. Wait for the publish job on the merge commit:
+
+   ```sh
+   mt prs wait-for-gate --repo monke-together-strong/monke-tools --sha <mergeCommit> \
+     --workflow 'Publish Packages' --job 'Version Or Publish'
+   ```
+
+   A newer push to `main` cancels this run, and the gate prints `failed` with
+   `concluded cancelled`. The run on the newer commit takes over publishing.
+   Repeat the command with the `headSha` of the newest run from
+   `gh run list --repo monke-together-strong/monke-tools --workflow publish-packages.yml --branch main --limit 1 --json headSha`.
+
+2. After a run finishes without being replaced, check npm for both packages,
+   whether the gate passed or failed. The job can pass while a package whose
+   earlier publish failed is still missing.
+
+   ```sh
+   for package in kit oxc-config; do
+     version="$(git show <mergeCommit>:packages/$package/package.json | jq -r .version)"
+     npm view "@monke-together-strong/$package@$version" version
+   done
+   ```
+
+   Each package must print its version. On `E404`, report the check as failed
+   with the package and version.
 
 ## Refresh each host
 
