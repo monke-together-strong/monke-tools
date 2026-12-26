@@ -256,7 +256,7 @@ describe("chop", () => {
 
     const gitLog = installGitShim(binDirectory, {
       afterCommand: {
-        args: "submodule status --recursive",
+        args: "ls-files -v --stage -z",
         cwd: fixture.worktreePath,
         script: `printf 'raced\\n' > ${JSON.stringify(path.join(fixture.worktreePath, "raced.txt"))}`
       }

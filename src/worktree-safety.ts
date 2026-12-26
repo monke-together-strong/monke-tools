@@ -88,7 +88,7 @@ export function preflightWorktreeRemoval(
   }
 
   if (authorizePreservedWork?.()) {
-    if (hasHiddenWorktreeIndexEntries(runtime, worktree.path)) {
+    if (inspectWorktreeIndex(runtime, worktree.path).hasHiddenEntries) {
       throw new MonkeError(
         `Cannot remove preserved worktree with hidden index entries: ${worktree.path}`
       );
@@ -97,8 +97,8 @@ export function preflightWorktreeRemoval(
     return { forceGitRemoval: true, worktree };
   }
 
-  assertCleanWorktree(runtime, worktree.path);
-  const forceGitRemoval = hasInitializedSubmodules(runtime, worktree.path);
+  const { hasGitlinks } = assertCleanWorktree(runtime, worktree.path);
+  const forceGitRemoval = hasGitlinks && hasInitializedSubmodules(runtime, worktree.path);
 
   if (forceGitRemoval) {
     // Git requires --force for initialized submodules. Recheck cleanliness before granting
@@ -162,30 +162,33 @@ function assertCleanWorktree(runtime: Runtime, worktreePath: string) {
     );
   }
 
-  if (hasHiddenWorktreeIndexEntries(runtime, worktreePath)) {
+  const index = inspectWorktreeIndex(runtime, worktreePath);
+
+  if (index.hasHiddenEntries) {
     throw new MonkeError(
       `Cannot prove clean worktree ${worktreePath}: hidden index entries may conceal edits, including in submodules.`
     );
   }
+
+  return index;
 }
 
-/** The first Git read behind {@link hasHiddenWorktreeIndexEntries}. */
+/** The first Git read behind {@link inspectWorktreeIndex}. */
 export function indexEntriesRead(worktreePath: string): GitRead {
   return { args: ["ls-files", "-v", "--stage", "-z"], cwd: worktreePath };
 }
 
 /** Status cannot prove cleanliness for assume-unchanged or skip-worktree entries. */
-export function hasHiddenWorktreeIndexEntries(runtime: Runtime, worktreePath: string) {
+export function inspectWorktreeIndex(runtime: Runtime, worktreePath: string) {
   const entries = runtime
     .exec("git", indexEntriesRead(worktreePath).args, { cwd: worktreePath })
     .stdout.split("\0");
 
-  if (entries.some((entry) => /^[a-zS] /u.test(entry))) {
-    return true;
-  }
+  const hasHiddenEntries = entries.some((entry) => /^[a-zS] /u.test(entry));
+  const hasGitlinks = entries.some((entry) => /^[A-Z] 160000 /u.test(entry));
 
-  if (!entries.some((entry) => /^[A-Z] 160000 /u.test(entry))) {
-    return false;
+  if (hasHiddenEntries || !hasGitlinks) {
+    return { hasGitlinks, hasHiddenEntries };
   }
 
   const submodules = runtime.exec(
@@ -194,7 +197,10 @@ export function hasHiddenWorktreeIndexEntries(runtime: Runtime, worktreePath: st
     { cwd: worktreePath }
   ).stdout;
 
-  return submodules.split("\0").some((entry) => /^[a-zS] /u.test(entry));
+  return {
+    hasGitlinks,
+    hasHiddenEntries: submodules.split("\0").some((entry) => /^[a-zS] /u.test(entry))
+  };
 }
 
 function hasInitializedSubmodules(runtime: Runtime, worktreePath: string) {

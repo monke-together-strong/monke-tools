@@ -21,8 +21,8 @@ import { samePath } from "./path-identity.ts";
 import type { ExecResult, Runtime } from "./types.ts";
 import {
   assertCanonicalSourceCheckout,
-  hasHiddenWorktreeIndexEntries,
   indexEntriesRead,
+  inspectWorktreeIndex,
   validateRegisteredWorktreeForRemoval
 } from "./worktree-safety.ts";
 
@@ -918,7 +918,7 @@ function inspectLocal(runtime: Runtime, candidate: CleanupCandidate) {
       .stdout.split("\n")
       .filter(Boolean);
 
-    if (hasHiddenWorktreeIndexEntries(runtime, candidate.worktreePath)) {
+    if (inspectWorktreeIndex(runtime, candidate.worktreePath).hasHiddenEntries) {
       local.localBlock = decision("unknown", "hidden-index-entries");
     } else if (changes.length > 0) {
       local.localBlock = decision("ineligible", "dirty-worktree", summarizeChanges(changes));

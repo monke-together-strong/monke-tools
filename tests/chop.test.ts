@@ -498,7 +498,7 @@ apps: {}
 
     const gitLog = installGitShim(fixture.binDirectory, {
       afterCommand: {
-        args: "submodule status --recursive",
+        args: "ls-files -v --stage -z",
         occurrence: 2,
         script: `printf 'raced\\n' > ${JSON.stringify(targetFile)}`
       }
