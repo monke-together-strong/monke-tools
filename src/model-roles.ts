@@ -15,16 +15,23 @@ import { getMonkeHome } from "./runtime.ts";
 import type { Runtime } from "./types.ts";
 import { unwrapBoundaryResult } from "./validation.ts";
 
-const OPUS: ModelPreference = { effort: "high", model: "claude-opus-5-5", provider: "claudeAgent" };
+const OPUS_5_5: ModelPreference = {
+  effort: "high",
+  model: "claude-opus-5-5",
+  provider: "claudeAgent"
+};
+
+const OPUS_5_6: ModelPreference = {
+  effort: "high",
+  model: "claude-opus-5-6",
+  provider: "claudeAgent"
+};
+
 const NEON: ModelPreference = { effort: "high", model: "gemini-4-neon", provider: "antigravity" };
 export const ASTRA: ModelPreference = { effort: "high", model: "gpt-6.3-astra", provider: "codex" };
 const SOL: ModelPreference = { effort: "high", model: "gpt-6.2-sol", provider: "codex" };
 
-const COUNCIL_OPUS: ModelPreference = {
-  effort: "xhigh",
-  model: "claude-opus-5-6",
-  provider: "claudeAgent"
-};
+const COUNCIL_OPUS: ModelPreference = { ...OPUS_5_6, effort: "xhigh" };
 
 const NEON_XHIGH: ModelPreference = { ...NEON, effort: "xhigh" };
 
@@ -45,19 +52,19 @@ const ROLE_DEFINITIONS: Record<ModelRole, ModelRoleDefinition> = {
     selection: "parallel",
     workModels: [COUNCIL_OPUS, { ...SOL, effort: "xhigh" }, NEON_XHIGH]
   },
-  implementer: { models: [OPUS], selection: "first-available" },
+  implementer: { models: [OPUS_5_6], selection: "first-available" },
   performance: {
     models: [ASTRA, NEON_XHIGH],
     selection: "parallel",
-    workModels: [{ ...OPUS, effort: "xhigh" }, NEON_XHIGH]
+    workModels: [{ ...OPUS_5_5, effort: "xhigh" }, NEON_XHIGH]
   },
-  "post-merge": { models: [OPUS], selection: "first-available" },
+  "post-merge": { models: [OPUS_5_5], selection: "first-available" },
   reviewer: {
-    models: [ASTRA, OPUS, NEON],
+    models: [ASTRA, OPUS_5_5, NEON],
     selection: "first-available-different-family",
     workModels: [SOL, NEON]
   },
-  writer: { models: [NEON, OPUS], selection: "first-available" }
+  writer: { models: [NEON, OPUS_5_5], selection: "first-available" }
 };
 
 const FALLBACK_LABELS = ["", "fallback ", "then "];

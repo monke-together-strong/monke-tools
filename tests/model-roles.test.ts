@@ -24,7 +24,7 @@ async function models(monkeHome: string, ...args: string[]) {
 describe("mt models", () => {
   it.each([
     ["council-smart", "claude-opus-5-6 xhigh, gpt-6.3-astra xhigh, gemini-4-neon xhigh"],
-    ["implementer", "claude-opus-5-5 high"],
+    ["implementer", "claude-opus-5-6 high"],
     ["performance", "gpt-6.3-astra high, gemini-4-neon xhigh"],
     [
       "reviewer",
@@ -50,7 +50,7 @@ describe("mt models", () => {
     await expect(models(home, "get", "council-smart")).resolves.toBe(
       "claude-opus-5-6 xhigh, gpt-6.2-sol xhigh, gemini-4-neon xhigh\n"
     );
-    await expect(models(home, "get", "implementer")).resolves.toBe("claude-opus-5-5 high\n");
+    await expect(models(home, "get", "implementer")).resolves.toBe("claude-opus-5-6 high\n");
     await expect(models(home, "get", "performance")).resolves.toBe(
       "claude-opus-5-5 xhigh, gemini-4-neon xhigh\n"
     );

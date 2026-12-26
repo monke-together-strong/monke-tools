@@ -1,5 +1,3 @@
 interface:
   display_name: "Council"
-  short_description: "Opinions on direction from delegates across providers"
-policy:
-  allow_implicit_invocation: false
+  short_description: "Get a panel of model opinions"
