@@ -1,6 +1,7 @@
 import { chmodSync } from "node:fs";
 import path from "node:path";
 
+import { assert } from "@sindresorhus/is";
 import { describe, expect, it, vi } from "vite-plus/test";
 import * as z from "zod";
 
@@ -20,6 +21,7 @@ import {
   readSingleYamlFile,
   runMonke,
   runMonkeAsync,
+  runMonkeCapturingFailure,
   write
 } from "./helpers.ts";
 
@@ -27,24 +29,26 @@ interface ResourceCommandScenario {
   binDirectory: string;
   cleanup: () => { stderr: string; stdout: string };
   home: string;
-  materialize: (session: string) => { stderr: string; stdout: string };
-  /** Run Materialize in this process; it skips a CLI worker startup. */
-  materializeInProcess: (session: string) => Promise<{ stderr: string; stdout: string }>;
+  materialize: (session: string) => ReturnType<typeof runMonkeAsync>;
   readSessionState: () => SessionState;
   readWorktree: (session: string, relativePath: string) => string;
   recordedCommands: (
     session: string
   ) => ReturnType<CheckoutResourceStore["get"]>["resourceCommandOutputs"];
   repoRoot: string;
-  spawn: (
-    session: string,
-    extraEnv?: Record<string, string | undefined>
-  ) => { stderr: string; stdout: string };
-  /** Run Spawn in this process; it skips a CLI worker startup. */
-  spawnInProcess: (session: string) => Promise<{ stderr: string; stdout: string }>;
+  spawn: (session: string) => ReturnType<typeof runMonkeAsync>;
   worktree: (session: string) => string;
   writeRoot: (relativePath: string, contents: string) => void;
   writeWorktree: (session: string, relativePath: string, contents: string) => void;
+}
+
+// Concurrent runs may occupy the first port in the reservation.
+function assignedApiPort({ home, repoRoot }: { home: string; repoRoot: string }, session: string) {
+  const state = loadSessionState(home, repoRoot, session);
+  const port = state.repos[0]?.assignedPorts.find((entry) => entry.key === "API_PORT")?.value;
+  assert.number(port, "Missing API_PORT assignment");
+
+  return port;
 }
 
 const ResourceCommandInputSchema = z.record(z.string(), z.array(z.string()));
@@ -58,7 +62,7 @@ describe("resource commands", () => {
 
     const namespace = `resource-command\u0000${scenario.repoRoot}\u0000e2e-symbols`;
 
-    const spawn = () => scenario.spawnInProcess("locked");
+    const spawn = () => scenario.spawn("locked");
 
     await withScopedLockAsync(scenario.home, namespace, async () => {
       vi.useFakeTimers({ toFake: ["Date", "setTimeout"] }).setTimerTickMode("nextTimerAsync");
@@ -79,7 +83,7 @@ describe("resource commands", () => {
     });
   });
 
-  it("records Resource command outputs during spawn in the Checkout resource store without exporting them to dotenv", () => {
+  it("records Resource command outputs during spawn in the Checkout resource store without exporting them to dotenv", async () => {
     const scenario = createResourceCommandScenario({
       module: `import { writeFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -106,7 +110,8 @@ export default async function ({ previous }) {
       run: "./..commands/resource-command.ts"
     });
 
-    scenario.spawn("banana");
+    await scenario.spawn("banana");
+    const port = assignedApiPort(scenario, "banana");
 
     const worktreeRoot = scenario.worktree("banana");
     expect(scenario.readWorktree("banana", "command-cwd.log")).toBe(`${worktreeRoot}\n`);
@@ -114,8 +119,8 @@ export default async function ({ previous }) {
       E2E_FLOW1_SYMBOL: [],
       E2E_FLOW2_SYMBOL: []
     });
-    expect(scenario.readWorktree("banana", ".env")).toBe("API_PORT=10000\n");
-    expect(scenario.readWorktree("banana", "apps/api/.env.local")).toBe("PORT=10000\n");
+    expect(scenario.readWorktree("banana", ".env")).toBe(`API_PORT=${port}\n`);
+    expect(scenario.readWorktree("banana", "apps/api/.env.local")).toBe(`PORT=${port}\n`);
 
     const executed = runMonke({
       args: [
@@ -177,6 +182,7 @@ export default function () {
     });
 
     const worktreeRoot = getExpectedWorktreePath(home, repoRoot, "fresh");
+    const port = assignedApiPort({ home, repoRoot }, "fresh");
 
     const executed = runMonke({
       args: ["resources", "exec", "--", "printenv", "E2E_FLOW1_SYMBOL"],
@@ -185,10 +191,10 @@ export default function () {
     });
 
     expect(executed.stdout.trim()).toBe("pnpm:SOL/USDT:USDT");
-    expect(read(worktreeRoot, ".env")).toBe("API_PORT=10000\n");
+    expect(read(worktreeRoot, ".env")).toBe(`API_PORT=${port}\n`);
   });
 
-  it("removes stale resource command env before bootstrap during materialize", () => {
+  it("removes stale resource command env before bootstrap during materialize", async () => {
     const scenario = createResourceCommandScenario({
       module: `export default function () {
   return { E2E_FLOW1_SYMBOL: "SOL/USDT:USDT" };
@@ -211,17 +217,18 @@ resources:
       name: "single-repo-resource-command-bootstrap-stale-env"
     });
 
-    scenario.spawn("banana");
+    await scenario.spawn("banana");
+    const port = assignedApiPort(scenario, "banana");
     expect(scenario.readWorktree("banana", "bootstrap-saw-command-env")).toBe("");
 
-    scenario.writeWorktree("banana", ".env", "API_PORT=10000\nE2E_FLOW1_SYMBOL=stale\n");
-    scenario.materialize("banana");
+    scenario.writeWorktree("banana", ".env", `API_PORT=${port}\nE2E_FLOW1_SYMBOL=stale\n`);
+    await scenario.materialize("banana");
 
     expect(scenario.readWorktree("banana", "bootstrap-saw-command-env")).toBe("");
-    expect(scenario.readWorktree("banana", ".env")).toBe("API_PORT=10000\n");
+    expect(scenario.readWorktree("banana", ".env")).toBe(`API_PORT=${port}\n`);
   });
 
-  it("deduplicates retained inputs by command and output, allowing cross-output reuse", () => {
+  it("deduplicates retained inputs by command and output, allowing cross-output reuse", async () => {
     const scenario = createResourceCommandScenario({
       module: `import { writeFileSync } from "node:fs";
 export default function ({ previous }) {
@@ -273,7 +280,8 @@ export default function ({ previous }) {
     ]);
     retain("current", [{ env: "E2E_FLOW2_SYMBOL", value: "current" }]);
 
-    scenario.spawn("current");
+    await scenario.spawn("current");
+    const port = assignedApiPort(scenario, "current");
 
     const input = ResourceCommandInputSchema.parse(
       JSON.parse(scenario.readWorktree("current", "command-stdin.json"))
@@ -288,11 +296,11 @@ export default function ({ previous }) {
       { env: "E2E_FLOW2_SYMBOL", value: "ATOM" }
     ]);
     expect(scenario.readWorktree("current", ".env")).toBe(
-      "API_PORT=10000\nDISCORD_CHANNEL=discord-current\n"
+      `API_PORT=${port}\nDISCORD_CHANNEL=discord-current\n`
     );
   });
 
-  it("rejects same-output resource command collisions during spawn", () => {
+  it("rejects same-output resource command collisions during spawn", async () => {
     const scenario = createResourceCommandScenario({
       module: `import { writeFileSync } from "node:fs";
 
@@ -304,9 +312,9 @@ export default function ({ previous }) {
       name: "single-repo-resource-command-output-collision"
     });
 
-    scenario.spawn("first");
+    await scenario.spawn("first");
 
-    expect(() => scenario.spawn("second")).toThrow(
+    await expect(scenario.spawn("second")).rejects.toThrow(
       /kind: same-output collision for E2E_FLOW1_SYMBOL[\s\S]*stdout:/u
     );
   });
@@ -320,8 +328,8 @@ export default function ({ previous }) {
       name: "single-repo-resource-command-rename"
     });
 
-    await scenario.spawnInProcess("banana");
-    await scenario.spawnInProcess("other");
+    await scenario.spawn("banana");
+    await scenario.spawn("other");
     scenario.writeRoot(
       "monke.yml",
       singleCommandMonkeYml({
@@ -340,7 +348,7 @@ export default function ({ previous }) {
 `
     );
 
-    await scenario.materializeInProcess("banana");
+    await scenario.materialize("banana");
 
     expect(JSON.parse(scenario.readWorktree("banana", "command-stdin-renamed.json"))).toStrictEqual(
       {
@@ -349,7 +357,7 @@ export default function ({ previous }) {
     );
   });
 
-  it("runs multiple resource commands in YAML order", () => {
+  it("runs multiple resource commands in YAML order", async () => {
     const scenario = createResourceCommandScenario({
       files: {
         "scripts/first-symbols.ts": `import { appendFileSync } from "node:fs";
@@ -380,12 +388,12 @@ export default function () {
       name: "single-repo-resource-command-order"
     });
 
-    scenario.spawn("banana");
+    await scenario.spawn("banana");
 
     expect(scenario.readWorktree("banana", "command-order.log")).toBe("first\nsecond\n");
   });
 
-  it("includes retained outputs from a Session with a missing worktree in Resource command input until Cleanup removes them", () => {
+  it("includes retained outputs from a Session with a missing worktree in Resource command input until Cleanup removes them", async () => {
     const scenario = createResourceCommandScenario({
       module: `import { writeFileSync } from "node:fs";
 
@@ -431,7 +439,7 @@ export default function ({ previous }) {
       version: 3
     });
 
-    scenario.spawn("second");
+    await scenario.spawn("second");
     expect(scenario.readWorktree("second", "command-stdin.json")).toContain("SOL/USDT:USDT");
 
     const secondState = loadSessionState(scenario.home, scenario.repoRoot, "second");
@@ -441,14 +449,14 @@ export default function ({ previous }) {
     });
 
     scenario.cleanup();
-    scenario.spawn("third");
+    await scenario.spawn("third");
 
     const thirdInput = scenario.readWorktree("third", "command-stdin.json");
     expect(thirdInput).not.toContain("SOL/USDT:USDT");
     expect(thirdInput).toContain("LINK/USDT:USDT");
   });
 
-  it("reuses complete resource command outputs and prunes undeclared outputs during spawn and materialize", () => {
+  it("reuses complete resource command outputs and prunes undeclared outputs during spawn and materialize", async () => {
     const scenario = createResourceCommandScenario({
       module: `import { existsSync, readFileSync, writeFileSync } from "node:fs";
 
@@ -465,28 +473,29 @@ export default function () {
       outputs: ["E2E_FLOW1_SYMBOL", "E2E_FLOW2_SYMBOL"]
     });
 
-    scenario.spawn("banana");
+    await scenario.spawn("banana");
+    const port = assignedApiPort(scenario, "banana");
     expect(scenario.readWorktree("banana", "command-runs")).toBe("1");
 
-    scenario.spawn("banana");
-    scenario.materialize("banana");
+    await scenario.spawn("banana");
+    await scenario.materialize("banana");
 
     expect(scenario.readWorktree("banana", "command-runs")).toBe("1");
-    expect(scenario.readWorktree("banana", ".env")).toBe("API_PORT=10000\n");
+    expect(scenario.readWorktree("banana", ".env")).toBe(`API_PORT=${port}\n`);
 
     scenario.writeWorktree(
       "banana",
       ".env",
-      "API_PORT=10000\nE2E_FLOW1_SYMBOL=stale\nE2E_FLOW2_SYMBOL=retired\n"
+      `API_PORT=${port}\nE2E_FLOW1_SYMBOL=stale\nE2E_FLOW2_SYMBOL=retired\n`
     );
     scenario.writeRoot("monke.yml", defaultAppYaml());
-    scenario.materialize("banana");
+    await scenario.materialize("banana");
 
-    expect(scenario.readWorktree("banana", ".env")).toBe("API_PORT=10000\n");
+    expect(scenario.readWorktree("banana", ".env")).toBe(`API_PORT=${port}\n`);
     expect(scenario.recordedCommands("banana")[0]?.outputs).toHaveLength(2);
   });
 
-  it("reruns resource commands during materialize when remembered outputs are incomplete", () => {
+  it("reruns resource commands during materialize when remembered outputs are incomplete", async () => {
     const scenario = createResourceCommandScenario({
       module: `import { existsSync, readFileSync, writeFileSync } from "node:fs";
 
@@ -499,7 +508,8 @@ export default function () {
       name: "single-repo-resource-command-incomplete"
     });
 
-    scenario.spawn("banana");
+    await scenario.spawn("banana");
+    const port = assignedApiPort(scenario, "banana");
     expect(scenario.readWorktree("banana", "command-runs")).toBe("1");
 
     scenario.writeRoot(
@@ -525,7 +535,7 @@ export default function ({ previous }) {
 `
     );
 
-    scenario.materialize("banana");
+    await scenario.materialize("banana");
 
     expect(scenario.readWorktree("banana", "command-runs")).toBe("2");
     expect(JSON.parse(scenario.readWorktree("banana", "previous.json"))).toStrictEqual({
@@ -536,10 +546,10 @@ export default function ({ previous }) {
       { env: "E2E_FLOW1_SYMBOL", value: "LINK/USDT:USDT" },
       { env: "E2E_FLOW2_SYMBOL", value: "ATOM/USDT:USDT" }
     ]);
-    expect(scenario.readWorktree("banana", ".env")).toBe("API_PORT=10000\n");
+    expect(scenario.readWorktree("banana", ".env")).toBe(`API_PORT=${port}\n`);
   });
 
-  it("persists resource command outputs during spawn before later materialization failures", () => {
+  it("persists resource command outputs during spawn before later materialization failures", async () => {
     const scenario = createResourceCommandScenario({
       appEnv: "OTHER=keep\n",
       module: `import { existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -553,7 +563,7 @@ export default function () {
       name: "single-repo-resource-command-partial"
     });
 
-    expect(() => scenario.spawn("banana")).toThrow(/Missing mapped env vars/u);
+    await expect(scenario.spawn("banana")).rejects.toThrow(/Missing mapped env vars/u);
 
     const partialState = scenario.readSessionState();
     expect(scenario.recordedCommands("banana")).toMatchObject([
@@ -567,13 +577,14 @@ export default function () {
     scenario.writeRoot("apps/api/.env.local", "PORT=3000\nOTHER=keep\n");
     scenario.writeWorktree("banana", "apps/api/.env.local", "PORT=3000\nOTHER=keep\n");
 
-    scenario.spawn("banana");
+    await scenario.spawn("banana");
+    const port = assignedApiPort(scenario, "banana");
 
     expect(scenario.readWorktree("banana", "command-runs")).toBe("1");
-    expect(scenario.readWorktree("banana", ".env")).toBe("API_PORT=10000\n");
+    expect(scenario.readWorktree("banana", ".env")).toBe(`API_PORT=${port}\n`);
   });
 
-  it("lets materialize prune stale resource command env after a failed rerun retry", () => {
+  it("lets materialize prune stale resource command env after a failed rerun retry", async () => {
     const scenario = createResourceCommandScenario({
       module: `export default function () {
   return {
@@ -586,7 +597,8 @@ export default function () {
       outputs: ["E2E_FLOW1_SYMBOL", "E2E_FLOW2_SYMBOL"]
     });
 
-    scenario.spawn("banana");
+    await scenario.spawn("banana");
+    const port = assignedApiPort(scenario, "banana");
     scenario.writeWorktree("banana", "apps/api/.env.local", "OTHER=keep\n");
     scenario.writeRoot(
       "monke.yml",
@@ -606,7 +618,7 @@ export default function () {
 `
     );
 
-    expect(() => scenario.materialize("banana")).toThrow(/Missing mapped env vars/u);
+    await expect(scenario.materialize("banana")).rejects.toThrow(/Missing mapped env vars/u);
 
     expect(scenario.recordedCommands("banana")[0]?.outputs).toStrictEqual([
       { env: "E2E_FLOW1_SYMBOL", value: "SOL/USDT:USDT" },
@@ -614,11 +626,11 @@ export default function () {
       { env: "E2E_FLOW2_SYMBOL", value: "LINK/USDT:USDT" }
     ]);
 
-    scenario.writeWorktree("banana", ".env", "API_PORT=10000\nE2E_FLOW2_SYMBOL=retired\n");
+    scenario.writeWorktree("banana", ".env", `API_PORT=${port}\nE2E_FLOW2_SYMBOL=retired\n`);
     scenario.writeWorktree("banana", "apps/api/.env.local", "PORT=3000\n");
-    scenario.materialize("banana");
+    await scenario.materialize("banana");
 
-    expect(scenario.readWorktree("banana", ".env")).toBe("API_PORT=10000\n");
+    expect(scenario.readWorktree("banana", ".env")).toBe(`API_PORT=${port}\n`);
   });
 
   it.each([
@@ -654,13 +666,13 @@ export default function () {
 `,
       name: "empty output"
     }
-  ])("rejects resource command returns with $name during spawn", ({ expected, module }) => {
+  ])("rejects resource command returns with $name during spawn", async ({ expected, module }) => {
     const scenario = createResourceCommandScenario({
       module,
       name: "single-repo-resource-command-contract"
     });
 
-    expect(() => scenario.spawn("banana")).toThrow(expected);
+    await expect(scenario.spawn("banana")).rejects.toThrow(expected);
   });
 
   it.each([
@@ -684,22 +696,25 @@ export default function () {
 `,
       name: "rejected error"
     }
-  ])("reports resource command module failures with $name during spawn", ({ expected, module }) => {
-    const scenario = createResourceCommandScenario({
-      module,
-      name: "single-repo-resource-command-module-failure"
-    });
+  ])(
+    "reports resource command module failures with $name during spawn",
+    async ({ expected, module }) => {
+      const scenario = createResourceCommandScenario({
+        module,
+        name: "single-repo-resource-command-module-failure"
+      });
 
-    expect(() => scenario.spawn("banana")).toThrow(expected);
-  });
+      await expect(scenario.spawn("banana")).rejects.toThrow(expected);
+    }
+  );
 
-  it("reports missing resource command modules during spawn", () => {
+  it("reports missing resource command modules during spawn", async () => {
     const scenario = createResourceCommandScenario({
       monkeYml: singleCommandMonkeYml({ run: "./scripts/missing-module.ts" }),
       name: "single-repo-resource-command-missing-module"
     });
 
-    expect(() => scenario.spawn("banana")).toThrow(
+    await expect(scenario.spawn("banana")).rejects.toThrow(
       /Resource command e2e-symbols failed[\s\S]*(?:Cannot find module|Module not found)/u
     );
   });
@@ -715,22 +730,25 @@ export default function () {
       name: "single-repo-resource-command-throw"
     });
 
-    let message = "";
+    // Keep the CLI process boundary here to check both output streams.
+    const result = runMonkeCapturingFailure({
+      args: ["spawn", "banana"],
+      binDirectory: scenario.binDirectory,
+      cwd: scenario.repoRoot,
+      extraEnv: { SECRET_STDOUT: "secret stdout" },
+      monkeHome: scenario.home
+    });
 
-    try {
-      scenario.spawn("banana", { SECRET_STDOUT: "secret stdout" });
-    } catch (cause) {
-      message = cause instanceof Error ? cause.message : String(cause);
-    }
-
-    expect(message).toMatch(
+    expect(result.error).not.toBeNull();
+    expect(result.stderr).toMatch(
       /Resource command e2e-symbols failed[\s\S]*kind: nonzero exit 1[\s\S]*Resource command stderr[\s\S]*Allocation failed/u
     );
-    expect(message).not.toContain("stdout:");
-    expect(message).not.toContain("secret stdout");
+    expect(result.stderr).not.toContain("stdout:");
+    expect(result.stderr).not.toContain("secret stdout");
+    expect(result.stdout).not.toContain("secret stdout");
   });
 
-  it("reports resource command timeouts during spawn", () => {
+  it("reports resource command timeouts during spawn", async () => {
     const scenario = createResourceCommandScenario({
       module: `process.on("SIGTERM", () => {});
 
@@ -743,7 +761,7 @@ export default async function () {
       timeoutSeconds: 1
     });
 
-    expect(() => scenario.spawn("banana")).toThrow(
+    await expect(scenario.spawn("banana")).rejects.toThrow(
       /Resource command e2e-symbols failed[\s\S]*kind: timeout[\s\S]*stderr:[\s\S]*<empty>/u
     );
     expect(scenario.recordedCommands("banana")).toStrictEqual([]);
@@ -788,15 +806,7 @@ function createResourceCommandScenario(options: {
       });
     },
     home,
-    materialize(session) {
-      return runMonke({
-        args: ["materialize"],
-        binDirectory,
-        cwd: worktree(session),
-        monkeHome: home
-      });
-    },
-    async materializeInProcess(session) {
+    async materialize(session) {
       return await runMonkeAsync({
         args: ["materialize"],
         binDirectory,
@@ -815,16 +825,7 @@ function createResourceCommandScenario(options: {
         .resourceCommandOutputs;
     },
     repoRoot,
-    spawn(session, extraEnv) {
-      return runMonke({
-        args: ["spawn", session],
-        binDirectory,
-        cwd: repoRoot,
-        extraEnv,
-        monkeHome: home
-      });
-    },
-    async spawnInProcess(session) {
+    async spawn(session) {
       return await runMonkeAsync({
         args: ["spawn", session],
         binDirectory,
