@@ -185,7 +185,7 @@ export function inspectWorktreeIndex(runtime: Runtime, worktreePath: string) {
     .stdout.split("\0");
 
   const hasHiddenEntries = entries.some((entry) => /^[a-zS] /u.test(entry));
-  const hasGitlinks = entries.some((entry) => /^[A-Z] 160000 /u.test(entry));
+  const hasGitlinks = entries.some((entry) => /^[A-Za-z] 160000 /u.test(entry));
 
   if (hasHiddenEntries || !hasGitlinks) {
     return { hasGitlinks, hasHiddenEntries };
