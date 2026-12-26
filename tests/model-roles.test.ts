@@ -28,9 +28,9 @@ describe("mt models", () => {
     ["performance", "gpt-6.3-astra high, gemini-4-neon xhigh"],
     [
       "reviewer",
-      "gpt-6.3-astra high, fallback claude-opus-5-5 high, then gemini-4-neon high (use the first available model from a different family)"
+      "gpt-6.3-astra high, fallback claude-opus-5-6 high, then gemini-4-neon high (use the first available model from a different family)"
     ],
-    ["writer", "gemini-4-neon high, fallback claude-opus-5-5 high"]
+    ["writer", "gemini-4-neon high, fallback claude-opus-5-6 high"]
   ])("prints the default %s lineup", async (role, expected) => {
     await expect(models(makeTempDir("models-default"), "get", role)).resolves.toBe(`${expected}\n`);
   });
@@ -52,7 +52,7 @@ describe("mt models", () => {
     );
     await expect(models(home, "get", "implementer")).resolves.toBe("claude-opus-5-6 high\n");
     await expect(models(home, "get", "performance")).resolves.toBe(
-      "claude-opus-5-5 xhigh, gemini-4-neon xhigh\n"
+      "claude-opus-5-6 xhigh, gemini-4-neon xhigh\n"
     );
     await models(home, "set", "council", "codex:gpt-6.2-sol:medium");
     await models(home, "preset", "default");
@@ -73,7 +73,7 @@ describe("mt models", () => {
       home,
       "set",
       "council",
-      "claudeAgent:claude-opus-5-5:high",
+      "claudeAgent:claude-opus-5-6:high",
       "codex:gpt-6.2-sol:high"
     );
     await models(
@@ -84,7 +84,7 @@ describe("mt models", () => {
       "antigravity:gemini-4-neon:xhigh"
     );
     await expect(models(home, "get", "council")).resolves.toBe(
-      "claude-opus-5-5 high, gpt-6.2-sol high\n"
+      "claude-opus-5-6 high, gpt-6.2-sol high\n"
     );
 
     await models(home, "reset", "council");
@@ -101,7 +101,7 @@ describe("mt models", () => {
     ["codex:gpt-6.2-sol", /provider:model:effort/u],
     ["unknown:gpt-6.2-sol:high", /\[1\]\.provider/u],
     ["codex:gpt-6.2-sol:unknown", /\[1\]\.effort/u],
-    ["antigravity:claude-opus-5-5:high", /repeats the claude model family/u]
+    ["antigravity:claude-opus-5-6:high", /repeats the claude model family/u]
   ] as const)("rejects %s without changing a saved lineup", async (entry, error) => {
     const home = makeTempDir("models-invalid");
     await models(home, "set", "council", "codex:gpt-6.2-sol:high");
