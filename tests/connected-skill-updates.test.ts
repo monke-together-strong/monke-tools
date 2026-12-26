@@ -114,7 +114,13 @@ done
 
   const runtime = createTestRuntime({
     cwd: caller,
-    env: { HOME: home, MONKE_HOME: monkeHome, PATH: `${bin}${path.delimiter}${process.env.PATH}` },
+    env: {
+      HOME: home,
+      MONKE_HOME: monkeHome,
+      NPM_CONFIG_CACHE: undefined,
+      npm_config_cache: path.join(home, ".npm"),
+      PATH: `${bin}${path.delimiter}${process.env.PATH}`
+    },
     onStderr() {},
     onStdout(message) {
       output += message;
