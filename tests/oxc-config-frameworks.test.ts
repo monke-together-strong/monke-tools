@@ -6,8 +6,10 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { describe, expect, it } from "vite-plus/test";
 import * as z from "zod";
 
+import { createTempDirSync } from "../packages/kit/src/temp.ts";
+import type { CreateOxlintConfigOptions } from "../packages/oxc-config/src/oxlint.ts";
 import { createOxlintConfig } from "../packages/oxc-config/src/oxlint.ts";
-import { makeTempDir, write } from "./helpers.ts";
+import { createFiles, makeTempDir, write } from "./helpers.ts";
 
 const projectRoot = fileURLToPath(new URL("..", import.meta.url));
 const oxlint = path.join(projectRoot, "packages/oxc-config/node_modules/.bin/oxlint");
@@ -229,19 +231,35 @@ const oxlintEnv = Object.fromEntries(
   Object.entries(process.env).filter(([key]) => key !== "VP_VERSION")
 );
 
-// Lint each workspace once per config. Always scope the result to the file under test.
-function lintProject(root: string) {
-  const files = [...new Bun.Glob("**/*.{ts,tsx}").scanSync({ cwd: root })];
+function lintProject(root: string, mode: "nested" | "standalone" = "standalone") {
+  const configArgs = mode === "nested" ? [] : ["-c", "oxlint.config.mjs"];
 
-  const result = spawnSync(oxlint, ["-c", "oxlint.config.mjs", "-f", "json", ...files], {
+  const files = [...new Bun.Glob("**/*.{ts,tsx}").scanSync({ cwd: root })].filter(
+    (file) => path.basename(file) !== "oxlint.config.ts"
+  );
+
+  const result = spawnSync(oxlint, [...configArgs, "-f", "json", ...files], {
     cwd: root,
     encoding: "utf-8",
     env: oxlintEnv,
     timeout: 20_000
   });
 
+  if (result.error) {
+    throw result.error;
+  }
+
+  if (!result.stdout.trimStart().startsWith("{")) {
+    throw new Error(result.stderr || result.stdout || "Oxlint produced no report");
+  }
+
   const report = oxlintReportSchema.parse(JSON.parse(result.stdout));
   expect(report.number_of_files).toBe(files.length);
+
+  // Batched fixtures are disposed before the individual tests query their diagnostics.
+  const sources = new Map(
+    files.map((file) => [file, readFileSync(path.join(root, file), "utf-8").split("\n")])
+  );
 
   function diagnosticsFor(target: string) {
     expect(files).toContain(target);
@@ -254,7 +272,7 @@ function lintProject(root: string) {
       return new Set(diagnosticsFor(target).map(({ code }) => code));
     },
     lines(target: string, rule: string) {
-      const lines = readFileSync(path.join(root, target), "utf-8").split("\n");
+      const lines = sources.get(target);
 
       return diagnosticsFor(target)
         .filter(({ code }) => code === rule)
@@ -268,49 +286,128 @@ function lintProject(root: string) {
           return line;
         })
         .toSorted((left, right) => left - right)
-        .map((line) => lines[line - 1]?.trim());
+        .map((line) => lines?.[line - 1]?.trim());
     }
   };
 }
 
-function writeBetterResultManifest(root: string, directory: string) {
-  write(root, "package.json", JSON.stringify({ workspaces: ["apps/*"] }));
-  write(
-    root,
-    path.join(directory, "package.json"),
-    JSON.stringify({ dependencies: { "better-result": "3.0.1" } })
-  );
+interface LintProject {
+  readonly files: Record<string, string>;
+  readonly tuning: Pick<
+    CreateOxlintConfigOptions,
+    "rules" | "vitestExcludeFiles" | "playwrightFiles" | "settings"
+  >;
 }
 
-function writeEffectManifest(root: string, directory: string) {
-  write(root, "package.json", JSON.stringify({ workspaces: ["apps/*"] }));
-  write(
-    root,
-    path.join(directory, "package.json"),
-    JSON.stringify({ dependencies: { effect: "4.0.5" } })
-  );
+// Register data during test collection. The first assertion runs Oxlint once for the
+// whole set, with an independent config and manifest tree per project.
+const projects: LintProject[] = [];
+let cachedReport: ReturnType<typeof lintProject> | Error | undefined;
+
+function lintPresets() {
+  using sandbox = createTempDirSync("oxc-presets");
+  const root = sandbox.path;
+  const options = { typeAware: false, typeCheck: false };
+  // Oxlint discovers nested .ts configs (not .mjs) in the fixture tree.
+  // Only the root config can set options.
+  const shared = createOxlintConfig({ options, root }).options;
+  write(root, "oxlint.config.ts", `export default ${JSON.stringify({ options: shared })};\n`);
+
+  for (const [index, { files, tuning }] of projects.entries()) {
+    const directory = createFiles(path.join(root, String(index)), files);
+
+    const { options: projectOptions, ...config } = createOxlintConfig({
+      ...tuning,
+      options,
+      root: directory
+    });
+
+    expect(projectOptions, `Oxlint options for project ${index}`).toStrictEqual(shared);
+    write(directory, "oxlint.config.ts", `export default ${JSON.stringify(config)};\n`);
+  }
+
+  return lintProject(root, "nested");
+}
+
+function presetReport() {
+  if (!cachedReport) {
+    try {
+      cachedReport = lintPresets();
+    } catch (cause) {
+      cachedReport = cause instanceof Error ? cause : new Error("Oxlint batch failed", { cause });
+    }
+  }
+
+  if (cachedReport instanceof Error) {
+    throw cachedReport;
+  }
+
+  return cachedReport;
+}
+
+function defineProject(files: LintProject["files"], tuning: LintProject["tuning"] = {}) {
+  const prefix = String(projects.length);
+  projects.push({ files, tuning });
+
+  return {
+    codes: (file: string) => presetReport().codes(path.posix.join(prefix, file)),
+    lines: (file: string, rule: string) => presetReport().lines(path.posix.join(prefix, file), rule)
+  };
+}
+
+const scopes = [
+  { label: "directory-scoped", scope: "apps/server" },
+  { label: "repo-wide", scope: "." }
+];
+
+function frameworkManifest(directory: string, dependencies: Record<string, string>) {
+  const contents = JSON.stringify({ dependencies });
+
+  if (directory === ".") {
+    return { "package.json": contents };
+  }
+
+  return {
+    "package.json": JSON.stringify({ workspaces: ["apps/*"] }),
+    [path.posix.join(directory, "package.json")]: contents
+  };
+}
+
+function betterResultManifest(directory: string) {
+  return frameworkManifest(directory, { "better-result": "3.0.1" });
+}
+
+function effectManifest(directory: string) {
+  return frameworkManifest(directory, { effect: "4.0.5" });
 }
 
 describe("oxc-config frameworks", () => {
-  it("loads bundled plugins in detected workspaces and honors scoped rule tuning", () => {
-    const root = makeTempDir("oxc-frameworks");
-    write(root, "package.json", JSON.stringify({ workspaces: ["apps/*"] }));
-    write(root, "apps/web/package.json", JSON.stringify({ peerDependencies: { react: "*" } }));
-    write(root, "apps/web/components.json", "{}");
-    write(root, "tmp/copy/components.json", "{}");
-    write(root, "tmp/copy/package.json", JSON.stringify({ dependencies: { react: "*" } }));
+  const reactFiles = {
+    "apps/web/components.json": "{}",
+    "apps/web/list.tsx": component,
+    "apps/web/package.json": JSON.stringify({ peerDependencies: { react: "*" } }),
+    "package.json": JSON.stringify({ workspaces: ["apps/*"] }),
+    "tmp/copy/components.json": "{}",
+    "tmp/copy/list.tsx": component,
+    "tmp/copy/package.json": JSON.stringify({ dependencies: { react: "*" } })
+  };
 
-    for (const directory of ["apps/web", "tmp/copy"]) {
-      write(root, `${directory}/list.tsx`, component);
+  const reactOptions = {
+    rules: { "react/jsx-key": "off" },
+    settings: {
+      "react-doctor": { onlyExportComponents: { allowExportNames: ["buttonVariants"] } }
     }
+  } satisfies LintProject["tuning"];
+
+  const react = defineProject(reactFiles, reactOptions);
+
+  it("loads bundled plugins in detected workspaces and honors scoped rule tuning", () => {
+    const root = createFiles(makeTempDir("oxc-frameworks"), reactFiles);
 
     const config = createOxlintConfig({
+      ...reactOptions,
       options: { typeAware: false, typeCheck: false },
-      root,
-      rules: { "react/jsx-key": "off" },
-      settings: {
-        "react-doctor": { onlyExportComponents: { allowExportNames: ["buttonVariants"] } }
-      }
+      root
     });
 
     expect(config.settings?.["react-doctor"]).toStrictEqual({
@@ -321,11 +418,9 @@ describe("oxc-config frameworks", () => {
       createOxlintConfig({ root, settings: { "react-doctor": { portedRuleMode: "all" } } })
         .settings?.["react-doctor"]
     ).toStrictEqual({ portedRuleMode: "all" });
-    write(root, "oxlint.config.mjs", `export default ${JSON.stringify(config)};\n`);
 
-    const lint = lintProject(root);
-    const web = lint.codes("apps/web/list.tsx");
-    const scratch = lint.codes("tmp/copy/list.tsx");
+    const web = react.codes("apps/web/list.tsx");
+    const scratch = react.codes("tmp/copy/list.tsx");
 
     expect(web).toContain("eslint(no-var)");
     expect(scratch).toContain("eslint(no-var)");
@@ -389,74 +484,56 @@ describe("oxc-config frameworks", () => {
     expect(overrides?.map((override) => override.files)).toStrictEqual([["components/a/**"]]);
   });
 
-  it("allows companion value and type declarations in the base config", () => {
-    const root = makeTempDir("oxc-frameworks");
-    write(
-      root,
-      "src/status.ts",
-      `export var sentinel = 1;
+  const companion = defineProject({
+    "src/status.ts": `export var sentinel = 1;
 
 export const Status = { Closed: "closed", Open: "open" } as const;
 
 export type Status = (typeof Status)[keyof typeof Status];
 `
-    );
+  });
 
-    const config = createOxlintConfig({
-      options: { typeAware: false, typeCheck: false },
-      root
-    });
-
-    write(root, "oxlint.config.mjs", `export default ${JSON.stringify(config)};\n`);
-
-    const codes = lintProject(root).codes("src/status.ts");
+  it("allows companion value and type declarations in the base config", () => {
+    const codes = companion.codes("src/status.ts");
 
     expect(codes).toContain("eslint(no-var)");
     expect(codes).not.toContain("eslint(no-redeclare)");
   });
 
-  it.each([
-    {
-      anonFile: "apps/server/src/anon.ts",
-      effectFile: "apps/server/src/effect.ts",
-      effectScope: "apps/server",
-      excludedTest: "apps/server/e2e/smoke.test.ts",
-      itTest: "apps/server/src/effect.test.ts",
-      label: "directory-scoped",
-      testCallFile: "apps/server/src/uses-test.test.ts",
-      vitestExclude: ["apps/server/e2e/**"]
-    },
-    {
-      anonFile: "src/anon.ts",
-      effectFile: "src/effect.ts",
-      effectScope: ".",
-      excludedTest: "e2e/smoke.test.ts",
-      itTest: "src/effect.test.ts",
-      label: "repo-wide",
-      testCallFile: "src/uses-test.test.ts",
-      vitestExclude: ["e2e/**"]
-    }
-  ])(
-    "applies $label effect rules and honors caller overrides",
-    ({ anonFile, effectFile, effectScope, excludedTest, itTest, testCallFile, vitestExclude }) => {
-      const root = makeTempDir("oxc-frameworks");
-      writeEffectManifest(root, effectScope);
-      write(root, effectFile, effectSample);
-      write(root, anonFile, anonymousFunctionSample);
-      write(root, itTest, topLevelItTest);
-      write(root, testCallFile, topLevelTestCall);
-      write(root, excludedTest, topLevelTestCall);
+  const effectCases = scopes.map(({ label, scope }) => {
+    const anonFile = path.posix.join(scope, "src/anon.ts");
+    const effectFile = path.posix.join(scope, "src/effect.ts");
+    const excludedTest = path.posix.join(scope, "e2e/smoke.test.ts");
+    const itTest = path.posix.join(scope, "src/effect.test.ts");
+    const testCallFile = path.posix.join(scope, "src/uses-test.test.ts");
 
-      const config = createOxlintConfig({
-        options: { typeAware: false, typeCheck: false },
-        root,
+    const files = {
+      ...effectManifest(scope),
+      [anonFile]: anonymousFunctionSample,
+      [effectFile]: effectSample,
+      [excludedTest]: topLevelTestCall,
+      [itTest]: topLevelItTest,
+      [testCallFile]: topLevelTestCall
+    };
+
+    return {
+      anonFile,
+      effectFile,
+      excludedTest,
+      itTest,
+      label,
+      lint: defineProject(files, {
         rules: { "unicorn/no-array-for-each": "error" },
-        vitestExcludeFiles: vitestExclude
-      });
+        vitestExcludeFiles: [path.posix.join(scope, "e2e/**")]
+      }),
+      overridden: defineProject(files, { rules: { "eslint/func-names": "off" } }),
+      testCallFile
+    };
+  });
 
-      write(root, "oxlint.config.mjs", `export default ${JSON.stringify(config)};\n`);
-
-      const lint = lintProject(root);
+  it.each(effectCases)(
+    "applies $label effect rules and honors caller overrides",
+    ({ anonFile, effectFile, excludedTest, itTest, lint, overridden, testCallFile }) => {
       const effectCodes = lint.codes(effectFile);
 
       expect(effectCodes).not.toContain("eslint(func-names)");
@@ -472,51 +549,38 @@ export type Status = (typeof Status)[keyof typeof Status];
       expect(lint.codes(testCallFile)).toContain("vitest(consistent-test-it)");
       expect(lint.codes(excludedTest)).not.toContain("vitest(consistent-test-it)");
 
-      const overridden = createOxlintConfig({
-        options: { typeAware: false, typeCheck: false },
-        root,
-        rules: { "eslint/func-names": "off" }
-      });
-
-      write(root, "oxlint.config.mjs", `export default ${JSON.stringify(overridden)};\n`);
-
-      expect(lintProject(root).codes(anonFile)).not.toContain("eslint(func-names)");
+      expect(overridden.codes(anonFile)).not.toContain("eslint(func-names)");
     }
   );
 
+  const plainEffect = defineProject({
+    ...effectManifest("apps/server"),
+    "packages/plain/src/effect.test.ts": topLevelItTest,
+    "packages/plain/src/effect.ts": effectSample
+  });
+
   it("keeps the effect preset out of directories outside its scope", () => {
-    const root = makeTempDir("oxc-frameworks");
-    writeEffectManifest(root, "apps/server");
-    write(root, "packages/plain/src/effect.ts", effectSample);
-    write(root, "packages/plain/src/effect.test.ts", topLevelItTest);
-
-    const config = createOxlintConfig({
-      options: { typeAware: false, typeCheck: false },
-      root
-    });
-
-    write(root, "oxlint.config.mjs", `export default ${JSON.stringify(config)};\n`);
-
-    const lint = lintProject(root);
-    const plainCodes = lint.codes("packages/plain/src/effect.ts");
+    const plainCodes = plainEffect.codes("packages/plain/src/effect.ts");
 
     expect(plainCodes).toContain("eslint(func-names)");
     expect(plainCodes).toContain("typescript(no-invalid-void-type)");
     expect(plainCodes).toContain("unicorn(throw-new-error)");
     expect(plainCodes).toContain("unicorn(no-array-for-each)");
     expect(plainCodes).toContain("unicorn(no-array-method-this-argument)");
-    expect(lint.lines("packages/plain/src/effect.ts", "perfectionist(sort-objects)")).toStrictEqual(
-      [
-        'export class MyErr extends Schema.TaggedError<MyErr>()("MyErr", { z: 1, a: 2 }) {}',
-        "export const r4 = Effect.all({ z: 1, a: 2 });",
-        "export const r4b = Effect.allWith({ z: 1, a: 2 });",
-        "export const r5 = Schema.Struct({ z: 1, a: 2 });",
-        "const callFields = { z: Schema.NullOr(1), a: Schema.NullOr(2) };",
-        "const memberFields = { z: Schema.String, a: Schema.Number };",
-        "export const r7 = { z: Other.String, a: 2 };"
-      ]
+    expect(
+      plainEffect.lines("packages/plain/src/effect.ts", "perfectionist(sort-objects)")
+    ).toStrictEqual([
+      'export class MyErr extends Schema.TaggedError<MyErr>()("MyErr", { z: 1, a: 2 }) {}',
+      "export const r4 = Effect.all({ z: 1, a: 2 });",
+      "export const r4b = Effect.allWith({ z: 1, a: 2 });",
+      "export const r5 = Schema.Struct({ z: 1, a: 2 });",
+      "const callFields = { z: Schema.NullOr(1), a: Schema.NullOr(2) };",
+      "const memberFields = { z: Schema.String, a: Schema.Number };",
+      "export const r7 = { z: Other.String, a: 2 };"
+    ]);
+    expect(plainEffect.codes("packages/plain/src/effect.test.ts")).toContain(
+      "vitest(consistent-test-it)"
     );
-    expect(lint.codes("packages/plain/src/effect.test.ts")).toContain("vitest(consistent-test-it)");
   });
 
   it("exports an effect.json TypeScript preset that resolves with base.json", () => {
@@ -562,36 +626,30 @@ export type Status = (typeof Status)[keyof typeof Status];
     expect(resolved.compilerOptions.noUncheckedIndexedAccess).toBe(true);
   });
 
-  it.each([
-    {
-      effectScope: "apps/server",
-      label: "directory-scoped",
-      runtimeFile: "apps/server/src/service.ts",
-      testFile: "apps/server/src/service.test.ts"
-    },
-    {
-      effectScope: ".",
-      label: "repo-wide",
-      runtimeFile: "src/service.ts",
-      testFile: "src/service.test.ts"
-    }
-  ])(
+  const serviceCases = scopes.map(({ label, scope }) => {
+    const runtimeFile = path.posix.join(scope, "src/service.ts");
+    const testFile = path.posix.join(scope, "src/service.test.ts");
+
+    const files = {
+      ...effectManifest(scope),
+      [runtimeFile]: antiSlopEffectSample,
+      [testFile]: antiSlopEffectTestImportSample
+    };
+
+    return {
+      label,
+      lint: defineProject(files),
+      overridden: defineProject(files, {
+        rules: { "anti-slop-effect/prefer-effect-match": "off" }
+      }),
+      runtimeFile,
+      testFile
+    };
+  });
+
+  it.each(serviceCases)(
     "enforces all anti-slop-effect rules in $label effect scope and honors caller overrides",
-    ({ effectScope, runtimeFile, testFile }) => {
-      const root = makeTempDir("oxc-anti-slop-effect");
-      writeEffectManifest(root, effectScope);
-      write(root, runtimeFile, antiSlopEffectSample);
-      write(root, testFile, antiSlopEffectTestImportSample);
-
-      const defaultConfig = createOxlintConfig({
-        options: { typeAware: false, typeCheck: false },
-        root
-      });
-
-      write(root, "oxlint.config.mjs", `export default ${JSON.stringify(defaultConfig)};\n`);
-
-      const lint = lintProject(root);
-
+    ({ lint, overridden, runtimeFile, testFile }) => {
       expect(lint.lines(runtimeFile, "anti-slop-effect(no-manual-effect-error-tag)")).toStrictEqual(
         [
           'export const fromCatch = Effect.catch((error) => (error._tag === "NotFound" ? 1 : 2));',
@@ -621,16 +679,7 @@ export type Status = (typeof Status)[keyof typeof Status];
       expect(testCodes).toContain("anti-slop-effect(no-manual-tag-comparison)");
       expect(testCodes).not.toContain("anti-slop-effect(no-service-constructor-imports)");
 
-      const overriddenConfig = createOxlintConfig({
-        options: { typeAware: false, typeCheck: false },
-        root,
-        rules: { "anti-slop-effect/prefer-effect-match": "off" }
-      });
-
-      write(root, "oxlint.config.mjs", `export default ${JSON.stringify(overriddenConfig)};\n`);
-
-      const overriddenCodes = lintProject(root).codes(runtimeFile);
-
+      const overriddenCodes = overridden.codes(runtimeFile);
       expect(overriddenCodes).not.toContain("anti-slop-effect(prefer-effect-match)");
 
       for (const code of allAntiSlopEffectCodes.filter(
@@ -643,7 +692,7 @@ export type Status = (typeof Status)[keyof typeof Status];
 
   it("keeps anti-slop-effect out of non-Effect directories and packages without Effect", () => {
     const root = makeTempDir("oxc-anti-slop-effect-isolation");
-    writeEffectManifest(root, "apps/server");
+    createFiles(root, effectManifest("apps/server"));
     write(root, "apps/server/src/service.ts", antiSlopEffectSample);
     write(root, "packages/plain/src/service.ts", antiSlopEffectSample);
 
@@ -680,27 +729,28 @@ export type Status = (typeof Status)[keyof typeof Status];
     }
   });
 
-  it.each([
-    { label: "directory-scoped", runtimeFile: "apps/server/src/result.ts", scope: "apps/server" },
-    { label: "repo-wide", runtimeFile: "src/result.ts", scope: "." }
-  ])(
+  const resultCases = scopes.map(({ label, scope }) => {
+    const otherFile = path.posix.join(scope, "src/other.ts");
+    const runtimeFile = path.posix.join(scope, "src/result.ts");
+
+    const files = {
+      ...betterResultManifest(scope),
+      [otherFile]: otherResultSample,
+      [runtimeFile]: betterResultSample
+    };
+
+    return {
+      label,
+      lint: defineProject(files),
+      otherFile,
+      overridden: defineProject(files, { rules: { "better-result/no-plain-result-error": "off" } }),
+      runtimeFile
+    };
+  });
+
+  it.each(resultCases)(
     "rejects plain better-result errors in $label scope and honors caller overrides",
-    ({ runtimeFile, scope }) => {
-      const root = makeTempDir("oxc-better-result");
-      writeBetterResultManifest(root, scope);
-      write(root, runtimeFile, betterResultSample);
-      const otherFile = path.join(path.dirname(runtimeFile), "other.ts");
-      write(root, otherFile, otherResultSample);
-
-      const defaultConfig = createOxlintConfig({
-        options: { typeAware: false, typeCheck: false },
-        root
-      });
-
-      write(root, "oxlint.config.mjs", `export default ${JSON.stringify(defaultConfig)};\n`);
-
-      const lint = lintProject(root);
-
+    ({ lint, otherFile, overridden, runtimeFile }) => {
       expect(lint.lines(runtimeFile, plainResultErrorCode)).toStrictEqual([
         'export const early = Result.err({ code: "EARLY" });',
         'export const plainObject = R.err({ code: "NOT_FOUND", message: "gone" });',
@@ -720,79 +770,61 @@ export type Status = (typeof Status)[keyof typeof Status];
       expect(lint.lines(runtimeFile, "unicorn(throw-new-error)")).toStrictEqual([]);
       expect(lint.codes(otherFile)).not.toContain(plainResultErrorCode);
 
-      const overriddenConfig = createOxlintConfig({
-        options: { typeAware: false, typeCheck: false },
-        root,
-        rules: { "better-result/no-plain-result-error": "off" }
-      });
-
-      write(root, "oxlint.config.mjs", `export default ${JSON.stringify(overriddenConfig)};\n`);
-
-      expect(lintProject(root).codes(runtimeFile)).not.toContain(plainResultErrorCode);
+      expect(overridden.codes(runtimeFile)).not.toContain(plainResultErrorCode);
     }
   );
 
+  const allowedErrorFiles = [
+    "apps/server/src/errors.ts",
+    "apps/server/src/trade/trade.errors.ts",
+    "apps/server/tests/trade.test.ts"
+  ];
+
+  const errorFiles = {
+    ...betterResultManifest("apps/server"),
+    ...Object.fromEntries(
+      [...allowedErrorFiles, "apps/server/src/trade/trade.service.ts"].map((file) => [
+        file,
+        taggedErrorSample
+      ])
+    )
+  };
+
+  const errors = defineProject(errorFiles);
+
+  const errorsTuned = defineProject(errorFiles, {
+    rules: { "better-result/no-tagged-error-outside-errors-file": "off" }
+  });
+
   it("keeps TaggedError classes in errors files and tests", () => {
-    const root = makeTempDir("oxc-better-result-errors-file");
-    writeBetterResultManifest(root, "apps/server");
-
-    const allowed = [
-      "apps/server/src/errors.ts",
-      "apps/server/src/trade/trade.errors.ts",
-      "apps/server/tests/trade.test.ts"
-    ];
-
-    for (const file of [...allowed, "apps/server/src/trade/trade.service.ts"]) {
-      write(root, file, taggedErrorSample);
-    }
-
-    const config = createOxlintConfig({ options: { typeAware: false, typeCheck: false }, root });
-
-    write(root, "oxlint.config.mjs", `export default ${JSON.stringify(config)};\n`);
-
-    const lint = lintProject(root);
-
     expect(
-      lint.lines("apps/server/src/trade/trade.service.ts", outsideErrorsFileCode)
+      errors.lines("apps/server/src/trade/trade.service.ts", outsideErrorsFileCode)
     ).toStrictEqual([
       'export class GoneError extends Tagged("GoneError")<{ message: string }> {}',
       'export const Inline = class extends Tagged("Inline")<{ message: string }> {};'
     ]);
 
-    for (const file of allowed) {
-      expect(lint.codes(file)).not.toContain(outsideErrorsFileCode);
+    for (const file of allowedErrorFiles) {
+      expect(errors.codes(file)).not.toContain(outsideErrorsFileCode);
     }
 
-    const overridden = createOxlintConfig({
-      options: { typeAware: false, typeCheck: false },
-      root,
-      rules: { "better-result/no-tagged-error-outside-errors-file": "off" }
-    });
-
-    write(root, "oxlint.config.mjs", `export default ${JSON.stringify(overridden)};\n`);
-
-    expect(lintProject(root).codes("apps/server/src/trade/trade.service.ts")).not.toContain(
+    expect(errorsTuned.codes("apps/server/src/trade/trade.service.ts")).not.toContain(
       outsideErrorsFileCode
     );
   });
 
+  const scopedResult = defineProject(
+    {
+      ...betterResultManifest("apps/server"),
+      "apps/server/src/result.ts": betterResultSample,
+      "packages/plain/src/result.ts": betterResultSample
+    },
+    { rules: { "better-result/no-plain-result-error": "warn" } }
+  );
+
   it("keeps the better-result preset out of directories outside its scope", () => {
-    const root = makeTempDir("oxc-better-result-isolation");
-    writeBetterResultManifest(root, "apps/server");
-    write(root, "apps/server/src/result.ts", betterResultSample);
-    write(root, "packages/plain/src/result.ts", betterResultSample);
-
-    const config = createOxlintConfig({
-      options: { typeAware: false, typeCheck: false },
-      root,
-      rules: { "better-result/no-plain-result-error": "warn" }
-    });
-
-    write(root, "oxlint.config.mjs", `export default ${JSON.stringify(config)};\n`);
-
-    const lint = lintProject(root);
-    const serverCodes = lint.codes("apps/server/src/result.ts");
-    const plainCodes = lint.codes("packages/plain/src/result.ts");
+    const serverCodes = scopedResult.codes("apps/server/src/result.ts");
+    const plainCodes = scopedResult.codes("packages/plain/src/result.ts");
 
     expect(serverCodes).toContain(plainResultErrorCode);
     expect(serverCodes).not.toContain("unicorn(throw-new-error)");
@@ -823,7 +855,7 @@ export type Status = (typeof Status)[keyof typeof Status];
     expect(existsSync(packedPluginPath)).toBe(true);
 
     const root = makeTempDir("oxc-anti-slop-effect-packed");
-    writeEffectManifest(root, ".");
+    createFiles(root, effectManifest("."));
     write(root, "src/service.ts", antiSlopEffectSample);
 
     const packedEntryUrl = pathToFileURL(path.join(packageDir, "dist/oxlint.mjs")).href;
@@ -860,7 +892,7 @@ export default config;
     expect(existsSync(packedBetterResultPath)).toBe(true);
 
     const resultRoot = makeTempDir("oxc-better-result-packed");
-    writeBetterResultManifest(resultRoot, ".");
+    createFiles(resultRoot, betterResultManifest("."));
     write(resultRoot, "src/result.ts", betterResultSample);
     write(
       resultRoot,
@@ -884,78 +916,18 @@ export default config;
     expect(lintProject(resultRoot).codes("src/result.ts")).toContain(plainResultErrorCode);
   });
 
-  it("auto-detects @playwright/test, scopes playwright rules away from Vitest, and isolates caller overrides", () => {
-    const root = makeTempDir("oxc-playwright-scope");
+  const playwrightManifest = {
+    "package.json": JSON.stringify({ devDependencies: { "@playwright/test": "^1.60.0" } })
+  };
 
-    write(
-      root,
-      "package.json",
-      JSON.stringify({ devDependencies: { "@playwright/test": "^1.60.0" } })
-    );
-
-    write(
-      root,
-      "tests/e2e/login.spec.ts",
-      `import { expect, test } from "@playwright/test";
-
-test("loads dashboard", async ({ page }) => {
-  await page.waitForTimeout(50);
-  await page.waitForLoadState("networkidle");
-  await page.getByRole("button").click({ force: true });
-  expect(await page.getByRole("heading").getAttribute("data-ready")).toBe("true");
-  expect(page.url()).toBeTruthy();
-});
-`
-    );
-
-    write(
-      root,
-      "tests/e2e/helpers/login.ts",
-      `import type { Page } from "@playwright/test";
-
-export async function waitAfterLogin(page: Page) {
-  await page.waitForTimeout(50);
-}
-`
-    );
-
-    write(
-      root,
-      "tests/unit/math.spec.ts",
-      `import { expect, it } from "vitest";
-
-it.only("checks membership", () => {
-  const items = new Set(["A"]);
-  expect(items.has("A")).toBe(true);
-  expect(items.has("B")).toBe(false);
-  expect(items.has("A")).toBeTruthy();
-  expect(items.has("B")).toBeFalsy();
-});
-`
-    );
-
-    write(
-      root,
-      "src/app.ts",
-      `export async function load(page: { waitForLoadState(state: string): Promise<void> }) {
+  const playwright = defineProject(
+    {
+      ...playwrightManifest,
+      "src/app.ts": `export async function load(page: { waitForLoadState(state: string): Promise<void> }) {
   await page.waitForLoadState("networkidle");
 }
-`
-    );
-
-    const config = createOxlintConfig({
-      options: { typeAware: false, typeCheck: false },
-      root,
-      rules: { "no-empty-pattern": "error", "playwright/no-force-option": "off" },
-      vitestExcludeFiles: ["tests/node/**"]
-    });
-
-    write(root, "oxlint.config.mjs", `export default ${JSON.stringify(config)};\n`);
-
-    write(
-      root,
-      "tests/e2e/empty-pattern.spec.ts",
-      `import { expect, test } from "@playwright/test";
+`,
+      "tests/e2e/empty-pattern.spec.ts": `import { expect, test } from "@playwright/test";
 
 export const customTest = test.extend<{ value: number }>({
   value: async ({}, use) => {
@@ -966,14 +938,45 @@ export const customTest = test.extend<{ value: number }>({
 test("uses expect", () => {
   expect(1).toBe(1);
 });
-`
-    );
+`,
+      "tests/e2e/helpers/login.ts": `import type { Page } from "@playwright/test";
 
-    const lint = lintProject(root);
-    const e2eCodes = lint.codes("tests/e2e/login.spec.ts");
-    const helperCodes = lint.codes("tests/e2e/helpers/login.ts");
-    const unitCodes = lint.codes("tests/unit/math.spec.ts");
-    const srcCodes = lint.codes("src/app.ts");
+export async function waitAfterLogin(page: Page) {
+  await page.waitForTimeout(50);
+}
+`,
+      "tests/e2e/login.spec.ts": `import { expect, test } from "@playwright/test";
+
+test("loads dashboard", async ({ page }) => {
+  await page.waitForTimeout(50);
+  await page.waitForLoadState("networkidle");
+  await page.getByRole("button").click({ force: true });
+  expect(await page.getByRole("heading").getAttribute("data-ready")).toBe("true");
+  expect(page.url()).toBeTruthy();
+});
+`,
+      "tests/unit/math.spec.ts": `import { expect, it } from "vitest";
+
+it.only("checks membership", () => {
+  const items = new Set(["A"]);
+  expect(items.has("A")).toBe(true);
+  expect(items.has("B")).toBe(false);
+  expect(items.has("A")).toBeTruthy();
+  expect(items.has("B")).toBeFalsy();
+});
+`
+    },
+    {
+      rules: { "no-empty-pattern": "error", "playwright/no-force-option": "off" },
+      vitestExcludeFiles: ["tests/node/**"]
+    }
+  );
+
+  it("auto-detects @playwright/test, scopes playwright rules away from Vitest, and isolates caller overrides", () => {
+    const e2eCodes = playwright.codes("tests/e2e/login.spec.ts");
+    const helperCodes = playwright.codes("tests/e2e/helpers/login.ts");
+    const unitCodes = playwright.codes("tests/unit/math.spec.ts");
+    const srcCodes = playwright.codes("src/app.ts");
 
     expect(e2eCodes).toContain("mts(no-test-sleep)");
     expect(e2eCodes).not.toContain("playwright(no-wait-for-timeout)");
@@ -988,7 +991,7 @@ test("uses expect", () => {
     // Unit `*.spec.ts` files outside `e2e/**` stay in the Vitest preset by default.
     expect(unitCodes).toContain("vitest(no-focused-tests)");
     expect(
-      lint.lines("tests/unit/math.spec.ts", "vitest(prefer-strict-boolean-matchers)")
+      playwright.lines("tests/unit/math.spec.ts", "vitest(prefer-strict-boolean-matchers)")
     ).toStrictEqual([
       'expect(items.has("A")).toBeTruthy();',
       'expect(items.has("B")).toBeFalsy();'
@@ -998,22 +1001,15 @@ test("uses expect", () => {
     expect([...unitCodes].filter((code) => code.startsWith("playwright("))).toHaveLength(0);
     expect([...srcCodes].filter((code) => code.startsWith("playwright("))).toHaveLength(0);
 
-    expect(lint.codes("tests/e2e/empty-pattern.spec.ts")).toContain("eslint(no-empty-pattern)");
+    expect(playwright.codes("tests/e2e/empty-pattern.spec.ts")).toContain(
+      "eslint(no-empty-pattern)"
+    );
   });
 
-  it("exempts custom playwrightFiles from production guards and preserves manual playwright plugins when inactive", () => {
-    const customRoot = makeTempDir("oxc-playwright-custom-files");
-
-    write(
-      customRoot,
-      "package.json",
-      JSON.stringify({ devDependencies: { "@playwright/test": "^1.60.0" } })
-    );
-
-    write(
-      customRoot,
-      "browser/login.pw.ts",
-      `import { expect, test } from "@playwright/test";
+  const customPlaywright = defineProject(
+    {
+      ...playwrightManifest,
+      "browser/login.pw.ts": `import { expect, test } from "@playwright/test";
 
 export function resetForTests() {}
 
@@ -1021,16 +1017,12 @@ test("signs in", async ({ page }) => {
   await expect(page.getByRole("main")).toBeVisible();
 });
 `
-    );
+    },
+    { playwrightFiles: ["browser/**/*.pw.ts"] }
+  );
 
-    const customConfig = createOxlintConfig({
-      options: { typeAware: false, typeCheck: false },
-      playwrightFiles: ["browser/**/*.pw.ts"],
-      root: customRoot
-    });
-
-    write(customRoot, "oxlint.config.mjs", `export default ${JSON.stringify(customConfig)};\n`);
-    const customCodes = lintProject(customRoot).codes("browser/login.pw.ts");
+  it("exempts custom playwrightFiles from production guards and preserves manual playwright plugins when inactive", () => {
+    const customCodes = customPlaywright.codes("browser/login.pw.ts");
     expect(customCodes).not.toContain("mts(no-test-imports-in-production)");
     expect(customCodes).not.toContain("mts(no-test-hooks-in-production)");
 
