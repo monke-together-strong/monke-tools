@@ -46,6 +46,8 @@ done
     env: {
       HOME: path.join(sandbox, "home"),
       MONKE_HOME: path.join(sandbox, "monke"),
+      NPM_CONFIG_CACHE: undefined,
+      npm_config_cache: path.join(sandbox, "home", ".npm"),
       PATH: `${bin}${path.delimiter}${process.env.PATH}`
     },
     onStderr() {},
