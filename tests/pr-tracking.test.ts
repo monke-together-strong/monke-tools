@@ -723,7 +723,7 @@ printf '${prUrl(661)}\\n'`
     const { positionals, values } = parseThreadStart(calls[0]);
 
     expect(values).toStrictEqual({
-      model: "claude-opus-5-5",
+      model: "claude-opus-5-6",
       option: ["effort=high"],
       provider: "claudeAgent",
       title: "Verify #3"
@@ -750,7 +750,7 @@ printf '${prUrl(661)}\\n'`
         "set",
         "post-merge",
         `${provider}:${model}:xhigh`,
-        "claudeAgent:claude-opus-5-5:high"
+        "claudeAgent:claude-opus-5-6:high"
       ]);
       installFakeGh(sandbox, { 3: "MERGED" });
       const t3Calls = installRecordingCommand(sandbox, "t3", "exit 1");

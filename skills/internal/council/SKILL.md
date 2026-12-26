@@ -1,7 +1,6 @@
 ---
 name: council
-description: Get opinions on direction and approach from delegates on different providers.
-disable-model-invocation: true
+description: Use when the user says "council".
 ---
 
 # Council
