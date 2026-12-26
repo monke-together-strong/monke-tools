@@ -1,0 +1,9 @@
+{
+  "name": "berthbook",
+  "private": true,
+  "description": "Berth bookings for small marinas: a library and a command-line tool.",
+  "type": "module",
+  "scripts": {
+    "test": "vp test run"
+  }
+}

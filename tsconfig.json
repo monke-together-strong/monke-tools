@@ -19,6 +19,10 @@
     "tests/**/*.ts",
     "packages/**/*.ts",
     "skills/internal/*/scripts/**/*.ts",
+    "evals/*.ts",
+    "evals/lib/**/*.ts",
+    "evals/cases/**/*.ts",
+    "evals/sandbox/*.ts",
     "vite.config.ts"
   ]
 }
