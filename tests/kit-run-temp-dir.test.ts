@@ -662,6 +662,8 @@ process.stdout.write(JSON.stringify([detached.pid, unmarked.pid]));`;
       async ({ cli, runtime }) => {
         await using base = await createTempDir("kit-cli-cmd");
         const script = path.join(base.path, "my tool.cmd");
+        // The last ones once let an argument end its quotes and start another command.
+        const args = ["a b", "c&d", String.raw`ends\\`, String.raw`x\\" & echo injected`, "%PATH%"];
 
         writeFileSync(
           script,
@@ -670,11 +672,11 @@ process.stdout.write(JSON.stringify([detached.pid, unmarked.pid]));`;
 
         const result = spawnSync(
           runtime,
-          [cli, "--base-dir", path.join(base.path, "runs"), "--", script, "a b", "c&d"],
+          [cli, "--base-dir", path.join(base.path, "runs"), "--", script, ...args],
           { encoding: "utf-8", env: outsideAnyRun() }
         );
 
-        expect(JSON.parse(result.stdout)).toStrictEqual([true, "a b", "c&d"]);
+        expect(JSON.parse(result.stdout)).toStrictEqual([true, ...args]);
         expect(result.status).toBe(3);
         expect(readdirSync(path.join(base.path, "runs"))).toStrictEqual([]);
       },

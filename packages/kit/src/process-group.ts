@@ -28,7 +28,7 @@ export const isWindows = process.platform === "win32";
 const WINDOWS_LINE_PATTERN = /^(?<pid>\d+) (?<ppid>\d+) (?<createdAt>\d+) (?<command>.*)$/u;
 
 const WINDOWS_LIST_COMMAND = `[Console]::OutputEncoding = [Text.Encoding]::UTF8
-Get-CimInstance Win32_Process | Where-Object CreationDate | ForEach-Object {
+Get-CimInstance Win32_Process | Where-Object { $_.CreationDate -and $_.ProcessId -ne $PID } | ForEach-Object {
   '{0} {1} {2} {3}' -f $_.ProcessId, $_.ParentProcessId, $_.CreationDate.ToFileTimeUtc(), ($_.CommandLine -replace '\\s+', ' ')
 }`;
 
@@ -42,7 +42,7 @@ interface WindowsProcess {
 /** The console Windows starts for a hidden program, which exits with it. */
 const CONSOLE_HOST_PATTERN = /^\\\?\?\\.*\\conhost\.exe 0x/iu;
 
-/** Every process on Windows. It takes about a second, so callers must not poll it. */
+/** Every process on Windows but the one listing them. It takes a second, so callers must not poll. */
 export function listWindowsProcesses(): WindowsProcess[] {
   const output = execFileSync(
     "powershell.exe",
@@ -99,12 +99,10 @@ export interface WindowsRoots {
  * Windows reuses process IDs. When an exited root's ID is reused, children created at or after the
  * new process are skipped.
  */
-function listWindowsDescendants({
-  ignored = () => false,
-  pids,
-  since
-}: WindowsRoots): WindowsDescendant[] {
-  const processes = listWindowsProcesses();
+function findWindowsDescendants(
+  processes: readonly WindowsProcess[],
+  { ignored = () => false, pids, since }: WindowsRoots
+): WindowsDescendant[] {
   const seen = new Set([process.pid]);
   const descendants: WindowsDescendant[] = [];
 
@@ -152,16 +150,31 @@ export function isPidAlive(pid: number): boolean {
 
 /** End surviving descendants of `roots` and return them. */
 export async function reapWindowsDescendants(roots: WindowsRoots): Promise<DiscoveredProcess[]> {
-  const found = listWindowsDescendants(roots);
-  const allExited = (): boolean => found.every(({ pid }) => !isPidAlive(pid));
+  const found = findWindowsDescendants(listWindowsProcesses(), roots);
 
-  if (await waitUntil(allExited, Date.now() + DRAIN_WAIT_MS, POLL_INTERVAL_MS)) {
+  if (found.length === 0) {
     return [];
   }
 
+  await waitUntil(
+    () => found.every(({ pid }) => !isPidAlive(pid)),
+    Date.now() + DRAIN_WAIT_MS,
+    POLL_INTERVAL_MS
+  );
+
   // Windows can reuse an exited process's ID during the drain wait, so match on creation time too.
-  const running = new Map(listWindowsProcesses().map(({ createdAt, pid }) => [pid, createdAt]));
-  const leaked = found.filter(({ createdAt, pid }) => running.get(pid) === createdAt);
+  // Look again for what the processes found started meanwhile.
+  const processes = listWindowsProcesses();
+  const running = new Map(processes.map(({ createdAt, pid }) => [pid, createdAt]));
+  const survivors = found.filter(({ createdAt, pid }) => running.get(pid) === createdAt);
+  const survivorPids = new Set(survivors.map(({ pid }) => pid));
+
+  const started = findWindowsDescendants(processes, {
+    ...roots,
+    pids: [...roots.pids, ...found.map(({ pid }) => pid)]
+  }).filter(({ pid }) => !survivorPids.has(pid));
+
+  const leaked = [...survivors, ...started];
 
   for (const { pid } of leaked) {
     try {

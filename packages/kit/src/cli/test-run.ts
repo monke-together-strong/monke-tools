@@ -281,6 +281,11 @@ async function runCommand(argv: readonly string[]): Promise<number> {
     }
 
     const signalChild = (signal: NodeJS.Signals): void => {
+      // Windows can give an exited command's ID to another program. Cleanup finds what it left.
+      if (isWindows && (child.exitCode !== null || child.signalCode !== null)) {
+        return;
+      }
+
       if (commandGroup !== undefined) {
         try {
           signalProcessGroup(commandGroup, signal);
