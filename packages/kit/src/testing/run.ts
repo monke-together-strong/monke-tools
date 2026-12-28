@@ -552,9 +552,6 @@ export function isRunDirPath(dirPath: string): boolean {
   return RUN_DIR_NAME_PATTERN.test(path.basename(dirPath));
 }
 
-/** 1970 in Windows file time, which counts 100-nanosecond intervals since 1601. */
-const UNIX_EPOCH_FILE_TIME = 116_444_736_000_000_000n;
-
 /**
  * Windows hides other processes' environments, so a run's leftovers are the descendants of its
  * owner, which its directory names, and of its command.
@@ -570,9 +567,10 @@ async function reapWindowsRun(
   return started === undefined
     ? []
     : await reapWindowsDescendants({
-        ignored: (command) => command.includes(REAP_FLAG),
+        ignored: (command) =>
+          command.includes(` ${REAP_FLAG} `) || command.includes(` ${REAP_AFTER_OWNER_FLAG} `),
         pids: [ownerPid, processGroup].flatMap((pid) => (pid === undefined ? [] : [Number(pid)])),
-        since: started / 100n + UNIX_EPOCH_FILE_TIME
+        since: started
       });
 }
 
@@ -594,7 +592,7 @@ export async function cleanupRun(
   }
 
   const groupLeaks =
-    processGroup === undefined ? [] : await reapProcessGroup(processGroup, gracefulTimeoutMs);
+    processGroup === undefined ? [] : await reapProcessGroup(processGroup, gracefulTimeoutMs, 0);
 
   const environmentLeaks = await reapRunProcesses(runDir, gracefulTimeoutMs);
 

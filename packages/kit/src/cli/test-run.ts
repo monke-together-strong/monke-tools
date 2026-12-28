@@ -6,7 +6,6 @@ import { isatty } from "node:tty";
 
 import spawn from "cross-spawn";
 
-import { waitUntil } from "../internal.ts";
 import { isPidAlive, isWindows, reapProcessGroup, signalProcessGroup } from "../process-group.ts";
 import type { DiscoveredProcess } from "../process-group.ts";
 import {
@@ -30,18 +29,22 @@ interface ParsedCliArgs {
   readonly help: boolean;
 }
 
+const OWNER_POLL_INTERVAL_MS = 200;
+
 const HELP_TEXT = `Usage: mts-test-run [options] [--] <command> [args...]
 
 Run tests with a temporary TMPDIR on macOS, Linux, or Windows. The owner
 signals detected leftover processes and removes the directory. Nested runs share
 the outer directory by default. With nonterminal stdin, each command gets
 its own process group for cleanup. By default, a detected leak changes
-exit status 0 to 1.
+exit status 0 to 1. Windows has no signals or process groups, so there
+leftover processes end at once.
 
 Options:
   --allow-leaked-processes     Warn on detected leaks and preserve the command exit status
   --base-dir <dir>             Start a separate run under this directory, even when nested
-  --graceful-timeout-ms <ms>   Wait time between SIGTERM and SIGKILL (default: 2000)
+  --graceful-timeout-ms <ms>   Wait time between SIGTERM and SIGKILL (default: 2000).
+                               On Windows, wait time after Ctrl+C
   -h, --help                   Show this help message
 `;
 
@@ -169,6 +172,12 @@ async function reap(args: readonly string[]): Promise<number> {
   return 0;
 }
 
+function parsePid(value: string | undefined): number | undefined {
+  const pid = Number(value);
+
+  return Number.isInteger(pid) && pid > 0 ? pid : undefined;
+}
+
 /**
  * Wait for a run's owner on Windows, where no shell script can. Standard input carries what
  * `REAPER_SCRIPT` reads: `done`, or the process ID of the run's command. The arguments are the run
@@ -178,7 +187,9 @@ async function reapAfterOwner(args: readonly string[]): Promise<number> {
   const [runDir, gracefulTimeout, ownerPid] = args;
   let processGroup: string | undefined;
 
-  if (runDir === undefined || gracefulTimeout === undefined) {
+  const owner = parsePid(ownerPid);
+
+  if (runDir === undefined || gracefulTimeout === undefined || owner === undefined) {
     return 2;
   }
 
@@ -190,7 +201,14 @@ async function reapAfterOwner(args: readonly string[]): Promise<number> {
     processGroup = line;
   }
 
-  await waitUntil(() => !isPidAlive(Number(ownerPid)), Number.POSITIVE_INFINITY, 200);
+  await new Promise<void>((resolve) => {
+    const poll = setInterval(() => {
+      if (!isPidAlive(owner)) {
+        clearInterval(poll);
+        resolve();
+      }
+    }, OWNER_POLL_INTERVAL_MS);
+  });
 
   return await reap([
     runDir,
@@ -254,6 +272,7 @@ async function runCommand(argv: readonly string[]): Promise<number> {
     // An interactive run stays in the terminal's foreground group so watch modes can read keys.
     // Windows finds a command's processes by parent, so there every command counts as a group.
     const ownGroup = isWindows || !isatty(0);
+    const startedAt = Date.now();
     const child = startCommand(parsed.command, parsed.commandArgs, runDir, ownGroup);
 
     const commandGroup = ownGroup ? child.pid : undefined;
@@ -328,7 +347,7 @@ async function runCommand(argv: readonly string[]): Promise<number> {
     }
 
     if (ownRun === undefined && commandGroup !== undefined) {
-      leakedProcesses = await reapProcessGroup(commandGroup, parsed.gracefulTimeoutMs);
+      leakedProcesses = await reapProcessGroup(commandGroup, parsed.gracefulTimeoutMs, startedAt);
     }
   } finally {
     if (ownRun !== undefined) {

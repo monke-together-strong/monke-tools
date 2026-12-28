@@ -117,10 +117,17 @@ jobs:
       - name: Test
         run: >-
           vpr test
+          tests/kit-check-test-scripts.test.ts
           tests/kit-process.test.ts
           tests/kit-run-temp-dir.test.ts
           tests/kit-temp.test.ts
           --reporter=default
+
+      - name: Run the packaged test runner
+        working-directory: packages/kit
+        run: |
+          vp pack
+          node dist/cli/test-run.mjs -- vp --version
 
   verify:
     name: Check And Test

@@ -210,6 +210,9 @@ function getProcessGroupId(pid: number): number | undefined {
  * Spawn a child in its own process group. Bind the handle with `await using` to signal the group
  * even on errors. Descendants that leave the group escape those signals. Disposal can finish before
  * every group member exits.
+ *
+ * On Windows, the child stays attached instead: it ends when this process does, and takes its own
+ * attached children with it. Processes left by a child that already exited are not stopped.
  */
 export function spawnManagedProcess(
   command: string,

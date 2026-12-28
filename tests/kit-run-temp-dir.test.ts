@@ -197,7 +197,10 @@ describe("@monke-together-strong/kit/testing/run-temp-dir", () => {
       vi.unstubAllEnvs();
     });
     vi.stubEnv(MONKE_TEST_RUN_DIR_ENV, process.env[MONKE_TEST_RUN_DIR_ENV]);
-    vi.stubEnv("TMPDIR", process.env.TMPDIR);
+
+    for (const name of ["TMPDIR", "TEMP", "TMP"]) {
+      vi.stubEnv(name, process.env[name]);
+    }
 
     await using first = provisionRunTempDir({ baseDir: base.path, gracefulTimeoutMs: 300 });
     await using second = provisionRunTempDir({ baseDir: base.path, gracefulTimeoutMs: 300 });
@@ -416,15 +419,21 @@ writeFileSync(${JSON.stringify(markerFile)}, JSON.stringify({
     ).toStrictEqual([]);
   });
 
-  it.skipIf(process.platform === "win32").each(CLI_RUNTIMES)(
+  it.each(CLI_RUNTIMES)(
     "mts-test-run reaps detached and unmarked group leaks and applies the exit policy ($label)",
     async ({ cli, runtime }) => {
       await using base = await createTempDir("kit-cli-leak");
 
-      // One child escapes the command group. The other has no environment marker.
+      // One child escapes the command group. The other has no environment marker. Windows ends an
+      // attached child with its parent, so only a detached one can leak there.
+      const unmarked =
+        process.platform === "win32"
+          ? { args: ["-e", IDLE_SCRIPT], command: runtime, detached: true, text: "setInterval" }
+          : { args: ["300"], command: "/bin/sleep", detached: false, text: "sleep 300" };
+
       const leakScript = `const { spawn } = require("node:child_process");
 const detached = spawn(process.execPath, ["-e", ${JSON.stringify(IDLE_SCRIPT)}], { detached: true, stdio: "ignore" });
-const unmarked = spawn("/bin/sleep", ["300"], { env: {}, stdio: "ignore" });
+const unmarked = spawn(${JSON.stringify(unmarked.command)}, ${JSON.stringify(unmarked.args)}, { detached: ${String(unmarked.detached)}, env: {}, stdio: "ignore" });
 detached.unref();
 unmarked.unref();
 process.stdout.write(JSON.stringify([detached.pid, unmarked.pid]));`;
@@ -463,7 +472,7 @@ process.stdout.write(JSON.stringify([detached.pid, unmarked.pid]));`;
       const strict = run([]);
       expect(strict.result.status).toBe(1);
       expect(strict.result.stderr).toContain("detected 2 leaked process");
-      expect(strict.result.stderr).toContain("sleep 300");
+      expect(strict.result.stderr).toContain(unmarked.text);
       expect(strict.result.stderr).not.toContain("never-print-this");
       await expect(waitForPidExit(strict.pids[0], 3000)).resolves.toBe(true);
       await expect(waitForPidExit(strict.pids[1], 3000)).resolves.toBe(true);
@@ -473,7 +482,8 @@ process.stdout.write(JSON.stringify([detached.pid, unmarked.pid]));`;
       expect(allowed.result.stderr).toContain("detected 2 leaked process");
       await expect(waitForPidExit(allowed.pids[0], 3000)).resolves.toBe(true);
       await expect(waitForPidExit(allowed.pids[1], 3000)).resolves.toBe(true);
-    }
+    },
+    REAPER_TEST_TIMEOUT_MS
   );
 
   it.skipIf(process.platform === "win32").each(CLI_RUNTIMES)(
@@ -629,45 +639,6 @@ process.stdout.write(JSON.stringify([detached.pid, unmarked.pid]));`;
         expect(JSON.parse(result.stdout)).toStrictEqual([true, "a b", "c&d"]);
         expect(result.status).toBe(3);
         expect(readdirSync(path.join(base.path, "runs"))).toStrictEqual([]);
-      },
-      REAPER_TEST_TIMEOUT_MS
-    );
-
-    it.each(CLI_RUNTIMES)(
-      "mts-test-run stops a detached process its command left, and applies the exit policy ($label)",
-      async ({ cli, runtime }) => {
-        await using base = await createTempDir("kit-cli-windows-leak");
-
-        const leakScript = `const leaked = require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(IDLE_SCRIPT)}], { detached: true, stdio: "ignore", windowsHide: true });
-leaked.unref();
-process.stdout.write(String(leaked.pid));`;
-
-        const run = (options: string[]) => {
-          const result = spawnSync(
-            runtime,
-            [cli, ...options, "--base-dir", base.path, "--", runtime, "-e", leakScript],
-            { encoding: "utf-8", env: outsideAnyRun() }
-          );
-
-          const pid = z.coerce.number().int().positive().parse(result.stdout);
-
-          onTestFinished(() => {
-            if (isPidAlive(pid)) {
-              process.kill(pid, "SIGKILL");
-            }
-          });
-
-          return { pid, result };
-        };
-
-        const strict = run([]);
-        expect(strict.result.status).toBe(1);
-        expect(strict.result.stderr).toContain("detected 1 leaked process");
-        expect(isPidAlive(strict.pid)).toBe(false);
-
-        const allowed = run(["--allow-leaked-processes"]);
-        expect(allowed.result.status).toBe(0);
-        expect(isPidAlive(allowed.pid)).toBe(false);
       },
       REAPER_TEST_TIMEOUT_MS
     );

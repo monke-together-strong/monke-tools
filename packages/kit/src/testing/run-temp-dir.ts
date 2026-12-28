@@ -24,7 +24,7 @@ export interface ProvisionRunTempDirOptions {
   readonly baseDir?: string;
   /**
    * Milliseconds to wait after `SIGTERM` before escalating leftover processes to `SIGKILL`.
-   * Defaults to `2000`.
+   * Defaults to `2000`. Windows has no `SIGTERM` and ends them at once.
    */
   readonly gracefulTimeoutMs?: number;
 }
