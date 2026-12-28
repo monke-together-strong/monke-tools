@@ -93,9 +93,38 @@ jobs:
           path: tmp/test-timings/
           retention-days: 14
 
+  kit-windows:
+    name: Test Kit (Windows)
+    runs-on: windows-2025
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+
+      - name: Setup Vite+
+        uses: voidzero-dev/setup-vp@12ac3887d08942687c0a9b09c59b320aacd7bf11 # v1.22.1
+        with:
+          cache-toolchain: true
+          node-version-file: .node-version
+          run-install: false
+
+      - name: Install dependencies
+        run: vp install --frozen-lockfile -- --prefer-offline
+
+      - name: Test
+        run: >-
+          vpr test
+          tests/kit-process.test.ts
+          tests/kit-run-temp-dir.test.ts
+          tests/kit-temp.test.ts
+          --reporter=default
+
   verify:
     name: Check And Test
-    needs: [check-and-release-tests, tests]
+    needs: [check-and-release-tests, kit-windows, tests]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -134,10 +163,12 @@ jobs:
       - name: Verify all checks and test shards passed
         env:
           CHECK_RESULT: ${{ needs.check-and-release-tests.result }}
+          KIT_WINDOWS_RESULT: ${{ needs.kit-windows.result }}
           TESTS_RESULT: ${{ needs.tests.result }}
         run: |
-          if [ "$CHECK_RESULT" != "success" ] || [ "$TESTS_RESULT" != "success" ]; then
+          if [ "$CHECK_RESULT" != "success" ] || [ "$KIT_WINDOWS_RESULT" != "success" ] || [ "$TESTS_RESULT" != "success" ]; then
             echo "check-and-release-tests: $CHECK_RESULT" >&2
+            echo "kit-windows: $KIT_WINDOWS_RESULT" >&2
             echo "tests: $TESTS_RESULT" >&2
             exit 1
           fi

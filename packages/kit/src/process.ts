@@ -1,12 +1,14 @@
 import { execFileSync, spawn } from "node:child_process";
 import type { ChildProcess, IOType, SpawnOptions, StdioOptions } from "node:child_process";
 import { fstatSync, readFileSync } from "node:fs";
+import type { Stats } from "node:fs";
 import { Socket } from "node:net";
 import type { Readable, Writable } from "node:stream";
+import { isatty } from "node:tty";
 import { Worker } from "node:worker_threads";
 
 import { sleepAsync, waitUntil } from "./internal.ts";
-import { isProcessGroupRunning, signalProcessGroup } from "./process-group.ts";
+import { isProcessGroupRunning, isWindows, signalProcessGroup } from "./process-group.ts";
 
 const DEFAULT_GRACEFUL_TIMEOUT_MS = 3000;
 const DEFAULT_OWNER_EXIT_TIMEOUT_MS = 2000;
@@ -63,7 +65,10 @@ export interface SpawnManagedProcessOptions extends Omit<SpawnOptions, "detached
    * `3000`.
    */
   readonly gracefulTimeoutMs?: number;
-  /** Graceful termination signal sent to the child process group. Defaults to `"SIGTERM"`. */
+  /**
+   * Graceful termination signal sent to the child process group. Defaults to `"SIGTERM"`. On
+   * Windows, only closing the owner pipe asks a child to exit; one without it ends at once.
+   */
   readonly killSignal?: NodeJS.Signals;
   /**
    * Attach an owner-death pipe on FD 3. Child processes that call `watchOwnerPipe()` exit when the
@@ -174,6 +179,10 @@ function readLinuxProcessGroupId(pid: number): string {
 }
 
 function getProcessGroupId(pid: number): number | undefined {
+  if (isWindows) {
+    return undefined;
+  }
+
   try {
     const output =
       process.platform === "linux"
@@ -226,8 +235,11 @@ export function spawnManagedProcess(
   }
 
   const child = spawn(command, [...args], {
+    windowsHide: true,
     ...restOptions,
-    detached: true,
+    // Windows ends an attached child with its parent, and gives a detached one no console, so its
+    // own children would each open a window.
+    detached: !isWindows,
     env: childEnv,
     stdio: resolvedStdio
   });
@@ -290,7 +302,10 @@ export function spawnManagedProcess(
         return;
       }
 
-      signalProcessGroup(pid, killSignal);
+      // Windows has no signal a child can handle, so closing its owner pipe is the only request.
+      if (!isWindows || !ownerPipe) {
+        signalProcessGroup(pid, killSignal);
+      }
 
       const exitedGracefully = await waitUntil(
         () => settled && !isProcessGroupRunning(pid),
@@ -327,6 +342,11 @@ export function spawnManagedProcess(
     stop,
     [Symbol.asyncDispose]: () => stop()
   };
+}
+
+/** Node on Windows reports a pipe as no kind of file at all. */
+function isWindowsPipe(fd: number, stats: Stats): boolean {
+  return !stats.isFile() && !stats.isCharacterDevice() && !isatty(fd);
 }
 
 function noop(): void {
@@ -409,7 +429,10 @@ export function watchOwnerPipe(options: WatchOwnerPipeOptions = {}): () => void 
 
   // spawnManagedProcess gives children a socket. macOS reports libuv's kqueue descriptor as a
   // FIFO, so an inherited marker alone never makes a FIFO on FD 3 an owner pipe.
-  const isOwnerPipe = stats.isSocket() || (stats.isFIFO() && explicitFd !== undefined);
+  const isOwnerPipe =
+    stats.isSocket() ||
+    (stats.isFIFO() && explicitFd !== undefined) ||
+    (isWindows && isWindowsPipe(fd, stats));
 
   if (!isOwnerPipe) {
     return noop;

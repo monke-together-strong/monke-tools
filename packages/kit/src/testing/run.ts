@@ -13,8 +13,14 @@ import { Socket } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 
-import { getErrnoCode, waitUntil } from "../internal.ts";
-import { readLinuxCommandLine, reapProcessGroup } from "../process-group.ts";
+import { waitUntil } from "../internal.ts";
+import {
+  isPidAlive,
+  isWindows,
+  readLinuxCommandLine,
+  reapProcessGroup,
+  reapWindowsDescendants
+} from "../process-group.ts";
 import type { DiscoveredProcess } from "../process-group.ts";
 import { removeDirWithRetry } from "../temp.ts";
 
@@ -64,10 +70,22 @@ done
 exec "$1" "$2" --reap "$3" "$4" $group
 `;
 
-export interface RunEnv {
-  readonly [MONKE_TEST_RUN_DIR_ENV]: string;
-  readonly TMPDIR: string;
+/** The variables that place temporary files: `os.tmpdir()` reads `TEMP` and `TMP` on Windows. */
+export const TEMP_DIR_VARIABLES = isWindows ? ["TMPDIR", "TEMP", "TMP"] : ["TMPDIR"];
+
+/** The environment that places a command's temporary files in `dir`, and its processes in the run. */
+export function runEnvironment(dir: string): NodeJS.ProcessEnv {
+  return {
+    [MONKE_TEST_RUN_DIR_ENV]: dir,
+    ...Object.fromEntries(TEMP_DIR_VARIABLES.map((name) => [name, dir]))
+  };
 }
+
+/** Has the `mts-test-run` entry clean up a run whose owner died. */
+export const REAP_FLAG = "--reap";
+
+/** Has it wait for the owner first, as {@link REAPER_SCRIPT} does where there is a shell. */
+export const REAP_AFTER_OWNER_FLAG = "--reap-after-owner";
 
 export interface StartRunOptions {
   /** Parent directory for run directories. Defaults to a short cache or temp path. */
@@ -81,7 +99,6 @@ export interface StartRunOptions {
 export interface Run {
   readonly baseDir: string;
   readonly dir: string;
-  readonly env: RunEnv;
   /** Signal detected leftover processes, remove the directory, and return the detected processes. */
   readonly finish: () => Promise<DiscoveredProcess[]>;
   /** Name the process group the run's command leads, so cleanup also reaps what is left in it. */
@@ -444,16 +461,6 @@ function scanProcessesForRunDir(runDir: string): ProcessScanResult {
   return { matched: [], protectedPgids: new Set() };
 }
 
-function isPidAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-
-    return true;
-  } catch (cause) {
-    return getErrnoCode(cause) !== "ESRCH";
-  }
-}
-
 function signalMatchedProcesses(
   processes: readonly DiscoveredProcess[],
   protectedPgids: ReadonlySet<number>,
@@ -545,6 +552,30 @@ export function isRunDirPath(dirPath: string): boolean {
   return RUN_DIR_NAME_PATTERN.test(path.basename(dirPath));
 }
 
+/** 1970 in Windows file time, which counts 100-nanosecond intervals since 1601. */
+const UNIX_EPOCH_FILE_TIME = 116_444_736_000_000_000n;
+
+/**
+ * Windows hides other processes' environments, so a run's leftovers are the descendants of its
+ * owner, which its directory names, and of its command.
+ */
+async function reapWindowsRun(
+  runDir: string,
+  processGroup: number | undefined
+): Promise<DiscoveredProcess[]> {
+  const ownerPid = RUN_DIR_NAME_PATTERN.exec(path.basename(runDir))?.groups?.ownerPid;
+  const started = statSync(runDir, { bigint: true, throwIfNoEntry: false })?.birthtimeNs;
+
+  // Without its directory, nothing says when the run began, or which processes predate it.
+  return started === undefined
+    ? []
+    : await reapWindowsDescendants({
+        ignored: (command) => command.includes(REAP_FLAG),
+        pids: [ownerPid, processGroup].flatMap((pid) => (pid === undefined ? [] : [Number(pid)])),
+        since: started / 100n + UNIX_EPOCH_FILE_TIME
+      });
+}
+
 /**
  * Signal processes found in the command's group or by their run environment, then remove the
  * directory. The result lists detected processes even if their exit could not be confirmed.
@@ -555,6 +586,13 @@ export async function cleanupRun(
   gracefulTimeoutMs: number,
   processGroup?: number
 ): Promise<DiscoveredProcess[]> {
+  if (isWindows) {
+    const leaks = await reapWindowsRun(runDir, processGroup);
+    await removeDirWithRetry(runDir);
+
+    return leaks;
+  }
+
   const groupLeaks =
     processGroup === undefined ? [] : await reapProcessGroup(processGroup, gracefulTimeoutMs);
 
@@ -639,20 +677,18 @@ function startReaper(
   gracefulTimeoutMs: number,
   reapEntry: string
 ): (line: string, onFlushed?: () => void) => void {
-  const reaper = spawn(
-    "/bin/sh",
-    [
-      "-c",
-      REAPER_SCRIPT,
-      "mts-reaper",
-      process.execPath,
-      reapEntry,
-      runDir,
-      String(gracefulTimeoutMs),
-      String(process.pid)
-    ],
-    { detached: true, env: readEnvOutsideAnyRun(), stdio: ["pipe", "ignore", "ignore"] }
-  );
+  const reapArguments = [reapEntry, runDir, String(gracefulTimeoutMs), String(process.pid)];
+
+  const [command, args] = isWindows
+    ? [process.execPath, [reapEntry, REAP_AFTER_OWNER_FLAG, ...reapArguments.slice(1)]]
+    : ["/bin/sh", ["-c", REAPER_SCRIPT, "mts-reaper", process.execPath, ...reapArguments]];
+
+  const reaper = spawn(command, args, {
+    detached: true,
+    env: readEnvOutsideAnyRun(),
+    stdio: ["pipe", "ignore", "ignore"],
+    windowsHide: true
+  });
 
   const { stdin } = reaper;
   let failed = false;
@@ -702,7 +738,6 @@ export function startRun(options: StartRunOptions): Run {
   return {
     baseDir,
     dir,
-    env: { [MONKE_TEST_RUN_DIR_ENV]: dir, TMPDIR: dir },
     finish: () => {
       finished ??= (async (): Promise<DiscoveredProcess[]> => {
         const leaks = await cleanupRun(dir, gracefulTimeoutMs, processGroup);

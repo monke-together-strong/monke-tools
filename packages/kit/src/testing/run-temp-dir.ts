@@ -1,7 +1,13 @@
 import path from "node:path";
 
 import type { DiscoveredProcess } from "../process-group.ts";
-import { readInheritedRunDir, startRun } from "./run.ts";
+import {
+  MONKE_TEST_RUN_DIR_ENV,
+  readInheritedRunDir,
+  runEnvironment,
+  startRun,
+  TEMP_DIR_VARIABLES
+} from "./run.ts";
 
 export { MONKE_TEST_RUN_DIR_ENV } from "./run.ts";
 
@@ -39,38 +45,34 @@ export interface RunTempDir extends AsyncDisposable {
   readonly [Symbol.asyncDispose]: () => Promise<void>;
 }
 
-interface PreviousEnv {
-  readonly runDir: string | undefined;
-  readonly tmpdir: string | undefined;
-}
+const RUN_VARIABLES = [MONKE_TEST_RUN_DIR_ENV, ...TEMP_DIR_VARIABLES];
 
-function applyRunDir(dir: string): PreviousEnv {
+/** Apply a run's environment, returning the values it replaced. */
+function applyRunDir(dir: string): NodeJS.ProcessEnv {
   const { env } = process;
-  const previous = { runDir: env.MONKE_TEST_RUN_DIR, tmpdir: env.TMPDIR };
-  env.MONKE_TEST_RUN_DIR = dir;
-  env.TMPDIR = dir;
+  const previous = Object.fromEntries(RUN_VARIABLES.map((name) => [name, env[name]]));
+  Object.assign(env, runEnvironment(dir));
 
   return previous;
 }
 
-function restoreEnv(previous: PreviousEnv): void {
+function restoreEnv(previous: NodeJS.ProcessEnv): void {
   const { env } = process;
 
-  if (previous.runDir === undefined) {
-    delete env.MONKE_TEST_RUN_DIR;
-  } else {
-    env.MONKE_TEST_RUN_DIR = previous.runDir;
-  }
+  for (const name of RUN_VARIABLES) {
+    const value = previous[name];
 
-  if (previous.tmpdir === undefined) {
-    delete env.TMPDIR;
-  } else {
-    env.TMPDIR = previous.tmpdir;
+    if (value === undefined) {
+      Reflect.deleteProperty(env, name);
+    } else {
+      env[name] = value;
+    }
   }
 }
 
 /**
- * Point `TMPDIR` and `MONKE_TEST_RUN_DIR` at a per-run temporary directory.
+ * Point `TMPDIR` and `MONKE_TEST_RUN_DIR`, and on Windows `TEMP` and `TMP`, at a per-run temporary
+ * directory.
  *
  * Unless `baseDir` is set, calling this inside a run provisioned by an outer runner such as
  * `mts-test-run` adopts that run's directory and owns nothing. Otherwise it creates a run directory

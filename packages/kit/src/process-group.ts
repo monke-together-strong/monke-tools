@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 
 import { getErrnoCode, waitUntil } from "./internal.ts";
@@ -19,6 +19,149 @@ export interface DiscoveredProcess {
   readonly ppid: number;
 }
 
+/**
+ * Windows has no process groups. There, group `pgid` is the process `pgid` and its descendants, and
+ * every signal ends them at once.
+ */
+export const isWindows = process.platform === "win32";
+
+const WINDOWS_LINE_PATTERN = /^(?<pid>\d+) (?<ppid>\d+) (?<createdAt>\d+) (?<command>.*)$/u;
+
+const WINDOWS_LIST_COMMAND = `[Console]::OutputEncoding = [Text.Encoding]::UTF8
+Get-CimInstance Win32_Process | Where-Object CreationDate | ForEach-Object {
+  '{0} {1} {2} {3}' -f $_.ProcessId, $_.ParentProcessId, $_.CreationDate.ToFileTimeUtc(), ($_.CommandLine -replace '\\s+', ' ')
+}`;
+
+interface WindowsProcess {
+  readonly command: string;
+  readonly createdAt: bigint;
+  readonly pid: number;
+  readonly ppid: number;
+}
+
+/** Every process on Windows. It takes about a second, so callers must not poll it. */
+function listWindowsProcesses(): WindowsProcess[] {
+  let output: string;
+
+  try {
+    output = execFileSync(
+      "powershell.exe",
+      ["-NoProfile", "-NonInteractive", "-Command", WINDOWS_LIST_COMMAND],
+      {
+        encoding: "utf-8",
+        maxBuffer: PS_MAX_BUFFER_BYTES,
+        stdio: ["ignore", "pipe", "ignore"],
+        timeout: 20_000,
+        windowsHide: true
+      }
+    );
+  } catch {
+    return [];
+  }
+
+  return output.split(/\r?\n/u).flatMap((line) => {
+    const groups = WINDOWS_LINE_PATTERN.exec(line)?.groups;
+
+    return groups?.createdAt === undefined
+      ? []
+      : [
+          {
+            command: (groups.command ?? "").trim(),
+            createdAt: BigInt(groups.createdAt),
+            pid: Number(groups.pid),
+            ppid: Number(groups.ppid)
+          }
+        ];
+  });
+}
+
+export interface WindowsRoots {
+  /** Leaves out processes that belong to neither a command nor a test, such as a reaper. */
+  readonly ignored?: (command: string) => boolean;
+  readonly pids: readonly number[];
+  /** When the roots' work began, in Windows file time. Older children are not theirs. */
+  readonly since?: bigint;
+}
+
+/**
+ * The running descendants of processes that have exited, or of this one. A process keeps its
+ * parent's ID after the parent exits, but one whose own parent also exited cannot be traced
+ * further.
+ *
+ * Windows reuses process IDs. A process that took a root's ID started after the root's work began,
+ * so children younger than it are its own, and are never returned.
+ */
+function listWindowsDescendants({
+  ignored = () => false,
+  pids,
+  since = 0n
+}: WindowsRoots): DiscoveredProcess[] {
+  const processes = listWindowsProcesses();
+
+  const parents = pids.map((pid) => {
+    const listed = processes.find((entry) => entry.pid === pid);
+    const reusedAt = pid !== process.pid && listed ? listed.createdAt : undefined;
+
+    return { from: since, group: pid, pid, until: reusedAt };
+  });
+
+  const seen = new Set([process.pid, ...pids]);
+  const descendants: DiscoveredProcess[] = [];
+
+  // Each descendant found is searched for children in turn.
+  for (const parent of parents) {
+    for (const { command, createdAt, pid, ppid } of processes) {
+      if (
+        ppid === parent.pid &&
+        createdAt >= parent.from &&
+        (parent.until === undefined || createdAt < parent.until) &&
+        !seen.has(pid) &&
+        !ignored(command)
+      ) {
+        seen.add(pid);
+        parents.push({ from: createdAt, group: parent.group, pid, until: undefined });
+        descendants.push({ command, pgid: parent.group, pid, ppid });
+      }
+    }
+  }
+
+  return descendants;
+}
+
+export function isPidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+
+    return true;
+  } catch (cause) {
+    return getErrnoCode(cause) !== "ESRCH";
+  }
+}
+
+/** End what processes that exited left running, and return it. */
+export async function reapWindowsDescendants(roots: WindowsRoots): Promise<DiscoveredProcess[]> {
+  const found = listWindowsDescendants(roots);
+  const allExited = (): boolean => found.every(({ pid }) => !isPidAlive(pid));
+
+  if (await waitUntil(allExited, Date.now() + DRAIN_WAIT_MS, POLL_INTERVAL_MS)) {
+    return [];
+  }
+
+  const leaked = found.filter(({ pid }) => isPidAlive(pid));
+
+  for (const { pid } of leaked) {
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {
+      // It exited by itself, or belongs to another user.
+    }
+  }
+
+  await waitUntil(allExited, Date.now() + KILL_WAIT_MS, POLL_INTERVAL_MS);
+
+  return leaked;
+}
+
 function canProbeProcessGroup(pgid: number): boolean {
   try {
     process.kill(-pgid, 0);
@@ -34,6 +177,15 @@ function canProbeProcessGroup(pgid: number): boolean {
 
 /** Signal process group `pgid`, ignoring a group that is gone or holds only zombies. */
 export function signalProcessGroup(pgid: number, signal: NodeJS.Signals): void {
+  if (isWindows) {
+    spawnSync("taskkill.exe", ["/PID", String(pgid), "/T", "/F"], {
+      stdio: "ignore",
+      windowsHide: true
+    });
+
+    return;
+  }
+
   try {
     process.kill(-pgid, signal);
   } catch (cause) {
@@ -158,6 +310,10 @@ function listProcessGroup(pgid: number): DiscoveredProcess[] | undefined {
  * group for good, and Linux keeps answering a signal probe for that group.
  */
 export function isProcessGroupRunning(pgid: number): boolean {
+  if (isWindows) {
+    return isPidAlive(pgid);
+  }
+
   if (!canProbeProcessGroup(pgid)) {
     return false;
   }
@@ -174,6 +330,10 @@ export async function reapProcessGroup(
   pgid: number,
   gracefulTimeoutMs: number
 ): Promise<DiscoveredProcess[]> {
+  if (isWindows) {
+    return await reapWindowsDescendants({ pids: [pgid] });
+  }
+
   // Helpers such as esbuild's service exit on their own shortly after their parent; they are not
   // leaks.
   const drained = await waitUntil(

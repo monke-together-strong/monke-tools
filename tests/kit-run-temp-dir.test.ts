@@ -14,10 +14,11 @@ import {
 
 const CLI_TS_PATH = path.resolve(import.meta.dirname, "../packages/kit/src/cli/test-run.ts");
 
-const RUN_TEMP_DIR_MODULE_PATH = path.resolve(
-  import.meta.dirname,
-  "../packages/kit/src/testing/run-temp-dir.ts"
-);
+// Node imports an absolute path on Windows only as a URL.
+const RUN_TEMP_DIR_MODULE_URL = new URL(
+  "../packages/kit/src/testing/run-temp-dir.ts",
+  import.meta.url
+).href;
 
 const NODE_EXECUTABLE = Bun.which("node");
 const BUN_EXECUTABLE = process.execPath;
@@ -216,7 +217,7 @@ describe("@monke-together-strong/kit/testing/run-temp-dir", () => {
         ownerScript,
         `import { spawn } from "node:child_process";
 import { writeFileSync } from "node:fs";
-import { provisionRunTempDir } from ${JSON.stringify(RUN_TEMP_DIR_MODULE_PATH)};
+import { provisionRunTempDir } from ${JSON.stringify(RUN_TEMP_DIR_MODULE_URL)};
 
 const run = provisionRunTempDir({ baseDir: ${JSON.stringify(base.path)}, gracefulTimeoutMs: 300 });
 const survivor = spawn(process.execPath, ["-e", ${JSON.stringify(IDLE_SCRIPT)}], { detached: true, stdio: "ignore" });
@@ -258,7 +259,7 @@ ${IDLE_SCRIPT}
         runtime,
         [
           "-e",
-          `import { provisionRunTempDir } from ${JSON.stringify(RUN_TEMP_DIR_MODULE_PATH)};
+          `import { provisionRunTempDir } from ${JSON.stringify(RUN_TEMP_DIR_MODULE_URL)};
 process.stdout.write(provisionRunTempDir({ baseDir: ${JSON.stringify(base.path)} }).dir);`
         ],
         { encoding: "utf-8", env: outsideAnyRun(), timeout: 10_000 }
@@ -271,65 +272,68 @@ process.stdout.write(provisionRunTempDir({ baseDir: ${JSON.stringify(base.path)}
     REAPER_TEST_TIMEOUT_MS
   );
 
-  it("mts-test-run cleans up runs whose owner is gone and leaves live runs alone", async () => {
-    await using base = await createTempDir("kit-sweep-base");
-    const deadPid = spawnSync("/bin/sh", ["-c", "exit 0"]).pid;
-    const abandonedDir = path.join(base.path, `${String(deadPid)}-deadbeef`);
-    const liveDir = path.join(base.path, `${String(process.pid)}-0a1b2c3d`);
-    const unrelatedDir = path.join(base.path, "not-a-run");
-    mkdirSync(abandonedDir);
-    mkdirSync(liveDir);
-    mkdirSync(unrelatedDir);
+  it.skipIf(process.platform === "win32")(
+    "mts-test-run cleans up runs whose owner is gone and leaves live runs alone",
+    async () => {
+      await using base = await createTempDir("kit-sweep-base");
+      const deadPid = spawnSync("/bin/sh", ["-c", "exit 0"]).pid;
+      const abandonedDir = path.join(base.path, `${String(deadPid)}-deadbeef`);
+      const liveDir = path.join(base.path, `${String(process.pid)}-0a1b2c3d`);
+      const unrelatedDir = path.join(base.path, "not-a-run");
+      mkdirSync(abandonedDir);
+      mkdirSync(liveDir);
+      mkdirSync(unrelatedDir);
 
-    const survivorPidFile = path.join(base.path, "survivor.pid");
+      const survivorPidFile = path.join(base.path, "survivor.pid");
 
-    // oxlint-disable-next-line mts/no-raw-detached-spawn -- Deliberately spawn an orphan of the abandoned run for the sweep to find.
-    const survivor = spawn(
-      BUN_EXECUTABLE,
-      [
-        "-e",
-        `import { writeFileSync } from "node:fs"; writeFileSync(${JSON.stringify(survivorPidFile)}, String(process.pid)); ${IDLE_SCRIPT}`
-      ],
-      {
-        detached: true,
-        env: outsideAnyRun({ [MONKE_TEST_RUN_DIR_ENV]: abandonedDir, TMPDIR: abandonedDir }),
-        stdio: "ignore"
-      }
-    );
+      // oxlint-disable-next-line mts/no-raw-detached-spawn -- Deliberately spawn an orphan of the abandoned run for the sweep to find.
+      const survivor = spawn(
+        BUN_EXECUTABLE,
+        [
+          "-e",
+          `import { writeFileSync } from "node:fs"; writeFileSync(${JSON.stringify(survivorPidFile)}, String(process.pid)); ${IDLE_SCRIPT}`
+        ],
+        {
+          detached: true,
+          env: outsideAnyRun({ [MONKE_TEST_RUN_DIR_ENV]: abandonedDir, TMPDIR: abandonedDir }),
+          stdio: "ignore"
+        }
+      );
 
-    survivor.unref();
+      survivor.unref();
 
-    const survivorPid = Number(await waitForFileContent(survivorPidFile));
+      const survivorPid = Number(await waitForFileContent(survivorPidFile));
 
-    onTestFinished(() => {
-      if (isPidAlive(survivorPid)) {
-        process.kill(survivorPid, "SIGKILL");
-      }
-    });
+      onTestFinished(() => {
+        if (isPidAlive(survivorPid)) {
+          process.kill(survivorPid, "SIGKILL");
+        }
+      });
 
-    const result = spawnSync(
-      BUN_EXECUTABLE,
-      [
-        CLI_TS_PATH,
-        "--base-dir",
-        base.path,
-        "--graceful-timeout-ms=300",
-        "--",
-        "/bin/sh",
-        "-c",
-        "exit 0"
-      ],
-      { encoding: "utf-8", env: outsideAnyRun() }
-    );
+      const result = spawnSync(
+        BUN_EXECUTABLE,
+        [
+          CLI_TS_PATH,
+          "--base-dir",
+          base.path,
+          "--graceful-timeout-ms=300",
+          "--",
+          "/bin/sh",
+          "-c",
+          "exit 0"
+        ],
+        { encoding: "utf-8", env: outsideAnyRun() }
+      );
 
-    // The orphan belongs to the abandoned run, so it is not a leak of this one.
-    expect(result.status).toBe(0);
-    expect(result.stderr).toBe("");
-    await expect(waitForPidExit(survivorPid, 3000)).resolves.toBe(true);
-    expect(existsSync(abandonedDir)).toBe(false);
-    expect(existsSync(liveDir)).toBe(true);
-    expect(existsSync(unrelatedDir)).toBe(true);
-  });
+      // The orphan belongs to the abandoned run, so it is not a leak of this one.
+      expect(result.status).toBe(0);
+      expect(result.stderr).toBe("");
+      await expect(waitForPidExit(survivorPid, 3000)).resolves.toBe(true);
+      expect(existsSync(abandonedDir)).toBe(false);
+      expect(existsSync(liveDir)).toBe(true);
+      expect(existsSync(unrelatedDir)).toBe(true);
+    }
+  );
 
   it.skipIf(process.platform !== "darwin")(
     "falls back to a short base dir on macOS when XDG_CACHE_HOME would risk the 104-byte socket cap, leaving nothing in the long path",
@@ -345,7 +349,7 @@ process.stdout.write(provisionRunTempDir({ baseDir: ${JSON.stringify(base.path)}
         BUN_EXECUTABLE,
         [
           "-e",
-          `import { provisionRunTempDir } from ${JSON.stringify(RUN_TEMP_DIR_MODULE_PATH)};
+          `import { provisionRunTempDir } from ${JSON.stringify(RUN_TEMP_DIR_MODULE_URL)};
 await using run = provisionRunTempDir();
 process.stdout.write(JSON.stringify({ dir: run.dir }));`
         ],
@@ -382,7 +386,7 @@ process.stdout.write(JSON.stringify({ dir: run.dir }));`
         BUN_EXECUTABLE,
         "-e",
         `import { writeFileSync } from "node:fs";
-const sub = Bun.spawnSync(["/bin/sh", "-c", "printf '%s' \\"$TMPDIR\\""]);
+const sub = Bun.spawnSync([process.execPath, "-e", "process.stdout.write(process.env.TMPDIR)"]);
 writeFileSync(${JSON.stringify(markerFile)}, JSON.stringify({
   bunSpawnTmpdir: sub.stdout.toString(),
   runDir: process.env.MONKE_TEST_RUN_DIR,
@@ -412,7 +416,7 @@ writeFileSync(${JSON.stringify(markerFile)}, JSON.stringify({
     ).toStrictEqual([]);
   });
 
-  it.each(CLI_RUNTIMES)(
+  it.skipIf(process.platform === "win32").each(CLI_RUNTIMES)(
     "mts-test-run reaps detached and unmarked group leaks and applies the exit policy ($label)",
     async ({ cli, runtime }) => {
       await using base = await createTempDir("kit-cli-leak");
@@ -472,7 +476,7 @@ process.stdout.write(JSON.stringify([detached.pid, unmarked.pid]));`;
     }
   );
 
-  it.each(CLI_RUNTIMES)(
+  it.skipIf(process.platform === "win32").each(CLI_RUNTIMES)(
     "mts-test-run does not report an exited process that nothing collected ($label)",
     async ({ cli, runtime }) => {
       await using base = await createTempDir("kit-cli-zombie");
@@ -509,7 +513,7 @@ process.stdout.write(JSON.stringify([detached.pid, unmarked.pid]));`;
     }
   );
 
-  it.each(CLI_RUNTIMES)(
+  it.skipIf(process.platform === "win32").each(CLI_RUNTIMES)(
     "mts-test-run finishes its teardown when signalled after the command exits ($label)",
     async ({ cli, runtime }) => {
       await using base = await createTempDir("kit-cli-teardown-signal");
@@ -562,7 +566,7 @@ process.stdout.write(JSON.stringify([detached.pid, unmarked.pid]));`;
     }
   );
 
-  it.each(CLI_RUNTIMES)(
+  it.skipIf(process.platform === "win32").each(CLI_RUNTIMES)(
     "cleans up the run when mts-test-run itself is killed ($label)",
     async ({ cli, runtime }) => {
       await using base = await createTempDir("kit-cli-killed");
@@ -603,4 +607,110 @@ process.stdout.write(JSON.stringify([detached.pid, unmarked.pid]));`;
     },
     REAPER_TEST_TIMEOUT_MS
   );
+
+  describe.runIf(process.platform === "win32")("on Windows", () => {
+    it.each(CLI_RUNTIMES)(
+      "mts-test-run starts a .cmd script with its arguments, exit status, and temp directory ($label)",
+      async ({ cli, runtime }) => {
+        await using base = await createTempDir("kit-cli-cmd");
+        const script = path.join(base.path, "my tool.cmd");
+
+        writeFileSync(
+          script,
+          `@"${process.execPath}" -e "console.log(JSON.stringify([require('os').tmpdir() === process.env.MONKE_TEST_RUN_DIR, ...process.argv.slice(1)]))" %*\r\n@exit /b 3\r\n`
+        );
+
+        const result = spawnSync(
+          runtime,
+          [cli, "--base-dir", path.join(base.path, "runs"), "--", script, "a b", "c&d"],
+          { encoding: "utf-8", env: outsideAnyRun() }
+        );
+
+        expect(JSON.parse(result.stdout)).toStrictEqual([true, "a b", "c&d"]);
+        expect(result.status).toBe(3);
+        expect(readdirSync(path.join(base.path, "runs"))).toStrictEqual([]);
+      },
+      REAPER_TEST_TIMEOUT_MS
+    );
+
+    it.each(CLI_RUNTIMES)(
+      "mts-test-run stops a detached process its command left, and applies the exit policy ($label)",
+      async ({ cli, runtime }) => {
+        await using base = await createTempDir("kit-cli-windows-leak");
+
+        const leakScript = `const leaked = require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(IDLE_SCRIPT)}], { detached: true, stdio: "ignore", windowsHide: true });
+leaked.unref();
+process.stdout.write(String(leaked.pid));`;
+
+        const run = (options: string[]) => {
+          const result = spawnSync(
+            runtime,
+            [cli, ...options, "--base-dir", base.path, "--", runtime, "-e", leakScript],
+            { encoding: "utf-8", env: outsideAnyRun() }
+          );
+
+          const pid = z.coerce.number().int().positive().parse(result.stdout);
+
+          onTestFinished(() => {
+            if (isPidAlive(pid)) {
+              process.kill(pid, "SIGKILL");
+            }
+          });
+
+          return { pid, result };
+        };
+
+        const strict = run([]);
+        expect(strict.result.status).toBe(1);
+        expect(strict.result.stderr).toContain("detected 1 leaked process");
+        expect(isPidAlive(strict.pid)).toBe(false);
+
+        const allowed = run(["--allow-leaked-processes"]);
+        expect(allowed.result.status).toBe(0);
+        expect(isPidAlive(allowed.pid)).toBe(false);
+      },
+      REAPER_TEST_TIMEOUT_MS
+    );
+
+    it.each(CLI_RUNTIMES)(
+      "stops a script's process and removes the run when mts-test-run is killed ($label)",
+      async ({ cli, runtime }) => {
+        await using base = await createTempDir("kit-cli-windows-killed");
+        const runs = path.join(base.path, "runs");
+        const pidFile = path.join(base.path, "command.pid");
+        const command = path.join(base.path, "command.cjs");
+        const script = path.join(base.path, "command.cmd");
+
+        writeFileSync(
+          command,
+          `require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); ${IDLE_SCRIPT}`
+        );
+        // Windows ends attached children with their parent, but not those of a script's shell.
+        writeFileSync(script, `@"${process.execPath}" "${command}"\r\n`);
+
+        await using wrapper = spawnManagedProcess(
+          runtime,
+          [cli, "--base-dir", runs, "--", script],
+          {
+            env: outsideAnyRun(),
+            stdio: "ignore"
+          }
+        );
+
+        const pid = Number(await waitForFileContent(pidFile));
+
+        onTestFinished(() => {
+          if (isPidAlive(pid)) {
+            process.kill(pid, "SIGKILL");
+          }
+        });
+
+        process.kill(wrapper.pid ?? 0, "SIGKILL");
+
+        await expect(waitForPidExit(pid, 8000)).resolves.toBe(true);
+        await expect.poll(() => readdirSync(runs), { timeout: 8000 }).toStrictEqual([]);
+      },
+      REAPER_TEST_TIMEOUT_MS
+    );
+  });
 });
