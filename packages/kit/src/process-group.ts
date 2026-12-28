@@ -91,8 +91,16 @@ export interface WindowsRoots {
   readonly since: bigint;
 }
 
+/** A process, running or exited, whose children were created in this span of Windows file time. */
+interface WindowsParent {
+  readonly from: bigint;
+  readonly pid: number;
+  /** When another process took over its ID. */
+  readonly until: bigint | undefined;
+}
+
 /**
- * The running descendants of `pids`. A process keeps its parent's ID after the parent exits, so
+ * The running descendants of `roots`. A process keeps its parent's ID after the parent exits, so
  * children of an exited root are still found. If an intermediate parent also exited, its
  * descendants cannot be reached.
  *
@@ -101,21 +109,19 @@ export interface WindowsRoots {
  */
 function findWindowsDescendants(
   processes: readonly WindowsProcess[],
-  { ignored = () => false, pids, since }: WindowsRoots
+  roots: readonly WindowsParent[],
+  ignored: (command: string) => boolean = () => false
 ): WindowsDescendant[] {
   const seen = new Set([process.pid]);
   const descendants: WindowsDescendant[] = [];
 
-  for (const rootPid of pids) {
+  for (const root of roots) {
     // An earlier root can lead to a later one that is still running, and to its descendants.
-    if (rootPid !== process.pid && seen.has(rootPid)) {
+    if (root.pid !== process.pid && seen.has(root.pid)) {
       continue;
     }
 
-    const reusedAt =
-      rootPid === process.pid ? undefined : processes.find(({ pid }) => pid === rootPid)?.createdAt;
-
-    const parents = [{ from: since / 100n + UNIX_EPOCH_FILE_TIME, pid: rootPid, until: reusedAt }];
+    const parents = [root];
 
     for (const parent of parents) {
       for (const { command, createdAt, pid, ppid } of processes) {
@@ -129,13 +135,28 @@ function findWindowsDescendants(
         ) {
           seen.add(pid);
           parents.push({ from: createdAt, pid, until: undefined });
-          descendants.push({ command, createdAt, pgid: rootPid, pid, ppid });
+          descendants.push({ command, createdAt, pgid: root.pid, pid, ppid });
         }
       }
     }
   }
 
   return descendants;
+}
+
+/** This process or exited ones as parents. A running process with an exited one's ID took it over. */
+function windowsParents(
+  processes: readonly WindowsProcess[],
+  { pids, since }: WindowsRoots
+): WindowsParent[] {
+  const from = since / 100n + UNIX_EPOCH_FILE_TIME;
+
+  return pids.map((rootPid) => ({
+    from,
+    pid: rootPid,
+    until:
+      rootPid === process.pid ? undefined : processes.find(({ pid }) => pid === rootPid)?.createdAt
+  }));
 }
 
 export function isPidAlive(pid: number): boolean {
@@ -150,7 +171,8 @@ export function isPidAlive(pid: number): boolean {
 
 /** End surviving descendants of `roots` and return them. */
 export async function reapWindowsDescendants(roots: WindowsRoots): Promise<DiscoveredProcess[]> {
-  const found = findWindowsDescendants(listWindowsProcesses(), roots);
+  const before = listWindowsProcesses();
+  const found = findWindowsDescendants(before, windowsParents(before, roots), roots.ignored);
 
   if (found.length === 0) {
     return [];
@@ -169,10 +191,18 @@ export async function reapWindowsDescendants(roots: WindowsRoots): Promise<Disco
   const survivors = found.filter(({ createdAt, pid }) => running.get(pid) === createdAt);
   const survivorPids = new Set(survivors.map(({ pid }) => pid));
 
-  const started = findWindowsDescendants(processes, {
-    ...roots,
-    pids: [...roots.pids, ...found.map(({ pid }) => pid)]
-  }).filter(({ pid }) => !survivorPids.has(pid));
+  // An earlier process with the same ID may have left children, so count from its own creation.
+  const foundParents = found.map(({ createdAt, pid }) => {
+    const runningSince = running.get(pid);
+
+    return { from: createdAt, pid, until: runningSince === createdAt ? undefined : runningSince };
+  });
+
+  const started = findWindowsDescendants(
+    processes,
+    [...windowsParents(processes, roots), ...foundParents],
+    roots.ignored
+  ).filter(({ pid }) => !survivorPids.has(pid));
 
   const leaked = [...survivors, ...started];
 
