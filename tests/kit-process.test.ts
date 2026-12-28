@@ -8,7 +8,8 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { spawnManagedProcess } from "../packages/kit/src/process.ts";
 import { createTempDir } from "../packages/kit/src/temp.ts";
 
-const PROCESS_MODULE_PATH = path.resolve(import.meta.dirname, "../packages/kit/src/process.ts");
+// Node imports an absolute path on Windows only as a URL.
+const PROCESS_MODULE_URL = new URL("../packages/kit/src/process.ts", import.meta.url).href;
 const NODE_EXECUTABLE = Bun.which("node");
 const BUN_EXECUTABLE = process.execPath;
 
@@ -63,27 +64,30 @@ async function waitForPidExit(pid: number, timeoutMs = 5000): Promise<boolean> {
 }
 
 describe("@monke-together-strong/kit/process", () => {
-  it("terminates a surviving grandchild in the process group even after the direct child exits", async () => {
-    await using dir = await createTempDir("kit-grandchild");
-    const pidFile = path.join(dir.path, "grandchild.pid");
+  it.skipIf(process.platform === "win32")(
+    "terminates a surviving grandchild in the process group even after the direct child exits",
+    async () => {
+      await using dir = await createTempDir("kit-grandchild");
+      const pidFile = path.join(dir.path, "grandchild.pid");
 
-    let grandchildPid: number;
+      let grandchildPid: number;
 
-    {
-      await using proc = spawnManagedProcess(
-        "/bin/sh",
-        ["-c", `sleep 60 & echo $! > "${pidFile}"; exit 0`],
-        { stdio: "ignore" }
-      );
+      {
+        await using proc = spawnManagedProcess(
+          "/bin/sh",
+          ["-c", `sleep 60 & echo $! > "${pidFile}"; exit 0`],
+          { stdio: "ignore" }
+        );
 
-      grandchildPid = Number(await waitForFileContent(pidFile));
-      const directExit = await proc.exited;
-      expect(directExit.code).toBe(0);
-      expect(isPidAlive(grandchildPid)).toBe(true);
+        grandchildPid = Number(await waitForFileContent(pidFile));
+        const directExit = await proc.exited;
+        expect(directExit.code).toBe(0);
+        expect(isPidAlive(grandchildPid)).toBe(true);
+      }
+
+      await expect(waitForPidExit(grandchildPid, 3000)).resolves.toBe(true);
     }
-
-    await expect(waitForPidExit(grandchildPid, 3000)).resolves.toBe(true);
-  });
+  );
 
   it.skipIf(process.platform !== "darwin")(
     "does not send termination signals to an inaccessible group after its leader exits",
@@ -111,29 +115,32 @@ describe("@monke-together-strong/kit/process", () => {
     }
   );
 
-  it("escalates to SIGKILL when a child traps SIGTERM and cleans up on thrown errors", async () => {
-    await using dir = await createTempDir("kit-stubborn");
-    const readyFile = path.join(dir.path, "ready");
-    let childPid = 0;
+  it.skipIf(process.platform === "win32")(
+    "escalates to SIGKILL when a child traps SIGTERM and cleans up on thrown errors",
+    async () => {
+      await using dir = await createTempDir("kit-stubborn");
+      const readyFile = path.join(dir.path, "ready");
+      let childPid = 0;
 
-    await expect(
-      (async () => {
-        await using proc = spawnManagedProcess(
-          "/bin/sh",
-          ["-c", `trap '' TERM; echo ready > "${readyFile}"; while true; do sleep 1; done`],
-          { gracefulTimeoutMs: 150, stdio: "ignore" }
-        );
+      await expect(
+        (async () => {
+          await using proc = spawnManagedProcess(
+            "/bin/sh",
+            ["-c", `trap '' TERM; echo ready > "${readyFile}"; while true; do sleep 1; done`],
+            { gracefulTimeoutMs: 150, stdio: "ignore" }
+          );
 
-        childPid = proc.pid ?? 0;
-        await waitForFileContent(readyFile);
-        expect(isPidAlive(childPid)).toBe(true);
-        throw new Error("test aborted");
-      })()
-    ).rejects.toThrow("test aborted");
+          childPid = proc.pid ?? 0;
+          await waitForFileContent(readyFile);
+          expect(isPidAlive(childPid)).toBe(true);
+          throw new Error("test aborted");
+        })()
+      ).rejects.toThrow("test aborted");
 
-    expect(childPid).toBeGreaterThan(0);
-    await expect(waitForPidExit(childPid, 3000)).resolves.toBe(true);
-  });
+      expect(childPid).toBeGreaterThan(0);
+      await expect(waitForPidExit(childPid, 3000)).resolves.toBe(true);
+    }
+  );
 
   it("handles failed startup cleanly without unhandled error events", async () => {
     await using proc = spawnManagedProcess("/nonexistent/mts-kit-binary-does-not-exist", [], {
@@ -145,34 +152,39 @@ describe("@monke-together-strong/kit/process", () => {
     expect(result.code).toBeNull();
   });
 
-  it("keeps exited pending while the child outlives an abort", async () => {
-    await using dir = await createTempDir("kit-abort");
-    const stateFile = path.join(dir.path, "state");
-    const controller = new AbortController();
+  it.skipIf(process.platform === "win32")(
+    "keeps exited pending while the child outlives an abort",
+    async () => {
+      await using dir = await createTempDir("kit-abort");
+      const stateFile = path.join(dir.path, "state");
+      const controller = new AbortController();
 
-    await using proc = spawnManagedProcess(
-      BUN_EXECUTABLE,
-      [
-        "-e",
-        `import { writeFileSync } from "node:fs";
+      await using proc = spawnManagedProcess(
+        BUN_EXECUTABLE,
+        [
+          "-e",
+          `import { writeFileSync } from "node:fs";
 const state = process.argv[1];
 process.on("SIGTERM", () => writeFileSync(state, "aborted"));
 process.stdin.resume();
 process.stdin.on("end", () => process.exit(23));
 writeFileSync(state, "ready");`,
-        stateFile
-      ],
-      { gracefulTimeoutMs: 150, signal: controller.signal, stdio: ["pipe", "ignore", "ignore"] }
-    );
+          stateFile
+        ],
+        { gracefulTimeoutMs: 150, signal: controller.signal, stdio: ["pipe", "ignore", "ignore"] }
+      );
 
-    await expect(waitForFileContent(stateFile)).resolves.toBe("ready");
-    controller.abort();
-    await expect.poll(() => readFileSync(stateFile, "utf-8")).toBe("aborted");
-    await expect(Promise.race([proc.exited, Promise.resolve("running")])).resolves.toBe("running");
+      await expect(waitForFileContent(stateFile)).resolves.toBe("ready");
+      controller.abort();
+      await expect.poll(() => readFileSync(stateFile, "utf-8")).toBe("aborted");
+      await expect(Promise.race([proc.exited, Promise.resolve("running")])).resolves.toBe(
+        "running"
+      );
 
-    proc.child.stdin?.end();
-    await expect(proc.exited).resolves.toMatchObject({ code: 23, signal: null });
-  });
+      proc.child.stdin?.end();
+      await expect(proc.exited).resolves.toMatchObject({ code: 23, signal: null });
+    }
+  );
 
   it.each(RUNTIMES)(
     "exits a watchOwnerPipe child when the parent dies via SIGKILL ($label)",
@@ -181,12 +193,11 @@ writeFileSync(state, "ready");`,
       const childPidFile = path.join(dir.path, "child.pid");
       const parentScriptPath = path.join(dir.path, "parent.mjs");
       const childScriptPath = path.join(dir.path, "child.mjs");
-      const processImportUrl = new URL("../packages/kit/src/process.ts", import.meta.url).href;
 
       writeFileSync(
         childScriptPath,
         `import { writeFileSync } from "node:fs";
-import { watchOwnerPipe } from ${JSON.stringify(processImportUrl)};
+import { watchOwnerPipe } from ${JSON.stringify(PROCESS_MODULE_URL)};
 
 watchOwnerPipe();
 writeFileSync(${JSON.stringify(childPidFile)}, String(process.pid), "utf-8");
@@ -197,7 +208,7 @@ setInterval(() => {}, 60_000);
 
       writeFileSync(
         parentScriptPath,
-        `import { spawnManagedProcess } from ${JSON.stringify(processImportUrl)};
+        `import { spawnManagedProcess } from ${JSON.stringify(PROCESS_MODULE_URL)};
 
 const managed = spawnManagedProcess(${JSON.stringify(runtime)}, [${JSON.stringify(childScriptPath)}], {
   ownerPipe: true,
@@ -232,7 +243,7 @@ setInterval(() => {
 
       writeFileSync(
         childScriptPath,
-        `import { watchOwnerPipe } from ${JSON.stringify(PROCESS_MODULE_PATH)};
+        `import { watchOwnerPipe } from ${JSON.stringify(PROCESS_MODULE_URL)};
 
 watchOwnerPipe();
 setTimeout(() => {}, 100);
@@ -264,7 +275,7 @@ setTimeout(() => {}, 100);
       // process and reports success, so the sender survives its own SIGKILL.
       writeFileSync(
         childScriptPath,
-        `import { watchOwnerPipe } from ${JSON.stringify(PROCESS_MODULE_PATH)};
+        `import { watchOwnerPipe } from ${JSON.stringify(PROCESS_MODULE_URL)};
 
 process.kill = () => true;
 watchOwnerPipe({ exitCode: 7 });
@@ -298,7 +309,7 @@ setInterval(() => {}, 60_000);
       // A process can leave the group it led. Members that stay behind keep its PID as their group ID.
       writeFileSync(
         childScriptPath,
-        `import { watchOwnerPipe } from ${JSON.stringify(PROCESS_MODULE_PATH)};
+        `import { watchOwnerPipe } from ${JSON.stringify(PROCESS_MODULE_URL)};
 
 process.kill = (pid) => {
   process.stdout.write(String(pid));
@@ -337,7 +348,7 @@ setInterval(() => {}, 60_000);
       // macOS. Reading it aborts the process.
       writeFileSync(
         childScriptPath,
-        `import { watchOwnerPipe } from ${JSON.stringify(PROCESS_MODULE_PATH)};
+        `import { watchOwnerPipe } from ${JSON.stringify(PROCESS_MODULE_URL)};
 
 watchOwnerPipe();
 setTimeout(() => process.stdout.write("ok"), 200);

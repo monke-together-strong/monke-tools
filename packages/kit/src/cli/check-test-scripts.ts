@@ -50,7 +50,8 @@ function workspaceFiles({ workspaces }: Manifest) {
   ];
 
   return globSync(
-    patterns.map((pattern) => path.join(pattern, "package.json")),
+    // Glob patterns separate folders with a slash on every platform.
+    patterns.map((pattern) => path.posix.join(pattern, "package.json")),
     {
       expandDirectories: false,
       followSymbolicLinks: false,

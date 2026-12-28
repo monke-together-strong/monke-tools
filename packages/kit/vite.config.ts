@@ -7,7 +7,20 @@ const packageRoot = import.meta.dirname;
 export default defineConfig({
   pack: {
     deps: {
-      onlyBundle: ["shell-quote", "tinyglobby", "fdir", "picomatch", "yaml", "zod"],
+      onlyBundle: [
+        "cross-spawn",
+        "isexe",
+        "path-key",
+        "shebang-command",
+        "shebang-regex",
+        "which",
+        "shell-quote",
+        "tinyglobby",
+        "fdir",
+        "picomatch",
+        "yaml",
+        "zod"
+      ],
       onlyImport: []
     },
     dts: { generator: "tsrs" },

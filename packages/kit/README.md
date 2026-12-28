@@ -1,6 +1,6 @@
 # `@monke-together-strong/kit`
 
-Disposable directories, managed child processes, and test cleanup for macOS and Linux.
+Disposable directories, managed child processes, and test cleanup for macOS, Linux, and Windows.
 
 ## Install
 
@@ -29,6 +29,8 @@ using syncDir = createTempDirSync("my-sync-fixture");
 
 Disposal signals the child's process group with `SIGTERM`, escalating to `SIGKILL` by default. Descendants that change groups escape those signals. Disposal can finish before every process exits.
 
+Windows has neither signals nor process groups. Disposal there closes the owner pipe, waits for the child to exit, and then ends it with its descendants. Without an owner pipe, it ends them at once. Processes left by a child that already exited are not stopped.
+
 ```ts
 import { spawnManagedProcess } from "@monke-together-strong/kit/process";
 
@@ -47,7 +49,7 @@ import { watchOwnerPipe } from "@monke-together-strong/kit/process";
 const stopWatching = watchOwnerPipe();
 ```
 
-The watch uses the owner's pipe on FD 3 by default and never keeps the child alive. The first call consumes `MONKE_OWNER_PIPE_FD` even with an explicit descriptor. For another descriptor, supply a socket or FIFO, such as `{ fd: 0 }` for piped stdin. Terminals and regular files silently disable the watch.
+The watch uses the owner's pipe on FD 3 by default and never keeps the child alive. The first call consumes `MONKE_OWNER_PIPE_FD` even with an explicit descriptor. For another descriptor, supply a socket, FIFO, or Windows pipe, such as `{ fd: 0 }` for piped stdin. Terminals and regular files silently disable the watch.
 
 ### `@monke-together-strong/kit/testing/run-temp-dir` and `mts-test-run`
 
@@ -64,6 +66,8 @@ Put `mts-test-run` in each package's test script to set `TMPDIR` and `MONKE_TEST
 Nested runners share the outer run's directory. Use `--base-dir <dir>` for a separate run.
 
 With nonterminal stdin, each runner checks its command's process group for leaks. The directory owner also checks process environments. Detached Apple system binaries can escape detection on macOS if `ps` cannot read their environment.
+
+Windows hides other processes' environments, so the owner checks its own descendants and its command's. A process whose parent also exited can escape detection. When one process owns several runs at once, the last to finish checks for leftovers. Both `mts-test-run` and `provisionRunTempDir` also set `TEMP` and `TMP`, which `os.tmpdir()` reads on Windows. `mts-test-run` can run `.cmd` scripts such as `vp`.
 
 A detected leak changes a successful command's exit status to `1`. Pass `--allow-leaked-processes` to keep the warning and the command's status. The runner signals detected processes but cannot always confirm exit.
 
