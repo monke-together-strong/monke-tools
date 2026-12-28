@@ -85,7 +85,7 @@ interface WindowsDescendant extends DiscoveredProcess {
 export interface WindowsRoots {
   /** Leaves out processes that belong to neither a command nor a test, such as a reaper. */
   readonly ignored?: (command: string) => boolean;
-  /** This process, processes that have exited, or their running descendants. */
+  /** This process, or processes that have exited. */
   readonly pids: readonly number[];
   /** When the roots' work began, in nanoseconds since 1970. Older processes are not theirs. */
   readonly since: bigint;
@@ -95,7 +95,7 @@ export interface WindowsRoots {
 interface WindowsParent {
   readonly from: bigint;
   readonly pid: number;
-  /** When another process took over its ID. */
+  /** When it could start no more: it had exited, or another process had its ID. */
   readonly until: bigint | undefined;
 }
 
@@ -144,19 +144,26 @@ function findWindowsDescendants(
   return descendants;
 }
 
-/** This process or exited ones as parents. A running process with an exited one's ID took it over. */
+/** The roots as parents, where `processes` were listed once every root but this one had exited. */
 function windowsParents(
   processes: readonly WindowsProcess[],
   { pids, since }: WindowsRoots
 ): WindowsParent[] {
-  const from = since / 100n + UNIX_EPOCH_FILE_TIME;
+  const listedBy = toFileTime(BigInt(Date.now()) * 1_000_000n);
 
   return pids.map((rootPid) => ({
-    from,
+    from: toFileTime(since),
     pid: rootPid,
     until:
-      rootPid === process.pid ? undefined : processes.find(({ pid }) => pid === rootPid)?.createdAt
+      rootPid === process.pid
+        ? undefined
+        : (processes.find(({ pid }) => pid === rootPid)?.createdAt ?? listedBy)
   }));
+}
+
+/** Nanoseconds since 1970 as Windows file time. */
+function toFileTime(ns: bigint) {
+  return ns / 100n + UNIX_EPOCH_FILE_TIME;
 }
 
 export function isPidAlive(pid: number): boolean {
@@ -172,7 +179,8 @@ export function isPidAlive(pid: number): boolean {
 /** End surviving descendants of `roots` and return them. */
 export async function reapWindowsDescendants(roots: WindowsRoots): Promise<DiscoveredProcess[]> {
   const before = listWindowsProcesses();
-  const found = findWindowsDescendants(before, windowsParents(before, roots), roots.ignored);
+  const parents = windowsParents(before, roots);
+  const found = findWindowsDescendants(before, parents, roots.ignored);
 
   if (found.length === 0) {
     return [];
@@ -200,7 +208,7 @@ export async function reapWindowsDescendants(roots: WindowsRoots): Promise<Disco
 
   const started = findWindowsDescendants(
     processes,
-    [...windowsParents(processes, roots), ...foundParents],
+    [...parents, ...foundParents],
     roots.ignored
   ).filter(({ pid }) => !survivorPids.has(pid));
 
