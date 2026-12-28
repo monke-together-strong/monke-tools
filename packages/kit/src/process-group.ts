@@ -89,11 +89,12 @@ export interface WindowsRoots {
 }
 
 /**
- * The running descendants of `pids`. A process keeps its parent's ID after the parent exits, but
- * one whose own parent also exited cannot be traced further.
+ * The running descendants of `pids`. A process keeps its parent's ID after the parent exits, so
+ * children of an exited root are still found. If an intermediate parent also exited, its
+ * descendants cannot be reached.
  *
- * Windows reuses process IDs. When an exited root's ID is running again, children younger than its
- * new process belong to that one, and are never returned.
+ * Windows reuses process IDs. When an exited root's ID is reused, children created at or after the
+ * new process are skipped.
  */
 function listWindowsDescendants({
   ignored = () => false,
@@ -115,7 +116,6 @@ function listWindowsDescendants({
 
     const parents = [{ from: since / 100n + UNIX_EPOCH_FILE_TIME, pid: rootPid, until: reusedAt }];
 
-    // Each descendant found is searched for children in turn.
     for (const parent of parents) {
       for (const { command, createdAt, pid, ppid } of processes) {
         if (
@@ -146,7 +146,7 @@ export function isPidAlive(pid: number): boolean {
   }
 }
 
-/** End what processes that exited left running, and return it. */
+/** End surviving descendants of `roots` and return them. */
 export async function reapWindowsDescendants(roots: WindowsRoots): Promise<DiscoveredProcess[]> {
   const found = listWindowsDescendants(roots);
   const allExited = (): boolean => found.every(({ pid }) => !isPidAlive(pid));
@@ -155,7 +155,7 @@ export async function reapWindowsDescendants(roots: WindowsRoots): Promise<Disco
     return [];
   }
 
-  // Another process may have taken an ID meanwhile, so only one created at the same time is the same.
+  // Windows can reuse an exited process's ID during the drain wait, so match on creation time too.
   const running = new Map(listWindowsProcesses().map(({ createdAt, pid }) => [pid, createdAt]));
   const leaked = found.filter(({ createdAt, pid }) => running.get(pid) === createdAt);
 
@@ -189,7 +189,10 @@ function canProbeProcessGroup(pgid: number): boolean {
   }
 }
 
-/** Signal process group `pgid`, ignoring a group that is gone or holds only zombies. */
+/**
+ * Signal process group `pgid`, ignoring a group that is gone or holds only zombies. On Windows,
+ * ends process `pgid` and its descendants at once regardless of `signal`.
+ */
 export function signalProcessGroup(pgid: number, signal: NodeJS.Signals): void {
   if (isWindows) {
     const { status } = spawnSync("taskkill.exe", ["/PID", String(pgid), "/T", "/F"], {
@@ -328,10 +331,6 @@ function listProcessGroup(pgid: number): DiscoveredProcess[] | undefined {
  * group for good, and Linux keeps answering a signal probe for that group.
  */
 export function isProcessGroupRunning(pgid: number): boolean {
-  if (isWindows) {
-    return isPidAlive(pgid);
-  }
-
   if (!canProbeProcessGroup(pgid)) {
     return false;
   }
@@ -344,7 +343,8 @@ export function isProcessGroupRunning(pgid: number): boolean {
  * needed. Return detected members or an unknown entry if the group cannot be listed. This can find
  * processes whose environment `ps` cannot read, such as Apple's system binaries.
  *
- * On Windows, `startedAt` is when the command started, as from `Date.now()`.
+ * On Windows, ends surviving descendants of `pgid` created since `startedAt` (from `Date.now()`)
+ * without waiting for `gracefulTimeoutMs`.
  */
 export async function reapProcessGroup(
   pgid: number,

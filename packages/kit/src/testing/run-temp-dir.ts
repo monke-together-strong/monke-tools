@@ -37,7 +37,7 @@ export interface RunTempDirCleanupResult {
 }
 
 export interface RunTempDir extends AsyncDisposable {
-  /** Signal detected leftover processes and remove the run directory. Does nothing unless `owned`. */
+  /** Stop detected leftover processes and remove the run directory. Does nothing unless `owned`. */
   readonly cleanup: () => Promise<RunTempDirCleanupResult>;
   readonly dir: string;
   /** Whether this handle created and owns the run directory. */
@@ -47,7 +47,6 @@ export interface RunTempDir extends AsyncDisposable {
 
 const RUN_VARIABLES = [MONKE_TEST_RUN_DIR_ENV, ...TEMP_DIR_VARIABLES];
 
-/** Apply a run's environment, returning the values it replaced. */
 function applyRunDir(dir: string): NodeJS.ProcessEnv {
   const { env } = process;
   const previous = Object.fromEntries(RUN_VARIABLES.map((name) => [name, env[name]]));

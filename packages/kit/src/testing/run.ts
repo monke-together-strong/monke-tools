@@ -71,10 +71,9 @@ done
 exec "$1" "$2" --reap "$3" "$4" $group
 `;
 
-/** The variables that place temporary files: `os.tmpdir()` reads `TEMP` and `TMP` on Windows. */
+/** Temporary directory variables. `os.tmpdir()` reads `TEMP` and `TMP` on Windows. */
 export const TEMP_DIR_VARIABLES = isWindows ? ["TMPDIR", "TEMP", "TMP"] : ["TMPDIR"];
 
-/** The environment that places a command's temporary files in `dir`, and its processes in the run. */
 export function runEnvironment(dir: string): NodeJS.ProcessEnv {
   return {
     [MONKE_TEST_RUN_DIR_ENV]: dir,
@@ -82,27 +81,33 @@ export function runEnvironment(dir: string): NodeJS.ProcessEnv {
   };
 }
 
-/** Has the `mts-test-run` entry clean up a run whose owner died. */
+/** Tells the `mts-test-run` entry to clean up a run whose owner died. */
 export const REAP_FLAG = "--reap";
 
-/** Has it wait for the owner first, as {@link REAPER_SCRIPT} does where there is a shell. */
+/**
+ * Tells the `mts-test-run` entry to wait for the owner before reaping, like {@link REAPER_SCRIPT}
+ * on Unix.
+ */
 export const REAP_AFTER_OWNER_FLAG = "--reap-after-owner";
 
 export interface StartRunOptions {
   /** Parent directory for run directories. Defaults to a short cache or temp path. */
   readonly baseDir?: string;
-  /** Milliseconds between `SIGTERM` and `SIGKILL` when reaping leftover processes. */
+  /**
+   * Milliseconds between `SIGTERM` and `SIGKILL` when reaping leftover processes. Ignored on
+   * Windows.
+   */
   readonly gracefulTimeoutMs?: number;
-  /** Script that performs `--reap <dir> <gracefulTimeoutMs> [group]`: the `mts-test-run` entry. */
+  /** The `mts-test-run` entry, which handles `--reap` and `--reap-after-owner`. */
   readonly reapEntry: string;
 }
 
 export interface Run {
   readonly baseDir: string;
   readonly dir: string;
-  /** Signal detected leftover processes, remove the directory, and return the detected processes. */
+  /** Stop detected leftover processes, remove the directory, and return the detected processes. */
   readonly finish: () => Promise<DiscoveredProcess[]>;
-  /** Name the process group the run's command leads, so cleanup also reaps what is left in it. */
+  /** Name the command's process group, or its PID on Windows, so cleanup also reaps its leftovers. */
   readonly setProcessGroup: (pgid: number) => void;
 }
 
@@ -557,12 +562,12 @@ function isReaper(command: string): boolean {
   return [REAP_FLAG, REAP_AFTER_OWNER_FLAG].some((flag) => command.includes(` ${flag} `));
 }
 
-/** The directories of the runs this process owns and has not cleaned up. */
+/** The directories of the runs this process owns and has not started to clean up. */
 const ownedRunDirs = new Set<string>();
 
 /**
  * Windows hides other processes' environments, so a run's leftovers are the descendants of its
- * owner, which its directory names, and of its command.
+ * owner and its command.
  */
 async function reapWindowsRun(
   runDir: string,
@@ -570,7 +575,7 @@ async function reapWindowsRun(
 ): Promise<DiscoveredProcess[]> {
   const ownerPid = RUN_DIR_NAME_PATTERN.exec(path.basename(runDir))?.groups?.ownerPid;
   // This process's children could belong to any run it still owns. The last one to finish ends them.
-  const ownsAnother = [...ownedRunDirs].some((dir) => dir !== runDir);
+  const ownsAnother = ownedRunDirs.size > 0;
   const started = statSync(runDir, { bigint: true, throwIfNoEntry: false })?.birthtimeNs;
 
   // Without its directory, nothing says when the run began, or which processes predate it.
@@ -586,9 +591,10 @@ async function reapWindowsRun(
 }
 
 /**
- * Signal processes found in the command's group or by their run environment, then remove the
- * directory. The result lists detected processes even if their exit could not be confirmed.
- * Multiple processes can safely clean up the same run.
+ * Stop processes left by the run, then remove the directory. On Unix this checks the command's
+ * process group and process environments. On Windows it checks descendants of the owner and
+ * command. The result lists detected processes even if their exit could not be confirmed. Multiple
+ * processes can safely clean up the same run.
  */
 export async function cleanupRun(
   runDir: string,
@@ -640,7 +646,7 @@ export async function sweepAbandonedRuns(
     return ownerPid !== undefined && !isPidAlive(Number(ownerPid));
   });
 
-  // Only a run's reaper knows its command on Windows, so leave the run to one that is still working.
+  // Only a run's reaper knows its command on Windows, so skip runs whose reaper is still running.
   const reapers =
     isWindows && abandoned.length > 0
       ? listWindowsProcesses().filter(({ command }) => isReaper(command))
@@ -739,8 +745,8 @@ function startReaper(
 }
 
 /**
- * Create a run directory this process owns and start its reaper. Callers set `TMPDIR` and
- * `MONKE_TEST_RUN_DIR` to `dir` for themselves or for the command they run.
+ * Create a run directory this process owns and start its reaper. Callers apply
+ * `runEnvironment(dir)` for themselves or for the command they run.
  */
 export function startRun(options: StartRunOptions): Run {
   const { gracefulTimeoutMs = DEFAULT_GRACEFUL_TIMEOUT_MS, reapEntry } = options;
@@ -760,8 +766,8 @@ export function startRun(options: StartRunOptions): Run {
     dir,
     finish: () => {
       finished ??= (async (): Promise<DiscoveredProcess[]> => {
-        const leaks = await cleanupRun(dir, gracefulTimeoutMs, processGroup);
         ownedRunDirs.delete(dir);
+        const leaks = await cleanupRun(dir, gracefulTimeoutMs, processGroup);
 
         await new Promise<void>((resolve) => {
           tellReaper("done", resolve);

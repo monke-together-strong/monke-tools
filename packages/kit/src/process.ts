@@ -61,13 +61,14 @@ export interface ManagedProcess extends AsyncDisposable {
 
 export interface SpawnManagedProcessOptions extends Omit<SpawnOptions, "detached"> {
   /**
-   * Milliseconds to wait after sending `killSignal` before escalating to `SIGKILL`. Defaults to
+   * Milliseconds to wait after requesting graceful exit before escalating to `SIGKILL`. Defaults to
    * `3000`.
    */
   readonly gracefulTimeoutMs?: number;
   /**
-   * Graceful termination signal sent to the child process group. Defaults to `"SIGTERM"`. On
-   * Windows, only closing the owner pipe asks a child to exit; one without it ends at once.
+   * Graceful termination signal sent to the child process group. Defaults to `"SIGTERM"`. Ignored
+   * on Windows, where only closing the owner pipe asks a child to exit and a child without one ends
+   * at once.
    */
   readonly killSignal?: NodeJS.Signals;
   /**
@@ -79,13 +80,13 @@ export interface SpawnManagedProcessOptions extends Omit<SpawnOptions, "detached
 
 export interface WatchOwnerPipeOptions {
   /**
-   * Exit code used when this process does not lead its process group, or runs as PID 1. Defaults to
-   * `1`.
+   * Exit code used on Windows, when this process does not lead its process group, or when it runs
+   * as PID 1. Defaults to `1`.
    */
   readonly exitCode?: number;
   /**
-   * Socket or FIFO to watch, such as `0` for piped stdin. Defaults to the owner pipe from
-   * `spawnManagedProcess({ ownerPipe: true })`.
+   * Socket, FIFO, or Windows pipe to watch, such as `0` for piped stdin. Defaults to the owner pipe
+   * from `spawnManagedProcess({ ownerPipe: true })`.
    */
   readonly fd?: number;
   /** Cleanup hook run before termination when the owner pipe closes. */
@@ -205,8 +206,9 @@ function getProcessGroupId(pid: number): number | undefined {
  * even on errors. Descendants that leave the group escape those signals. Disposal can finish before
  * every group member exits.
  *
- * On Windows, the child stays attached instead: it ends when this process does, and takes its own
- * attached children with it. Processes left by a child that already exited are not stopped.
+ * On Windows, the child stays attached instead of starting a new group. Disposal closes any owner
+ * pipe, waits if one was attached, and ends the child with its descendants. Processes left by a
+ * child that already exited are not stopped.
  */
 export function spawnManagedProcess(
   command: string,

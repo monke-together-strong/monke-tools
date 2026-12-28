@@ -180,8 +180,7 @@ function parsePid(value: string | undefined): number | undefined {
 
 /**
  * Wait for a run's owner on Windows, where no shell script can. Standard input carries what
- * `REAPER_SCRIPT` reads: `done`, or the process ID of the run's command. The arguments are the run
- * directory, graceful timeout, and owner's process ID.
+ * `REAPER_SCRIPT` reads: `done`, or the process ID of the run's command.
  */
 async function reapAfterOwner(args: readonly string[]): Promise<number> {
   const [runDir, gracefulTimeout, ownerPid] = args;
