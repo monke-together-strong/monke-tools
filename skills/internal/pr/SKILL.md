@@ -33,7 +33,9 @@ Show the result separately. Refer back to the input instead of repeating it.
 Give each later point a short paragraph. Aim for under 200 words of prose,
 excluding quotes. Expand only for a concrete review decision or required template field.
 
-- **Path-change test.** Did behavior change along a path (control flow, error handling, state transitions, component interactions, schemas, or key data structures)? Show before and after with [show-me](../../imported/show-me/SKILL.md) and omit that behavior from prose. Use prose for resulting behavior only when no path changed, such as a rename or configuration value.
+- **Path-change test.** Did behavior change along a path (control flow, error handling, state transitions, component interactions, schemas, or key data structures)? Show before and after with [show-me](../../imported/show-me/SKILL.md).
+  - For bugs that depend on the order of events, walk through one concrete reproduction in chronological order. Interleave user actions with system behavior, show how the state changes, and identify the exact step where the fix changes the outcome.
+  - Use prose for resulting behavior only when no path changed, such as a rename or configuration value.
 - **Contract changes.** Show code blocks of what a consumer writes for public API or configuration contract changes.
 - Describe only the final implementation. Keep investigation history and review bookkeeping in work records. Keep each fact in one place and cut prose that repeats the diff or visuals. Apply [technical-writing](../../imported/technical-writing/SKILL.md) to the title and body.
 
