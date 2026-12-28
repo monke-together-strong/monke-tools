@@ -40,7 +40,7 @@ interface WindowsProcess {
 }
 
 /** Every process on Windows. It takes about a second, so callers must not poll it. */
-function listWindowsProcesses(): WindowsProcess[] {
+export function listWindowsProcesses(): WindowsProcess[] {
   const output = execFileSync(
     "powershell.exe",
     ["-NoProfile", "-NonInteractive", "-Command", WINDOWS_LIST_COMMAND],
@@ -75,6 +75,10 @@ function listWindowsProcesses(): WindowsProcess[] {
 /** 1970 in Windows file time, which counts 100-nanosecond intervals since 1601. */
 const UNIX_EPOCH_FILE_TIME = 116_444_736_000_000_000n;
 
+interface WindowsDescendant extends DiscoveredProcess {
+  readonly createdAt: bigint;
+}
+
 export interface WindowsRoots {
   /** Leaves out processes that belong to neither a command nor a test, such as a reaper. */
   readonly ignored?: (command: string) => boolean;
@@ -95,10 +99,10 @@ function listWindowsDescendants({
   ignored = () => false,
   pids,
   since
-}: WindowsRoots): DiscoveredProcess[] {
+}: WindowsRoots): WindowsDescendant[] {
   const processes = listWindowsProcesses();
   const seen = new Set([process.pid]);
-  const descendants: DiscoveredProcess[] = [];
+  const descendants: WindowsDescendant[] = [];
 
   for (const rootPid of pids) {
     // An earlier root can lead to a later one that is still running, and to its descendants.
@@ -123,7 +127,7 @@ function listWindowsDescendants({
         ) {
           seen.add(pid);
           parents.push({ from: createdAt, pid, until: undefined });
-          descendants.push({ command, pgid: rootPid, pid, ppid });
+          descendants.push({ command, createdAt, pgid: rootPid, pid, ppid });
         }
       }
     }
@@ -151,7 +155,9 @@ export async function reapWindowsDescendants(roots: WindowsRoots): Promise<Disco
     return [];
   }
 
-  const leaked = found.filter(({ pid }) => isPidAlive(pid));
+  // Another process may have taken an ID meanwhile, so only one created at the same time is the same.
+  const running = new Map(listWindowsProcesses().map(({ createdAt, pid }) => [pid, createdAt]));
+  const leaked = found.filter(({ createdAt, pid }) => running.get(pid) === createdAt);
 
   for (const { pid } of leaked) {
     try {
@@ -161,9 +167,13 @@ export async function reapWindowsDescendants(roots: WindowsRoots): Promise<Disco
     }
   }
 
-  await waitUntil(allExited, Date.now() + KILL_WAIT_MS, POLL_INTERVAL_MS);
+  await waitUntil(
+    () => leaked.every(({ pid }) => !isPidAlive(pid)),
+    Date.now() + KILL_WAIT_MS,
+    POLL_INTERVAL_MS
+  );
 
-  return leaked;
+  return leaked.map(({ command, pgid, pid, ppid }) => ({ command, pgid, pid, ppid }));
 }
 
 function canProbeProcessGroup(pgid: number): boolean {

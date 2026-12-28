@@ -17,6 +17,7 @@ import { waitUntil } from "../internal.ts";
 import {
   isPidAlive,
   isWindows,
+  listWindowsProcesses,
   readLinuxCommandLine,
   reapProcessGroup,
   reapWindowsDescendants
@@ -552,6 +553,13 @@ export function isRunDirPath(dirPath: string): boolean {
   return RUN_DIR_NAME_PATTERN.test(path.basename(dirPath));
 }
 
+function isReaper(command: string): boolean {
+  return [REAP_FLAG, REAP_AFTER_OWNER_FLAG].some((flag) => command.includes(` ${flag} `));
+}
+
+/** The directories of the runs this process owns and has not cleaned up. */
+const ownedRunDirs = new Set<string>();
+
 /**
  * Windows hides other processes' environments, so a run's leftovers are the descendants of its
  * owner, which its directory names, and of its command.
@@ -561,15 +569,18 @@ async function reapWindowsRun(
   processGroup: number | undefined
 ): Promise<DiscoveredProcess[]> {
   const ownerPid = RUN_DIR_NAME_PATTERN.exec(path.basename(runDir))?.groups?.ownerPid;
+  // This process's children could belong to any run it still owns. The last one to finish ends them.
+  const ownsAnother = [...ownedRunDirs].some((dir) => dir !== runDir);
   const started = statSync(runDir, { bigint: true, throwIfNoEntry: false })?.birthtimeNs;
 
   // Without its directory, nothing says when the run began, or which processes predate it.
   return started === undefined
     ? []
     : await reapWindowsDescendants({
-        ignored: (command) =>
-          command.includes(` ${REAP_FLAG} `) || command.includes(` ${REAP_AFTER_OWNER_FLAG} `),
-        pids: [ownerPid, processGroup].flatMap((pid) => (pid === undefined ? [] : [Number(pid)])),
+        ignored: isReaper,
+        pids: [ownsAnother ? undefined : ownerPid, processGroup].flatMap((pid) =>
+          pid === undefined ? [] : [Number(pid)]
+        ),
         since: started
       });
 }
@@ -629,8 +640,18 @@ export async function sweepAbandonedRuns(
     return ownerPid !== undefined && !isPidAlive(Number(ownerPid));
   });
 
+  // Only a run's reaper knows its command on Windows, so leave the run to one that is still working.
+  const reapers =
+    isWindows && abandoned.length > 0
+      ? listWindowsProcesses().filter(({ command }) => isReaper(command))
+      : [];
+
+  const unattended = abandoned.filter(
+    (entry) => !reapers.some(({ command }) => command.includes(entry))
+  );
+
   return await Promise.all(
-    abandoned.map(async (entry) => {
+    unattended.map(async (entry) => {
       const runDir = path.join(baseDir, entry);
       await cleanupRun(runDir, gracefulTimeoutMs);
 
@@ -728,6 +749,7 @@ export function startRun(options: StartRunOptions): Run {
 
   mkdirSync(rawRunDir, { mode: 0o700 });
   const dir = realpathSync.native(rawRunDir);
+  ownedRunDirs.add(dir);
   const tellReaper = startReaper(dir, gracefulTimeoutMs, reapEntry);
 
   let processGroup: number | undefined;
@@ -739,6 +761,7 @@ export function startRun(options: StartRunOptions): Run {
     finish: () => {
       finished ??= (async (): Promise<DiscoveredProcess[]> => {
         const leaks = await cleanupRun(dir, gracefulTimeoutMs, processGroup);
+        ownedRunDirs.delete(dir);
 
         await new Promise<void>((resolve) => {
           tellReaper("done", resolve);

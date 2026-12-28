@@ -67,7 +67,7 @@ Nested runners share the outer run's directory. Use `--base-dir <dir>` for a sep
 
 With nonterminal stdin, each runner checks its command's process group for leaks. The directory owner also checks process environments. Detached Apple system binaries can escape detection on macOS if `ps` cannot read their environment.
 
-Windows hides other processes' environments, so the owner checks its own descendants and its command's. A process whose parent also exited can escape detection, and cleaning up one of several runs that a process owns at once stops the others' processes too. The runner also sets `TEMP` and `TMP`, which `os.tmpdir()` reads on Windows, and can run `.cmd` scripts such as `vp`.
+Windows hides other processes' environments, so the owner checks its own descendants and its command's. A process whose parent also exited can escape detection. When one process owns several runs at once, the last to finish checks for leftovers. The runner also sets `TEMP` and `TMP`, which `os.tmpdir()` reads on Windows, and can run `.cmd` scripts such as `vp`.
 
 A detected leak changes a successful command's exit status to `1`. Pass `--allow-leaked-processes` to keep the warning and the command's status. The runner signals detected processes but cannot always confirm exit.
 

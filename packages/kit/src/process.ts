@@ -111,12 +111,6 @@ function registerActiveProcess(pid: number): void {
   }
 }
 
-function untrackIfDead(pid: number): void {
-  if (!isProcessGroupRunning(pid)) {
-    activeProcessGroups.delete(pid);
-  }
-}
-
 function buildStdioWithOwnerPipe(stdio: StdioOptions | undefined): StdioOptions {
   if (stdio === undefined) {
     return ["pipe", "pipe", "pipe", "pipe"];
@@ -260,6 +254,17 @@ export function spawnManagedProcess(
   }
 
   let settled = false;
+
+  // Windows can give an exited child's ID to another program, so there only the exit event counts.
+  const isRunning = (groupId: number): boolean =>
+    isWindows ? !settled : isProcessGroupRunning(groupId);
+
+  const untrackIfDead = (groupId: number): void => {
+    if (!isRunning(groupId)) {
+      activeProcessGroups.delete(groupId);
+    }
+  };
+
   let stopPromise: Promise<void> | undefined;
 
   const exited = new Promise<ManagedProcessExit>((resolve) => {
@@ -299,7 +304,7 @@ export function spawnManagedProcess(
         return;
       }
 
-      if (!isProcessGroupRunning(pid)) {
+      if (!isRunning(pid)) {
         activeProcessGroups.delete(pid);
 
         return;
@@ -311,7 +316,7 @@ export function spawnManagedProcess(
       }
 
       const exitedGracefully = await waitUntil(
-        () => settled && !isProcessGroupRunning(pid),
+        () => settled && !isRunning(pid),
         Date.now() + Math.max(0, timeoutMs),
         DEFAULT_POLL_INTERVAL_MS
       );
@@ -322,13 +327,9 @@ export function spawnManagedProcess(
         return;
       }
 
-      if (isProcessGroupRunning(pid)) {
+      if (isRunning(pid)) {
         signalProcessGroup(pid, "SIGKILL");
-        await waitUntil(
-          () => !isProcessGroupRunning(pid),
-          Date.now() + KILL_WAIT_MS,
-          DEFAULT_POLL_INTERVAL_MS
-        );
+        await waitUntil(() => !isRunning(pid), Date.now() + KILL_WAIT_MS, DEFAULT_POLL_INTERVAL_MS);
       }
 
       await Promise.race([exited, sleepAsync(DEFAULT_POLL_INTERVAL_MS)]);

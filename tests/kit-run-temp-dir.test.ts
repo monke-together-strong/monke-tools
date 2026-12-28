@@ -189,7 +189,7 @@ describe("@monke-together-strong/kit/testing/run-temp-dir", () => {
     expect(existsSync(run.dir)).toBe(false);
   });
 
-  it("does not count another run's reaper among its leftover processes", async () => {
+  it("does not count another run's reaper or processes among its leftovers", async () => {
     await using base = await createTempDir("kit-two-runs");
 
     // The runs end out of order here, so restore the environment afterwards.
@@ -205,7 +205,13 @@ describe("@monke-together-strong/kit/testing/run-temp-dir", () => {
     await using first = provisionRunTempDir({ baseDir: base.path, gracefulTimeoutMs: 300 });
     await using second = provisionRunTempDir({ baseDir: base.path, gracefulTimeoutMs: 300 });
 
+    // Starts in the second run's environment. Windows cannot tell whose it is.
+    await using service = spawnManagedProcess(BUN_EXECUTABLE, ["-e", IDLE_SCRIPT], {
+      stdio: "ignore"
+    });
+
     await expect(first.cleanup()).resolves.toStrictEqual({ leakedProcesses: [], removed: true });
+    expect(isPidAlive(service.pid ?? 0)).toBe(true);
     expect(existsSync(second.dir)).toBe(true);
   });
 
