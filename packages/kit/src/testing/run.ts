@@ -575,7 +575,7 @@ async function reapWindowsRun(
 ): Promise<DiscoveredProcess[]> {
   const ownerPid = RUN_DIR_NAME_PATTERN.exec(path.basename(runDir))?.groups?.ownerPid;
   // This process's children could belong to any run it still owns. The last one to finish ends them.
-  const ownsAnother = ownedRunDirs.size > 0;
+  const ownsAnother = Number(ownerPid) === process.pid && ownedRunDirs.size > 0;
   const started = statSync(runDir, { bigint: true, throwIfNoEntry: false })?.birthtimeNs;
 
   // Without its directory, nothing says when the run began, or which processes predate it.
