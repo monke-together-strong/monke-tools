@@ -625,6 +625,38 @@ process.stdout.write(JSON.stringify([detached.pid, unmarked.pid]));`;
   );
 
   describe.runIf(process.platform === "win32")("on Windows", () => {
+    it(
+      "reports an earlier run's leftover once the last overlapping run finishes",
+      async () => {
+        await using base = await createTempDir("kit-overlapping-leak");
+
+        // The runs end out of order here, so restore the environment afterwards.
+        onTestFinished(() => {
+          vi.unstubAllEnvs();
+        });
+
+        for (const name of [MONKE_TEST_RUN_DIR_ENV, "TMPDIR", "TEMP", "TMP"]) {
+          vi.stubEnv(name, process.env[name]);
+        }
+
+        await using first = provisionRunTempDir({ baseDir: base.path });
+
+        await using leaked = spawnManagedProcess(BUN_EXECUTABLE, ["-e", IDLE_SCRIPT], {
+          stdio: "ignore"
+        });
+
+        await using second = provisionRunTempDir({ baseDir: base.path });
+
+        await expect(first.cleanup()).resolves.toMatchObject({ leakedProcesses: [] });
+        expect(isPidAlive(leaked.pid ?? 0)).toBe(true);
+
+        await expect(second.cleanup()).resolves.toMatchObject({
+          leakedProcesses: [{ pid: leaked.pid }]
+        });
+      },
+      REAPER_TEST_TIMEOUT_MS
+    );
+
     it.each(CLI_RUNTIMES)(
       "mts-test-run starts a .cmd script with its arguments, exit status, and temp directory ($label)",
       async ({ cli, runtime }) => {

@@ -39,6 +39,9 @@ interface WindowsProcess {
   readonly ppid: number;
 }
 
+/** The console Windows starts for a hidden program, which exits with it. */
+const CONSOLE_HOST_PATTERN = /^\\\?\?\\.*\\conhost\.exe 0x/iu;
+
 /** Every process on Windows. It takes about a second, so callers must not poll it. */
 export function listWindowsProcesses(): WindowsProcess[] {
   const output = execFileSync(
@@ -123,6 +126,7 @@ function listWindowsDescendants({
           createdAt >= parent.from &&
           (parent.until === undefined || createdAt < parent.until) &&
           !seen.has(pid) &&
+          !CONSOLE_HOST_PATTERN.test(command) &&
           !ignored(command)
         ) {
           seen.add(pid);

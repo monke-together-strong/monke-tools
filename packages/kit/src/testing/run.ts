@@ -565,6 +565,9 @@ function isReaper(command: string): boolean {
 /** The directories of the runs this process owns and has not started to clean up. */
 const ownedRunDirs = new Set<string>();
 
+/** When the earliest run whose leftovers await the last overlapping one began, in nanoseconds. */
+let deferredSince: bigint | undefined;
+
 /**
  * Windows hides other processes' environments, so a run's leftovers are the descendants of its
  * owner and its command.
@@ -574,20 +577,32 @@ async function reapWindowsRun(
   processGroup: number | undefined
 ): Promise<DiscoveredProcess[]> {
   const ownerPid = RUN_DIR_NAME_PATTERN.exec(path.basename(runDir))?.groups?.ownerPid;
-  // This process's children could belong to any run it still owns. The last one to finish ends them.
-  const ownsAnother = Number(ownerPid) === process.pid && ownedRunDirs.size > 0;
   const started = statSync(runDir, { bigint: true, throwIfNoEntry: false })?.birthtimeNs;
 
   // Without its directory, nothing says when the run began, or which processes predate it.
-  return started === undefined
-    ? []
-    : await reapWindowsDescendants({
-        ignored: isReaper,
-        pids: [ownsAnother ? undefined : ownerPid, processGroup].flatMap((pid) =>
-          pid === undefined ? [] : [Number(pid)]
-        ),
-        since: started
-      });
+  if (started === undefined) {
+    return [];
+  }
+
+  const isOwn = Number(ownerPid) === process.pid;
+
+  const since =
+    isOwn && deferredSince !== undefined && deferredSince < started ? deferredSince : started;
+
+  // This process's children could belong to any run it still owns. The last one to finish ends them.
+  const isDeferred = isOwn && ownedRunDirs.size > 0;
+
+  if (isOwn) {
+    deferredSince = isDeferred ? since : undefined;
+  }
+
+  return await reapWindowsDescendants({
+    ignored: isReaper,
+    pids: [isDeferred ? undefined : ownerPid, processGroup].flatMap((pid) =>
+      pid === undefined ? [] : [Number(pid)]
+    ),
+    since
+  });
 }
 
 /**
