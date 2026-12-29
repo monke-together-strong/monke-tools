@@ -1,3 +1,53 @@
+## @monke-together-strong/oxc-config@0.12.0
+
+### Correct the standalone install and `playwrightFiles` docs
+
+The README now includes `oxlint-tsgolint` in the standalone install command, because the preset enables type-aware rules by default and Oxlint stops without a type-aware linter. The README and the `playwrightFiles` JSDoc now say that files under `e2e` directories skip the production-only test guards even when `playwrightFiles` replaces those paths or is `[]`.
+
+### Run sort checks faster and honor explained suppressions
+
+`eslint-plugin-perfectionist` moves from 5.10.1 to 5.14.0. It caches disable comments for each file and rule and skips objects it cannot report. Natural sorting now accepts a list of locales.
+
+The upgrade can report new errors:
+
+- Sort rules honor `eslint-disable` comments that carry a `-- reason`. The suppressed member stays in place, which can surface a sorting error in its neighbors.
+- `perfectionist/sort-objects` counts references inside callbacks as dependencies. In `{ a = useMemo(() => b), b = 2 }`, `b` must now come before `a`. Exempt callbacks that run later with `ignoreCallbackDependenciesPatterns`. It matches functions called by name, such as `defer(…)`, but not methods such as `queue.defer(…)`.
+- An invalid `settings.perfectionist` value fails the lint run when a sort rule uses it. Earlier versions ignored some of them.
+
+### Report detached synchronous child processes
+
+`mts/no-raw-detached-spawn` now reports `{ detached: true }` in `spawnSync`, `execFileSync`, and `execSync` calls from `node:child_process`. A background process started this way can outlive the test.
+
+### Generate TypeScript declarations with tsrs
+
+Both packages now build their declarations with the tsrs compiler bundled with Vite+ 1.11.1. Their public entry points are unchanged.
+
+### Check temp directories created through a `promises` import
+
+`mts/no-raw-temp-dir` and `mts/require-disposable-using` now cover calls through a named `promises` import, such as `import { promises as fs } from "node:fs"`. Tests that call `fs.mkdtemp` or leak `fs.mkdtempDisposable` this way can report new errors.
+
+### Lint faster in files with many JSDoc comments
+
+For each JSDoc block, `jsdoc-js/no-undefined-types` parsed every JSDoc comment in the file again. It now parses each comment once per file. A test file with 800 JSDoc blocks lints in 1.6 s instead of 30 s. Findings and fixes are unchanged.
+
+### Lint faster in files without JSDoc tags
+
+`jsdoc-js/no-undefined-types` looked up a JSDoc comment for every syntax node in every file. It now runs only in files where a JSDoc comment, including a `//*` line comment, contains `@`, because it reports only tags and inline links.
+
+An invalid `settings.jsdoc.preferredTypes` value is now reported only in those files.
+
+### Ignore `node_modules` in workspace globs
+
+Framework detection treated packages in `node_modules` as workspaces when a workspace glob such as `components/**` matched them. Their dependencies could enable framework presets, and a malformed `package.json` stopped the config from loading. Detection now skips `node_modules`.
+
+### Report built-in errors created with an optional call
+
+`better-result/no-plain-result-error` now reports built-in errors created with an optional call, such as `Error?.("message")`. This applies to `Result.err(...)`, `new Err(...)`, and the `catch` handlers of `Result.try` and `Result.tryPromise`, which already reported `Error("message")`.
+
+### Recognize fake timers set in `test.beforeEach`
+
+`mts/no-test-sleep` now exempts global `setTimeout` promises when `test.beforeEach` or `test.beforeAll` enables fake timers. Before, only the bare `beforeEach` and `beforeAll` hooks counted.
+
 ## @monke-together-strong/oxc-config@0.11.0
 
 ### Require exact boolean assertions in Vitest
