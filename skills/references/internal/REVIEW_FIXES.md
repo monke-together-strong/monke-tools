@@ -141,7 +141,7 @@ non-loop-worthy cleanups.
 
 ## Review handoff
 
-Carry and report across `$implement`, `$ship-spec`, and `$shepherd-pr`:
+Carry and report across `$implement`, `$ship-spec`, `$pr`, and `$shepherd-pr`:
 
 - Review base SHA, last reviewed SHA, and final `HEAD` SHA
 - Cumulative round count
