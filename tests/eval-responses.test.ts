@@ -129,7 +129,9 @@ describe("portable responses runner", () => {
     "treats a judge response that is %s as unavailable without disclosing the body",
     async (_, item) => {
       await using api = endpoint(read(), message("draft"), item);
-      await expect(runSuite(suite, api.provider)).rejects.toThrow("invalid response");
+      await expect(runSuite(suite, api.provider)).rejects.toThrow(
+        /^The model provider was unreachable or sent an invalid response\.$/u
+      );
     }
   );
 

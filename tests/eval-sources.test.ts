@@ -105,6 +105,13 @@ function unavailable(result: { code: number | null; output: string }, expected: 
 }
 
 describe("eval collections", () => {
+  it("offers a comparison base only for affected suites", () => {
+    const { root, run } = setup();
+    expect(run(root, "all", "--help").output).not.toContain("--base");
+    expect(run(root, "affected", "--help").output).toContain("--base");
+    expect(run(root, "all", "--base", "HEAD", "--dry-run").code).toBe(2);
+  }, 30_000);
+
   it("a cold team preview fetches once and a warm preview works offline", () => {
     const { collection, home, root, run, shared, ssh } = setup();
     shared(collection("team"));

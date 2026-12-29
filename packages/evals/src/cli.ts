@@ -53,48 +53,54 @@ program
     print("Saved provider for this clone.");
   });
 
-for (const scope of ["all", "affected"] as const) {
-  program
+function evalCommand(scope: "all" | "affected") {
+  return program
     .command(scope)
     .description(
       scope === "all" ? "Run every suite." : "Run suites matching branch and working tree changes."
     )
     .option("--dry-run", "Fetch missing collections and preview without inference")
     .option("--json", "Print aggregate JSON")
-    .option("--checkout <dir>")
-    .option("--base <ref>")
-    .action(async (opts) => {
-      if (scope === "all" && opts.base) {
-        throw new EvalError("Use --base with affected.");
-      }
-
-      const root = checkoutRoot(opts.checkout ?? ".");
-      const selection = plan(root, scope, opts.base);
-      const { summary } = selection;
-      const result = opts.dryRun ? undefined : await execute(root, selection);
-
-      if (opts.json) {
-        print(JSON.stringify({ runner: "responses", ...summary, ...result }));
-      } else if (!summary.suites) {
-        print("No matching eval suites.");
-      } else {
-        print(
-          [
-            "Responses",
-            count(summary.suites, "suite"),
-            count(summary.cases, "case"),
-            count(summary.repetitions, "run")
-          ].join(" · ")
-        );
-
-        if (result) {
-          print(`${result.passed}/${summary.cases} passed`);
-        }
-      }
-
-      process.exitCode = result?.status ?? 0;
-    });
+    .option("--checkout <dir>");
 }
+
+async function run(
+  scope: "all" | "affected",
+  opts: ReturnType<ReturnType<typeof evalCommand>["opts"]>,
+  base?: string
+) {
+  const root = checkoutRoot(opts.checkout ?? ".");
+  const selection = plan(root, scope, base);
+  const { summary } = selection;
+  const result = opts.dryRun ? undefined : await execute(root, selection);
+
+  if (opts.json) {
+    print(JSON.stringify({ runner: "responses", ...summary, ...result }));
+  } else if (!summary.suites) {
+    print("No matching eval suites.");
+  } else {
+    print(
+      [
+        "Responses",
+        count(summary.suites, "suite"),
+        count(summary.cases, "case"),
+        count(summary.repetitions, "run")
+      ].join(" · ")
+    );
+
+    if (result) {
+      print(`${result.passed}/${summary.cases} passed`);
+    }
+  }
+
+  process.exitCode = result?.status ?? 0;
+}
+
+evalCommand("all").action((opts) => run("all", opts));
+
+evalCommand("affected")
+  .option("--base <ref>")
+  .action((opts) => run("affected", opts, opts.base));
 
 try {
   await program.parseAsync();
