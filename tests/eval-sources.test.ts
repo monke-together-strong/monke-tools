@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import {
   mkdirSync,
   readFileSync,
+  readdirSync,
   renameSync,
   statSync,
   writeFileSync,
@@ -148,6 +149,43 @@ describe("eval collections", () => {
     expect(JSON.parse(run(copy, "all", "--dry-run", "--json").output)).toMatchObject({ suites: 1 });
     expect(run(worktree, "remove", "reader/extra").code).toBe(0);
     expect(JSON.parse(preview())).toMatchObject({ suites: 1 });
+  }, 30_000);
+
+  it("keeps provider approval saved by another command during a cold add", () => {
+    const { collection, home, root, run, ssh } = setup();
+    const personal = collection("personal");
+    const initial = run(root, "provider", "--base-url", "https://example.org/v1", "--model", "old");
+    expect(initial.code).toBe(0);
+    const original = readFileSync(ssh, "utf-8");
+    writeFileSync(
+      ssh,
+      original.replace(
+        "case ",
+        `cd ${JSON.stringify(root)} || exit 1
+${JSON.stringify(process.execPath)} ${JSON.stringify(cli)} provider --base-url https://example.org/v1 --model new >/dev/null || exit 1
+case `
+      )
+    );
+    expect(run(root, "add", "reader/extra", "--rev", personal).code).toBe(0);
+    const out = path.join(home, "export");
+    expect(run(root, "export", "--output", out).code).toBe(0);
+    const manifest: unknown = JSON.parse(readFileSync(path.join(out, "0/pack.yaml"), "utf-8"));
+    expect(manifest).toMatchObject({ provider: { model: "new" } });
+  }, 30_000);
+
+  it("refuses to overwrite another writer's lock or report a successful edit", () => {
+    const { collection, env, root, run } = setup();
+    const rev = collection("personal");
+    expect(run(root, "add", "reader/extra", "--rev", rev).code).toBe(0);
+    const dir = path.join(env.XDG_CONFIG_HOME, "monke-evals");
+    const [settings] = readdirSync(dir);
+    const lock = path.join(dir, `${settings}.lock`);
+    writeFileSync(lock, "in progress", { mode: 0o600 });
+    unavailable(run(root, "remove", "reader/extra"), "Cannot lock");
+    expect(readFileSync(lock, "utf-8")).toBe("in progress");
+    expect(JSON.parse(run(root, "all", "--dry-run", "--json").output)).toMatchObject({ suites: 1 });
+    unlinkSync(lock);
+    expect(run(root, "remove", "reader/extra").code).toBe(0);
   }, 30_000);
 
   it("rejects revisions outside the default branch and linked files", () => {

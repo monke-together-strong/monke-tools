@@ -8,11 +8,13 @@ import {
   readFileSync,
   realpathSync,
   renameSync,
+  unlinkSync,
   writeFileSync
 } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { env } from "node:process";
+import { isDeepStrictEqual } from "node:util";
 
 import { parse, stringify } from "yaml";
 import { z } from "zod";
@@ -217,6 +219,23 @@ function cache(sourceRef: Source, prefix: string) {
 
 const personalConfig = config.extend({ provider: providerSchema.optional() });
 
+type Personal = z.infer<typeof personalConfig>;
+
+function readPersonal(settings: string): Personal {
+  if (!existsSync(settings)) {
+    return { collections: [], version: 1 };
+  }
+
+  secureDir(path.dirname(settings));
+  const stat = lstatSync(settings);
+
+  if (!stat.isFile() || stat.uid !== process.getuid?.() || !ownerOnly(stat.mode)) {
+    throw new EvalError("Expected owner-only eval settings.");
+  }
+
+  return personalConfig.parse(parse(readFileSync(settings, "utf-8")));
+}
+
 function teamCollections(file: string) {
   try {
     return config.parse(parse(readFileSync(file, "utf-8"))).collections;
@@ -252,28 +271,51 @@ export function loadProject(root: string) {
     throw new EvalError("Shared eval collections must belong to the project owner.");
   }
 
-  let personal: z.infer<typeof personalConfig> = { collections: [], version: 1 };
+  const personal = readPersonal(settings);
 
-  if (existsSync(settings)) {
+  function update(change: (current: Personal) => Personal) {
     secureDir(path.dirname(settings));
-    const stat = lstatSync(settings);
+    const lock = `${settings}.lock`;
+    let current = personal;
 
-    if (!stat.isFile() || stat.uid !== process.getuid?.() || !ownerOnly(stat.mode)) {
-      throw new EvalError("Expected owner-only eval settings.");
+    // Run change before locking so network fetches do not block other edits.
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const next = change(current);
+
+      try {
+        writeFileSync(lock, "", { flag: "wx", mode: 0o600 });
+      } catch (cause) {
+        throw new EvalError(
+          "Cannot lock personal eval settings. Check permissions and retry after other edits finish.",
+          { cause }
+        );
+      }
+
+      let committed = false;
+
+      try {
+        const latest = readPersonal(settings);
+
+        if (isDeepStrictEqual(current, latest)) {
+          writeFileSync(lock, stringify(next));
+          renameSync(lock, settings);
+          committed = true;
+
+          return;
+        }
+
+        current = latest;
+      } finally {
+        if (!committed) {
+          unlinkSync(lock);
+        }
+      }
     }
 
-    personal = personalConfig.parse(parse(readFileSync(settings, "utf-8")));
+    throw new EvalError("Personal eval settings changed during this command. Retry the edit.");
   }
 
-  function save(next: z.infer<typeof personalConfig>) {
-    const dir = secureDir(path.dirname(settings));
-    using temp = mkdtempDisposableSync(path.join(dir, "config-"));
-    const filePath = path.join(temp.path, "config");
-    writeFileSync(filePath, stringify(next), { mode: 0o600 });
-    renameSync(filePath, settings);
-  }
-
-  return { load: (ref: Source) => cache(ref, prefix), personal, save, target, team };
+  return { load: (ref: Source) => cache(ref, prefix), personal, target, team, update };
 }
 
 export function changedPaths(root: string, base?: string) {

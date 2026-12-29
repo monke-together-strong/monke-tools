@@ -19,7 +19,7 @@ collections:
     rev: "0123456789abcdef0123456789abcdef01234567"
 ```
 
-After editing a skill, run these commands from the project.
+After editing a skill, preview the selection from the project root. With npm, replace `bun run evals` in any example with `npm run evals --`.
 
 ```sh
 bun run evals affected --dry-run
@@ -39,6 +39,8 @@ bun run evals remove my-account/extra-evals
 ```
 
 Repeat `add` to update a pin. Suite names must be unique across collections. Linked worktrees share settings. Another clone starts with only the team list. Removing a collection leaves its cache on disk.
+
+An interrupted save can leave a `.yaml.lock` file in `monke-evals/` under the XDG config directory. Confirm that no command is saving settings before you remove a stale lock.
 
 ## Write a collection
 
@@ -66,6 +68,8 @@ suites:
 ```
 
 Case IDs must be unique within the suite. Use `inputs` to list additional project files. The runner skips Git-ignored files except explicitly named Markdown guides under `skills/imported/` or `skills/references/imported/`.
+
+`affected` skips all Git-ignored files. If `inputs` or `read` names a Git-ignored guide, add the tracked file that pins it to `watch`. For example, add `monke.yml` for imported guides.
 
 Use `controls` to name a JSON file of judge checks, for example `[{"case":1,"answer":"Hello!","mustFail":[1]}]`. Each listed assertion must fail, counting from one. An empty list requires every assertion to pass.
 

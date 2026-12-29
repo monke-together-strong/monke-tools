@@ -126,20 +126,25 @@ export function addPersonal(root: string, repo: string, rev: string) {
     throw new EvalError("Team collection is already registered.");
   }
 
-  const collections = [...project.personal.collections.filter((s) => s.repo !== ref.repo), ref];
-  loadCollections(project, collections);
-  project.save({ ...project.personal, collections });
+  project.update((personal) => {
+    const collections = [...personal.collections.filter((s) => s.repo !== ref.repo), ref];
+    loadCollections({ ...project, personal }, collections);
+
+    return { ...personal, collections };
+  });
 }
 
 export function removePersonal(root: string, repo: string) {
   const project = configured(root);
-  const collections = project.personal.collections.filter((s) => s.repo !== repo.toLowerCase());
+  project.update((personal) => {
+    const collections = personal.collections.filter((s) => s.repo !== repo.toLowerCase());
 
-  if (collections.length === project.personal.collections.length) {
-    throw new EvalError("Personal collection is not registered.");
-  }
+    if (collections.length === personal.collections.length) {
+      throw new EvalError("Personal collection is not registered.");
+    }
 
-  project.save({ ...project.personal, collections });
+    return { ...personal, collections };
+  });
 }
 
 export function setProvider(root: string, baseUrl: string, model: string) {
@@ -152,7 +157,7 @@ export function setProvider(root: string, baseUrl: string, model: string) {
     );
   }
 
-  project.save({ ...project.personal, provider: provider.data });
+  project.update((personal) => ({ ...personal, provider: provider.data }));
 }
 
 export function resolveCollections(root: string) {
