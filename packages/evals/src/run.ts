@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { env } from "node:process";
 
-import type { plan } from "./index.ts";
+import type { plan } from "./collections.ts";
 import { runSuite } from "./responses.ts";
 import { EvalError, git, secureDir } from "./sources.ts";
 

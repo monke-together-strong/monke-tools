@@ -3,6 +3,7 @@ import {
   mkdirSync,
   readFileSync,
   renameSync,
+  statSync,
   writeFileSync,
   symlinkSync,
   unlinkSync
@@ -11,6 +12,7 @@ import path from "node:path";
 
 import { describe, expect, it } from "vite-plus/test";
 
+import { endpoint, grade, message, read } from "./eval-fixtures.ts";
 import { createRepo, git, makeTempDir } from "./helpers.ts";
 
 const cli = path.resolve("packages/evals/src/cli.ts");
@@ -32,20 +34,22 @@ esac
     { mode: 0o700 }
   );
 
+  const env = {
+    ...process.env,
+    GIT_SSH_COMMAND: JSON.stringify(ssh),
+    GIT_SSH_VARIANT: "ssh",
+    HOME: home,
+    MONKE_EVALS_API_KEY: "stub",
+    XDG_CACHE_HOME: path.join(home, "cache"),
+    XDG_CONFIG_HOME: path.join(home, "config"),
+    XDG_STATE_HOME: path.join(home, "state")
+  };
+
   const run = (cwd: string, ...args: string[]) => {
     const result = spawnSync(process.execPath, [cli, ...args], {
       cwd,
       encoding: "utf-8",
-      env: {
-        ...process.env,
-        GIT_SSH_COMMAND: JSON.stringify(ssh),
-        GIT_SSH_VARIANT: "ssh",
-        HOME: home,
-        MONKE_EVALS_API_KEY: "stub",
-        XDG_CACHE_HOME: path.join(home, "cache"),
-        XDG_CONFIG_HOME: path.join(home, "config"),
-        XDG_STATE_HOME: path.join(home, "state")
-      }
+      env
     });
 
     const output = result.stdout + result.stderr;
@@ -92,12 +96,12 @@ esac
     git(root, ["commit", "-m", "Share team checks"]);
   }
 
-  return { collection, home, root, run, shared, ssh };
+  return { collection, env, home, root, run, shared, ssh };
 }
 
-function unavailable(result: { code: number | null; output: string }, message: string) {
+function unavailable(result: { code: number | null; output: string }, expected: string) {
   expect(result.code).toBe(2);
-  expect(result.output).toContain(message);
+  expect(result.output).toContain(expected);
 }
 
 describe("eval collections", () => {
@@ -147,7 +151,7 @@ describe("eval collections", () => {
     git(team, ["commit", "--allow-empty", "-m", "Unapproved"]);
     shared(git(team, ["rev-parse", "HEAD"]));
     git(team, ["switch", "-"]);
-    expect(run(root, "all", "--dry-run").code).toBe(2);
+    unavailable(run(root, "all", "--dry-run"), "approved eval revision");
     git(team, ["rm", "secret-case.json"]);
     symlinkSync("controls.json", path.join(team, "secret-case.json"));
     git(team, ["add", "secret-case.json"]);
@@ -194,7 +198,72 @@ describe("eval collections", () => {
       provider: { baseUrl: "https://example.org/v1", model: "local" }
     });
     expect(readFileSync(path.join(out, "0/secret-case.json"), "utf-8")).toContain("hidden request");
-    expect(run(root, "export", "--output", root).code).toBe(2);
+    expect(statSync(path.join(out, "0")).mode.toString(8).slice(-3)).toBe("700");
+
+    for (const file of ["pack.yaml", "secret-case.json", "controls.json"]) {
+      const location = path.join(out, "0", file);
+      expect(statSync(location).mode.toString(8).slice(-3)).toBe("600");
+      expect(readFileSync(location, "utf-8")).not.toContain("stub");
+    }
+
+    const inside = path.join(root, "export");
+    mkdirSync(inside, { mode: 0o700 });
+    unavailable(run(root, "export", "--output", inside), "outside Git");
+  }, 30_000);
+
+  it("identifies invalid public arguments and configuration without echoing values", () => {
+    const { root, run } = setup();
+    expect.hasAssertions();
+    unavailable(run(root, "add", "reader/extra", "--rev", "abc123"), "--rev");
+    unavailable(run(root, "add", "hidden", "--rev", "a".repeat(40)), "owner/repo");
+    unavailable(
+      run(root, "provider", "--base-url", "http://hidden.invalid", "--model", "stub"),
+      "--base-url"
+    );
+    writeFileSync(path.join(root, "evals.yaml"), "version: 2");
+    unavailable(run(root, "all", "--dry-run"), "evals.yaml");
+  }, 30_000);
+
+  it("exits 1 when one repetition fails even if the other passes", async () => {
+    const { collection, env, root, run, shared } = setup();
+    shared(collection("team"));
+
+    await using api = endpoint(
+      grade(false),
+      read("skills/write.md"),
+      message("first"),
+      grade(false),
+      read("skills/write.md"),
+      message("second"),
+      grade(true)
+    );
+
+    expect(run(root, "provider", "--base-url", api.provider.baseUrl, "--model", "stub").code).toBe(
+      0
+    );
+
+    const child = Bun.spawn([process.execPath, cli, "all", "--json"], {
+      cwd: root,
+      env,
+      stderr: "pipe"
+    });
+
+    const [code, output, errors] = await Promise.all([
+      child.exited,
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text()
+    ]);
+
+    expect(code).toBe(1);
+    expect(errors).toBe("");
+    expect(JSON.parse(output)).toStrictEqual({
+      cases: 1,
+      passed: 0,
+      repetitions: 2,
+      runner: "responses",
+      status: 1,
+      suites: 1
+    });
   }, 30_000);
 
   it("live runs require provider approval and cannot expose symlinks or secret paths", () => {

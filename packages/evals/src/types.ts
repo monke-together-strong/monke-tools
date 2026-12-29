@@ -1,14 +1,10 @@
-export interface PreparedSuite {
-  cases: { assertions: string[]; id: string; prompt: string }[];
-  controls: { answer: string; case: string; mustFail: number[] }[];
-  files: ReadonlyMap<string, string>;
-  name: string;
-  read?: string | undefined;
-  runs: number;
-}
+import type { plan } from "./collections.ts";
 
-export interface Provider {
-  apiKey: string;
-  baseUrl: string;
-  model: string;
-}
+type Plan = ReturnType<typeof plan>;
+
+export type PreparedSuite = Pick<
+  Plan["suites"][number],
+  "cases" | "controls" | "name" | "read" | "runs"
+> & { files: ReadonlyMap<string, string> };
+
+export type Provider = NonNullable<Plan["provider"]> & { apiKey: string };

@@ -87,9 +87,9 @@ Exit 0 means every matching suite passed or none matched. Exit 1 means a case fa
 ## Use another runner
 
 ```ts
-import { checkout, plan } from "@monke-together-strong/evals";
+import { checkoutRoot, plan } from "@monke-together-strong/evals";
 
-const { summary } = plan(checkout("."), "affected", "origin/main");
+const { summary } = plan(checkoutRoot("."), "affected", "origin/main");
 ```
 
 Only the summary is suitable for shared logs. `mts-evals export --checkout <dir> --output <empty-dir>` writes numbered collection directories with the approved provider and private cases. Use an absolute, owner-only directory outside Git and delete it after use.

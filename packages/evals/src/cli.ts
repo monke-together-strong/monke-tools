@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 import { Command, CommanderError } from "@commander-js/extra-typings";
 
+import { plan, checkoutRoot, addPersonal, removePersonal, setProvider } from "./collections.ts";
 import { exportCollections } from "./export.ts";
-import { plan, checkout, addPersonal, removePersonal, setProvider } from "./index.ts";
 import { execute } from "./run.ts";
 import { EvalError } from "./sources.ts";
 
@@ -23,7 +23,7 @@ program
   .option("--checkout <dir>")
   .requiredOption("--output <dir>")
   .action((opts) => {
-    print(JSON.stringify(exportCollections(checkout(opts.checkout ?? "."), opts.output)));
+    print(JSON.stringify(exportCollections(checkoutRoot(opts.checkout ?? "."), opts.output)));
   });
 
 program
@@ -31,7 +31,7 @@ program
   .description("Register or update a personal GitHub collection for this clone.")
   .requiredOption("--rev <commit>")
   .action((repo, opts) => {
-    addPersonal(checkout("."), repo, opts.rev);
+    addPersonal(checkoutRoot("."), repo, opts.rev);
     print("Registered personal eval collection.");
   });
 
@@ -39,7 +39,7 @@ program
   .command("remove <repo>")
   .description("Remove a personal collection from this clone.")
   .action((repo) => {
-    removePersonal(checkout("."), repo);
+    removePersonal(checkoutRoot("."), repo);
     print("Removed personal eval collection.");
   });
 
@@ -49,7 +49,7 @@ program
   .requiredOption("--base-url <url>")
   .requiredOption("--model <model>")
   .action((opts) => {
-    setProvider(checkout("."), opts.baseUrl, opts.model);
+    setProvider(checkoutRoot("."), opts.baseUrl, opts.model);
     print("Saved provider for this clone.");
   });
 
@@ -68,7 +68,7 @@ for (const scope of ["all", "affected"] as const) {
         throw new EvalError("Use --base with affected.");
       }
 
-      const root = checkout(opts.checkout ?? ".");
+      const root = checkoutRoot(opts.checkout ?? ".");
       const selection = plan(root, scope, opts.base);
       const { summary } = selection;
       const result = opts.dryRun ? undefined : await execute(root, selection);

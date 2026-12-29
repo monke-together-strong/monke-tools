@@ -1,7 +1,7 @@
 import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-import { resolveCollections } from "./index.ts";
+import { resolveCollections } from "./collections.ts";
 import { EvalError, secureDir } from "./sources.ts";
 
 export function exportCollections(root: string, output: string) {

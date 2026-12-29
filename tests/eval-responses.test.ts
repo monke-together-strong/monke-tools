@@ -3,6 +3,7 @@ import { z } from "zod";
 
 import { runSuite } from "../packages/evals/src/responses.ts";
 import type { PreparedSuite } from "../packages/evals/src/types.ts";
+import { endpoint, grade, message, read } from "./eval-fixtures.ts";
 
 const guide = "  Start with the consequence.\n";
 
@@ -20,65 +21,6 @@ const suite: PreparedSuite = {
   read: "guide.md",
   runs: 1
 };
-
-function message(text: string) {
-  return {
-    content: [{ annotations: [], text, type: "output_text" }],
-    id: "msg_1",
-    role: "assistant",
-    status: "completed",
-    type: "message"
-  };
-}
-
-function read(path = "guide.md") {
-  return {
-    arguments: JSON.stringify({ path }),
-    call_id: "call_1",
-    name: "read_file",
-    status: "completed",
-    type: "function_call"
-  };
-}
-
-function grade(...verdicts: boolean[]) {
-  return message(JSON.stringify({ verdicts }));
-}
-
-function endpoint(...items: unknown[]) {
-  const requests: string[] = [];
-
-  const server = Bun.serve({
-    async fetch(req) {
-      if (
-        req.method !== "POST" ||
-        new URL(req.url).pathname !== "/v1/responses" ||
-        req.headers.get("authorization") !== "Bearer stub"
-      ) {
-        return new Response(null, { status: 401 });
-      }
-
-      requests.push(await req.text());
-      const item = items.shift();
-
-      if (item === undefined) {
-        return new Response("sensitive error", { status: 503 });
-      }
-
-      return Response.json({ output: [item], status: "completed" });
-    },
-    hostname: "127.0.0.1",
-    port: 0
-  });
-
-  return {
-    provider: { apiKey: "stub", baseUrl: `http://127.0.0.1:${server.port}/v1/`, model: "stub" },
-    requests,
-    [Symbol.asyncDispose]() {
-      return server.stop(true);
-    }
-  };
-}
 
 describe("portable responses runner", () => {
   it("sends the current skill text only through read_file and keeps criteria with the judge", async () => {

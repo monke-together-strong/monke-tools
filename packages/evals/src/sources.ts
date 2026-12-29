@@ -22,10 +22,14 @@ const slug = z
   .regex(/^[a-zA-Z0-9][a-zA-Z0-9-]*\/[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/u)
   .toLowerCase();
 
-export const source = z.strictObject({ repo: slug, rev: z.string().regex(/^[a-f0-9]{40}$/u) });
-const config = z.strictObject({ collections: z.array(source), version: z.literal(1) });
+export const collectionRefSchema = z.strictObject({
+  repo: slug,
+  rev: z.string().regex(/^[a-f0-9]{40}$/u)
+});
 
-export type Source = z.infer<typeof source>;
+const config = z.strictObject({ collections: z.array(collectionRefSchema), version: z.literal(1) });
+
+export type Source = z.infer<typeof collectionRefSchema>;
 
 export const providerSchema = z.strictObject({
   baseUrl: z.url().refine((value) => {
@@ -213,7 +217,18 @@ function cache(sourceRef: Source, prefix: string) {
 
 const personalConfig = config.extend({ provider: providerSchema.optional() });
 
-export function sources(root: string) {
+function teamCollections(file: string) {
+  try {
+    return config.parse(parse(readFileSync(file, "utf-8"))).collections;
+  } catch (cause) {
+    throw new EvalError(
+      "Check evals.yaml for version 1 and a list of collections with repo and rev.",
+      { cause }
+    );
+  }
+}
+
+export function loadProject(root: string) {
   const file = path.join(root, "evals.yaml");
   const context = location(root);
 
@@ -231,7 +246,7 @@ export function sources(root: string) {
     throw new EvalError("Expected a regular evals.yaml.");
   }
 
-  const team = existsSync(file) ? config.parse(parse(readFileSync(file, "utf-8"))).collections : [];
+  const team = existsSync(file) ? teamCollections(file) : [];
 
   if (team.some((s) => s.repo.split("/")[0] !== target.split("/")[0])) {
     throw new EvalError("Shared eval collections must belong to the project owner.");
