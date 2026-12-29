@@ -7,7 +7,7 @@ description: Create or edit a PR, push follow-up changes to an open PR, or brief
 
 ## Brief a delegate
 
-Name this skill in the brief, pass facts instead of drafted sections, and allow subagents for code review, documentation review, and drafting.
+Name this skill in the brief, pass facts instead of drafted sections, and allow subagents required by the skills the delegate uses.
 
 ## Prepare the branch
 
