@@ -1,0 +1,113 @@
+#!/usr/bin/env node
+import { Command, CommanderError } from "@commander-js/extra-typings";
+
+import { exportCollections } from "./export.ts";
+import { plan, checkout, addPersonal, removePersonal, setProvider } from "./index.ts";
+import { execute } from "./run.ts";
+import { EvalError } from "./sources.ts";
+
+function print(message: string) {
+  process.stdout.write(`${message}\n`);
+}
+
+const count = (n: number, name: string) => `${n} ${name}${n === 1 ? "" : "s"}`;
+
+const program = new Command()
+  .exitOverride()
+  .name("mts-evals")
+  .description("Run shared and personal evals for this checkout.");
+
+program
+  .command("export")
+  .description("Export private collections to an empty owner-only directory for another runner.")
+  .option("--checkout <dir>")
+  .requiredOption("--output <dir>")
+  .action((opts) => {
+    print(JSON.stringify(exportCollections(checkout(opts.checkout ?? "."), opts.output)));
+  });
+
+program
+  .command("add <repo>")
+  .description("Register or update a personal GitHub collection for this clone.")
+  .requiredOption("--rev <commit>")
+  .action((repo, opts) => {
+    addPersonal(checkout("."), repo, opts.rev);
+    print("Registered personal eval collection.");
+  });
+
+program
+  .command("remove <repo>")
+  .description("Remove a personal collection from this clone.")
+  .action((repo) => {
+    removePersonal(checkout("."), repo);
+    print("Removed personal eval collection.");
+  });
+
+program
+  .command("provider")
+  .description("Approve the Responses endpoint and model for this clone.")
+  .requiredOption("--base-url <url>")
+  .requiredOption("--model <model>")
+  .action((opts) => {
+    setProvider(checkout("."), opts.baseUrl, opts.model);
+    print("Saved provider for this clone.");
+  });
+
+for (const scope of ["all", "affected"] as const) {
+  program
+    .command(scope)
+    .description(
+      scope === "all" ? "Run every suite." : "Run suites matching branch and working tree changes."
+    )
+    .option("--dry-run", "Fetch missing collections and preview without inference")
+    .option("--json", "Print aggregate JSON")
+    .option("--checkout <dir>")
+    .option("--base <ref>")
+    .action(async (opts) => {
+      if (scope === "all" && opts.base) {
+        throw new EvalError("Use --base with affected.");
+      }
+
+      const root = checkout(opts.checkout ?? ".");
+      const selection = plan(root, scope, opts.base);
+      const { summary } = selection;
+      const result = opts.dryRun ? undefined : await execute(root, selection);
+
+      if (opts.json) {
+        print(JSON.stringify({ runner: "responses", ...summary, ...result }));
+      } else if (!summary.suites) {
+        print("No matching eval suites.");
+      } else {
+        print(
+          [
+            "Responses",
+            count(summary.suites, "suite"),
+            count(summary.cases, "case"),
+            count(summary.repetitions, "run")
+          ].join(" · ")
+        );
+
+        if (result) {
+          print(`${result.passed}/${summary.cases} passed`);
+        }
+      }
+
+      process.exitCode = result?.status ?? 0;
+    });
+}
+
+try {
+  await program.parseAsync();
+} catch (cause) {
+  if (cause instanceof CommanderError) {
+    process.exitCode = cause.exitCode === 0 ? 0 : 2;
+  } else {
+    const message =
+      cause instanceof EvalError
+        ? cause.message
+        : "Eval configuration or data is invalid. Check the checkout, base revision, and collection manifests.";
+
+    process.stderr.write(`${message}\n`);
+    process.exitCode = 2;
+  }
+}

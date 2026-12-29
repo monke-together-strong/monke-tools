@@ -148,9 +148,10 @@ vpr install:local
 
 Rerun the local install after CLI changes before testing from another repo.
 
-When you change skills and have the Jungle CLI installed, run `vpr skills:check`.
-It checks skill links first, then runs affected Jungle evals. Because those evals
-can use model quota, run `jungle evals affected --dry-run` to preview them.
-Without the Jungle CLI or model access, run `vpr skills:check-links`.
+After changing a skill, preview the affected evals with `bun run evals affected --dry-run`.
+The first preview fetches the pinned team collection using your GitHub access.
+Run `vpr skills:check` to check links and then run the affected evals against your
+[configured model](packages/evals/README.md#run-against-a-model). Live runs can use model quota.
+CI runs `vpr skills:check-links`, which works without collection or model access.
 
 See [repository instructions](AGENTS.md) for checks, terminology, and issue tracking.
