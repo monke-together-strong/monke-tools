@@ -147,4 +147,9 @@ vpr install:local
 ```
 
 Rerun the local install after CLI changes before testing from another repo.
+For skill changes, run `vpr skills:check` with the Jungle CLI installed. It checks
+links, then runs the evals selected by your branch and working tree. Preview the
+selection with `jungle evals affected --dry-run` before spending model quota.
+The standalone `vpr skills:check-links` works without Jungle or model access.
+
 See [repository instructions](AGENTS.md) for checks, terminology, and issue tracking.
