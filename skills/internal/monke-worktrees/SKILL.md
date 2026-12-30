@@ -1,71 +1,25 @@
 ---
 name: monke-worktrees
-description: Use mt when creating, navigating, resuming, or removing worktrees and Sessions, acquiring, using, or releasing checkout resources, or recovering failed materialization and cleanup. Use for worktree tasks in repos with monke.yml or instructions requiring Monke.
+description: Checkout setup and missing .env files.
 ---
 
-# Monke worktrees and Sessions
+# Monke worktrees
 
-Use the Session name as its branch name. Follow the repo's branch naming rules.
-Run `mt <command> --help` for flags.
+Use `mt` in repos with `monke.yml` or instructions requiring Monke. Skip setup
+for read-only work, ready checkouts, or tasks that restrict copying `.env` files.
 
-## Create and resume work
+- **New worktree.** Run `mt spawn <branch>` using the repo's branch naming rules.
+- **Existing linked checkout.** Run `mt materialize` here when the app, tests,
+  or `agent:login` need settings, dependencies, generated clients, ports, or
+  services. Materialization adopts the worktree into a Session named after its
+  branch. Wait for pending branch renames. A detached HEAD needs a branch before
+  adoption.
 
-Run `mt spawn feature/banana` when you need a new isolated checkout. By
-default, the root starts at the invoking checkout's `HEAD` and dependencies
-start from their Source checkouts. Existing worktrees retain their contents.
-Source checkouts provide local configuration and seed files.
+Both commands copy missing `.env` and `.env.*` files from the Source checkout
+and run the configured bootstrap command. Never manually copy, link, or source
+another checkout's `.env`. Check that `mt` itself succeeded before proceeding.
+For lock timeouts or incomplete setup, follow [setup failure recovery](references/sessions.md#setup-failures).
 
-Start from default branches with `mt spawn feature/banana -m`, or pass an
-explicit base with `mt spawn feature/banana --from origin/main`. `--from`
-resolves local refs before `origin`, and fetches branches or tags that exist
-only on `origin`.
-
-After a failure, fix the cause and run the reported retry command from the
-original checkout, or from the checkout an error names. Wait for materialization
-to succeed before using the new Session.
-
-Inside an existing Ordinary worktree, such as a T3 `isolation: "worktree"`
-checkout or one from `git worktree add`, run `mt materialize` instead of
-spawning when the task needs bootstrapping, dependencies, ports, checkout
-resources, or Compose services. Materialize adopts the worktree in place as the
-Root repo's Session worktree for its branch and creates Dependency worktrees
-under Monke home.
-
-Let Monke write managed identifiers (`COMPOSE_PROJECT_NAME`, ports, resource
-values) via `mt materialize` or `mt setup`. Never copy `.env` from the Source
-checkout into a linked worktree, hand-write `COMPOSE_PROJECT_NAME`, or override
-Compose `-p` on repo stacks. Prefer repo-defined Compose services. If you need
-an ad-hoc `docker run` container, start it with `--rm` where possible, and stop
-and remove it before finishing.
-
-## Navigate
-
-Use `mt swing feature/banana` for an existing Session or worktree, `mt swing ^`
-for its Source checkout, and `mt swing -` for the previous target. For shell
-adapter setup or repair, read [Monke installation](../monke-install/SKILL.md).
-
-Use `mt swing pr:123` or a PR URL for a same-repo PR. Swing can materialize its
-Session when needed. If the local branch has diverged from the PR head, preserve
-that work before resolving the divergence.
-
-## Release and remove
-
-To use or release allocations, follow the
-[resource procedure](../../references/internal/RESOURCES.md).
-
-Run `mt chop` inside a Session or Ordinary worktree to remove it (for a Session,
-this removes the whole Session), or run `mt chop <target>` from the Source
-checkout with a Session name, branch, or worktree path. Chop and Cleanup also
-stop and remove Compose-labeled containers created from each removed worktree
-that still exists. Chop refuses to remove a worktree with an active T3 thread
-unless `--force` is passed. Removing a thread's bound worktree breaks running
-turns and blocks later turns on external or detached worktrees, so finish or
-settle the thread first, or run follow-up work from the Source checkout. Before
-removing a worktree or Session,
-[clear reproducible generated changes](../../references/internal/CLEANUP_RECOVERY.md#generated-output)
-in each member and preserve the remaining work.
-
-Preview global Cleanup with `mt cleanup --dry-run` before running `mt cleanup`.
-Cleanup stops attached process trees over a day old and skips Sessions with
-processes under a day old. For archives, missing or Ordinary worktrees, or
-failed teardown, follow [cleanup recovery](../../references/internal/CLEANUP_RECOVERY.md).
+- [Choose a base for `mt spawn` or navigate with `mt swing`](references/sessions.md#branches-and-navigation).
+- [Start containers](references/sessions.md#containers) or [manage checkout resources](../../references/internal/RESOURCES.md).
+- [Check for active threads and unsaved work](references/sessions.md#removal) before `mt chop` or `mt cleanup`.
