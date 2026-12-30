@@ -12,13 +12,19 @@ For a standalone install, use Git and Node.js 24.8+ or Bun 1.5+ on a Unix system
 { "scripts": { "evals": "mts-evals" } }
 ```
 
-Commit `evals.yaml` in the project root to share a collection. That file exposes each collection's repository name and commit ID to everyone who can read the project. Use the same GitHub owner as the project's `origin`. For personal collections only, omit this file.
+Commit `evals.yaml` in the project root to share a collection. That file exposes each collection's repository name, and any fixed commit ID, to everyone who can read the project. Use the same GitHub owner as the project's `origin`. For personal collections only, omit this file.
 
 ```yaml
 version: 1
 collections:
   - repo: example/team-evals
-    rev: "0123456789abcdef0123456789abcdef01234567"
+```
+
+Each run uses the latest commit on the collection's default branch and prints its short ID. A changed eval can therefore fail a skill that nobody edited. To control when evals change, add `rev` with a full commit SHA and update it yourself.
+
+```yaml
+- repo: example/team-evals
+  rev: "0123456789abcdef0123456789abcdef01234567"
 ```
 
 After editing a skill, preview the selection from the project root. With npm, replace `bun run evals` in any example with `npm run evals --`.
@@ -28,7 +34,7 @@ bun run evals affected --dry-run
 bun run evals all --dry-run --json
 ```
 
-To read an uncached pin, the runner uses your HTTPS or SSH credentials to fetch the collection's default branch into a private Git cache. The pinned commit must belong to that history. Later runs with the same pin work offline. Review the new revision before updating a pin. No command executes code from a collection.
+The runner uses your HTTPS or SSH credentials to fetch the collection's default branch into a private Git cache. Without `rev`, it checks GitHub on every run. If GitHub is unavailable, it uses the last commit fetched and says so. A fixed commit must belong to the default branch's history, and later runs with it work offline. No command executes code from a collection.
 
 `affected` compares the working tree, including non-ignored untracked files, with the merge base of HEAD and the default branch. Use `--base <ref>` to choose another base. A change to a watched path, an input, or the required read selects that suite. Changing `evals.yaml` selects every suite. Use `--checkout <dir>` to select a different checkout.
 
@@ -41,35 +47,35 @@ bun run evals affected --dry-run
 bun run evals affected --dry-run --pinned
 ```
 
-The first preview includes the new case before you commit it. The second preview uses the pinned commit. If you edit only the case file, the first preview selects its suite and `--pinned` selects nothing. Remove `--dry-run` to run the selected suites. Use `all --pinned` to run every suite at its pinned commit.
+The first preview includes the new case before you commit it. The second preview ignores your clone and uses the registered commit, which is the latest one when `rev` is omitted. If you edit only the case file, the first preview selects its suite and `--pinned` selects nothing. Remove `--dry-run` to run the selected suites. Use `all --pinned` to run every suite at its registered commit.
 
-The runner looks beside the project's source checkout, the original working copy, for a clone whose directory name and GitHub `origin` match a registered collection. A local checkout must contain the pinned commit in its history. Newer commits still count as local changes after a push. A clean checkout behind the pin uses the pin.
+The runner looks beside the project's source checkout, the original working copy, for a clone whose directory name and GitHub `origin` match a registered collection. A local checkout must contain the registered commit in its history. Newer commits count as local changes, including after a push if `rev` is fixed. A clean checkout behind the registered commit uses the registered commit.
 
 When the runner uses a local checkout or skips one for lack of a branch match, it reports the count. Review local changes before running against a model. A local `pack.yaml` can change which project files the provider sees.
 
-`affected` compares local case and control files with the pin and selects every suite that uses a changed file. Editing `pack.yaml` selects the whole collection. `--base` affects only project files.
+`affected` compares local case and control files with the registered commit and selects every suite that uses a changed file. Editing `pack.yaml` selects the whole collection. `--base` affects only project files.
 
 ### Work on two branches at once
 
 In a linked project worktree, the runner looks for the same full branch name in the eval clone's Git worktree list. For example, with a project worktree on `feature/greet`, create the matching eval worktree from the parent of the two clones.
 
 ```sh
-git -C team-evals worktree add -b feature/greet ../greet-evals <pinned-sha>
+git -C team-evals worktree add -b feature/greet ../greet-evals origin/HEAD
 ```
 
 Run the usual eval command from the project worktree. Git records where the eval worktree lives, so the two paths can be unrelated. The runner only reads existing checkouts. Removing the project worktree leaves the eval worktree intact.
 
-An unmatched linked worktree or a detached project uses the pin. From the project's source checkout, an exact branch match wins. Otherwise, the runner uses the eval source checkout when both source checkouts are on branches and either is on its default branch. Set `MTS_EVALS_PINNED=1` to bypass local discovery in scripts.
+An unmatched linked worktree or a detached project uses the registered commit. From the project's source checkout, an exact branch match wins. Otherwise, the runner uses the eval source checkout when both source checkouts are on branches and either is on its default branch. Set `MTS_EVALS_PINNED=1` to bypass local discovery in scripts.
 
 ## Add personal checks
 
 ```sh
-bun run evals add my-account/extra-evals --rev <full-commit-sha>
+bun run evals add my-account/extra-evals
 bun run evals affected --dry-run
 bun run evals remove my-account/extra-evals
 ```
 
-Repeat `add` to update a pin. Suite names must be unique across collections. Linked worktrees share settings. Another clone starts with only the team list. Removing a collection leaves its cache on disk.
+Add `--rev <full-commit-sha>` to stay on one commit. Repeat `add` to change it, or omit `--rev` to follow the latest again. Suite names must be unique across collections. Linked worktrees share settings. Another clone starts with only the team list. Removing a collection leaves its cache on disk.
 
 An interrupted save can leave a `.yaml.lock` file in `monke-evals/` under the XDG config directory. Confirm that no command is saving settings before you remove a stale lock.
 
@@ -129,4 +135,4 @@ const { summary } = plan(checkoutRoot("."), "affected", "origin/main");
 
 Only the summary is suitable for shared logs. `mts-evals export --checkout <dir> --output <empty-dir>` writes numbered collection directories with the approved provider and private cases. Use an absolute, owner-only directory outside Git and delete it after use.
 
-By default, `export` uses pins so older runners can select suites from project changes alone. Set `MTS_EVALS_EXPORT_LOCAL=1` to enable local discovery. Each `local` entry in the version 1 receipt has a zero-based collection `index` and `changed` suite indexes. Include those `changed` suites alongside suites matched by project changes. `skippedLocal` counts unmatched checkouts. The receipt omits `local` when empty and `skippedLocal` when zero. `--pinned` and `MTS_EVALS_PINNED=1` override `MTS_EVALS_EXPORT_LOCAL=1`.
+By default, `export` ignores local collections so older runners can select suites from project changes alone. Set `MTS_EVALS_EXPORT_LOCAL=1` to enable local discovery. Each `local` entry in the version 1 receipt has a zero-based collection `index` and `changed` suite indexes. Include those `changed` suites alongside suites matched by project changes. `skippedLocal` counts unmatched checkouts. The receipt omits `local` when empty and `skippedLocal` when zero. `--pinned` and `MTS_EVALS_PINNED=1` override `MTS_EVALS_EXPORT_LOCAL=1`.

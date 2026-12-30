@@ -61,7 +61,10 @@ const checks = z
 
 type Project = NonNullable<ReturnType<typeof loadProject>>;
 
-function collection(project: Project, ref: Source, pinned: boolean) {
+function collection(project: Project, source: Source, pinned: boolean) {
+  const { repo } = source;
+  const resolved = source.rev ? { rev: source.rev } : project.latest(repo);
+  const ref = { repo, rev: resolved.rev };
   const match = pinned ? undefined : localCollection(project.root, ref);
   const skipped = match === "skipped";
   const local = skipped ? undefined : match;
@@ -119,6 +122,7 @@ function collection(project: Project, ref: Source, pinned: boolean) {
   return {
     changed,
     files,
+    latest: !local && "offline" in resolved ? resolved : undefined,
     pack: { ...pack, provider: project.personal.provider },
     skipped,
     suites
@@ -135,12 +139,12 @@ function configured(root: string) {
   return project;
 }
 
-export function addPersonal(root: string, repo: string, rev: string) {
+export function addPersonal(root: string, repo: string, rev?: string) {
   const project = configured(root);
   const parsed = collectionRefSchema.safeParse({ repo, rev });
 
   if (!parsed.success) {
-    throw new EvalError("Use owner/repo and a full 40-character commit SHA for --rev.");
+    throw new EvalError("Use owner/repo. If you pass --rev, use a full 40-character commit SHA.");
   }
 
   const ref = parsed.data;
@@ -217,6 +221,8 @@ export function plan(root: string, scope: "affected" | "all", base?: string, pin
 
   const skippedLocal = packs.filter((pack) => pack.skipped).length;
   const localCollections = packs.filter((pack) => pack.changed).length;
+  const latest = packs.flatMap((pack) => pack.latest ?? []);
+  const offline = latest.filter((source) => source.offline).length;
 
   const suites = packs.flatMap((pack) =>
     pack.suites.filter(
@@ -239,6 +245,8 @@ export function plan(root: string, scope: "affected" | "all", base?: string, pin
     summary: {
       ...(skippedLocal ? { skippedLocal } : {}),
       ...(localCollections ? { localCollections } : {}),
+      ...(latest.length ? { latest: latest.map((source) => source.rev) } : {}),
+      ...(offline ? { offline } : {}),
       cases: suites.reduce((n, s) => n + s.cases.length, 0),
       repetitions: suites.reduce((n, s) => n + s.cases.length * s.runs, 0),
       suites: suites.length

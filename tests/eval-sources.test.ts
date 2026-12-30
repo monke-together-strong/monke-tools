@@ -95,7 +95,7 @@ esac
     return git(repo, ["rev-parse", "HEAD"]);
   }
 
-  function shared(rev: string, repo = "team/checks") {
+  function shared(rev?: string, repo = "team/checks") {
     writeFileSync(
       path.join(root, "evals.yaml"),
       JSON.stringify({ collections: [{ repo, rev }], version: 1 })
@@ -159,6 +159,59 @@ describe("eval collections", () => {
     renameSync(ssh, path.join(home, "disabled"));
     expect(preview()).toStrictEqual(result);
     expect(git(root, ["status", "--porcelain"])).toBe("");
+  }, 30_000);
+
+  it("follows the latest default-branch commit when no revision is registered", () => {
+    const { collection, home, root, run, shared, ssh } = setup();
+    const first = collection("team");
+    shared();
+    const preview = (...args: string[]) => run(root, "all", "--dry-run", ...args);
+    expect(JSON.parse(preview("--json").output)).toMatchObject({ latest: [first], repetitions: 2 });
+    const team = path.join(home, "team");
+    const manifest = path.join(team, "pack.yaml");
+    writeFileSync(manifest, readFileSync(manifest, "utf-8").replace('"runs":2', '"runs":3'));
+    git(team, ["commit", "-am", "Increase repetitions"]);
+    const second = git(team, ["rev-parse", "HEAD"]);
+    const updated = { latest: [second], repetitions: 3 };
+    expect(JSON.parse(preview("--json").output)).toMatchObject(updated);
+    expect(preview().output).toContain(`Using evals at ${second.slice(0, 7)}.`);
+
+    renameSync(ssh, path.join(home, "disabled"));
+    expect(JSON.parse(preview("--json").output)).toMatchObject({ ...updated, offline: 1 });
+    expect(preview().output).toContain("Cannot reach GitHub");
+    renameSync(path.join(home, "cache"), path.join(home, "old-cache"));
+    unavailable(preview(), "GitHub access");
+  }, 30_000);
+
+  it("compares local edits with the latest commit when no revision is registered", () => {
+    const { collection, home, root, run, shared, sibling } = setup();
+    collection("team");
+    shared();
+    const dir = sibling();
+    const preview = () => run(root, "affected", "--dry-run", "--json").output;
+    expect(JSON.parse(preview())).toMatchObject({ suites: 0 });
+    const team = path.join(home, "team");
+    const manifest = path.join(team, "pack.yaml");
+    writeFileSync(manifest, readFileSync(manifest, "utf-8").replace('"runs":2', '"runs":3'));
+    git(team, ["commit", "-am", "Increase repetitions"]);
+    expect(JSON.parse(preview())).toMatchObject({ suites: 0 });
+    git(dir, ["pull", "-q", team]);
+    expect(JSON.parse(preview())).toMatchObject({ suites: 0 });
+    const file = path.join(dir, "secret-case.json");
+    writeFileSync(file, readFileSync(file, "utf-8").replace("request", "edit"));
+    expect(JSON.parse(preview())).toMatchObject({ localCollections: 1, repetitions: 3, suites: 1 });
+  }, 30_000);
+
+  it("a personal collection can follow the latest commit or return to a fixed one", () => {
+    const { collection, home, root, run } = setup();
+    const rev = collection("personal");
+    expect(run(root, "add", "reader/extra").code).toBe(0);
+    git(path.join(home, "personal"), ["commit", "--allow-empty", "-m", "Newer"]);
+    const latest = git(path.join(home, "personal"), ["rev-parse", "HEAD"]);
+    const preview = () => run(root, "all", "--dry-run", "--json").output;
+    expect(JSON.parse(preview())).toMatchObject({ latest: [latest], suites: 1 });
+    expect(run(root, "add", "reader/extra", "--rev", rev).code).toBe(0);
+    expect(JSON.parse(preview())).not.toHaveProperty("latest");
   }, 30_000);
 
   it("selects an eval-only edit offline before and after commit, unless pinned", () => {

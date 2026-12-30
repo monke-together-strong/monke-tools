@@ -27,12 +27,17 @@ const slug = z
 
 export const collectionRefSchema = z.strictObject({
   repo: slug,
-  rev: z.string().regex(/^[a-f0-9]{40}$/u)
+  rev: z
+    .string()
+    .regex(/^[a-f0-9]{40}$/u)
+    .optional()
 });
 
 const config = z.strictObject({ collections: z.array(collectionRefSchema), version: z.literal(1) });
 
 export type Source = z.infer<typeof collectionRefSchema>;
+
+export type Revision = Source & { rev: string };
 
 export const providerSchema = z.strictObject({
   baseUrl: z.url().refine((value) => {
@@ -174,13 +179,13 @@ export function githubCheckout(root: string) {
   return { common, prefix: match?.groups?.prefix, settings, target };
 }
 
-function cache(sourceRef: Source, prefix: string) {
+function cacheRoot() {
+  return secureDir(path.join(env.XDG_CACHE_HOME || path.join(homedir(), ".cache"), "monke-evals"));
+}
+
+function cache(sourceRef: Revision, prefix: string) {
   const { repo, rev } = sourceRef;
-
-  const base = secureDir(
-    path.join(env.XDG_CACHE_HOME || path.join(homedir(), ".cache"), "monke-evals")
-  );
-
+  const base = cacheRoot();
   const dir = path.join(base, createHash("sha256").update(`${repo}@${rev}`).digest("hex"));
 
   if (!existsSync(dir)) {
@@ -229,6 +234,40 @@ function cache(sourceRef: Source, prefix: string) {
   };
 }
 
+/** Resolve the default branch now, or use the last commit fetched when GitHub is unavailable. */
+function latestRevision(repo: string, prefix: string) {
+  const base = cacheRoot();
+  const last = path.join(base, `${createHash("sha256").update(repo).digest("hex")}.head`);
+
+  try {
+    const [rev] = git(base, "ls-remote", "--exit-code", "--", `${prefix + repo}.git`, "HEAD").split(
+      "\t"
+    );
+
+    if (!rev) {
+      throw new EvalError("Missing default branch.");
+    }
+
+    // Record only a commit that is cached, so it can be read offline.
+    cache({ repo, rev }, prefix);
+    using tmp = mkdtempDisposableSync(path.join(base, "head-"));
+    const next = path.join(tmp.path, "head");
+    writeFileSync(next, rev, { mode: 0o600 });
+    renameSync(next, last);
+
+    return { offline: false, rev };
+  } catch (cause) {
+    if (!existsSync(last)) {
+      throw new EvalError(
+        "Cannot fetch the latest evals. Check GitHub access, connectivity, and the default branch.",
+        { cause }
+      );
+    }
+
+    return { offline: true, rev: readFileSync(last, "utf-8") };
+  }
+}
+
 const personalConfig = config.extend({ provider: providerSchema.optional() });
 
 type Personal = z.infer<typeof personalConfig>;
@@ -253,7 +292,7 @@ function teamCollections(file: string) {
     return config.parse(parse(readFileSync(file, "utf-8"))).collections;
   } catch (cause) {
     throw new EvalError(
-      "Check evals.yaml for version 1 and a list of collections with repo and rev.",
+      "Check evals.yaml for version 1 and a list of collections with repo and an optional rev.",
       { cause }
     );
   }
@@ -327,7 +366,15 @@ export function loadProject(root: string) {
     throw new EvalError("Personal eval settings changed during this command. Retry the edit.");
   }
 
-  return { load: (ref: Source) => cache(ref, prefix), personal, root, target, team, update };
+  return {
+    latest: (repo: string) => latestRevision(repo, prefix),
+    load: (ref: Revision) => cache(ref, prefix),
+    personal,
+    root,
+    target,
+    team,
+    update
+  };
 }
 
 export function changedPaths(root: string, base?: string) {
