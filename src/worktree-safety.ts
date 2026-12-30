@@ -115,7 +115,7 @@ export function preflightWorktreeRemoval(
  * Even explicit force covers only the target's own work.
  */
 function assertNoNestedLinkedWorktree(worktreePath: string) {
-  // Later checks report a worktree that disappeared after validation.
+  // A worktree that disappeared after validation has nothing left to protect.
   if (!existsSync(worktreePath)) {
     return;
   }
