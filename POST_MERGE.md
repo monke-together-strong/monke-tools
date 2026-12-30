@@ -11,11 +11,11 @@
   the user only for a Customized release install, uncommitted changes, local
   `main` commits missing from `origin/main` after the pull, or a concrete risk
   this contract misses.
-- **Hosts:** this machine and each reachable environment from
-  `t3_environment_links`. On a linked host, pipe each command below to
-  `ssh <label> '$SHELL -lis'`. A non-interactive ssh `PATH` can miss
-  `~/.local/bin/mt` or find an unrelated `mt`. Report an unreachable host or a
-  host without `mt` as pending.
+- **Hosts:** this machine and each reachable host from `t3_environment_links`.
+  Pipe remote commands to `ssh <label> '$SHELL -lis'` to find the right `mt`.
+  If SSH can't connect, use `delegate_task` with `target.environmentId` set to
+  that host's ID to refresh and verify only that host. Report unreachable
+  hosts or missing `mt` as pending.
 
 ## Refresh each host
 
