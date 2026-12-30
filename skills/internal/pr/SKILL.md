@@ -34,7 +34,7 @@ Give each later point a short paragraph. Aim for under 200 words of prose,
 excluding quotes. Expand only for a concrete review decision or required template field.
 
 - **Path-change test.** Did behavior change along a path (control flow, error handling, state transitions, component interactions, schemas, or key data structures)? Show before and after with [show-me](../../imported/show-me/SKILL.md).
-  - Follow one concrete example from trigger to outcome in a single walkthrough. Show the state just before the decision and why the system makes that check.
+  - Trace concrete examples from trigger to outcome. Show where paths split and which steps stay the same. Show the state just before the decision and why the system makes that check.
   - At the step that changes, work through both rules with the same example. Show the values on both sides of each check or calculation and why the result follows. Compare the same outcome in the same units. Convert percentages back to quantities when needed, as in `25% of 8 seats = 2 seats`.
   - When timing matters, interleave user actions and system responses in order. For a remaining race, say what can still happen between which two steps.
   - When systems disagree, distinguish what happened in each. If a save fails, explain which changes roll back and which already took effect.
