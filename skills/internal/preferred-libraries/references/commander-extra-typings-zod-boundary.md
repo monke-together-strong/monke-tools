@@ -37,7 +37,6 @@ const ConfigSchema = z.strictObject({
   sourceRoot: z.string().min(1)
 });
 
-// Keeps an Error as it is and turns any other thrown value into a string.
 const ThrownValueSchema = z.union([z.instanceof(Error), z.unknown().transform(String)]);
 
 interface ConfigurableCliParser {
