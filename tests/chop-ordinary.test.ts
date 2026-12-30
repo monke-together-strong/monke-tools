@@ -156,6 +156,58 @@ describe("chop", () => {
     expect(git(fixture.sourceRoot, ["rev-parse", "--verify", "refs/heads/orphan"])).not.toBe("");
   });
 
+  describe("with another repository's checkout in an ignored directory", () => {
+    function createNestedFixture(prefix: string, outerSession?: string) {
+      const sandbox = makeTempDir(prefix);
+      const home = path.join(sandbox, "home");
+      const outerRoot = createRepo(path.join(sandbox, "outer-repo"), { ".gitignore": "tmp/\n" });
+      const innerRoot = createRepo(path.join(sandbox, "inner-repo"), { "README.md": "inner\n" });
+
+      if (outerSession === undefined) {
+        git(outerRoot, ["worktree", "add", "-b", "outer", path.join(sandbox, "outer")]);
+      } else {
+        runMonke({ args: ["spawn", outerSession], cwd: outerRoot, monkeHome: home });
+      }
+
+      const outer =
+        outerSession === undefined
+          ? path.join(sandbox, "outer")
+          : getExpectedWorktreePath(home, outerRoot, outerSession);
+
+      const chop = (...args: string[]) =>
+        runMonkeCapturingFailure({ args: ["chop", ...args], cwd: outerRoot, monkeHome: home });
+
+      return { chop, inner: path.join(outer, "tmp", "inner"), innerRoot, outer };
+    }
+
+    it.each([
+      { args: ["outer"], outerSession: undefined },
+      { args: ["outer", "--force"], outerSession: undefined },
+      { args: ["topic", "--force"], outerSession: "topic" }
+    ])("keeps a linked worktree on mt chop $args", ({ args, outerSession }) => {
+      const { chop, inner, innerRoot, outer } = createNestedFixture("chop-nested", outerSession);
+      git(innerRoot, ["worktree", "add", "-b", "inner", inner]);
+      write(inner, "README.md", "uncommitted\n");
+
+      expect(chop(...args).stderr).toContain(
+        `Cannot remove ${outer}: it contains the worktree ${inner}.`
+      );
+      expect(readFileSync(path.join(inner, "README.md"), "utf-8")).toBe("uncommitted\n");
+
+      git(innerRoot, ["worktree", "remove", "--force", inner]);
+      expect(chop(...args).error).toBeNull();
+      expect(existsSync(outer)).toBe(false);
+    });
+
+    it("still removes a worktree that holds an ordinary clone", () => {
+      const { chop, inner, innerRoot, outer } = createNestedFixture("chop-nested-clone");
+      git(innerRoot, ["clone", "--quiet", innerRoot, inner]);
+
+      expect(chop("outer").error).toBeNull();
+      expect(existsSync(outer)).toBe(false);
+    });
+  });
+
   it("rejects a locked Ordinary worktree before removal", () => {
     const fixture = createOrdinaryFixture("chop-locked");
     const binDirectory = path.join(fixture.sandbox, "bin");
