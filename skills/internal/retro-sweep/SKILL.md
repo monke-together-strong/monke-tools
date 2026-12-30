@@ -103,7 +103,7 @@ Since then: <later repairs or decisions, and their evidence>.
 Remaining: <missing|unwired|partial>: <uncovered case, effective source and version, check time, and verification limit>.
 Could have continued: <the earliest moment, and the first fix in the hands-off order that applies>.
 Fix: <target>: <smallest change that covers the class>.
-No-rescue eval: <original request, the owner decisions it allows, what passes, and the existing case to extend or cheapest layer>.
+Hands-off test: <original request, the owner decisions it allows, what passes, and the existing case to extend or cheapest layer>.
 
 ## Global
 

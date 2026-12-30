@@ -173,7 +173,7 @@ describe("retro-sweep citation verifier", () => {
         `Evidence: [First Thread](t3-thread://v2/${envId}/thread-1) @0: "ends with alpha".`,
         `Could have continued: after the first reply, before "check again".`,
         `Evidence: [First Thread](t3-thread://v2/${envId}/thread-1) @0: "ends with alpha".`,
-        `No-rescue eval: replay "please sort out my bag" with no later nudge.`,
+        `Hands-off test: replay "please sort out my bag" with no later nudge.`,
         "",
         "```markdown",
         `Evidence: [Code Fence Example](t3-thread://v2/${envId}/missing-thread) @999: "fake quote".`,

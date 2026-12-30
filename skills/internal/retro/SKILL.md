@@ -13,7 +13,7 @@ its candidates, apply [the current-state check](../../references/internal/RETRO_
 to each cause. This check governs which candidates become findings. When the owner
 had to manage delegated work in the session, apply
 [the hands-off review](../../references/internal/HANDS_OFF.md) and include its
-no-rescue eval in the fix.
+hands-off test in the fix.
 
 Report only the remaining gaps, ordered by severity. Use this format for each:
 

@@ -61,7 +61,7 @@ an owner decision. Propose a bounded grant for them to accept.
 
 ## Prove the rescue is gone
 
-A hands-off fix is complete when a **no-rescue eval** passes. It replays the
+A hands-off fix is complete when a **hands-off test** passes. It replays the
 owner's original request in their words with the rescue turns removed:
 
 - The simulated owner answers owner decisions and stays silent otherwise.

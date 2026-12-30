@@ -35,7 +35,7 @@ existing rule or promising compliance is not a fix.
 
 When the owner had to restart, chase, unblock or repair delegated work, use
 [the hands-off review](../../references/internal/HANDS_OFF.md) to choose the fix
-and prove it with a no-rescue eval.
+and prove it with a hands-off test.
 
 Encode the method that worked. Treat a temporary failure, or an attempt that
 never succeeded, as evidence rather than a rule. "This tool does not work"
