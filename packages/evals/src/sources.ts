@@ -8,6 +8,7 @@ import {
   readFileSync,
   realpathSync,
   renameSync,
+  statSync,
   unlinkSync,
   writeFileSync
 } from "node:fs";
@@ -112,7 +113,13 @@ export function secureDir(dir: string) {
   let current = realpathSync(dir);
 
   for (;;) {
-    if (existsSync(path.join(current, ".git"))) {
+    const dotGit = path.join(current, ".git");
+
+    // Tools can leave non-repository .git directories without HEAD. Linked worktrees use a .git file.
+    if (
+      statSync(dotGit, { throwIfNoEntry: false })?.isFile() ||
+      existsSync(path.join(dotGit, "HEAD"))
+    ) {
       throw new EvalError("Keep eval storage outside Git.");
     }
 

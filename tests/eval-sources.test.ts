@@ -387,6 +387,9 @@ case `
 
   it("export writes an owner-only snapshot with the approved provider and no credentials", () => {
     const { collection, home, root, run, shared } = setup();
+    // GitKraken leaves a .git directory that holds only its own config.
+    mkdirSync(path.join(home, ".git/gk"), { recursive: true });
+    writeFileSync(path.join(home, ".git/gk/config"), "");
     shared(collection("team"));
     const out = path.join(home, "export");
     mkdirSync(out, { mode: 0o700 });
