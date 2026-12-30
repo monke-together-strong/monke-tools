@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { existsSync, mkdirSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { describe, expect, it } from "vite-plus/test";
@@ -108,5 +108,41 @@ describe("retro-sweep Hermes inventory", () => {
         ?.records?.map((row) => row.id)
         .toSorted()
     ).toStrictEqual(["late", "miss", "ok"]);
+  });
+
+  it("lists proposals still waiting for the owner, however old, without their text or a broken file hiding them", () => {
+    using home = createTempDirSync({ prefix: "retro-pending" });
+    const memory = path.join(home.path, "pending/memory");
+    mkdirSync(memory, { recursive: true });
+
+    for (const [id, created_at] of [
+      ["july", 1_784_649_600],
+      ["later", 1_796_086_800]
+    ] as const) {
+      writeFileSync(
+        path.join(memory, `${id}.json`),
+        JSON.stringify({
+          created_at,
+          id,
+          origin: "background_review",
+          payload: { content: "private lesson" },
+          subsystem: "memory",
+          summary: "private lesson"
+        })
+      );
+    }
+
+    writeFileSync(
+      path.join(memory, "undated.json"),
+      JSON.stringify({ id: "undated", subsystem: "memory" })
+    );
+    writeFileSync(path.join(memory, "broken.json"), "{");
+    const { stores } = inventory(home.path);
+    expect(stores.find((row) => row.store.endsWith("/broken.json"))?.error).toMatch(/\S/u);
+    expect(stores.find((row) => row.store.endsWith("/pending"))?.records).toStrictEqual([
+      { created_at: 1_784_649_600, id: "july", origin: "background_review", subsystem: "memory" },
+      { created_at: null, id: "undated", origin: null, subsystem: "memory" }
+    ]);
+    expect(JSON.stringify(stores)).not.toContain("private lesson");
   });
 });
