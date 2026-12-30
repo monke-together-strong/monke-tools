@@ -13,6 +13,7 @@ import {
 } from "node:fs";
 import path from "node:path";
 
+import { assert } from "@sindresorhus/is";
 import { afterAll, afterEach, inject } from "vite-plus/test";
 import { parse } from "yaml";
 import type * as z from "zod";
@@ -514,6 +515,17 @@ export async function runMonkeAsync(options: {
   await runCliAsync(options.args, runtime);
 
   return { stderr, stdout };
+}
+
+// The real allocator skips occupied host ports, so propagation checks use persisted assignments.
+export function assignedPort(state: SessionState, sourceRoot: string, portKey: string) {
+  const value = state.repos
+    .find((repo) => repo.sourceRoot === sourceRoot)
+    ?.assignedPorts.find((port) => port.key === portKey)?.value;
+
+  assert.number(value, `Missing assigned port ${portKey} for ${sourceRoot}`);
+
+  return value;
 }
 
 export function readSingleYamlFile<T extends z.ZodType>(directoryPath: string, schema: T) {

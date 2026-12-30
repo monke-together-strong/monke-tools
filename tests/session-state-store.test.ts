@@ -1,8 +1,9 @@
 import { closeSync, openSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
+import * as runtime from "../src/runtime.ts";
 import {
   allocateLocalPorts,
   getOrCreateReservation,
@@ -388,7 +389,7 @@ size: 1000
     expect(allocateLocalPorts(options).get("API_PORT")).toBe(end);
   });
 
-  it("leaves spare ports for multiple retained sessions in getOrCreateReservation", () => {
+  it("allocates the lowest available ports in key order across retained sessions", () => {
     const sandbox = makeTempDir("session-state-store-capacity");
     const home = path.join(sandbox, "home");
     const sourceRoot = path.join(sandbox, "root");
@@ -401,6 +402,9 @@ size: 1000
     );
 
     const store = new SessionStateStore(home);
+
+    using availability = vi.spyOn(runtime, "isPortAvailable");
+    availability.mockReturnValue(true);
 
     const firstSession = allocateLocalPorts({
       baselinePorts: new Set(),
@@ -432,7 +436,7 @@ size: 1000
     const secondSession = allocateLocalPorts({
       baselinePorts: new Set(),
       existingRepoState: undefined,
-      repoConfig,
+      repoConfig: makeRepoConfig(sourceRoot, ["API_PORT", "DB_PORT"]),
       reservation,
       rootSourceRoot: sourceRoot,
       session: "two",
@@ -441,6 +445,7 @@ size: 1000
 
     expect(firstSession.get("API_PORT")).toBe(10_000);
     expect(secondSession.get("API_PORT")).toBe(10_001);
+    expect(secondSession.get("DB_PORT")).toBe(10_002);
   });
 });
 

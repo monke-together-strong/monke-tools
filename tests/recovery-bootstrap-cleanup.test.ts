@@ -5,9 +5,10 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { CheckoutResourceStore, resourceOwner } from "../src/checkout-resource-store.ts";
 import { getExpectedWorktreePath } from "../src/git.ts";
-import { getSessionStateFilePath } from "../src/session-state-store.ts";
+import { getSessionStateFilePath, loadSessionState } from "../src/session-state-store.ts";
 import { RepoReservationSchema, SessionStateSchema } from "../src/state-schema.ts";
 import {
+  assignedPort,
   createRepo,
   git,
   installShShim,
@@ -88,9 +89,12 @@ external:
     });
 
     const secondMtime = statSync(path.join(depWorktree, ".env")).mtimeMs;
+    const depPort = assignedPort(partialState, depRoot, "DEP_POSTGRES_PORT");
+    const apiPort = assignedPort(loadSessionState(home, root, "resume"), root, "API_PORT");
+    expect(apiPort).not.toBe(depPort);
     expect(secondMtime).toBe(firstMtime);
     expect(read(getExpectedWorktreePath(home, root, "resume"), "apps/api/.env.local")).toBe(
-      "PORT=11000\nDATABASE_URL=postgres://localhost:10000/app\n"
+      `PORT=${apiPort}\nDATABASE_URL=postgres://localhost:${depPort}/app\n`
     );
   });
 
@@ -139,6 +143,13 @@ external:
     });
 
     const depWorktree = getExpectedWorktreePath(home, depRoot, "heal");
+
+    const depPort = assignedPort(
+      loadSessionState(home, root, "heal"),
+      depRoot,
+      "DEP_POSTGRES_PORT"
+    );
+
     git(depRoot, ["worktree", "remove", depWorktree, "--force"]);
     expect(existsSync(depWorktree)).toBe(false);
 
@@ -150,7 +161,7 @@ external:
     });
 
     expect(existsSync(depWorktree)).toBe(true);
-    expect(read(depWorktree, ".env")).toBe("DEP_POSTGRES_PORT=10000\n");
+    expect(read(depWorktree, ".env")).toBe(`DEP_POSTGRES_PORT=${depPort}\n`);
     write(depWorktree, "services/db/.env.local", "PORT=5432\n");
     write(depWorktree, ".env", "");
 
@@ -161,8 +172,8 @@ external:
       monkeHome: home
     });
 
-    expect(read(depWorktree, "services/db/.env.local")).toBe("PORT=10000\n");
-    expect(read(depWorktree, ".env")).toBe("DEP_POSTGRES_PORT=10000\n");
+    expect(read(depWorktree, "services/db/.env.local")).toBe(`PORT=${depPort}\n`);
+    expect(read(depWorktree, ".env")).toBe(`DEP_POSTGRES_PORT=${depPort}\n`);
   });
 
   it("removes Session state for a missing Session worktree during Cleanup while leaving Port reservations intact", () => {
