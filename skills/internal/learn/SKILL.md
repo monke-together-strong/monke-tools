@@ -33,6 +33,13 @@ the rule was insufficient in practice. Fix it per
 Prefer replacing weak wording to accumulating corrective rules. Citing the
 existing rule or promising compliance is not a fix.
 
+When the owner had to restart, chase, unblock or repair delegated work, use
+[the hands-off review](../../references/internal/HANDS_OFF.md) to choose the fix
+and prove it with a hands-off test.
+
+Encode the method that worked. Treat a temporary failure, or an attempt that
+never succeeded, as evidence rather than a rule.
+
 Choose the smallest fix target that covers equivalent cases. State the class
 of cases the fix applies to. Retain particular actors, wording, tools, or sites
 only when they define that class.

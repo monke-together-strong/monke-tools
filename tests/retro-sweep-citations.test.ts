@@ -170,6 +170,10 @@ describe("retro-sweep citation verifier", () => {
         `"[docs](https://example.com) is required at @12" (see [PR "note"](https://example.com/@99)).`,
         `Since then: Fixed per [First Thread](t3-thread://v2/${envId}/thread-1) @0, @2: "alpha ... beta".`,
         `Evidence: [First Thread](t3-thread://v2/${envId}/thread-1) @0, @1: "alpha look at main".`,
+        `Evidence: [First Thread](t3-thread://v2/${envId}/thread-1) @0: "ends with alpha".`,
+        `Could have continued: after the first reply, before "check again".`,
+        `Evidence: [First Thread](t3-thread://v2/${envId}/thread-1) @0: "ends with alpha".`,
+        `Hands-off test: replay "please sort out my bag" with no later nudge.`,
         "",
         "```markdown",
         `Evidence: [Code Fence Example](t3-thread://v2/${envId}/missing-thread) @999: "fake quote".`,
@@ -192,7 +196,7 @@ describe("retro-sweep citation verifier", () => {
 
     const result = VerificationResultSchema.parse(JSON.parse(run.stdout));
     expect(result.failures).toStrictEqual([]);
-    expect(result.verifiedCitations).toBe(5);
+    expect(result.verifiedCitations).toBe(7);
     expect(result.skippedCitations).toBe(0);
     expect(result.checkedEnvironments).toStrictEqual([envId]);
   });

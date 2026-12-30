@@ -40,7 +40,7 @@ const NEGATIVE_POSITION_PATTERN = /(?:^|[\s([,;:])(?<marker>@-\d+)(?![\dA-Za-z_/
 const EVIDENCE_FIELD_PATTERN = /^\s*(?:\*\*|__)?evidence(?:\*\*|__)?\s*:/iu;
 
 const FIELD_LABEL_PATTERN =
-  /^\s*(?:\*\*|__)?(?:window|coverage|category|severity|fix target|evidence|since then|remaining|fix|proposed change|already fixed|other exclusions|unverified|out of scope|deferred)(?:\*\*|__)?\s*:/iu;
+  /^\s*(?:\*\*|__)?(?:window|coverage|category|severity|fix target|evidence|since then|remaining|could have continued|fix|hands-off test|proposed change|already fixed|other exclusions|unverified|out of scope|deferred)(?:\*\*|__)?\s*:/iu;
 
 const ATX_HEADING_PATTERN = /^\s*(?<hashes>#{1,6})(?:\s+(?<title>.*?))?\s*$/u;
 const CLOSING_ATX_HASHES_PATTERN = /(?:^|\s)#+\s*$/u;
