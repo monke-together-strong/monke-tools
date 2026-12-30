@@ -26,9 +26,38 @@ bun run evals affected --dry-run
 bun run evals all --dry-run --json
 ```
 
-The first preview uses your existing HTTPS or SSH Git credentials to fetch the collection's default branch into a private Git cache. The pinned commit must belong to that history. Later previews of the same pin work offline. Review the new revision before updating a pin. No command executes code from a collection.
+To read an uncached pin, the runner uses your HTTPS or SSH credentials to fetch the collection's default branch into a private Git cache. The pinned commit must belong to that history. Later runs with the same pin work offline. Review the new revision before updating a pin. No command executes code from a collection.
 
 `affected` compares the working tree, including non-ignored untracked files, with the merge base of HEAD and the default branch. Use `--base <ref>` to choose another base. A change to a watched path, an input, or the required read selects that suite. Changing `evals.yaml` selects every suite. Use `--checkout <dir>` to select a different checkout.
+
+## Edit a skill and its eval together
+
+Suppose you have `project` and `team-evals` side by side. Edit `project/skills/greet/SKILL.md` and add a case in `team-evals/examples.json`. From `project`, compare both versions of the eval against your current skill.
+
+```sh
+bun run evals affected --dry-run
+bun run evals affected --dry-run --pinned
+```
+
+The first preview includes the new case before you commit it. The second preview uses the pinned commit. If you edit only the case file, the first preview selects its suite and `--pinned` selects nothing. Remove `--dry-run` to run the selected suites. Use `all --pinned` to run every suite at its pinned commit.
+
+The runner looks beside the project's original clone for a sibling clone whose directory name and GitHub `origin` match a registered collection. A local checkout must contain the pinned commit in its history. Newer commits still count as local changes after a push. A clean checkout behind the pin uses the pin.
+
+Each run reports how many local collections it used or skipped. Review local changes before running against a model. A local `pack.yaml` can change which project files the provider sees.
+
+`affected` compares local case and control files with the pin and selects every suite that uses a changed file. Editing `pack.yaml` selects the whole collection. `--base` affects only project files.
+
+### Work on two branches at once
+
+In a linked project worktree, the runner looks for the same full branch name in the eval clone's Git worktree list. For example, with a project worktree on `feature/greet`, create the matching eval worktree from the parent of the two clones.
+
+```sh
+git -C team-evals worktree add -b feature/greet ../greet-evals <pinned-sha>
+```
+
+Run the usual eval command from the project worktree. Git records where the eval worktree lives, so the two paths can be unrelated. The runner only reads existing checkouts. Removing the project worktree leaves the eval worktree intact.
+
+An unmatched linked worktree or a detached project uses the pin. From the original project clone, an exact branch match wins. Otherwise, the original eval clone pairs when either clone is on its default branch. Set `MTS_EVALS_PINNED=1` to bypass local discovery in scripts.
 
 ## Add personal checks
 
@@ -75,7 +104,7 @@ Use `controls` to name a JSON file of judge checks, for example `[{"case":1,"ans
 
 ## Run against a model
 
-Run only trusted projects and pins. Approve a Responses API endpoint and model for this clone. Supply `MONKE_EVALS_API_KEY` through the environment. Live runs can cost money.
+Run only trusted projects and collections. Approve a Responses API endpoint and model for this clone. Supply `MONKE_EVALS_API_KEY` through the environment. Live runs can cost money.
 
 ```sh
 bun run evals provider --base-url https://api.openai.com/v1 --model <model>
@@ -97,3 +126,5 @@ const { summary } = plan(checkoutRoot("."), "affected", "origin/main");
 ```
 
 Only the summary is suitable for shared logs. `mts-evals export --checkout <dir> --output <empty-dir>` writes numbered collection directories with the approved provider and private cases. Use an absolute, owner-only directory outside Git and delete it after use.
+
+By default, `export` uses pins so older runners can select suites from project changes alone. Set `MTS_EVALS_EXPORT_LOCAL=1` to enable local discovery. Each `local` entry in the version 1 receipt has a zero-based collection `index` and `changed` suite indexes. Include those `changed` suites alongside suites matched by project changes. `skippedLocal` counts unmatched checkouts. The receipt omits `local` when empty and `skippedLocal` when zero. `--pinned` and `MTS_EVALS_PINNED=1` override `MTS_EVALS_EXPORT_LOCAL=1`.

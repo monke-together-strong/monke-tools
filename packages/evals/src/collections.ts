@@ -1,9 +1,11 @@
 import path from "node:path";
+import { env } from "node:process";
 import { isDeepStrictEqual } from "node:util";
 
 import { parse } from "yaml";
 import { z } from "zod";
 
+import { localCollection } from "./local.ts";
 import {
   EvalError,
   loadProject,
@@ -59,8 +61,11 @@ const checks = z
 
 type Project = NonNullable<ReturnType<typeof loadProject>>;
 
-function collection(project: Project, ref: Source) {
-  const read = project.load(ref);
+function collection(project: Project, ref: Source, pinned: boolean) {
+  const match = pinned ? undefined : localCollection(project.root, ref);
+  const skipped = match === "skipped";
+  const local = skipped ? undefined : match;
+  const read = local?.read ?? project.load(ref);
   const pack = packSchema.parse(parse(read("pack.yaml")));
 
   if (pack.target.toLowerCase() !== project.target) {
@@ -99,7 +104,25 @@ function collection(project: Project, ref: Source) {
     return { ...suite, cases, controls };
   });
 
-  return { files, pack: { ...pack, provider: project.personal.provider }, suites };
+  const edits = local?.changed;
+
+  const changed =
+    edits &&
+    pack.suites.flatMap((suite, index) =>
+      edits.has("pack.yaml") ||
+      suite.cases.some((file) => edits.has(file)) ||
+      (suite.controls && edits.has(suite.controls))
+        ? [index]
+        : []
+    );
+
+  return {
+    changed,
+    files,
+    pack: { ...pack, provider: project.personal.provider },
+    skipped,
+    suites
+  };
 }
 
 function configured(root: string) {
@@ -160,15 +183,17 @@ export function setProvider(root: string, baseUrl: string, model: string) {
   project.update((personal) => ({ ...personal, provider: provider.data }));
 }
 
-export function resolveCollections(root: string) {
+export function resolveCollections(root: string, pinned = false) {
   const project = loadProject(root);
 
-  return project ? loadCollections(project, project.personal.collections) : [];
+  return project
+    ? loadCollections(project, project.personal.collections, pinned || env.MTS_EVALS_PINNED === "1")
+    : [];
 }
 
-function loadCollections(project: Project, personal: Source[]) {
+function loadCollections(project: Project, personal: Source[], pinned = true) {
   const refs = [...project.team, ...personal];
-  const packs = refs.map((ref) => collection(project, ref));
+  const packs = refs.map((ref) => collection(project, ref, pinned));
   const names = packs.flatMap((p) => p.suites.map((s) => s.name));
 
   if (new Set(names).size !== names.length) {
@@ -186,14 +211,17 @@ export function checkoutRoot(dir: string) {
   }
 }
 
-export function plan(root: string, scope: "affected" | "all", base?: string) {
-  const packs = resolveCollections(root);
+export function plan(root: string, scope: "affected" | "all", base?: string, pinned = false) {
+  const packs = resolveCollections(root, pinned);
   const paths = scope === "affected" && packs.length ? changedPaths(root, base) : undefined;
 
-  const suites = packs
-    .flatMap((pack) => pack.suites)
-    .filter(
-      (s) =>
+  const skippedLocal = packs.filter((pack) => pack.skipped).length;
+  const localCollections = packs.filter((pack) => pack.changed).length;
+
+  const suites = packs.flatMap((pack) =>
+    pack.suites.filter(
+      (s, index) =>
+        (pack.changed?.includes(index) ?? false) ||
         !paths ||
         paths.includes("evals.yaml") ||
         paths.some(
@@ -202,12 +230,15 @@ export function plan(root: string, scope: "affected" | "all", base?: string) {
             file === s.read ||
             s.watch.some((pattern) => path.matchesGlob(file, pattern))
         )
-    );
+    )
+  );
 
   return {
     provider: packs[0]?.pack.provider,
     suites,
     summary: {
+      ...(skippedLocal ? { skippedLocal } : {}),
+      ...(localCollections ? { localCollections } : {}),
       cases: suites.reduce((n, s) => n + s.cases.length, 0),
       repetitions: suites.reduce((n, s) => n + s.cases.length * s.runs, 0),
       suites: suites.length

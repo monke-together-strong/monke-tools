@@ -1,15 +1,19 @@
 import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { env } from "node:process";
 
 import { resolveCollections } from "./collections.ts";
 import { EvalError, secureDir } from "./sources.ts";
 
-export function exportCollections(root: string, output: string) {
+export function exportCollections(root: string, output: string, pinned = false) {
   if (readdirSync(secureDir(output)).length) {
     throw new EvalError("Use an empty export directory.");
   }
 
-  const packs = resolveCollections(root);
+  // Older readers reject extra fields and select suites only from project changes.
+  const packs = resolveCollections(root, pinned || env.MTS_EVALS_EXPORT_LOCAL !== "1");
+  const skippedLocal = packs.filter((pack) => pack.skipped).length;
+  const local = packs.flatMap(({ changed }, index) => (changed ? [{ changed, index }] : []));
 
   for (const [index, { files, pack }] of packs.entries()) {
     const dir = path.join(output, String(index));
@@ -23,5 +27,10 @@ export function exportCollections(root: string, output: string) {
     }
   }
 
-  return { collections: packs.length, version: 1 };
+  return {
+    collections: packs.length,
+    version: 1,
+    ...(local.length ? { local } : {}),
+    ...(skippedLocal ? { skippedLocal } : {})
+  };
 }

@@ -41,6 +41,8 @@ esac
     GIT_SSH_VARIANT: "ssh",
     HOME: home,
     MONKE_EVALS_API_KEY: "stub",
+    MTS_EVALS_EXPORT_LOCAL: "",
+    MTS_EVALS_PINNED: "",
     XDG_CACHE_HOME: path.join(home, "cache"),
     XDG_CONFIG_HOME: path.join(home, "config"),
     XDG_STATE_HOME: path.join(home, "state")
@@ -97,7 +99,19 @@ esac
     git(root, ["commit", "-m", "Share team checks"]);
   }
 
-  return { collection, env, home, root, run, shared, ssh };
+  function sibling(name = "team", repo = "team/checks") {
+    const dir = path.join(home, path.basename(repo));
+    git(home, ["clone", "-q", path.join(home, name), dir]);
+    git(dir, ["remote", "set-url", "origin", `https://github.com/${repo}.git`]);
+
+    for (const key of ["user.name", "user.email"]) {
+      git(dir, ["config", key, git(root, ["config", key])]);
+    }
+
+    return dir;
+  }
+
+  return { collection, env, home, root, run, shared, sibling, ssh };
 }
 
 function unavailable(result: { code: number | null; output: string }, expected: string) {
@@ -123,6 +137,125 @@ describe("eval collections", () => {
     renameSync(ssh, path.join(home, "disabled"));
     expect(preview()).toStrictEqual(result);
     expect(git(root, ["status", "--porcelain"])).toBe("");
+  }, 30_000);
+
+  it("selects an eval-only edit offline before and after commit, unless pinned", () => {
+    const { collection, home, root, run, shared, sibling, ssh } = setup();
+    shared(collection("team"));
+    const dir = sibling();
+    const file = path.join(dir, "secret-case.json");
+    const preview = (...args: string[]) => run(root, "affected", "--dry-run", "--json", ...args);
+    const pinned = preview("--pinned");
+    expect(JSON.parse(pinned.output)).toMatchObject({ suites: 0 });
+    renameSync(ssh, path.join(home, "disabled"));
+    writeFileSync(file, readFileSync(file, "utf-8").replace("request", "edit"));
+    const edited = preview();
+    expect(JSON.parse(edited.output)).toMatchObject({ cases: 1, localCollections: 1, suites: 1 });
+    git(dir, ["add", "."]);
+    expect(preview()).toStrictEqual(edited);
+    git(dir, ["commit", "-m", "Update case"]);
+    expect(preview()).toStrictEqual(edited);
+    expect(preview("--pinned")).toStrictEqual(pinned);
+  }, 30_000);
+
+  it("pairs by full branch across unrelated worktree paths and isolates unmatched edits", () => {
+    const { collection, home, root, run, shared, sibling } = setup();
+    shared(collection("team"));
+    const dir = sibling();
+    const project = path.join(home, "sessions", "project", "topic");
+    const matching = path.join(home, "elsewhere", "uuid");
+    git(root, ["worktree", "add", "-b", "feature/topic", project]);
+    git(dir, ["worktree", "add", "-b", "bugfix/topic", matching]);
+    writeFileSync(path.join(dir, "pack.yaml"), "invalid");
+
+    const preview = () => run(project, "affected", "--dry-run", "--json").output;
+
+    expect(JSON.parse(preview())).toMatchObject({ skippedLocal: 1, suites: 0 });
+    git(matching, ["branch", "-m", "feature/topic"]);
+    writeFileSync(
+      path.join(matching, "controls.json"),
+      '[{"case":1,"answer":"test","mustFail":[]}]'
+    );
+    expect(JSON.parse(preview())).toMatchObject({ localCollections: 1, suites: 1 });
+    git(project, ["switch", "--detach"]);
+    expect(JSON.parse(preview())).toMatchObject({ skippedLocal: 1, suites: 0 });
+  }, 30_000);
+
+  it("keeps old exports pinned and identifies changed personal suites for newer readers", () => {
+    const { collection, env, home, root, run, shared, sibling } = setup();
+    shared(collection("team"));
+    const rev = collection("personal");
+    const dir = sibling("personal", "reader/extra");
+    const file = "secret-case.json";
+    writeFileSync(
+      path.join(dir, file),
+      readFileSync(path.join(dir, file), "utf-8").replace("request", "local")
+    );
+    expect(run(root, "add", "reader/extra", "--rev", rev).code).toBe(0);
+
+    function snapshot(name: string, ...options: string[]) {
+      const out = path.join(home, name);
+      const result = run(root, "export", "--output", out, ...options);
+      const receipt: unknown = JSON.parse(result.output);
+
+      return {
+        local: readFileSync(path.join(out, "1", file), "utf-8").includes("local"),
+        receipt
+      };
+    }
+
+    const pinned = { local: false, receipt: { collections: 2, version: 1 } };
+    expect(snapshot("legacy")).toStrictEqual(pinned);
+    env.MTS_EVALS_EXPORT_LOCAL = "1";
+    expect(snapshot("new")).toStrictEqual({
+      local: true,
+      receipt: { collections: 2, local: [{ changed: [0], index: 1 }], version: 1 }
+    });
+    expect(snapshot("forced", "--pinned")).toStrictEqual(pinned);
+    env.MTS_EVALS_PINNED = "1";
+    expect(snapshot("script")).toStrictEqual(pinned);
+  }, 30_000);
+
+  it("uses newer pins for clean stale clones and refuses to hide conflicting local edits", () => {
+    const { collection, home, root, run, shared, sibling } = setup();
+    collection("team");
+    const dir = sibling();
+    const upstream = path.join(home, "team");
+    const manifest = path.join(upstream, "pack.yaml");
+    writeFileSync(manifest, readFileSync(manifest, "utf-8").replace('"runs":2', '"runs":3'));
+    git(upstream, ["commit", "-am", "Increase repetitions"]);
+    shared(git(upstream, ["rev-parse", "HEAD"]));
+    const preview = (...args: string[]) => run(root, "all", "--dry-run", "--json", ...args);
+    const pinned = preview("--pinned");
+    expect(JSON.parse(pinned.output)).toMatchObject({ repetitions: 3 });
+    expect(preview()).toStrictEqual(pinned);
+    writeFileSync(path.join(dir, "controls.json"), "[]");
+    unavailable(preview(), "--pinned");
+    expect(preview("--pinned")).toStrictEqual(pinned);
+  }, 30_000);
+
+  it("loads new case files only from the registered origin and refuses ignored or linked data", () => {
+    const { collection, root, run, shared, sibling } = setup();
+    shared(collection("team"));
+    const dir = sibling();
+    const manifest = path.join(dir, "pack.yaml");
+    const original = path.join(dir, "secret-case.json");
+    const added = path.join(dir, "new.json");
+    writeFileSync(added, readFileSync(original));
+    writeFileSync(
+      manifest,
+      readFileSync(manifest, "utf-8").replace("secret-case.json", "new.json")
+    );
+    const preview = () => run(root, "affected", "--dry-run", "--json");
+    expect(JSON.parse(preview().output)).toMatchObject({ localCollections: 1, suites: 1 });
+    writeFileSync(path.join(dir, ".gitignore"), "new.json");
+    unavailable(preview(), "unsafe");
+    unlinkSync(path.join(dir, ".gitignore"));
+    unlinkSync(added);
+    symlinkSync(original, added);
+    unavailable(preview(), "unsafe");
+    git(dir, ["remote", "set-url", "origin", "git@github.com:other/checks.git"]);
+    expect(JSON.parse(preview().output)).toMatchObject({ suites: 0 });
   }, 30_000);
 
   it("personal evals extend the team in linked worktrees and leave tracked files alone", () => {

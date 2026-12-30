@@ -79,6 +79,7 @@ export function git(cwd: string, ...args: string[]) {
         GIT_COMMON_DIR: undefined,
         GIT_DIR: undefined,
         GIT_INDEX_FILE: undefined,
+        GIT_NO_LAZY_FETCH: "1",
         GIT_SSH_COMMAND: env.GIT_SSH_COMMAND ?? "ssh -o BatchMode=yes",
         GIT_TERMINAL_PROMPT: "0",
         GIT_WORK_TREE: undefined,
@@ -127,7 +128,7 @@ export function secureDir(dir: string) {
   return dir;
 }
 
-function location(root: string) {
+export function location(root: string) {
   if (!git(root, "remote").split("\n").includes("origin")) {
     return;
   }
@@ -159,7 +160,7 @@ function location(root: string) {
     `${identity}.yaml`
   );
 
-  return { prefix: match?.groups?.prefix, settings, target };
+  return { common, prefix: match?.groups?.prefix, settings, target };
 }
 
 function cache(sourceRef: Source, prefix: string) {
@@ -315,7 +316,7 @@ export function loadProject(root: string) {
     throw new EvalError("Personal eval settings changed during this command. Retry the edit.");
   }
 
-  return { load: (ref: Source) => cache(ref, prefix), personal, target, team, update };
+  return { load: (ref: Source) => cache(ref, prefix), personal, root, target, team, update };
 }
 
 export function changedPaths(root: string, base?: string) {

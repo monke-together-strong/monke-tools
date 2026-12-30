@@ -21,9 +21,14 @@ program
   .command("export")
   .description("Export private collections to an empty owner-only directory for another runner.")
   .option("--checkout <dir>")
+  .option("--pinned", "Use registered revisions even when MTS_EVALS_EXPORT_LOCAL=1 is set")
   .requiredOption("--output <dir>")
   .action((opts) => {
-    print(JSON.stringify(exportCollections(checkoutRoot(opts.checkout ?? "."), opts.output)));
+    print(
+      JSON.stringify(
+        exportCollections(checkoutRoot(opts.checkout ?? "."), opts.output, opts.pinned)
+      )
+    );
   });
 
 program
@@ -59,6 +64,7 @@ function evalCommand(scope: "all" | "affected") {
     .description(
       scope === "all" ? "Run every suite." : "Run suites matching branch and working tree changes."
     )
+    .option("--pinned", "Use registered revisions and ignore local collections")
     .option("--dry-run", "Fetch missing collections and preview without inference")
     .option("--json", "Print aggregate JSON")
     .option("--checkout <dir>");
@@ -70,7 +76,7 @@ async function run(
   base?: string
 ) {
   const root = checkoutRoot(opts.checkout ?? ".");
-  const selection = plan(root, scope, base);
+  const selection = plan(root, scope, base, opts.pinned);
   const { summary } = selection;
   const result = opts.dryRun ? undefined : await execute(root, selection);
 
@@ -91,6 +97,14 @@ async function run(
     if (result) {
       print(`${result.passed}/${summary.cases} passed`);
     }
+  }
+
+  if (!opts.json && summary.skippedLocal !== undefined) {
+    print(`Using pins for ${count(summary.skippedLocal, "unmatched local collection")}.`);
+  }
+
+  if (!opts.json && summary.localCollections !== undefined) {
+    print(`Using ${count(summary.localCollections, "local collection")}.`);
   }
 
   process.exitCode = result?.status ?? 0;
