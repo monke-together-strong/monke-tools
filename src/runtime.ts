@@ -1030,6 +1030,13 @@ function readLineFromStdin() {
 }
 
 function tryEvictStaleLock(lockPath: string) {
+  // A waiter killed while it holds the claim blocks every later command, so never claim a live lock.
+  const condition = inspectLock(lockPath);
+
+  if (condition !== "stale") {
+    return condition === "missing";
+  }
+
   const reclaimPath = reclaimPathFor(lockPath);
 
   try {
@@ -1054,6 +1061,23 @@ function reclaimPathFor(lockPath: string) {
 }
 
 function evictStaleLockUnderClaim(lockPath: string) {
+  // Another command may have evicted the stale lock and taken a new one before this claim.
+  const condition = inspectLock(lockPath);
+
+  if (condition !== "stale") {
+    return condition === "missing";
+  }
+
+  try {
+    rmSync(lockPath, { force: true });
+  } catch {
+    return false;
+  }
+
+  return true;
+}
+
+function inspectLock(lockPath: string): "held" | "missing" | "stale" {
   const staleSince = Date.now() - STALE_LOCK_AGE_MS;
 
   let fileTimestamp: number;
@@ -1061,7 +1085,7 @@ function evictStaleLockUnderClaim(lockPath: string) {
   try {
     fileTimestamp = statSync(lockPath).mtimeMs;
   } catch {
-    return true;
+    return "missing";
   }
 
   let isStale = fileTimestamp <= staleSince;
@@ -1089,17 +1113,7 @@ function evictStaleLockUnderClaim(lockPath: string) {
     // Fall back to the lock file timestamp when metadata is unreadable.
   }
 
-  if (!isStale) {
-    return false;
-  }
-
-  try {
-    rmSync(lockPath, { force: true });
-  } catch {
-    return false;
-  }
-
-  return true;
+  return isStale ? "stale" : "held";
 }
 
 export function isProcessRunning(pid: number) {
