@@ -29,11 +29,11 @@ const executions = `
   ORDER BY job_id, julianday(claimed_at), id`;
 
 // Hermes holds these until the owner answers, so age does not make one irrelevant.
-// Keep the proposed text on the host, as with transcripts.
+// Keep the proposed text on the host, as with transcripts. One without a date is still listed.
 const proposals = `
   SELECT json_extract($text, '$.id') AS id, json_extract($text, '$.subsystem') AS subsystem,
          json_extract($text, '$.origin') AS origin, json_extract($text, '$.created_at') AS created_at
-  WHERE json_extract($text, '$.created_at') < $end`;
+  WHERE coalesce(json_extract($text, '$.created_at') < $end, true)`;
 
 function stagedProposals(store: string, before: number) {
   using db = new Database(":memory:");

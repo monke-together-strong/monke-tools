@@ -50,43 +50,43 @@ Apply the same window and lineage rules to sidechats. Attach each sidechat to th
 
 Reconcile each automation with its available runner history, including jobs without a transcript. Group units by owning repo or host, keeping related attempts together. Put a repair thread in the same batch as the run it repairs when its title or lineage identifies one. Each T3 project covers its worktrees. Use the global group for "No project". Count items across all members of a unit, excluding context-only parents. Batch at most 8 units of size 50 or more and 15 units total. Group repeated script-only runs of a job as one unit with every execution ID. Split oversized units into disjoint member sets.
 
-**Done when** every in-window record has a unique key (host, store, ID) assigned to one batch, Deferred or an explicit coverage gap. Keep the inventory for reconciliation. Grouping never permits sampling.
+**Done when** every in-window record has a unique key (host, store, ID) assigned to one batch, skipped, Deferred or an explicit coverage gap. Keep the inventory for reconciliation. Grouping never permits sampling.
 
 ## 3. Review batches
 
 Dispatch one worker per batch with your native subagent tool on your own model, each in a fresh context with its brief in the prompt. Start them all at once. When the host caps concurrency, start the rest as slots free. Brief each worker with:
 
 - The absolute paths of [the worker brief](WORKER.md), [the base retrospective rubric](../../references/imported/retro/MAIN.md) and [the hands-off review](../../references/internal/HANDS_OFF.md), to read first (plus [MULTI_HOST.md](MULTI_HOST.md) or [HERMES.md](HERMES.md) when the batch uses linked hosts, SQLite fallback, or Hermes stores).
-- The window.
+- The window for each member, including carried-forward intervals.
 - Each project's name and `workspaceRoot`.
 - Each unit's member keys, size, status, links, PRs, child relationships and access route. Include the host and `environmentId` for remote T3, `fork_run` for context-only parents and the Hermes inventory details for external stores.
 - The text of `accepted.md`.
 
-**Done when** a sorted comparison of inventory keys against worker coverage, Deferred and gaps accounts for every key exactly once (preserve duplicates when sorting). Reassign omissions and failed batches. Record any remaining unreadable records as gaps with their keys and windows.
+**Done when** a sorted comparison of inventory keys against worker coverage, skipped, Deferred and gaps accounts for every key exactly once (preserve duplicates when sorting). Reassign omissions and failed batches. Record any remaining unreadable records as gaps with their keys and windows.
 
 ## 4. Combine
 
 Join workers' attempt records across batches before filtering findings. Group within each account by workflow, work item and input revision, then compare tool behavior across items and hosts. Trace repeated blockers, workarounds and lost progress through to the final outcome using transcripts and available run history. Check whether retries made progress and whether recovery or escalation was appropriate. A later success can still leave the mechanism broken. Apply the same current-state check to patterns visible only in aggregate.
 
-Join workers' rescue rows the same way. Match repair threads to their original runs across batches, and count each pair as one delegated task and one attempt. Group rescues by the fix that would have removed them. A cause behind rescues in two independent attempts meets the worker brief's recurrence threshold, even when each worker excluded it as a one-off.
+Join workers' rescue rows the same way. Match repair threads to their original runs across batches, and count each pair as one delegated task and one attempt. Group rescues by the fix that would have removed them. A cause behind rescues in two independent attempts meets the worker brief's recurrence threshold, even when each worker excluded it as a one-off. Join required approvals too, since one repeated across batches can justify a bounded grant.
 
 1. **Dedupe all dispositions.** Split independently repaired mechanisms within bundled claims, then merge identical causes and fix targets across workers, including Already fixed and exclusions, preserving their evidence. Reconcile conflicting states against the current effective installation before counting or reporting them.
-2. **Promote to Global.** Promote a finding whose fix target is global (a skill, `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, T3, `mt`, or harness config), or whose cause shows up in two or more repos. One global fix replaces the repo copies.
+2. **Promote to Global.** Promote a finding whose fix target is global (a skill, `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, T3, `mt`, or harness config), or whose cause shows up in two or more repos or assistants. One global fix replaces the copies.
 3. **Recurrence.** Drop findings an `accepted.md` entry covers. Compare the rest with the newest three reports. Mark each `new`, `recurring` (raised before, still unfixed), or `regression` (fixed since, back again).
 4. **Audit every promoted headline yourself.** For every finding promoted to a headline (within step 5's limits) and every suppression, reopen each cited item via the active store route (recording a coverage gap if unavailable) and apply [the current-state check](../../references/internal/RETRO_CURRENT_STATE.md). Apply [encode lessons in structure](../../references/imported/principle-encode-lessons-in-structure/MAIN.md) to each proposed fix: inspect the actual target, drop duplicate prose rules already covered by existing guidance or ADRs, and keep one-off slips framed accurately. Reopen incomplete or conflicting proof, and put unresolved claims in coverage gaps.
 
-Save the reconciled inventory (counts by host, store and source, member keys, deferrals and gaps), worker returns and a disposition ledger to `reports/<end as YYYY-MM-DDTHH-MM-SSZ>-retro-sweep-evidence.md`: one row per distinct cause with an ID, cause and fix target, incident outcome, subsequent repairs or decisions, state, current-state proof, and report ID or exclusion reason. Add a rescue table with one row per delegated task: its outcome, whether it finished, and each rescue's kind, evidence key and cause ID. Give each retained rescue cause a proposed [hands-off test](../../references/internal/HANDS_OFF_TEST.md). Count `fixed` rows for Coverage. Keep superseded, accepted, and unverified causes separate. An open fix PR or a repair absent from the effective installation stays active with that qualification. Propose the remaining adoption work instead of reimplementing the repair.
+Save the reconciled inventory (counts by host, store and source, each store's start, member keys, skips, deferrals and gaps), worker returns and a disposition ledger to `reports/<end as YYYY-MM-DDTHH-MM-SSZ>-retro-sweep-evidence.md`: one row per distinct cause with an ID, cause and fix target, incident outcome, subsequent repairs or decisions, state, current-state proof, and report ID or exclusion reason. Add a rescue table with one row per delegated task: its outcome and each rescue's kind, evidence key and cause ID. Give each retained rescue cause a proposed [hands-off test](../../references/internal/HANDS_OFF_TEST.md). Count `fixed` rows for Coverage. Keep superseded, accepted, and unverified causes separate. An open fix PR or a repair absent from the effective installation stays active with that qualification. Propose the remaining adoption work instead of reimplementing the repair.
 
 **Done when** every candidate maps to one ledger row, every rescue maps to a cause ID, every retained finding and fixed suppression has current-state proof, and every promoted headline is independently audited against its real fix target and open PRs.
 
 ## 5. Write the report
 
-Write `reports/<end as YYYY-MM-DDTHH-MM-SSZ>-retro-sweep.md`. The template below is the whole report, written for a human deciding in five minutes. Order findings by severity. Keep at most 3 Hands-off, 5 Global and 3 per repo in full, listing each finding once under the first section that fits, emitting repo sections only for repos with `high` or `medium` fixes (omit repos with none rather than padding with low-value headlines). Summarize lower-priority retained findings under each emitted section's **Minor** heading—and place `low`-only findings from omitted repos under the top-level `## Minor` section—with the remaining gap, subsequent-repair qualification, and a link to its ledger proof. Keep each field to one sentence and each quote under 15 words, with at most three quotes per finding. Use 0-based dense `t3_thread_read` positions (`@<position>`) and full end positions for ranges (`@12–15`), or the active store's citation format when reading outside T3.
+Write `reports/<end as YYYY-MM-DDTHH-MM-SSZ>-retro-sweep.md`. The template below is the whole report, written for a human deciding in five minutes. Order findings by severity. Keep at most 3 Hands-off, 5 Global and 3 per repo or assistant in full, listing each finding once under the first section that fits, emitting repo and assistant sections only for `high` or `medium` fixes (omit any with none rather than padding with low-value headlines). Summarize lower-priority retained findings under each emitted section's **Minor** heading—and place `low`-only findings from omitted sections under the top-level `## Minor` section—with the remaining gap, subsequent-repair qualification, and a link to its ledger proof. Keep each field to one sentence and each quote under 15 words, with at most three quotes per finding. Use 0-based dense `t3_thread_read` positions (`@<position>`) and full end positions for ranges (`@12–15`), or the active store's citation format when reading outside T3.
 
 ```markdown
 # Retro sweep: <end date>
 
-Window: <start> to <end>
+Window: <earliest start> to <end>
 
 Coverage: <units> units (<deep> deep, <skimmed> skimmed, <deferred> deferred, <skipped> skipped). Reviewed <T3 threads>, <Hermes sessions>, <scheduler records> and <staged proposals> across <hosts and profiles>. Already fixed: <causes>. Gaps: <missing stores, unreadable work and affected intervals>.
 
@@ -94,7 +94,7 @@ Evidence: <companion file link containing worker returns and the disposition led
 
 ## Hands-off
 
-Delegated tasks: <count>. Finished without a rescue: <count> (previously <count of total from the newest earlier report, or no baseline>). Rescues: <count by kind>.
+Delegated tasks: <count>. Verified without a rescue: <count> (previously <count of total from the newest earlier report, or no baseline>). Rescues: <count by kind>.
 
 ### H1. <what the agent could not carry through, as one sentence> (<severity>, <new|recurring|regression>)
 
@@ -135,4 +135,4 @@ Fix: <target>: <smallest structural change that covers the remaining case; separ
 
 ## 6. Hand back
 
-Give the user the report path, coverage gaps, the Hands-off numbers, and the Hands-off and Global findings with their fixes, then each repo's headline findings (omitting repos with none), calling out any immediate live remediation separately from prevention. The user picks findings to act on and runs [learn](../learn/SKILL.md) on each one.
+Give the user the report path, coverage gaps, the Hands-off numbers, and the Hands-off and Global findings with their fixes, then each repo's or assistant's headline findings (omitting any with none), calling out any immediate live remediation separately from prevention. The user picks findings to act on and runs [learn](../learn/SKILL.md) on each one.

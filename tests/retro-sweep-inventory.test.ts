@@ -132,11 +132,16 @@ describe("retro-sweep Hermes inventory", () => {
       );
     }
 
+    writeFileSync(
+      path.join(memory, "undated.json"),
+      JSON.stringify({ id: "undated", subsystem: "memory" })
+    );
     writeFileSync(path.join(memory, "broken.json"), "{");
     const { stores } = inventory(home.path);
     expect(stores.find((row) => row.store.endsWith("/broken.json"))?.error).toMatch(/\S/u);
     expect(stores.find((row) => row.store.endsWith("/pending"))?.records).toStrictEqual([
-      { created_at: 1_784_649_600, id: "july", origin: "background_review", subsystem: "memory" }
+      { created_at: 1_784_649_600, id: "july", origin: "background_review", subsystem: "memory" },
+      { created_at: null, id: "undated", origin: null, subsystem: "memory" }
     ]);
     expect(JSON.stringify(stores)).not.toContain("private lesson");
   });
