@@ -130,6 +130,16 @@ mt models reset council       # Restore this preset's council
 mt models preset default      # Switch back
 ```
 
+## Run skill evals
+
+Run `mt evals` from any project that uses [shared or personal eval collections](packages/evals/README.md). Monke bundles the same commands as `mts-evals`, so you don't need to install a separate CLI.
+
+```bash
+mt evals affected --dry-run           # Preview suites selected by project or eval edits
+mt evals all --dry-run --pinned       # Preview every suite at its pinned revision
+mt evals affected                     # Run selected suites with your approved model
+```
+
 ## Update
 
 Check with `mt update --check` and install with `mt update`. Updating a Local

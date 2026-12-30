@@ -2,6 +2,7 @@
 import { Argument, Command, Option } from "@commander-js/extra-typings";
 import "zod/compile";
 
+import { createEvalCommand, reportEvalFailure } from "../packages/evals/src/command.ts";
 import { runChop } from "./chop.ts";
 import { runCleanup } from "./cleanup.ts";
 import { configureCliParser, reportCliFailure } from "./cli-errors.ts";
@@ -57,6 +58,12 @@ export async function runCliAsync(argv: string[], runtime = createRuntime()) {
   try {
     await program.parseAsync(argv, { from: "user" });
   } catch (cause) {
+    if (program.args[0] === "evals") {
+      reportEvalFailure(cause, runtime.writeStderr);
+
+      return;
+    }
+
     if (installationCommand && cause instanceof MonkeError) {
       addInstallGuidance(runtime, cause);
     }
@@ -73,6 +80,7 @@ function createProgram(runtime: Runtime) {
     .allowExcessArguments(false);
 
   configureCliParser(program);
+  program.addCommand(createEvalCommand("evals", runtime));
 
   program
     .command("home")

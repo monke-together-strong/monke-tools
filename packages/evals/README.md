@@ -4,7 +4,9 @@ Run skill evals from private GitHub repositories. A project can share a collecti
 
 ## Preview a change
 
-Use Git and Node.js 24.8+ or Bun 1.5+ on a Unix system. Install the package as a dev dependency, then add a script to the project's `package.json`.
+If you have Monke installed, skip the standalone install below and use `mt evals`. Replace `bun run evals` or `mts-evals` with `mt evals` in any example. `mt evals` and `mts-evals` share the same settings, cache, and run summaries.
+
+For a standalone install, use Git and Node.js 24.8+ or Bun 1.5+ on a Unix system. Install the package as a dev dependency, then add a script to the project's `package.json`.
 
 ```json
 { "scripts": { "evals": "mts-evals" } }

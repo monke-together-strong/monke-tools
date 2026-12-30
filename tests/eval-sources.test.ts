@@ -48,8 +48,8 @@ esac
     XDG_STATE_HOME: path.join(home, "state")
   };
 
-  const run = (cwd: string, ...args: string[]) => {
-    const result = spawnSync(process.execPath, [cli, ...args], {
+  const invoke = (cwd: string, args: string[]) => {
+    const result = spawnSync(process.execPath, args, {
       cwd,
       encoding: "utf-8",
       env
@@ -60,6 +60,11 @@ esac
 
     return { code: result.status, output };
   };
+
+  const run = (cwd: string, ...args: string[]) => invoke(cwd, [cli, ...args]);
+
+  const mt = (cwd: string, ...args: string[]) =>
+    invoke(cwd, [path.resolve("src/index.ts"), "evals", ...args]);
 
   function collection(name: string, target = "team/project") {
     const files = {
@@ -111,7 +116,7 @@ esac
     return dir;
   }
 
-  return { collection, env, home, root, run, shared, sibling, ssh };
+  return { collection, env, home, mt, root, run, shared, sibling, ssh };
 }
 
 function unavailable(result: { code: number | null; output: string }, expected: string) {
@@ -120,6 +125,23 @@ function unavailable(result: { code: number | null; output: string }, expected: 
 }
 
 describe("eval collections", () => {
+  it("runs the same private collection through mt evals and mts-evals", () => {
+    const { collection, mt, root, run, shared, sibling } = setup();
+    shared(collection("team"));
+    const dir = sibling();
+    const args = ["affected", "--dry-run", "--json", "--base", "HEAD"];
+    writeFileSync(path.join(dir, "controls.json"), '[{"case":1,"answer":"test","mustFail":[]}]');
+    const preview = mt(path.join(root, "skills"), ...args);
+    expect(preview.code).toBe(0);
+    expect(JSON.parse(preview.output)).toMatchObject({ cases: 1, localCollections: 1 });
+    expect(preview).toStrictEqual(run(root, ...args));
+    unavailable(mt(root, "all"), "provider command");
+    expect(mt(root, ...args, "--pinned")).toStrictEqual(run(root, ...args, "--pinned"));
+    writeFileSync(path.join(dir, "pack.yaml"), "hidden: invalid");
+    unavailable(mt(root, ...args), "invalid");
+    expect(mt(root, "all", "--base", "HEAD").code).toBe(2);
+  }, 30_000);
+
   it("offers a comparison base only for affected suites", () => {
     const { root, run } = setup();
     expect(run(root, "all", "--help").output).not.toContain("--base");

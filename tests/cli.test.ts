@@ -87,6 +87,8 @@ describe("CLI", () => {
   it.each([
     ["main", "src/index.ts", ["--help"], "Usage: mt [options] [command]"],
     ["main nested", "src/index.ts", ["help", "shell"], "Usage: mt shell [options] [command]"],
+    ["evals", "src/index.ts", ["help", "evals"], "Usage: mt evals"],
+    ["eval preview", "src/index.ts", ["evals", "affected", "--help"], "Usage: mt evals affected"],
     ["skill import", "src/index.ts", ["skills", "add", "--help"], "Usage: mt skills add"],
     ["skill update", "src/index.ts", ["skills", "update", "--help"], "Usage: mt skills update"]
   ])("succeeds for %s CLI help", (_name, script, args, usage) => {

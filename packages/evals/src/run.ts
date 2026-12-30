@@ -63,7 +63,7 @@ export async function execute(root: string, selection: Plan) {
   const apiKey = env.MONKE_EVALS_API_KEY;
 
   if (!provider || !apiKey) {
-    throw new EvalError("Approve a provider with mts-evals provider and set MONKE_EVALS_API_KEY.");
+    throw new EvalError("Approve a model with the provider command and set MONKE_EVALS_API_KEY.");
   }
 
   const available = new Set(
