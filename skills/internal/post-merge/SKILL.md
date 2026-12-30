@@ -36,7 +36,7 @@ mt prs finish --batch <id> <url> [<url> ...]
 ```
 
 When resuming, start from the listed entries and check recorded evidence before
-repeating a write. Report once for the batch, unresolved items first.
+repeating a write. Report once per batch.
 
 ## Resolve the PR
 
@@ -203,9 +203,9 @@ defect, open a root-cause fix PR with `$pr`, linking the merged PR.
 
 ## Report
 
-Report the base update, removals, skipped cleanup, contract sources, each check's
-result and evidence, any fix PR or Release PR handoff, skip reasons, and pending
-items.
+On success, give one sentence with the outcome and any verified revision.
+Otherwise, lead with what failed, was skipped, or remains pending, why, and
+the next action. Link fix or Release PRs. Omit routine cleanup and logs unless asked.
 
 When no user decision or agreed work remains, settle the current thread with
 `t3_thread_organize` (`action: "settle"`).
