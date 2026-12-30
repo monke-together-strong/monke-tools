@@ -1,6 +1,6 @@
 ---
 name: pr
-description: Create or edit a PR, push follow-up changes to an open PR, or brief a delegate for any of these tasks.
+description: Use before assigning or doing work that includes opening a PR, editing one, or pushing follow-up changes.
 ---
 
 # PR
