@@ -439,6 +439,7 @@ describe("Mainline Release selection", () => {
 
   it.each([
     { paths: ["src/index.ts"], relevant: true },
+    { paths: ["packages/evals/src/command.ts"], relevant: true },
     { paths: ["scripts/check-skill-links.ts"], relevant: true },
     { paths: ["scripts/skill-summary.ts"], relevant: true },
     { paths: ["skills/codex/example/SKILL.md"], relevant: true },

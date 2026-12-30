@@ -130,6 +130,16 @@ mt models reset council       # Restore this preset's council
 mt models preset default      # Switch back
 ```
 
+## Run skill evals
+
+Run `mt evals` from any project that uses [shared or personal eval collections](packages/evals/README.md). Monke bundles the same commands as `mts-evals`, so you don't need to install a separate CLI.
+
+```bash
+mt evals affected --dry-run           # Preview suites selected by project or eval edits
+mt evals all --dry-run --pinned       # Preview every suite at its pinned revision
+mt evals affected                     # Run selected suites with your approved model
+```
+
 ## Update
 
 Check with `mt update --check` and install with `mt update`. Updating a Local
@@ -147,4 +157,11 @@ vpr install:local
 ```
 
 Rerun the local install after CLI changes before testing from another repo.
+
+After changing a skill, preview the affected evals with `bun run evals affected --dry-run`.
+Eval commands use a [matching local eval checkout](packages/evals/README.md#edit-a-skill-and-its-eval-together) when available. Add `--pinned` to use the pinned revisions.
+Run `vpr skills:check` to check links and then run the affected evals against your
+[configured model](packages/evals/README.md#run-against-a-model). Live runs can use model quota.
+CI runs `vpr skills:check-links`, which works without collection or model access.
+
 See [repository instructions](AGENTS.md) for checks, terminology, and issue tracking.

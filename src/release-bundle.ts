@@ -53,6 +53,8 @@ const RELEASE_INPUTS = [
   "THIRD_PARTY_NOTICES.md",
   "instructions/GLOBAL.md",
   "package.json",
+  "packages/evals/src/",
+  "packages/evals/package.json",
   "scripts/install-local.sh",
   "scripts/install-release.sh",
   "scripts/release-bundle.ts",
