@@ -3,6 +3,11 @@ name: diagnosing-bugs
 description: Diagnosis loop for hard bugs, performance regressions, and one-off performance fixes. Use when the user says "diagnose" or "debug this", or reports something broken, throwing, failing, or slow.
 ---
 
+In repos with `monke.yml`, if the reported failure is the checkout's own setup
+(missing `.env` files, dependencies, generated clients, local login, or `mt`
+errors), read [monke-worktrees](../monke-worktrees/SKILL.md) before running
+anything. Application bugs and deployed failures don't need it.
+
 Follow [Matt Pocock's diagnosis workflow](../../references/imported/diagnosing-bugs/MAIN.md).
 
 For performance regressions and one-off performance fixes, also follow
