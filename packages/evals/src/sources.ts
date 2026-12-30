@@ -115,7 +115,7 @@ export function secureDir(dir: string) {
   for (;;) {
     const dotGit = path.join(current, ".git");
 
-    // Repositories have a HEAD and linked worktrees use a .git file. Tools can leave other .git directories.
+    // Tools can leave non-repository .git directories without HEAD. Linked worktrees use a .git file.
     if (
       statSync(dotGit, { throwIfNoEntry: false })?.isFile() ||
       existsSync(path.join(dotGit, "HEAD"))

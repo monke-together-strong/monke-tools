@@ -4,6 +4,6 @@ packages:
     type: patch
 ---
 
-## Allow eval storage below a stray `.git` directory
+## Ignore non-repository `.git` directories for eval storage
 
-`mts-evals` no longer refuses its storage when a parent directory contains a `.git` directory that is not a repository, such as the one GitKraken leaves in the home directory.
+`mts-evals` no longer refuses eval storage when an ancestor directory contains a non-repository `.git` directory, such as the one GitKraken leaves in the home directory.
