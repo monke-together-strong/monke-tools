@@ -1,4 +1,4 @@
 version: 1
 collections:
   - repo: monke-together-strong/monke-tools-evals
-    rev: f99790b9d11bd53682997aa783b5af8a700036c4
+    rev: bfea75308fa3e50c0ec2b6272e1d8b08f2291c8a
