@@ -17,7 +17,7 @@ Review every assigned member, including children, successful attempts and silent
 
 For each automated attempt, record the workflow, time, stable work item and input revision when available, outcome, blocker or workaround, and evidence key. Use opaque identifiers or hashes for sensitive inputs. Group identical rows with all member keys. Record clean attempts too, so the parent can compare attempts split across batches.
 
-For each unit with owner messages, name the outcome the owner delegated, if any, and classify every in-window owner message as an owner decision or a rescue using the hands-off review.
+For each unit with owner messages, list each task the owner delegated. One conversation can hold several, or none. Use the hands-off review to find the owner decisions and rescues among its in-window owner messages.
 
 **Done when** every member has been read through its last in-window activity or has an explicit gap, and every owner message is classified. A successful receipt alone cannot establish a clean run.
 
@@ -56,9 +56,9 @@ Keep each field to one sentence and each quote under 15 words, using 0-based den
 ```markdown
 ### <remaining cause, as one sentence>
 
-Category: <retro category>
+Category: <retro category, or rescue kind when none fits>
 Severity: <high|medium|low>
-Fix target: <editable source path, skill, or tool> (<repo|global>)
+Fix target: <editable source path, skill, or tool> (<repo|assistant|global>)
 Evidence: <thread link> @<position>: "<short quote establishing the incident and intended behavior>"; at most three.
 Since then: <incident outcome, later repairs or decisions, and their evidence>.
 Remaining: <missing|unwired|partial>: <uncovered case, effective source and version, check time, and verification limit>.
@@ -71,6 +71,6 @@ After the findings, add:
 - **Other exclusions**: one line per cause, with the reason (`superseded`, behavior matched the request, accepted condition, or existing guidance below the recurrence threshold) and evidence. These are not fixed causes.
 - **Unverified**: one line per cause with the missing proof and what would settle it.
 - **Out of scope**: product bugs, one line each with a thread link or run key.
-- **Rescues**: per unit with owner messages, the delegated outcome or `none`, and whether it finished. For a unit with rescues, add the original request and the owner decisions, which the hands-off test needs. Then one line per rescue with its kind, thread link or run key, position, the owner's words, the original run or repair thread it belongs to, where the agent could have continued, the fix that applies, the finding or exclusion above that covers its cause, and any eval that already covers it. State zero rescues explicitly.
+- **Rescues**: one row per delegated task, including tasks with none: the original request, whether the outcome was verified, unfinished or unknown, its owner decisions, and any required approval the owner gave repeatedly. Under it, one line per rescue with its kind, thread link or run key, position, the owner's words, the linked original run or repair thread, where the agent could have continued, the fix, the finding or exclusion above that covers its cause, and any eval that already covers it.
 - **Attempts**: the automation records from step 1, including evidence for recoveries.
 - **Coverage**: each unit and its member keys as `deep` (friction or rescues traced), `skimmed` (activity reviewed, neither found), or `skipped (<reason>)`. Identify partial gaps by member key and interval.

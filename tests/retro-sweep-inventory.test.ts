@@ -110,7 +110,7 @@ describe("retro-sweep Hermes inventory", () => {
     ).toStrictEqual(["late", "miss", "ok"]);
   });
 
-  it("lists proposals still waiting for the owner, however old, without their text", () => {
+  it("lists proposals still waiting for the owner, however old, without their text or a broken file hiding them", () => {
     using home = createTempDirSync({ prefix: "retro-pending" });
     const memory = path.join(home.path, "pending/memory");
     mkdirSync(memory, { recursive: true });
@@ -132,7 +132,9 @@ describe("retro-sweep Hermes inventory", () => {
       );
     }
 
+    writeFileSync(path.join(memory, "broken.json"), "{");
     const { stores } = inventory(home.path);
+    expect(stores.find((row) => row.store.endsWith("/broken.json"))?.error).toMatch(/\S/u);
     expect(stores.find((row) => row.store.endsWith("/pending"))?.records).toStrictEqual([
       { created_at: 1_784_649_600, id: "july", origin: "background_review", subsystem: "memory" }
     ]);

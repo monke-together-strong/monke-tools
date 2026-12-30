@@ -39,11 +39,18 @@ function stagedProposals(store: string, before: number) {
   using db = new Database(":memory:");
   const query = db.query(proposals);
 
-  return [...new Bun.Glob("*/*.json").scanSync(store)]
-    .toSorted()
-    .flatMap((file) =>
-      query.all({ $end: before, $text: readFileSync(path.join(store, file), "utf-8") })
-    );
+  return [...new Bun.Glob("*/*.json").scanSync(store)].toSorted().flatMap((file) => {
+    const proposal = path.join(store, file);
+
+    try {
+      return query.all({ $end: before, $text: readFileSync(proposal, "utf-8") });
+    } catch (cause) {
+      process.stdout.write(`${JSON.stringify({ error: String(cause), store: proposal })}\n`);
+      process.exitCode = 1;
+
+      return [];
+    }
+  });
 }
 
 const [from, to, ...homes] = Bun.argv.slice(2);

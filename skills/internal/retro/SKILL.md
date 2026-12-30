@@ -1,6 +1,6 @@
 ---
 name: retro
-description: Review a coding session and propose environment improvements that are still needed.
+description: Review a session and propose environment improvements that are still needed.
 disable-model-invocation: true
 ---
 
