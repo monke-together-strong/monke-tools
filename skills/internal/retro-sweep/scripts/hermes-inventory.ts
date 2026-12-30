@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 
 import { Database } from "bun:sqlite";
-import { statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 
 // A run may have no prompt, or only tool activity between two sweeps.
@@ -27,6 +27,24 @@ const executions = `
      OR (julianday(started_at) >= lo AND julianday(started_at) < hi)
      OR (julianday(finished_at) >= lo AND julianday(finished_at) < hi)
   ORDER BY job_id, julianday(claimed_at), id`;
+
+// Hermes holds these until the owner answers, so age does not make one irrelevant.
+// Keep the proposed text on the host, as with transcripts.
+const proposals = `
+  SELECT json_extract($text, '$.id') AS id, json_extract($text, '$.subsystem') AS subsystem,
+         json_extract($text, '$.origin') AS origin, json_extract($text, '$.created_at') AS created_at
+  WHERE json_extract($text, '$.created_at') < $end`;
+
+function stagedProposals(store: string, before: number) {
+  using db = new Database(":memory:");
+  const query = db.query(proposals);
+
+  return [...new Bun.Glob("*/*.json").scanSync(store)]
+    .toSorted()
+    .flatMap((file) =>
+      query.all({ $end: before, $text: readFileSync(path.join(store, file), "utf-8") })
+    );
+}
 
 const [from, to, ...homes] = Bun.argv.slice(2);
 const start = Date.parse(from ?? "") / 1000;
@@ -60,6 +78,24 @@ for (const home of homes) {
       seen.add(key);
     } catch (cause) {
       process.stdout.write(`${JSON.stringify({ error: String(cause), store })}\n`);
+      process.exitCode = 1;
+    }
+  }
+
+  const pending = path.resolve(home, "pending");
+
+  if (existsSync(pending)) {
+    try {
+      const stat = statSync(pending, { bigint: true });
+      const key = `${stat.dev}:${stat.ino}`;
+
+      if (!seen.has(key)) {
+        const records = stagedProposals(pending, end);
+        process.stdout.write(`${JSON.stringify({ records, store: pending })}\n`);
+        seen.add(key);
+      }
+    } catch (cause) {
+      process.stdout.write(`${JSON.stringify({ error: String(cause), store: pending })}\n`);
       process.exitCode = 1;
     }
   }
