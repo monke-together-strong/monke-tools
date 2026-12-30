@@ -1,4 +1,4 @@
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 
 import { errorMessage, MonkeError, ThrownValueSchema } from "./errors.ts";
@@ -82,6 +82,7 @@ export function preflightWorktreeRemoval(
   authorizePreservedWork?: () => boolean
 ) {
   const worktree = validateRegisteredWorktreeForRemoval(runtime, sourceRoot, targetPath);
+  assertNoNestedLinkedWorktree(worktree.path);
 
   if (options.force) {
     return { forceGitRemoval: true, worktree };
@@ -107,6 +108,41 @@ export function preflightWorktreeRemoval(
   }
 
   return { forceGitRemoval, worktree };
+}
+
+/**
+ * Git status hides worktrees in ignored directories, and removal deletes them with their edits.
+ * Even explicit force covers only the target's own work.
+ */
+function assertNoNestedLinkedWorktree(worktreePath: string) {
+  // A worktree that disappeared after validation has nothing left to protect.
+  if (!existsSync(worktreePath)) {
+    return;
+  }
+
+  const gitFiles = new Bun.Glob("**/.git").scanSync({ cwd: worktreePath, dot: true });
+
+  for (const gitFile of gitFiles) {
+    const nestedPath = path.join(worktreePath, path.dirname(gitFile));
+
+    if (!samePath(nestedPath, worktreePath) && isLinkedWorktree(nestedPath)) {
+      throw new MonkeError(
+        `Cannot remove ${worktreePath}: it contains the worktree ${nestedPath}. Remove that worktree or move it with git worktree move first.`
+      );
+    }
+  }
+}
+
+/** A submodule also has a `.git` file, but only a linked worktree's Git directory has `commondir`. */
+function isLinkedWorktree(checkoutPath: string) {
+  const gitDirectory = /^gitdir: (?<target>.+)$/mu.exec(
+    readFileSync(path.join(checkoutPath, ".git"), "utf-8")
+  )?.groups?.target;
+
+  return (
+    gitDirectory !== undefined &&
+    existsSync(path.join(path.resolve(checkoutPath, gitDirectory), "commondir"))
+  );
 }
 
 /** Validate one registered linked worktree before inspection or removal. */
