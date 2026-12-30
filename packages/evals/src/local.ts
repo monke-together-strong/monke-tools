@@ -42,23 +42,25 @@ function localFiles(root: string, rev: string) {
   const baseline = blobs(root, rev);
   const allowed = new Set(git(root, "ls-files", "-co", "--exclude-standard", "-z").split("\0"));
   const changed = new Set<string>();
+  const unsafeFile = "A local eval file is missing or unsafe. Check the checkout or use --pinned.";
+
+  function checkoutFile(name: string) {
+    const file = path.join(root, name);
+
+    if (!allowed.has(name) || !lstatSync(file).isFile() || realpathSync(file) !== file) {
+      throw new EvalError(unsafeFile);
+    }
+
+    return file;
+  }
 
   // Compare the bytes we actually load. A worktree diff can invoke Git clean filters.
   function read(name: string) {
-    const file = path.join(root, name);
-
-    if (
-      !allowed.has(name) ||
-      !lstatSync(file).isFile() ||
-      realpathSync(file) !== file ||
-      isSensitivePath(name)
-    ) {
-      throw new EvalError(
-        "A local eval file is missing or unsafe. Check the checkout or use --pinned."
-      );
+    if (isSensitivePath(name)) {
+      throw new EvalError(unsafeFile);
     }
 
-    const bytes = readFileSync(file);
+    const bytes = readFileSync(checkoutFile(name));
     const oid = createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
 
     if (oid !== baseline.get(name)) {
@@ -69,13 +71,14 @@ function localFiles(root: string, rev: string) {
   }
 
   function clean() {
-    return (
-      [...baseline.keys()].every((name) => {
-        read(name);
+    if ([...allowed].some((name) => name !== "" && !baseline.has(name))) {
+      return false;
+    }
 
-        return !changed.size;
-      }) && [...allowed].every((name) => !name || baseline.has(name))
-    );
+    const files = [...baseline.keys()].map(checkoutFile);
+    const hashes = git(root, "hash-object", "--no-filters", "--", ...files).trimEnd();
+
+    return hashes === [...baseline.values()].join("\n");
   }
 
   return { changed, clean, read };

@@ -219,8 +219,11 @@ describe("eval collections", () => {
   it("uses newer pins for clean stale clones and refuses to hide conflicting local edits", () => {
     const { collection, home, root, run, shared, sibling } = setup();
     collection("team");
-    const dir = sibling();
     const upstream = path.join(home, "team");
+    writeFileSync(path.join(upstream, ".env.example"), "MODEL=example");
+    git(upstream, ["add", ".env.example"]);
+    git(upstream, ["commit", "-m", "Document the environment"]);
+    const dir = sibling();
     const manifest = path.join(upstream, "pack.yaml");
     writeFileSync(manifest, readFileSync(manifest, "utf-8").replace('"runs":2', '"runs":3'));
     git(upstream, ["commit", "-am", "Increase repetitions"]);
@@ -229,6 +232,9 @@ describe("eval collections", () => {
     const pinned = preview("--pinned");
     expect(JSON.parse(pinned.output)).toMatchObject({ repetitions: 3 });
     expect(preview()).toStrictEqual(pinned);
+    writeFileSync(path.join(dir, ".env.example"), "MODEL=edited");
+    unavailable(preview(), "--pinned");
+    git(dir, ["restore", ".env.example"]);
     writeFileSync(path.join(dir, "controls.json"), "[]");
     unavailable(preview(), "--pinned");
     expect(preview("--pinned")).toStrictEqual(pinned);
@@ -248,6 +254,11 @@ describe("eval collections", () => {
     );
     const preview = () => run(root, "affected", "--dry-run", "--json");
     expect(JSON.parse(preview().output)).toMatchObject({ localCollections: 1, suites: 1 });
+    const updated = readFileSync(manifest, "utf-8");
+    writeFileSync(path.join(dir, ".env.example"), readFileSync(original));
+    writeFileSync(manifest, updated.replace("new.json", ".env.example"));
+    unavailable(preview(), "unsafe");
+    writeFileSync(manifest, updated);
     writeFileSync(path.join(dir, ".gitignore"), "new.json");
     unavailable(preview(), "unsafe");
     unlinkSync(path.join(dir, ".gitignore"));
