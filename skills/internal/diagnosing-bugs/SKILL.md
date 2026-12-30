@@ -3,6 +3,8 @@ name: diagnosing-bugs
 description: Diagnosis loop for hard bugs, performance regressions, and one-off performance fixes. Use when the user says "diagnose" or "debug this", or reports something broken, throwing, failing, or slow.
 ---
 
+For checkout setup failures, first follow [monke-worktrees](../monke-worktrees/SKILL.md).
+
 Follow [Matt Pocock's diagnosis workflow](../../references/imported/diagnosing-bugs/MAIN.md).
 
 For performance regressions and one-off performance fixes, also follow
