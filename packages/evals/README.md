@@ -41,9 +41,9 @@ bun run evals affected --dry-run --pinned
 
 The first preview includes the new case before you commit it. The second preview uses the pinned commit. If you edit only the case file, the first preview selects its suite and `--pinned` selects nothing. Remove `--dry-run` to run the selected suites. Use `all --pinned` to run every suite at its pinned commit.
 
-The runner looks beside the project's original clone for a sibling clone whose directory name and GitHub `origin` match a registered collection. A local checkout must contain the pinned commit in its history. Newer commits still count as local changes after a push. A clean checkout behind the pin uses the pin.
+The runner looks beside the project's source checkout, the original working copy, for a clone whose directory name and GitHub `origin` match a registered collection. A local checkout must contain the pinned commit in its history. Newer commits still count as local changes after a push. A clean checkout behind the pin uses the pin.
 
-Each run reports how many local collections it used or skipped. Review local changes before running against a model. A local `pack.yaml` can change which project files the provider sees.
+When the runner uses a local checkout or skips one for lack of a branch match, it reports the count. Review local changes before running against a model. A local `pack.yaml` can change which project files the provider sees.
 
 `affected` compares local case and control files with the pin and selects every suite that uses a changed file. Editing `pack.yaml` selects the whole collection. `--base` affects only project files.
 
@@ -57,7 +57,7 @@ git -C team-evals worktree add -b feature/greet ../greet-evals <pinned-sha>
 
 Run the usual eval command from the project worktree. Git records where the eval worktree lives, so the two paths can be unrelated. The runner only reads existing checkouts. Removing the project worktree leaves the eval worktree intact.
 
-An unmatched linked worktree or a detached project uses the pin. From the original project clone, an exact branch match wins. Otherwise, the original eval clone pairs when either clone is on its default branch. Set `MTS_EVALS_PINNED=1` to bypass local discovery in scripts.
+An unmatched linked worktree or a detached project uses the pin. From the project's source checkout, an exact branch match wins. Otherwise, the runner uses the eval source checkout when both source checkouts are on branches and either is on its default branch. Set `MTS_EVALS_PINNED=1` to bypass local discovery in scripts.
 
 ## Add personal checks
 

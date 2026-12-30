@@ -6,7 +6,7 @@ import { env } from "node:process";
 
 import type { plan } from "./collections.ts";
 import { runSuite } from "./responses.ts";
-import { EvalError, git, secureDir } from "./sources.ts";
+import { EvalError, git, isSensitivePath, secureDir } from "./sources.ts";
 
 type Plan = ReturnType<typeof plan>;
 
@@ -38,7 +38,7 @@ function prepare(root: string, available: Set<string>, suite: Plan["suites"][num
       !stat?.isFile() ||
       realpathSync(file) !== file ||
       (!available.has(name) && !guide) ||
-      /(?:^|\/)(?:\.git(?:\/|$)|\.env(?:\.|$))|\.(?:key|pem)$/iu.test(name)
+      isSensitivePath(name)
     ) {
       throw new EvalError("An eval input is missing or unsafe.");
     }

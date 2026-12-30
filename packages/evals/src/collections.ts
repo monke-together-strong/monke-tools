@@ -151,7 +151,7 @@ export function addPersonal(root: string, repo: string, rev: string) {
 
   project.update((personal) => {
     const collections = [...personal.collections.filter((s) => s.repo !== ref.repo), ref];
-    loadCollections({ ...project, personal }, collections);
+    loadCollections({ ...project, personal }, collections, true);
 
     return { ...personal, collections };
   });
@@ -191,7 +191,7 @@ export function resolveCollections(root: string, pinned = false) {
     : [];
 }
 
-function loadCollections(project: Project, personal: Source[], pinned = true) {
+function loadCollections(project: Project, personal: Source[], pinned: boolean) {
   const refs = [...project.team, ...personal];
   const packs = refs.map((ref) => collection(project, ref, pinned));
   const names = packs.flatMap((p) => p.suites.map((s) => s.name));

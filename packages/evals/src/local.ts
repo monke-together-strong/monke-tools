@@ -2,8 +2,10 @@ import { createHash } from "node:crypto";
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 
-import { EvalError, git, location } from "./sources.ts";
+import { EvalError, git, githubCheckout, isSensitivePath } from "./sources.ts";
 import type { Source } from "./sources.ts";
+
+const blobEntry = /^100(?:644|755) blob (?<oid>[a-f0-9]{40})$/u;
 
 function directory(dir: string) {
   const stat = lstatSync(dir);
@@ -26,7 +28,7 @@ function blobs(root: string, rev: string) {
 
   for (const entry of git(root, "ls-tree", "-rz", rev).split("\0")) {
     const [metadata, ...name] = entry.split("\t");
-    const oid = metadata?.match(/^100(?:644|755) blob (?<oid>[a-f0-9]{40})$/u)?.groups?.oid;
+    const oid = metadata?.match(blobEntry)?.groups?.oid;
 
     if (oid) {
       files.set(name.join("\t"), oid);
@@ -49,7 +51,7 @@ function localFiles(root: string, rev: string) {
       !allowed.has(name) ||
       !lstatSync(file).isFile() ||
       realpathSync(file) !== file ||
-      /(?:^|\/)(?:\.git(?:\/|$)|\.env(?:\.|$))|\.(?:key|pem)$/iu.test(name)
+      isSensitivePath(name)
     ) {
       throw new EvalError(
         "A local eval file is missing or unsafe. Check the checkout or use --pinned."
@@ -99,13 +101,17 @@ function worktrees(dir: string) {
     });
 }
 
+function originHead(dir: string) {
+  return git(dir, "for-each-ref", "--format=%(symref)", "refs/remotes/origin/HEAD").trim();
+}
+
 function onDefault(dir: string, branch: string) {
-  const remote = git(dir, "for-each-ref", "--format=%(symref)", "refs/remotes/origin/HEAD").trim();
+  const remote = originHead(dir);
 
   return remote ? remote === `refs/remotes/origin/${branch}` : ["main", "master"].includes(branch);
 }
 
-function pair(root: string, source: string, dir: string) {
+function pair(root: string, projectSource: string, dir: string) {
   const branch = git(root, "branch", "--show-current").trimEnd();
 
   if (!branch) {
@@ -123,14 +129,14 @@ function pair(root: string, source: string, dir: string) {
     return matches[0];
   }
 
-  const [original] = trees;
+  const [evalSource] = trees;
 
   if (
-    source === root &&
-    original?.branch &&
-    (onDefault(root, branch) || onDefault(dir, original.branch))
+    projectSource === root &&
+    evalSource?.branch &&
+    (onDefault(root, branch) || onDefault(dir, evalSource.branch))
   ) {
-    return original;
+    return evalSource;
   }
 
   return undefined;
@@ -158,12 +164,7 @@ function revision(root: string, rev: string) {
     return localFiles(root, rev);
   }
 
-  const upstream = git(
-    root,
-    "for-each-ref",
-    "--format=%(symref)",
-    "refs/remotes/origin/HEAD"
-  ).trim();
+  const upstream = originHead(root);
 
   const outdated = known
     ? contains(root, head, rev) ||
@@ -181,13 +182,13 @@ function revision(root: string, rev: string) {
 }
 
 export function localCollection(root: string, ref: Source) {
-  const source = worktrees(root)[0]?.root;
+  const projectSource = worktrees(root)[0]?.root;
 
-  if (!source) {
+  if (!projectSource) {
     return;
   }
 
-  const dir = path.join(path.dirname(source), path.basename(ref.repo));
+  const dir = path.join(path.dirname(projectSource), path.basename(ref.repo));
 
   if (!lstatSync(dir, { throwIfNoEntry: false })) {
     return;
@@ -204,7 +205,7 @@ export function localCollection(root: string, ref: Source) {
 
   directory(dotGit);
 
-  const clone = location(dir);
+  const clone = githubCheckout(dir);
 
   if (clone?.target !== ref.repo) {
     return;
@@ -212,13 +213,13 @@ export function localCollection(root: string, ref: Source) {
 
   if (
     clone.common !== dotGit ||
-    dir === source ||
+    dir === projectSource ||
     git(dir, "rev-parse", "--show-toplevel").trimEnd() !== dir
   ) {
     throw new EvalError("Invalid local eval checkout. Check the clone or use --pinned.");
   }
 
-  const selected = pair(root, source, dir);
+  const selected = pair(root, projectSource, dir);
 
   if (!selected) {
     return "skipped";
@@ -228,7 +229,7 @@ export function localCollection(root: string, ref: Source) {
 
   directory(checkout);
 
-  const identity = location(checkout);
+  const identity = githubCheckout(checkout);
 
   if (
     identity?.target !== ref.repo ||

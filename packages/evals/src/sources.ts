@@ -128,7 +128,11 @@ export function secureDir(dir: string) {
   return dir;
 }
 
-export function location(root: string) {
+export function isSensitivePath(name: string) {
+  return /(?:^|\/)(?:\.git(?:\/|$)|\.env(?:\.|$))|\.(?:key|pem)$/iu.test(name);
+}
+
+export function githubCheckout(root: string) {
   if (!git(root, "remote").split("\n").includes("origin")) {
     return;
   }
@@ -250,7 +254,7 @@ function teamCollections(file: string) {
 
 export function loadProject(root: string) {
   const file = path.join(root, "evals.yaml");
-  const context = location(root);
+  const context = githubCheckout(root);
 
   if (!context) {
     if (existsSync(file)) {
