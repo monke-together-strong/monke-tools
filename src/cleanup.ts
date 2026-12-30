@@ -636,7 +636,7 @@ function executeSession(
         }
 
         revalidateSessionMember(runtime, readOnly, home, state, repo, member);
-        assertNoOverlappingCheckouts(readOnly, sources, repo.worktreePath);
+        assertNoOverlappingCheckouts(readOnly, sources, [repo.worktreePath]);
       }
     }
   );

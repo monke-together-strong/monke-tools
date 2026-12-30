@@ -18,6 +18,14 @@ export function worktreePathsOverlap(left: string, right: string) {
   return containsPath(left, right) || containsPath(right, left);
 }
 
+/** Like {@link worktreePathsOverlap}, but a symlink in either path cannot hide the overlap. */
+export function physicalPathsOverlap(left: string, right: string) {
+  return (
+    worktreePathsOverlap(left, right) ||
+    worktreePathsOverlap(resolvePhysicalPath(left), resolvePhysicalPath(right))
+  );
+}
+
 /**
  * Resolve symlinks in `target`, or in its nearest existing ancestor when `target` does not exist.
  * Return the normalized path if resolution fails.

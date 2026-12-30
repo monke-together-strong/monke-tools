@@ -28,6 +28,7 @@ import { sha256 } from "./sha256.ts";
 import type { ExecOptions, ExecResult, ReleaseDistribution, Runtime } from "./types.ts";
 
 const GLOBAL_LOCK_TIMEOUT_MS = 5000;
+const PATIENT_LOCK_TIMEOUT_MS = 10 * 60_000;
 const ASYNC_TERMINATION_GRACE_MS = 250;
 const LOCK_RETRY_INTERVAL_MS = 50;
 const RELEASE_CATALOG_PAGE_SIZE = 100;
@@ -60,6 +61,7 @@ const LockPidSchema = z.number().int().positive();
 
 const LockMetadataSchema = z.object({
   acquiredAt: z.unknown().optional(),
+  materializing: z.boolean().optional(),
   pid: z.unknown().optional(),
   processGroup: z.boolean().optional(),
   protectedGroup: LockPidSchema.optional(),
@@ -748,7 +750,7 @@ export interface OperationLock {
   path: string;
 }
 
-type LockRelease = (() => void) & {
+export type LockRelease = (() => void) & {
   ownership: OperationLock;
   protectProcessGroup: (pid: number) => void;
 };
@@ -764,8 +766,30 @@ export async function withInstallationLockAsync<T>(home: string, callback: () =>
   return await withLockPathAsync(path.join(home, "locks", "installation.lock"), callback);
 }
 
-function acquireLockPathAsync(lockPath: string) {
-  const deadline = prepareLockAcquisition(lockPath);
+/** `brief` gives up after 5 seconds; `patient` says what it waits for and gives up after 10 minutes. */
+export type LockWait = "brief" | "patient";
+
+/** Caller releases in finally. */
+export async function acquireGlobalLock(runtime: Runtime, home: string, wait: LockWait) {
+  const lockPath = path.join(home, "lock");
+
+  if (wait === "brief") {
+    return await acquireLockPathAsync(lockPath);
+  }
+
+  const notice = setTimeout(() => {
+    runtime.writeStderr(`Waiting for another mt command to release ${lockPath}\n`);
+  }, GLOBAL_LOCK_TIMEOUT_MS);
+
+  try {
+    return await acquireLockPathAsync(lockPath, PATIENT_LOCK_TIMEOUT_MS);
+  } finally {
+    clearTimeout(notice);
+  }
+}
+
+function acquireLockPathAsync(lockPath: string, timeoutMs = GLOBAL_LOCK_TIMEOUT_MS) {
+  const deadline = prepareLockAcquisition(lockPath, timeoutMs);
 
   return new Promise<LockRelease>((resolve, reject) => {
     const poll = () => {
@@ -792,18 +816,12 @@ function acquireLockPathAsync(lockPath: string) {
  * Fail immediately when a checkout is running or mutating its resources. Caller releases in
  * finally.
  */
-export function acquireCheckoutResourceLock(home: string, checkoutPath: string) {
-  const lockPath = path.join(
-    home,
-    "locks",
-    `${hashKey(`checkout-resources\u0000${path.normalize(checkoutPath)}`)}.lock`
-  );
-
-  mkdirSync(path.dirname(lockPath), { recursive: true });
-  const attempt = tryAcquireLockPath(lockPath);
-
-  const release =
-    attempt.release ?? (!attempt.wait ? tryAcquireLockPath(lockPath).release : undefined);
+export function acquireCheckoutResourceLock(
+  home: string,
+  checkoutPath: string,
+  options: { materializing?: true } = {}
+) {
+  const release = tryAcquireCheckoutResourceLock(home, checkoutPath, options);
 
   if (!release) {
     throw new MonkeError(
@@ -812,6 +830,39 @@ export function acquireCheckoutResourceLock(home: string, checkoutPath: string) 
   }
 
   return release;
+}
+
+/** Return undefined when a checkout is running or mutating its resources. */
+export function tryAcquireCheckoutResourceLock(
+  home: string,
+  checkoutPath: string,
+  options: { materializing?: true } = {}
+) {
+  const lockPath = checkoutResourceLockPath(home, checkoutPath);
+  mkdirSync(path.dirname(lockPath), { recursive: true });
+  const attempt = tryAcquireLockPath(lockPath, options);
+
+  return (
+    attempt.release ?? (!attempt.wait ? tryAcquireLockPath(lockPath, options).release : undefined)
+  );
+}
+
+/**
+ * Whether a running Session materialization holds this checkout, so its HEAD and files can be
+ * temporary. `mt resources exec` holds the same lock but leaves them to the user.
+ */
+export function isCheckoutMaterializing(home: string, checkoutPath: string) {
+  const lockPath = checkoutResourceLockPath(home, checkoutPath);
+
+  return inspectLock(lockPath) === "held" && readLockMetadata(lockPath)?.materializing === true;
+}
+
+function checkoutResourceLockPath(home: string, checkoutPath: string) {
+  return path.join(
+    home,
+    "locks",
+    `${hashKey(`checkout-resources\u0000${path.normalize(checkoutPath)}`)}.lock`
+  );
 }
 
 export async function withScopedLockAsync<T>(
@@ -874,13 +925,13 @@ function tryAcquireLockBeforeDeadline(lockPath: string, deadline: number) {
   return attempt;
 }
 
-function prepareLockAcquisition(lockPath: string) {
+function prepareLockAcquisition(lockPath: string, timeoutMs = GLOBAL_LOCK_TIMEOUT_MS) {
   mkdirSync(path.dirname(lockPath), { recursive: true });
 
-  return Date.now() + GLOBAL_LOCK_TIMEOUT_MS;
+  return Date.now() + timeoutMs;
 }
 
-function tryAcquireLockPath(lockPath: string) {
+function tryAcquireLockPath(lockPath: string, details: { materializing?: true } = {}) {
   if (existsSync(reclaimPathFor(lockPath))) {
     return { wait: true };
   }
@@ -889,6 +940,7 @@ function tryAcquireLockPath(lockPath: string) {
   let protectedGroup: number | undefined;
 
   let contents = JSON.stringify({
+    ...details,
     acquiredAt: Date.now(),
     pid: process.pid
   });
@@ -1030,6 +1082,14 @@ function readLineFromStdin() {
 }
 
 function tryEvictStaleLock(lockPath: string) {
+  // A waiter killed while it holds the claim blocks every later command, so a waiter polling a
+  // live lock must not claim it.
+  const condition = inspectLock(lockPath);
+
+  if (condition !== "stale") {
+    return condition === "missing";
+  }
+
   const reclaimPath = reclaimPathFor(lockPath);
 
   try {
@@ -1054,43 +1114,11 @@ function reclaimPathFor(lockPath: string) {
 }
 
 function evictStaleLockUnderClaim(lockPath: string) {
-  const staleSince = Date.now() - STALE_LOCK_AGE_MS;
+  // Another command may have evicted the stale lock and taken a new one before this claim.
+  const condition = inspectLock(lockPath);
 
-  let fileTimestamp: number;
-
-  try {
-    fileTimestamp = statSync(lockPath).mtimeMs;
-  } catch {
-    return true;
-  }
-
-  let isStale = fileTimestamp <= staleSince;
-
-  try {
-    const parsed = LockMetadataSchema.safeParse(JSON.parse(readFileSync(lockPath, "utf-8")));
-
-    if (parsed.success) {
-      const metadata = parsed.data;
-      const acquiredAt = LockTimestampSchema.safeParse(metadata.acquiredAt);
-      const pid = LockPidSchema.safeParse(metadata.pid);
-
-      if (acquiredAt.success) {
-        isStale = acquiredAt.data <= staleSince;
-      }
-
-      if (pid.success) {
-        isStale =
-          !isProcessRunning(metadata.processGroup === true ? -pid.data : pid.data) &&
-          !(metadata.protectedPids ?? []).some(isProcessRunning) &&
-          !(metadata.protectedGroup !== undefined && isProcessRunning(-metadata.protectedGroup));
-      }
-    }
-  } catch {
-    // Fall back to the lock file timestamp when metadata is unreadable.
-  }
-
-  if (!isStale) {
-    return false;
+  if (condition !== "stale") {
+    return condition === "missing";
   }
 
   try {
@@ -1100,6 +1128,49 @@ function evictStaleLockUnderClaim(lockPath: string) {
   }
 
   return true;
+}
+
+function inspectLock(lockPath: string): "held" | "missing" | "stale" {
+  const staleSince = Date.now() - STALE_LOCK_AGE_MS;
+
+  let fileTimestamp: number;
+
+  try {
+    fileTimestamp = statSync(lockPath).mtimeMs;
+  } catch {
+    return "missing";
+  }
+
+  let isStale = fileTimestamp <= staleSince;
+
+  // Fall back to the lock file timestamp when metadata is unreadable.
+  const metadata = readLockMetadata(lockPath);
+
+  if (metadata) {
+    const acquiredAt = LockTimestampSchema.safeParse(metadata.acquiredAt);
+    const pid = LockPidSchema.safeParse(metadata.pid);
+
+    if (acquiredAt.success) {
+      isStale = acquiredAt.data <= staleSince;
+    }
+
+    if (pid.success) {
+      isStale =
+        !isProcessRunning(metadata.processGroup === true ? -pid.data : pid.data) &&
+        !(metadata.protectedPids ?? []).some(isProcessRunning) &&
+        !(metadata.protectedGroup !== undefined && isProcessRunning(-metadata.protectedGroup));
+    }
+  }
+
+  return isStale ? "stale" : "held";
+}
+
+function readLockMetadata(lockPath: string) {
+  try {
+    return LockMetadataSchema.safeParse(JSON.parse(readFileSync(lockPath, "utf-8"))).data;
+  } catch {
+    return undefined;
+  }
 }
 
 export function isProcessRunning(pid: number) {

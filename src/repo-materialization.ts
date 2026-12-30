@@ -9,8 +9,8 @@ import {
 } from "./env.ts";
 import { errorMessage, MonkeError, ThrownValueSchema } from "./errors.ts";
 import { createLogger } from "./logger.ts";
+import type { MaterializationLock } from "./materialization-lock.ts";
 import { resolveResourceCommands, resolveResourceValues } from "./resources.ts";
-import { acquireCheckoutResourceLock } from "./runtime.ts";
 import {
   allocateLocalPorts,
   getOrCreateReservation,
@@ -22,6 +22,7 @@ import type { AssignedPort, RepoConfig, Runtime, SessionRepoState } from "./type
 interface MaterializeRepoOptions {
   dependencyState: (sourceRoot: string) => SessionRepoState;
   existingState: SessionRepoState;
+  lock: MaterializationLock;
   persistRepoState: (repoState: SessionRepoState) => void;
   repoConfig: RepoConfig;
   retryCommand: string;
@@ -50,17 +51,8 @@ interface RepoMaterializationCheckpoint {
   cleanupObligated: boolean;
 }
 
+/** The caller holds the global lock and this checkout's resource lock. */
 export async function materializeRepo(options: MaterializeRepoOptions) {
-  const unlock = acquireCheckoutResourceLock(options.store.home, options.worktreePath);
-
-  try {
-    return await materializeRepoLocked(options);
-  } finally {
-    unlock();
-  }
-}
-
-async function materializeRepoLocked(options: MaterializeRepoOptions) {
   const context = beginRepoMaterialization(options);
   const commandsBeforeAssignments = await resolveCommandsBeforeAssignments(context);
   const assignments = resolveRepoAssignments(context);
@@ -175,7 +167,9 @@ async function runRepoMaterializationCommands(
     ...repoConfig.resourceCommandsInOrder.flatMap((command) => command.outputs)
   ];
 
-  if (repoConfig.bootstrapCommand) {
+  const { bootstrapCommand } = repoConfig;
+
+  if (bootstrapCommand) {
     syncRootEnvFileWithRemovals(worktreePath, rootEnvAssignmentsBeforeCommands, [
       ...resolvedResourceValues.removedEnvNames,
       ...existingResourceCommandEnvNames
@@ -183,12 +177,15 @@ async function runRepoMaterializationCommands(
     establishReplacementCleanupAuthority(context, assignments.localAssignedPorts);
     delete context.resources.releasedLegacyCleanup;
     context.resourceStore.save(context.resources);
-    await runBootstrapCommand(
-      context,
-      repoConfig.bootstrapCommand,
-      assignments.externalPathAssignments,
-      existingResourceCommandEnvNames
-    );
+    // Ports, resource values, and Cleanup obligations are on disk, so other commands can run now.
+    await context.lock.releaseDuring(async () => {
+      await runBootstrapCommand(
+        context,
+        bootstrapCommand,
+        assignments.externalPathAssignments,
+        existingResourceCommandEnvNames
+      );
+    });
     commands = await resolveRepoResourceCommands(context, assignments.localAssignedPorts);
   }
 

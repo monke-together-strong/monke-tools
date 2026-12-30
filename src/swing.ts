@@ -17,9 +17,10 @@ import {
   validateWorktreeForSession
 } from "./git.ts";
 import { createLogger } from "./logger.ts";
+import { MaterializationLock } from "./materialization-lock.ts";
 import { assertSpawnSourcePolicy, spawnSessionLocked } from "./monke.ts";
 import { samePath } from "./path-identity.ts";
-import { getMonkeHome, hashKey, withGlobalLockAsync } from "./runtime.ts";
+import { getMonkeHome, hashKey } from "./runtime.ts";
 import {
   findRecordedSessionOwner,
   getSessionStateFilePath,
@@ -94,8 +95,15 @@ export async function runSwing(runtime: Runtime, rawTarget?: string, options: Sw
   let moved = false;
   let targetPath = "";
 
-  await withGlobalLockAsync(home, async () => {
-    const resolved = await resolveSwingTarget(runtime, home, context.sourceRoot, selectedTarget);
+  await MaterializationLock.use(runtime, home, "brief", async (lock) => {
+    const resolved = await resolveSwingTarget(
+      runtime,
+      home,
+      lock,
+      context.sourceRoot,
+      selectedTarget
+    );
+
     moved = !isSameSwingTarget(resolved.target, currentTarget);
 
     if (moved) {
@@ -185,6 +193,7 @@ function listSwingPickerOptions(
 function resolveSwingTarget(
   runtime: Runtime,
   home: string,
+  lock: MaterializationLock,
   rootSourceRoot: string,
   rawTarget: string
 ) {
@@ -241,17 +250,20 @@ function resolveSwingTarget(
         kind: "session",
         session: pullRequestSession.session
       },
-      () => {
-        assertSpawnSourcePolicy(home, rootSourceRoot, pullRequestSession.session, {
-          mode: "session-branch"
-        });
-        ensurePullRequestSessionBranch(
-          runtime,
-          rootSourceRoot,
-          pullRequestSession.number,
-          pullRequestSession.session,
-          { createIfMissing: true }
-        );
+      {
+        lock,
+        prepare: () => {
+          assertSpawnSourcePolicy(home, rootSourceRoot, pullRequestSession.session, {
+            mode: "session-branch"
+          });
+          ensurePullRequestSessionBranch(
+            runtime,
+            rootSourceRoot,
+            pullRequestSession.number,
+            pullRequestSession.session,
+            { createIfMissing: true }
+          );
+        }
       }
     );
   }
@@ -262,13 +274,13 @@ function resolveSwingTarget(
   });
 }
 
-/** Pass `prepareCreate` to create a missing Session; it runs just before the spawn. */
+/** Pass `create` to spawn a missing Session under its lock; `prepare` runs just before the spawn. */
 async function resolveStoredTarget(
   runtime: Runtime,
   home: string,
   rootSourceRoot: string,
   target: SwingHistoryTarget,
-  prepareCreate?: () => void
+  create?: { lock: MaterializationLock; prepare: () => void }
 ) {
   if (target.kind === "source") {
     if (!existsSync(rootSourceRoot)) {
@@ -314,10 +326,11 @@ async function resolveStoredTarget(
       return { path: linkedWorktree.path, target: linkedTarget };
     }
 
-    if (prepareCreate) {
-      prepareCreate();
+    if (create) {
+      create.prepare();
       await spawnSessionLocked({
         home,
+        lock: create.lock,
         rootSourceRoot,
         runtime,
         session: target.session,

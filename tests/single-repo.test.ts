@@ -14,6 +14,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { CheckoutResourceStore, resourceOwner } from "../src/checkout-resource-store.ts";
 import { getExpectedWorktreePath } from "../src/git.ts";
+import { MaterializationLock } from "../src/materialization-lock.ts";
 import { spawnSessionLocked } from "../src/monke.ts";
 import {
   getSessionStateFilePath,
@@ -1719,24 +1720,24 @@ apps:
       onStdout() {}
     });
 
-    await spawnSessionLocked({
-      home,
-      rootSourceRoot: repoRoot,
-      runtime,
-      session: "respawned",
-      spawnOptions: { mode: "session-branch" }
-    });
+    const respawn = () =>
+      MaterializationLock.use(runtime, home, "brief", (lock) =>
+        spawnSessionLocked({
+          home,
+          lock,
+          rootSourceRoot: repoRoot,
+          runtime,
+          session: "respawned",
+          spawnOptions: { mode: "session-branch" }
+        })
+      );
+
+    await respawn();
 
     const worktreeRoot = getExpectedWorktreePath(home, repoRoot, "respawned");
     git(repoRoot, ["worktree", "remove", "--force", worktreeRoot]);
 
-    await spawnSessionLocked({
-      home,
-      rootSourceRoot: repoRoot,
-      runtime,
-      session: "respawned",
-      spawnOptions: { mode: "session-branch" }
-    });
+    await respawn();
 
     expect(read(worktreeRoot, "apps/api/.env.local")).toBe("PORT=10000\n");
     expect(read(worktreeRoot, ".env")).toBe("API_PORT=10000\n");
