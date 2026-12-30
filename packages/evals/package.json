@@ -1,7 +1,7 @@
 {
   "name": "@monke-together-strong/evals",
   "version": "0.0.0",
-  "description": "Run shared and personal skill evaluations from pinned GitHub collections.",
+  "description": "Run shared and personal skill evaluations from private GitHub collections.",
   "license": "MIT",
   "repository": {
     "type": "git",

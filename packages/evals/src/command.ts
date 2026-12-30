@@ -30,7 +30,7 @@ export function createEvalCommand(name: string, io: EvalIO) {
     .command("export")
     .description("Export private collections to an empty owner-only directory for another runner.")
     .option("--checkout <dir>")
-    .option("--pinned", "Use registered revisions even when MTS_EVALS_EXPORT_LOCAL=1 is set")
+    .option("--pinned", "Ignore local collections even when MTS_EVALS_EXPORT_LOCAL=1 is set")
     .requiredOption("--output <dir>")
     .action((opts) => {
       print(
@@ -47,7 +47,7 @@ export function createEvalCommand(name: string, io: EvalIO) {
   program
     .command("add <repo>")
     .description("Register or update a personal GitHub collection for this clone.")
-    .requiredOption("--rev <commit>")
+    .option("--rev <commit>", "Stay on this commit instead of following the default branch")
     .action((repo, opts) => {
       addPersonal(checkoutRoot(io.cwd), repo, opts.rev);
       print("Registered personal eval collection.");
@@ -77,7 +77,7 @@ export function createEvalCommand(name: string, io: EvalIO) {
       .description(
         scope === "all" ? "Run every suite." : "Run suites matching project or local eval changes."
       )
-      .option("--pinned", "Use registered revisions and ignore local collections")
+      .option("--pinned", "Ignore local collections and use registered or latest revisions")
       .option("--dry-run", "Fetch missing collections and preview without inference")
       .option("--json", "Print aggregate JSON")
       .option("--checkout <dir>");
@@ -113,11 +113,21 @@ export function createEvalCommand(name: string, io: EvalIO) {
     }
 
     if (!opts.json && summary.skippedLocal !== undefined) {
-      print(`Using pins for ${count(summary.skippedLocal, "unmatched local collection")}.`);
+      print(`Skipped ${count(summary.skippedLocal, "unmatched local collection")}.`);
     }
 
     if (!opts.json && summary.localCollections !== undefined) {
       print(`Using ${count(summary.localCollections, "local collection")}.`);
+    }
+
+    if (!opts.json && summary.latest !== undefined) {
+      print(`Using evals at ${summary.latest.map((rev) => rev.slice(0, 7)).join(", ")}.`);
+    }
+
+    if (!opts.json && summary.offline !== undefined) {
+      print(
+        `Cannot reach GitHub for ${count(summary.offline, "collection")}. Using the last commit fetched.`
+      );
     }
 
     process.exitCode = result?.status ?? 0;

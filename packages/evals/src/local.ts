@@ -3,7 +3,7 @@ import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 
 import { EvalError, git, githubCheckout, isSensitivePath } from "./sources.ts";
-import type { Source } from "./sources.ts";
+import type { Revision } from "./sources.ts";
 
 const blobEntry = /^100(?:644|755) blob (?<oid>[a-f0-9]{40})$/u;
 
@@ -180,11 +180,11 @@ function revision(root: string, rev: string) {
   }
 
   throw new EvalError(
-    "Update the local eval checkout to include the registered commit or use --pinned."
+    "Update the local eval checkout to include the registered or latest commit, or use --pinned."
   );
 }
 
-export function localCollection(root: string, ref: Source) {
+export function localCollection(root: string, ref: Revision) {
   const projectSource = worktrees(root)[0]?.root;
 
   if (!projectSource) {
