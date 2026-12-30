@@ -34,7 +34,10 @@ Give each later point a short paragraph. Aim for under 200 words of prose,
 excluding quotes. Expand only for a concrete review decision or required template field.
 
 - **Path-change test.** Did behavior change along a path (control flow, error handling, state transitions, component interactions, schemas, or key data structures)? Show before and after with [show-me](../../imported/show-me/SKILL.md).
-  - For bugs that depend on the order of events, walk through one concrete reproduction in chronological order. Interleave user actions with system behavior, show how the state changes, and identify the exact step where the fix changes the outcome.
+  - Trace concrete examples from trigger to outcome. Show where paths split and which steps stay the same. Show the state just before the decision and why the system makes that check.
+  - At the step that changes, work through both rules with the same example. Show the values on both sides of each check or calculation and why the result follows. Compare the same outcome in the same units. Convert percentages back to quantities when needed, as in `25% of 8 seats = 2 seats`.
+  - When timing matters, interleave user actions and system responses in order. For a remaining race, say what can still happen between which two steps.
+  - When systems disagree, distinguish what happened in each. If a save fails, explain which changes roll back and which already took effect.
   - Use prose for resulting behavior only when no path changed, such as a rename or configuration value.
 - **Contract changes.** Show code blocks of what a consumer writes for public API or configuration contract changes.
 - Describe only the final implementation. Keep investigation history and review bookkeeping in work records. Keep each fact in one place and cut prose that repeats the diff or visuals. Apply [technical-writing](../../imported/technical-writing/SKILL.md) to the title and body.
@@ -51,9 +54,9 @@ Reuse verification that still covers the change, or run the smallest relevant ch
 
 ## Draft the title and body
 
-Use the writer model (`mt models get writer`). Draft directly when you already run on its first available model or subagents are barred. Otherwise spawn a writer subagent with the diff against base, PR requirements, facts (source issue or Spec, any motivating system input (as received) or scenario, risks, evidence, and media), and pointers to [Choose the explanation](#choose-the-explanation) and [Choose the evidence](#choose-the-evidence), returning the draft without publishing.
+Use the writer model (`mt models get writer`). Draft directly when you already run on its first available model or subagents are barred. Otherwise spawn a writer subagent with the diff against base, PR requirements, facts (source issue or Spec, any motivating system input (as received) or scenario with the values and rules each version used, risks, evidence, and media), and pointers to [Choose the explanation](#choose-the-explanation) and [Choose the evidence](#choose-the-evidence), returning the draft without publishing.
 
-Verify every claim in the draft against the diff and evidence before publishing. Send unsupported claims back to the writer with corrections and verify the revision the same way.
+Verify every claim, calculation, and unit against the diff and evidence. Trace missing inputs to the code or a test before publishing. Send unsupported claims back to the writer with corrections and verify the revision the same way.
 
 ## Publish and verify
 
