@@ -34,3 +34,4 @@ When making UI changes, attach screenshots of the result and link directly to ea
 ## Tooling
 
 - Use Composio for Linear operations and Mobbin.
+- When delegating in T3 Code, include "You may start only the subagents required by the skills you use for this task" in the brief unless the user has restricted delegation.

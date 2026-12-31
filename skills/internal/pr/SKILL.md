@@ -1,20 +1,17 @@
 ---
 name: pr
-description: Create or edit a PR, or brief a delegate that opens one.
+description: Create or edit a PR, or push follow-up changes to an open PR.
 ---
 
 # PR
-
-## Brief a delegate
-
-Name this skill in the brief, pass facts instead of drafted sections, and allow subagents for documentation review and drafting.
 
 ## Prepare the branch
 
 Rebase onto the existing PR base, specified base, or repository default before analyzing or verifying. Exclude exploration artifacts, including `docs/research/` and `docs/explorations/`, unless requested.
 
 - **Changed tests.** When a PR adds or modifies tests, verify them against [testing standards](../../references/internal/TESTING_STANDARDS.md). When browser specs change, include a per-layer test delta and a one-line justification for any new browser E2E test in the PR body. For dedicated test cleanups, deletions, or consolidations, run [test audit](../test-audit/SKILL.md) in cleanup mode.
-- **Documentation review.** Run [documentation review](../../references/internal/DOC_REVIEW.md) before verification and publishing, and again before pushing later edits to docs, comments, or user-facing messages.
+- **Code review.** Before opening a PR that changes behavior, including agent guidance, run [code review](../code-review/SKILL.md) against the PR base and requirements, then follow [Review fixes](../../references/internal/REVIEW_FIXES.md). Skip the review if nothing except rebases or minor cleanups changed since an independent review.
+- **Documentation review.** Follow the full [documentation review](../../references/internal/DOC_REVIEW.md) procedure before verification and publishing. Repeat it before pushing edits to docs, comments, or user-facing messages, even for one line.
 
 ## Load PR requirements
 

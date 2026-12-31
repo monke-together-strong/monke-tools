@@ -62,6 +62,10 @@ other rate-limited reviewer as unavailable. Triage existing comments from
 unavailable reviewers. Avoid empty commits, PR-state toggles, and repeated wake
 triggers. A required reviewer that cannot start is a blocker.
 
+For behavior changes, including agent guidance, wait for pending reviews first.
+If neither the PR nor the [Review handoff](../../references/internal/REVIEW_FIXES.md#review-handoff)
+then shows an independent review, run [code review](../code-review/SKILL.md).
+
 ## Address feedback
 
 Follow [Review fixes](../../references/internal/REVIEW_FIXES.md), carrying
