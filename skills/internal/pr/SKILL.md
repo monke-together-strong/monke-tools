@@ -1,13 +1,13 @@
 ---
 name: pr
-description: Use before assigning or doing work that includes opening a PR, editing one, or pushing follow-up changes.
+description: Create or edit a PR, or push follow-up changes to an open PR.
 ---
 
 # PR
 
 ## Brief a delegate
 
-Name this skill in the brief, pass facts instead of drafted sections, and allow subagents required by the skills the delegate uses.
+Pass facts instead of drafted sections.
 
 ## Prepare the branch
 
