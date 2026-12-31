@@ -23,6 +23,8 @@ import {
   loadToolInstall
 } from "./install-manifest.ts";
 import { createLogger } from "./logger.ts";
+import { createOriginFetcher } from "./origin-fetch.ts";
+import type { OriginFetcher } from "./origin-fetch.ts";
 import { samePath } from "./path-identity.ts";
 import { reconcileProjectSkills } from "./project-skills.ts";
 import { createInitialRepoLifecycleState, materializeRepo } from "./repo-materialization.ts";
@@ -498,6 +500,7 @@ function createStartRefResolver(
   root: { checkoutRoot: string; from: string | undefined }
 ): (sourceRoot: string) => PinnedStartRef {
   const startRefs = new Map<string, PinnedStartRef>();
+  const origin = createOriginFetcher(runtime);
 
   return (sourceRoot) => {
     const cached = startRefs.get(sourceRoot);
@@ -510,8 +513,8 @@ function createStartRefResolver(
     // checkout's; other refs resolve the same in every worktree.
     const resolved =
       root.from !== undefined && sourceRoot === rootSourceRoot
-        ? resolveStartRef(runtime, root.checkoutRoot, root.from)
-        : resolveDefaultStartRef(runtime, sourceRoot);
+        ? resolveStartRef(runtime, root.checkoutRoot, root.from, origin)
+        : resolveDefaultStartRef(runtime, sourceRoot, origin);
 
     startRefs.set(sourceRoot, resolved);
 
@@ -519,8 +522,8 @@ function createStartRefResolver(
   };
 }
 
-function resolveDefaultStartRef(runtime: Runtime, sourceRoot: string) {
-  const ref = resolveDefaultBranchRef(runtime, sourceRoot);
+function resolveDefaultStartRef(runtime: Runtime, sourceRoot: string, origin: OriginFetcher) {
+  const ref = resolveDefaultBranchRef(runtime, sourceRoot, origin);
 
   return { pinnedRef: runGit(runtime, sourceRoot, ["rev-parse", `${ref}^{commit}`]).trim(), ref };
 }
