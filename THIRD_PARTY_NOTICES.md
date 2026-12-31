@@ -13,13 +13,6 @@ monke-tools redistributes the guidance listed below under its upstream licenses.
 - Copyright: Copyright (c) 2026 Lauren Tan
 - License: [MIT](https://github.com/backnotprop/pstack/blob/124f622bcaeac490e7e9dac6af83f3ef9611d554/LICENSE)
 
-### Ultracite
-
-- Source: <https://github.com/haydenbleasel/ultracite>
-- Included references: `skills/references/imported/ultracite`
-- Copyright: Copyright (c) 2022 — Present Hayden Bleasel
-- License: [MIT](https://github.com/haydenbleasel/ultracite/blob/de9b41538822b189795539d5bd2d920edf7db52c/license.md)
-
 ### HumanLayer skills
 
 - Source: <https://github.com/humanlayer/skills>
