@@ -20,11 +20,6 @@ skills:
       - slug: unslop
         modelInvocation: allow
         description: Cut AI tells from any writing.
-  - commit: 3005ae545f33ee7431d6d54524a420ee38eb433f
-    source: https://github.com/haydenbleasel/ultracite/tree/main/skills/ultracite
-    skills:
-      - slug: ultracite
-        kind: reference
   - commit: 4d69d20f6e9b57b4fcf0d501ccfb1be961f0f329
     source: https://github.com/humanlayer/skills/tree/main/plugins/show-me/skills/show-me
     skills:
