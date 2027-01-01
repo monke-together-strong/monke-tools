@@ -16,8 +16,8 @@ Run the sections below for each PR. Share identical checks, keep behavioral
 checks and evidence per PR, apply ordered changes in merge order, and keep
 working when one PR is blocked. Never message original threads.
 
-When the contracts allow cleanup, save ignored work as step 3 of **Finish the
-merge** directs, then start that section by cleaning the PRs together:
+When cleanup is allowed, copy the Git-ignored files listed in
+[step 3](#finish-the-merge) before running the batch command.
 
 ```sh
 mt prs cleanup --batch <id> <url> [<url> ...]
@@ -72,10 +72,9 @@ sources:
 - **PR contract**: the `## Post-Merge Verification` section of the PR body. It
   adds PR-specific checks. `Not required: <reason>` waives only this section.
 
-Documentation, agent guidance, and test changes are routine and need only
-passing CI and cleanup. The poller cleans them up without a verification thread
-when cleanup is safe. A root contract applies in full unless it opts in with
-this standalone line:
+Changes to docs, agent guidance, or tests are routine and need only passing CI
+and cleanup. The poller handles safe cases without a verification thread. A root
+contract applies in full unless it opts in with this standalone line.
 
 ```md
 <!-- mt: routine-ci docs/ tests/ README.md -->
@@ -145,15 +144,15 @@ branch switches below, and continue verification here.
    `git status --short` is empty, and
    `HEAD` equals `headRefOid`. A local branch is a candidate only when no
    worktree uses it and its tip equals `headRefOid`.
-3. Clean up candidates from the Source checkout without asking, including the
-   Git-ignored files `mt chop` deletes with them. First save ignored work that
-   exists nowhere else: written files, such as those in root `plans/` or
-   `reports/`, and evidence your report cites. Copy each to the same path in the
-   Source checkout, adding the PR number to the name when that path is taken. Leave
-   settings, caches, and scratch output. For Sessions, run `mt chop <session>`
-   only when every member is clean and its work has landed, and retain failed
-   teardowns for recovery. For Ordinary worktrees, run `mt chop <path>`. Then
-   delete candidate branches. Never run global `mt cleanup` here.
+3. From the Source checkout, remove candidates without asking.
+   - First copy unique Git-ignored writing and cited evidence to matching
+     paths in the Source checkout. Include root `plans/` and `reports/`.
+     If a name is taken, add the PR number and further suffixes until it's free.
+     Skip settings, caches, and scratch output.
+   - Run `mt chop <path>` for Ordinary worktrees. Run `mt chop <session>` only
+     when every member is clean and its work has landed. Keep failed teardowns
+     for recovery.
+   - Delete candidate branches last. Never run global `mt cleanup`.
 4. Run `git fetch origin`. In a clean checkout already on `baseRefName`, run
    `git pull --ff-only origin <baseRefName>`. Switch an unprotected retained PR
    checkout to `baseRefName`, and leave other checkouts on their branches.
@@ -209,10 +208,10 @@ defect, open a root-cause fix PR with `$pr`, linking the merged PR.
 
 ## Report
 
-Use the repository contract's report format when it sets one. Otherwise, on
-success, give one sentence with the outcome and any verified revision. On
-anything else, lead with what failed, was skipped, or remains pending, why, and
-the next action. Link fix or Release PRs. Omit routine cleanup and logs unless asked.
+Follow the repository's report format. Without one, summarize success and any
+verified revision in one sentence. For failed, skipped, or pending work, lead
+with the reason and next action. Link fix or Release PRs. Omit routine cleanup
+and logs unless asked.
 
 When no user decision or agreed work remains, settle the current thread with
 `t3_thread_organize` (`action: "settle"`).

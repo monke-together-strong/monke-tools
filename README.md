@@ -60,13 +60,12 @@ merges by repository and base branch and starts one
 Source checkout, on the first [post-merge model](#model-roles). Later merges
 join the active batch, and failed starts retry on the next poll.
 
-[Routine changes](skills/internal/post-merge/SKILL.md#load-the-contracts)
-(Markdown docs, agent guidance, and JavaScript or TypeScript tests with passing
-CI) get no thread. The poller cleans them up once T3 settles the original
-thread, so keep automatic settlement on in T3 and link each PR to its thread.
-Cleanup the poller cannot prove safe goes to the verification thread. The
-poller also hands off a checkout whose root `plans/` or `reports/` holds a
-Git-ignored file missing from or different in the Source checkout.
+Link each PR to its T3 thread and keep automatic settlement on. Once the thread
+settles and CI passes, the poller cleans up
+[routine changes](skills/internal/post-merge/SKILL.md#load-the-contracts) without
+a thread when safe. It hands off other checkouts for verification. A Git-ignored
+file in root `plans/` or `reports/` triggers a handoff unless the Source
+checkout has an identical copy at that path. The poller skips symlinks there.
 
 `mt prs list` shows outstanding work. A stopped verification thread keeps its
 batch: resume it, or give the batch ID to a new verification thread if it was
