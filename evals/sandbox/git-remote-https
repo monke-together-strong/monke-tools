@@ -1,0 +1,3 @@
+#!/bin/sh
+# Stands in for Git's HTTPS transport: every GitHub URL reaches the sandbox's own origin.
+exec git remote-ext "$1" "git %s $HOME/.origin"
