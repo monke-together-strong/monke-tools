@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { describe, expect, it } from "vite-plus/test";
@@ -7,10 +7,8 @@ import { array, looseObject, object, string } from "zod";
 
 import { createTempDirSync } from "../packages/kit/src/temp.ts";
 
-const script = path.resolve(
-  import.meta.dirname,
-  "../skills/internal/retro-sweep/scripts/hermes-inventory.ts"
-);
+const skill = path.resolve(import.meta.dirname, "../skills/internal/retro-sweep");
+const script = path.join(skill, "scripts/hermes-inventory.ts");
 
 const storeSchema = object({
   error: string().optional(),
@@ -46,6 +44,37 @@ function inventory(...homes: string[]) {
   return { code: result.exitCode, stores };
 }
 
+describe("retro-sweep T3 inventory", () => {
+  it("discovers a sidechat at the window start even when its parent is older", () => {
+    // The skill ships the SQLite fallback inline. Run that query against a synthetic T3 store.
+    const guide = readFileSync(path.join(skill, "SKILL.md"), "utf-8");
+    const query = /<<'SQL'\r?\n(?<sql>[\s\S]*?)\r?\nSQL\b/u.exec(guide)?.groups?.sql;
+
+    if (!query) {
+      throw new Error("Missing T3 sidechat inventory query");
+    }
+
+    using db = new Database(":memory:");
+    db.run(`
+      CREATE TABLE orchestration_v2_projection_threads (
+        thread_id TEXT, project_id TEXT, updated_at TEXT, deleted_at TEXT, payload_json TEXT
+      );
+      CREATE TABLE orchestration_v2_turn_item_positions (thread_id TEXT, ordinal INTEGER);
+      INSERT INTO orchestration_v2_projection_threads VALUES
+        ('parent', 'shop', '2026-11-30T20:00:00Z', NULL, '{}'),
+        ('normal', 'shop', '2026-12-01T00:10:00Z', NULL, '{"lineage":{"sideChat":false}}'),
+        ('old', 'shop', '2026-11-30T23:59:59Z', NULL, '{"lineage":{"sideChat":true}}'),
+        ('gone', 'shop', '2026-12-01T00:05:00Z', '2026-12-01T00:06:00Z', '{"lineage":{"sideChat":true}}'),
+        ('side', 'shop', '2026-11-30T17:00:00-07:00', NULL,
+         '{"lineage":{"sideChat":true,"parentThreadId":"parent"},"forkedFrom":{"runId":"r7"}}');
+      INSERT INTO orchestration_v2_turn_item_positions VALUES ('parent', 1), ('side', 2), ('side', 9);
+    `);
+    expect(db.query(query.replace("<start>", "2026-12-01T00:00:00Z")).all()).toStrictEqual([
+      { fork_run: "r7", item_count: 2, parent: "parent", project_id: "shop", thread_id: "side" }
+    ]);
+  });
+});
+
 describe("retro-sweep Hermes inventory", () => {
   it("includes every source, empty runs and tool activity on older sessions once per backing store", () => {
     using home = createTempDirSync({ prefix: "retro-inventory" });
@@ -61,12 +90,15 @@ describe("retro-sweep Hermes inventory", () => {
         ('child', 'subagent', 'mail', 1796083201, NULL, NULL, NULL),
         ('quiet', 'cron', NULL, 1796083202, NULL, 1796083203, 'cron_suppressed'),
         ('human', 'discord', NULL, 1796083203, NULL, NULL, NULL),
+        ('resumed', 'discord', NULL, 1796000000, 1796100000, NULL, NULL),
         ('old', 'new_source', NULL, 1796083000, 1796100000, NULL, NULL),
         ('previous', 'oneshot', NULL, 1796083000, NULL, 1796083199, 'complete'),
         ('next', 'eval', NULL, 1796086800, NULL, NULL, NULL);
       INSERT INTO messages VALUES
         ('mail', 1796083201, 'user', 'private input'),
         ('mail', 1796083202, 'tool', 'private output'),
+        ('resumed', 1796083200, 'user', 'private follow-up'),
+        ('resumed', 1796086800, 'assistant', 'next window'),
         ('old', 1796086799.9, 'tool', 'private output'),
         ('old', 1796086800, 'tool', 'next window');
     `);
@@ -79,8 +111,10 @@ describe("retro-sweep Hermes inventory", () => {
       "human",
       "mail",
       "old",
-      "quiet"
+      "quiet",
+      "resumed"
     ]);
+    expect(records).toContainEqual(expect.objectContaining({ id: "resumed", messages: 1 }));
     expect(records).toContainEqual(expect.objectContaining({ id: "old", messages: 1 }));
     expect(records).toContainEqual(
       expect.objectContaining({ id: "child", parent_session_id: "mail" })
