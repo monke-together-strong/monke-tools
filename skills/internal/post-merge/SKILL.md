@@ -148,11 +148,11 @@ branch switches below, and continue verification here.
    Git-ignored files `mt chop` deletes with them. First save ignored work that
    exists nowhere else: written files, such as those in `plans/` or `reports/`,
    and evidence your report cites. Copy each to the same path in the Source
-   checkout without overwriting. Leave settings, caches, and scratch output. For
-   Sessions, run `mt chop <session>` only when every member is clean and its
-   work has landed, and retain failed teardowns for recovery. For Ordinary
-   worktrees, run `mt chop <path>`. Then delete candidate branches. Never run
-   global `mt cleanup` here.
+   checkout, adding the PR number to the name when that path is taken. Leave
+   settings, caches, and scratch output. For Sessions, run `mt chop <session>`
+   only when every member is clean and its work has landed, and retain failed
+   teardowns for recovery. For Ordinary worktrees, run `mt chop <path>`. Then
+   delete candidate branches. Never run global `mt cleanup` here.
 4. Run `git fetch origin`. In a clean checkout already on `baseRefName`, run
    `git pull --ff-only origin <baseRefName>`. Switch an unprotected retained PR
    checkout to `baseRefName`, and leave other checkouts on their branches.

@@ -218,7 +218,7 @@ export function cleanMergedPr(
       }
 
       if (headRef !== ref || headCommit !== view.headRefOid) {
-        return `the checkout is not at ${branch}'s merged head`;
+        return `the checkout is not on ${branch} at its merged head`;
       }
 
       runChop({ ...runtime, cwd: source }, checkout, { force: false });
