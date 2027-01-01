@@ -30,7 +30,7 @@
     },
     "packages/evals": {
       "name": "@monke-together-strong/evals",
-      "version": "0.0.0",
+      "version": "0.1.0",
       "bin": {
         "mts-evals": "./dist/cli.mjs",
       },
