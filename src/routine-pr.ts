@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 import * as z from "zod";
@@ -171,6 +171,35 @@ export async function isRoutinePr(runtime: Runtime, pr: Pr, view: MergedPr) {
 }
 
 /**
+ * Find a Git-ignored plan or report that removing the checkout would lose. Only the root folders
+ * hold written work. Nested `reports/` folders hold generated test output.
+ */
+function findUnsavedWriting(runtime: Runtime, source: string, checkout: string) {
+  return runGit(runtime, checkout, [
+    "ls-files",
+    "--others",
+    "--ignored",
+    "--exclude-standard",
+    "-z",
+    "--",
+    "plans",
+    "reports"
+  ])
+    .split("\0")
+    .find((file) => {
+      const written = path.join(checkout, file);
+
+      if (file === "" || lstatSync(written).isSymbolicLink()) {
+        return false;
+      }
+
+      const saved = path.join(source, file);
+
+      return !existsSync(saved) || !readFileSync(saved).equals(readFileSync(written));
+    });
+}
+
+/**
  * Return why the checkout or branch was kept, or null when nothing remains to clean. Leave
  * ambiguous cleanup to the caller. A retry can find the worktree already gone.
  */
@@ -219,6 +248,12 @@ export function cleanMergedPr(
 
       if (headRef !== ref || headCommit !== view.headRefOid) {
         return `the checkout is not on ${branch} at its merged head`;
+      }
+
+      const unsaved = findUnsavedWriting(runtime, source, checkout);
+
+      if (unsaved !== undefined) {
+        return `${unsaved} is Git-ignored and differs from or is missing in ${source}`;
       }
 
       runChop({ ...runtime, cwd: source }, checkout, { force: false });

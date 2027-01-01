@@ -64,7 +64,9 @@ join the active batch, and failed starts retry on the next poll.
 (Markdown docs, agent guidance, and JavaScript or TypeScript tests with passing
 CI) get no thread. The poller cleans them up once T3 settles the original
 thread, so keep automatic settlement on in T3 and link each PR to its thread.
-Cleanup the poller cannot prove safe goes to the verification thread.
+Cleanup the poller cannot prove safe goes to the verification thread, including
+a checkout whose root `plans/` or `reports/` holds Git-ignored files missing from
+the Source checkout.
 
 `mt prs list` shows outstanding work. A stopped verification thread keeps its
 batch: resume it, or give the batch ID to a new verification thread if it was

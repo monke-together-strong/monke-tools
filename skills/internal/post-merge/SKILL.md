@@ -146,8 +146,8 @@ branch switches below, and continue verification here.
    worktree uses it and its tip equals `headRefOid`.
 3. Clean up candidates from the Source checkout without asking, including the
    Git-ignored files `mt chop` deletes with them. First save ignored work that
-   exists nowhere else: written files, such as those in `plans/` or `reports/`,
-   and evidence your report cites. Copy each to the same path in the Source
+   exists nowhere else: written files, such as those in the root `plans/` or
+   `reports/`, and evidence your report cites. Copy each to the same path in the Source
    checkout, adding the PR number to the name when that path is taken. Leave
    settings, caches, and scratch output. For Sessions, run `mt chop <session>`
    only when every member is clean and its work has landed, and retain failed

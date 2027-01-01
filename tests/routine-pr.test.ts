@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, unlinkSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, symlinkSync, unlinkSync } from "node:fs";
 import path from "node:path";
 
 import { describe, expect, it } from "vite-plus/test";
@@ -172,6 +172,26 @@ describe("routine PRs", () => {
     expect(existsSync(checkout)).toBe(false);
     expect(git(pr.sourceCheckout, ["branch", "--list", view.headRefName])).toBe("");
     expect(cleanMergedPr(runtime, tracked, view)).toBeNull();
+  });
+
+  it("keeps a checkout until its ignored plans and reports are in the Source checkout", () => {
+    const { pr, runtime, view } = fixture({ ".gitignore": "plans/\nreports/\n" });
+    const source = pr.sourceCheckout;
+    const checkout = path.join(path.dirname(source), "docs");
+    git(source, ["worktree", "add", "-b", view.headRefName, checkout]);
+    const tracked = { ...pr, checkout };
+    write(checkout, "plans/stops.md", "Move stops first.");
+    write(checkout, "packages/e2e/reports/run.json", "{}");
+    write(source, "reports/.state/ledger.json", "{}");
+    mkdirSync(path.join(checkout, "reports"));
+    symlinkSync(path.join(source, "reports/.state"), path.join(checkout, "reports/.state"));
+    expect(cleanMergedPr(runtime, tracked, view)).toContain("plans/stops.md");
+    write(source, "plans/stops.md", "An older plan.");
+    expect(cleanMergedPr(runtime, tracked, view)).toContain("plans/stops.md");
+    expect(readFileSync(path.join(checkout, "plans/stops.md"), "utf-8")).toBe("Move stops first.");
+    write(source, "plans/stops.md", "Move stops first.");
+    expect(cleanMergedPr(runtime, tracked, view)).toBeNull();
+    expect(existsSync(checkout)).toBe(false);
   });
 
   it("keeps a branch checked out concurrently with its deletion", () => {

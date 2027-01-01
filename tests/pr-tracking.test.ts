@@ -612,6 +612,16 @@ printf '${prUrl(661)}\\n'`
     await expect(mt(sandbox, ["prs", "list"])).resolves.toBe("");
   });
 
+  it("hands off a routine merge whose checkout holds an unsaved plan", async () => {
+    const { poll, sandbox, starts } = await preparePolledMerge("routine");
+    write(sandbox.source, ".git/info/exclude", "plans/\n");
+    write(sandbox.worktree, "plans/stops.md", "Move stops first.");
+    write(sandbox.home, "settled", "");
+    await poll();
+    expect(existsSync(path.join(sandbox.worktree, "plans/stops.md"))).toBe(true);
+    expect(starts()).toHaveLength(1);
+  });
+
   it("groups merges by base and joins later arrivals to the active batch", async () => {
     const sandbox = createSandbox();
 
