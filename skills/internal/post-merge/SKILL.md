@@ -23,9 +23,9 @@ PRs together:
 mt prs cleanup --batch <id> <url> [<url> ...]
 ```
 
-A `Cleaned` PR needs only step 1 of **Finish the merge**. A `Retained` PR needs
-the whole section, with its checkout protected when the original thread is
-unavailable. A Source checkout marked `base checked` needs no fetch or pull in
+A `Cleaned` PR needs only step 1 of **Finish the merge**. A `Retained` line says
+what blocked cleanup. That PR needs the whole section, with its checkout
+protected when the original thread is unavailable. A Source checkout marked `base checked` needs no fetch or pull in
 step 4.
 
 Acknowledge finished PRs. The command prints the batch's remaining entries, so
@@ -144,7 +144,10 @@ branch switches below, and continue verification here.
    `git status --short` is empty, and
    `HEAD` equals `headRefOid`. A local branch is a candidate only when no
    worktree uses it and its tip equals `headRefOid`.
-3. Clean up candidates from the Source checkout. For Sessions, run
+3. Clean up candidates from the Source checkout without asking. Merging made them
+   disposable, including the Git-ignored files `mt chop` deletes with them (local
+   `.env` files, caches, scratch output). Copy out an ignored file first only when
+   your report cites it. For Sessions, run
    `mt chop <session>` only when every member is clean and its work has landed,
    and retain failed teardowns for recovery. For Ordinary worktrees, run
    `mt chop <path>`. Then delete candidate branches. Never run global
@@ -153,8 +156,8 @@ branch switches below, and continue verification here.
    `git pull --ff-only origin <baseRefName>`. Switch an unprotected retained PR
    checkout to `baseRefName`, and leave other checkouts on their branches.
 
-Never discard authored or unclassified changes, trust git ancestry alone for
-squash merges, or use `git reset --hard`, `git clean`, or forced worktree removal.
+Never discard authored or unclassified changes that `git status` lists, trust
+git ancestry alone for squash merges, or use `git reset --hard`, `git clean`, or forced worktree removal.
 
 ## Wait for the gate
 

@@ -590,7 +590,9 @@ printf '${prUrl(661)}\\n'`
     const batch = prompt?.match(/--batch (?<id>[a-f0-9-]+)/u)?.groups?.id ?? "";
     expect(prompt).toContain("base checked");
     const cleanup = ["prs", "cleanup", "--batch", batch, prUrl(1)];
-    await expect(mt(sandbox, cleanup)).resolves.toContain("Retained");
+    await expect(mt(sandbox, cleanup)).resolves.toContain(
+      `Retained ${prUrl(1)} (original thread thread-1 is unsettled or has open work)`
+    );
     expect(existsSync(sandbox.worktree)).toBe(true);
     write(sandbox.home, "settled", "");
     await expect(mt(sandbox, cleanup)).resolves.toContain("Cleaned");
