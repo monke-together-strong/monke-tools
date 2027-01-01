@@ -164,6 +164,7 @@ describe("retro-sweep citation verifier", () => {
       "report.md",
       [
         "### G1. Example",
+        "Evidence: dot:s1/c2 @event:m9. Private delivery receipt.",
         `Evidence: [First Thread](t3-thread://v2/${envId}/thread-1) @1–2: "main - it has failed ... last three pushes" (on bun@1.4.4, node@20-alpine, \`bun@9.9.9\`, \`mt "ignored"\`).<br>Since then: Fixed in [PR #42](https://example.com/42) ("export PATH") after [First Thread](t3-thread://v2/${envId}/thread-1).`,
         `Evidence: “can return success after a failed run” at @1. [Cleanup E2E](t3-thread://v2/${envId}/mcp%3Alaunch%3Aabc)`,
         `Evidence: [First Thread](t3-thread://v2/${envId}/thread-1) @3:`,

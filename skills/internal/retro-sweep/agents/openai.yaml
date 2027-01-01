@@ -1,5 +1,5 @@
 interface:
   display_name: "Retro Sweep"
-  short_description: "Review interactive and automated T3 and Hermes work"
+  short_description: "Review T3, Hermes and authorized private Dot history"
 policy:
   allow_implicit_invocation: false

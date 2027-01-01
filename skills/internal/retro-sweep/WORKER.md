@@ -13,7 +13,8 @@ A **friction point** is a moment when work went off course. Look for corrections
 Review every assigned member, including children, successful attempts and silent runs. Use earlier or inherited messages for context and record friction in the assigned window.
 
 - For T3, page `t3_thread_read` in `activity` view from `afterPosition: -1` through the last `nextPosition`. Include the tool calls and results. Expand truncated items needed to judge what happened. For a context-only parent, read up to ten messages through its fork using `recentRuns` ordinals. Record unavailable context.
-- For Hermes, read the session's messages in order, including tool calls, results and retained earlier attempts. Separate actual actions from copied context. Check the execution history, output or receipt for each scheduled run, including runs without a transcript. Use the briefed read-only route.
+- For applicable Dot conversations or relayed work, follow [Dot review](DOT.md). Stay within the briefed owner scope, reconcile all selected events and report evidence gaps. Preserve the owner’s effort, delivery evidence by channel and bounded next checks.
+- For Hermes, read the session's messages in order, including tool calls, results and retained earlier attempts. Separate actual actions from copied context. A relay in the user role cannot establish an owner turn. Check the execution history, output or receipt for each scheduled run, including runs without a transcript. Use the briefed read-only route.
 
 For each automated attempt, record the workflow, time, stable work item and input revision when available, outcome, blocker or workaround, and evidence key. Use opaque identifiers or hashes for sensitive inputs. Group identical rows with all member keys. Record clean attempts too, so the parent can compare attempts split across batches.
 
@@ -24,12 +25,17 @@ Check what the agent handed back to the owner, even in a scheduled message with 
 - If the agent returned work it could already do, trace why it stopped. Count a rescue only if an owner message meets the rescue definition.
 - If a step toward the same goal needed a decision, check whether the agent offered to handle it when it could. Record a **missed offer** if the agent told the owner to do it instead. A later approval is still a decision and a successful result leaves the earlier omission in scope.
 - Exclude steps the agent already offered, new requests, work the owner reserved and steps only the owner could perform. Judge each part of a mixed instruction separately.
+- When the account, audience or channel changes, check which approvals and sender identity still apply. Flag an unresolved choice before sending. Preserve required disclosure and truthful replies.
 
-**Done when** every member has been read through its last in-window activity or has an explicit gap, every owner message is classified and every handoff is checked. A successful receipt alone cannot establish a clean run.
+Close each request against its own outcome, even when the conversation moved on. For each unanswered question that a later event could resolve, trace who will check again, by when and how the answer will get back to the original conversation. Immediate retries alone leave that return path open. If no plan is visible, record the gap and propose checking for an existing monitor before arranging a bounded recheck and update. Distinguish missing evidence from a failed monitor. Respect cancellations, expired preparation and explicit limits. Require evidence of a continuing obligation before recommending further reminders.
+
+**Done when** every member has been read through its last in-window activity or has an explicit gap, every owner message is classified and every handoff and unfinished request has a disposition. A successful receipt alone cannot establish a clean run.
 
 ## 2. Trace each distinct cause
 
 Compare attempts in order. Trace each distinct failure mechanism to its first evidence and final outcome. Identify the tool behavior, instruction or missing check that made the wrong path plausible. Check tool results against the intended effect and any durable receipts. For example, a missing input followed by a fresh fetch and a successful save still warrants checking why the first read failed. Distinguish deliberate probes, expected suppression and productive retries from recurring work with no progress.
+
+For repeated work without a stopping rule, propose a specific trigger and what happens then. For example, if the same blocker returns after a fix, pause automatic rounds and escalate the unresolved blocker with the evidence. Preserve required checks.
 
 For unattended failures, inspect detection, actual recovery and how unresolved work reaches an owner. Recommend bounded self-healing only for safe, repeatable operations. Recommend a hold or escalation when retrying could duplicate effects or bypass a safeguard. The sweep itself never retries live work.
 
@@ -81,5 +87,6 @@ After the findings, add:
 - **Out of scope**: product bugs, one line each with a thread link or run key.
 - **Rescues**: one row per delegated task, including tasks with none: the original request, whether the outcome was verified, failed, unfinished or unknown, its owner decisions, and any required approval the owner gave repeatedly. Under it, one line per rescue with its kind, thread link or run key, position, the owner's words, the linked original run or repair thread, where the agent could have continued, the fix, the finding or exclusion above that covers its cause, and any eval that already covers it.
 - **Handoffs**. For each avoidable handoff, cite the agent's message, what it could have done or offered, any decision still needed, and the finding or exclusion. Include one-off slips even with zero rescues.
+- **Unfinished requests**. For each, give its last evidence, return plan or missing follow-up, and the concrete next check and delivery destination if one is needed. Keep these visible even with zero rescues.
 - **Attempts**: the automation records from step 1, including evidence for recoveries.
 - **Coverage**: each unit and its member keys as `deep` (friction or rescues traced), `skimmed` (activity reviewed, neither found), or `skipped (<reason>)`. Identify partial gaps by member key and interval.
