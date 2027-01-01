@@ -16,8 +16,8 @@ Run the sections below for each PR. Share identical checks, keep behavioral
 checks and evidence per PR, apply ordered changes in merge order, and keep
 working when one PR is blocked. Never message original threads.
 
-When cleanup is allowed, copy the Git-ignored files listed in
-[step 3](#finish-the-merge) before running the batch command.
+When cleanup is allowed, review and save needed Git-ignored files as
+[step 3](#finish-the-merge) directs before running `mt prs cleanup`.
 
 ```sh
 mt prs cleanup --batch <id> <url> [<url> ...]
@@ -145,17 +145,22 @@ branch switches below, and continue verification here.
    `HEAD` equals `headRefOid`. A local branch is a candidate only when no
    worktree uses it and its tip equals `headRefOid`.
 3. From the Source checkout, remove candidates without asking.
-   - First copy unique Git-ignored writing and cited evidence to matching
-     paths in the Source checkout. Include root `plans/` and `reports/`.
-     If a name is taken, add the PR number and further suffixes until it's free.
-     Skip settings, caches, and scratch output.
+   - Review Git-ignored files, including root `plans/` and `reports/`. Keep only
+     files needed for unfinished work or explicitly required by the user or a
+     contract. Otherwise, let `mt chop` remove completed plans, final PR reports,
+     and temporary files.
+   - Before copying, update the base as in step 4. Copy needed files to matching
+     paths in the Source checkout, skipping identical copies. If either the
+     checkout or the incoming base branch uses a path, add the PR number and
+     suffixes until the path is free. Verify each copy before removal.
    - Run `mt chop <path>` for Ordinary worktrees. Run `mt chop <session>` only
      when every member is clean and its work has landed. Keep failed teardowns
      for recovery.
    - Delete candidate branches last. Never run global `mt cleanup`.
-4. Run `git fetch origin`. In a clean checkout already on `baseRefName`, run
-   `git pull --ff-only origin <baseRefName>`. Switch an unprotected retained PR
-   checkout to `baseRefName`, and leave other checkouts on their branches.
+4. Update the base once. Run `git fetch origin` and, in a clean checkout already
+   on `baseRefName`, `git pull --ff-only origin <baseRefName>`. Switch an
+   unprotected retained PR checkout to `baseRefName` and leave others on their
+   branches.
 
 Never discard authored or unclassified changes that `git status` lists, trust
 git ancestry alone for squash merges, or use `git reset --hard`, `git clean`, or

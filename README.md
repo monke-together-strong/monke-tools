@@ -66,6 +66,8 @@ settles and CI passes, the poller cleans up
 a thread when safe. It hands off other checkouts for verification. A Git-ignored
 file in root `plans/` or `reports/` triggers a handoff unless the Source
 checkout has an identical copy at that path. The poller skips symlinks there.
+The verification thread [decides which files to keep](skills/internal/post-merge/SKILL.md#finish-the-merge)
+before removing the checkout.
 
 `mt prs list` shows outstanding work. A stopped verification thread keeps its
 batch: resume it, or give the batch ID to a new verification thread if it was
