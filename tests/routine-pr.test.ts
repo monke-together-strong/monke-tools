@@ -190,6 +190,9 @@ describe("routine PRs", () => {
     expect(cleanMergedPr(runtime, tracked, view)).toContain("plans/stops.md");
     expect(readFileSync(path.join(checkout, "plans/stops.md"), "utf-8")).toBe("Move stops first.");
     write(source, "plans/stops.md", "Move stops first.");
+    write(checkout, "reports/audit.md", "Two stops missed.");
+    expect(cleanMergedPr(runtime, tracked, view)).toContain("reports/audit.md");
+    write(source, "reports/audit.md", "Two stops missed.");
     expect(cleanMergedPr(runtime, tracked, view)).toBeNull();
     expect(existsSync(checkout)).toBe(false);
   });

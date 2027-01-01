@@ -72,9 +72,10 @@ sources:
 - **PR contract**: the `## Post-Merge Verification` section of the PR body. It
   adds PR-specific checks. `Not required: <reason>` waives only this section.
 
-Documentation, agent guidance, and test changes are routine: they need only
-passing CI and cleanup, which the poller does without a verification thread. A
-root contract applies in full unless it opts in with this standalone line:
+Documentation, agent guidance, and test changes are routine and need only
+passing CI and cleanup. The poller cleans them up without a verification thread
+when cleanup is safe. A root contract applies in full unless it opts in with
+this standalone line:
 
 ```md
 <!-- mt: routine-ci docs/ tests/ README.md -->
@@ -146,9 +147,9 @@ branch switches below, and continue verification here.
    worktree uses it and its tip equals `headRefOid`.
 3. Clean up candidates from the Source checkout without asking, including the
    Git-ignored files `mt chop` deletes with them. First save ignored work that
-   exists nowhere else: written files, such as those in the root `plans/` or
-   `reports/`, and evidence your report cites. Copy each to the same path in the Source
-   checkout, adding the PR number to the name when that path is taken. Leave
+   exists nowhere else: written files, such as those in root `plans/` or
+   `reports/`, and evidence your report cites. Copy each to the same path in the
+   Source checkout, adding the PR number to the name when that path is taken. Leave
    settings, caches, and scratch output. For Sessions, run `mt chop <session>`
    only when every member is clean and its work has landed, and retain failed
    teardowns for recovery. For Ordinary worktrees, run `mt chop <path>`. Then

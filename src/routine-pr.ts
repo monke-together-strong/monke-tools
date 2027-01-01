@@ -253,7 +253,7 @@ export function cleanMergedPr(
       const unsaved = findUnsavedWriting(runtime, source, checkout);
 
       if (unsaved !== undefined) {
-        return `${unsaved} is Git-ignored and differs from or is missing in ${source}`;
+        return `Git-ignored ${unsaved} is missing from or different in ${source}`;
       }
 
       runChop({ ...runtime, cwd: source }, checkout, { force: false });

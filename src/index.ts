@@ -279,7 +279,7 @@ function createProgram(runtime: Runtime) {
   prs
     .command("poll")
     .description(
-      "Clean routine tracked merges silently and batch remaining verification by repository and base branch"
+      "Clean safe routine merges silently and batch remaining tracked merges by repository and base branch"
     )
     .action(() => runPrsPoll(runtime));
 
