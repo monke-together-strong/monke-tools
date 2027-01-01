@@ -626,7 +626,6 @@ export async function runPrsCleanup(runtime: Runtime, batch: string, urls: strin
   );
 }
 
-/** Return why the PR's checkout was kept, or null once it is gone. */
 async function cleanBatchMember(
   runtime: Runtime,
   batch: string,
@@ -640,7 +639,7 @@ async function cleanBatchMember(
   }
 
   if (!settled) {
-    return `original thread ${pr.thread} is unsettled or has open work`;
+    return `T3 does not show original thread ${pr.thread} as settled with no open work`;
   }
 
   const view = await readPr(runtime, pr);

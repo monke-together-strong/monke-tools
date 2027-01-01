@@ -16,16 +16,16 @@ Run the sections below for each PR. Share identical checks, keep behavioral
 checks and evidence per PR, apply ordered changes in merge order, and keep
 working when one PR is blocked. Never message original threads.
 
-When the contracts allow cleanup, start **Finish the merge** by cleaning the
-PRs together:
+When the contracts allow cleanup, save ignored work as step 3 of **Finish the
+merge** directs, then start that section by cleaning the PRs together:
 
 ```sh
 mt prs cleanup --batch <id> <url> [<url> ...]
 ```
 
-A `Cleaned` PR needs only step 1 of **Finish the merge**. A `Retained` line says
-what blocked cleanup. That PR needs the whole section, with its checkout
-protected when the original thread is unavailable. A Source checkout marked `base checked` needs no fetch or pull in
+A `Cleaned` PR needs only step 1 of **Finish the merge**. A `Retained` PR needs
+the whole section, with its checkout protected when the original thread is
+unavailable. A Source checkout marked `base checked` needs no fetch or pull in
 step 4.
 
 Acknowledge finished PRs. The command prints the batch's remaining entries, so
@@ -144,20 +144,22 @@ branch switches below, and continue verification here.
    `git status --short` is empty, and
    `HEAD` equals `headRefOid`. A local branch is a candidate only when no
    worktree uses it and its tip equals `headRefOid`.
-3. Clean up candidates from the Source checkout without asking. Merging made them
-   disposable, including the Git-ignored files `mt chop` deletes with them (local
-   `.env` files, caches, scratch output). Copy out an ignored file first only when
-   your report cites it. For Sessions, run
-   `mt chop <session>` only when every member is clean and its work has landed,
-   and retain failed teardowns for recovery. For Ordinary worktrees, run
-   `mt chop <path>`. Then delete candidate branches. Never run global
-   `mt cleanup` here.
+3. Clean up candidates from the Source checkout without asking, including the
+   Git-ignored files `mt chop` deletes with them. First save ignored work that
+   exists nowhere else: written files, such as those in `plans/` or `reports/`,
+   and evidence your report cites. Copy each to the same path in the Source
+   checkout without overwriting. Leave settings, caches, and scratch output. For
+   Sessions, run `mt chop <session>` only when every member is clean and its
+   work has landed, and retain failed teardowns for recovery. For Ordinary
+   worktrees, run `mt chop <path>`. Then delete candidate branches. Never run
+   global `mt cleanup` here.
 4. Run `git fetch origin`. In a clean checkout already on `baseRefName`, run
    `git pull --ff-only origin <baseRefName>`. Switch an unprotected retained PR
    checkout to `baseRefName`, and leave other checkouts on their branches.
 
 Never discard authored or unclassified changes that `git status` lists, trust
-git ancestry alone for squash merges, or use `git reset --hard`, `git clean`, or forced worktree removal.
+git ancestry alone for squash merges, or use `git reset --hard`, `git clean`, or
+forced worktree removal.
 
 ## Wait for the gate
 
@@ -206,8 +208,9 @@ defect, open a root-cause fix PR with `$pr`, linking the merged PR.
 
 ## Report
 
-On success, give one sentence with the outcome and any verified revision.
-Otherwise, lead with what failed, was skipped, or remains pending, why, and
+Use the repository contract's report format when it sets one. Otherwise, on
+success, give one sentence with the outcome and any verified revision. On
+anything else, lead with what failed, was skipped, or remains pending, why, and
 the next action. Link fix or Release PRs. Omit routine cleanup and logs unless asked.
 
 When no user decision or agreed work remains, settle the current thread with

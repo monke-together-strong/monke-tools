@@ -159,7 +159,7 @@ describe("routine PRs", () => {
     git(pr.sourceCheckout, ["worktree", "add", "-b", view.headRefName, checkout]);
     const tracked = { ...pr, checkout };
     expect(cleanMergedPr(runtime, { ...tracked, repo: "other/repo" }, view)).toContain(
-      "is not a checkout of other/repo"
+      "is a checkout of other/repo"
     );
     expect(cleanMergedPr(runtime, tracked, { ...view, headRefOid: "1".repeat(40) })).toContain(
       "merged head"
@@ -189,7 +189,7 @@ describe("routine PRs", () => {
     };
 
     expect(cleanMergedPr(runtime, { ...pr, checkout: source }, view)).toContain(
-      "another worktree uses"
+      "still checked out"
     );
     expect(git(other, ["rev-parse", "HEAD"])).toBe(view.headRefOid);
   });

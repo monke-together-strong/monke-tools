@@ -591,7 +591,7 @@ printf '${prUrl(661)}\\n'`
     expect(prompt).toContain("base checked");
     const cleanup = ["prs", "cleanup", "--batch", batch, prUrl(1)];
     await expect(mt(sandbox, cleanup)).resolves.toContain(
-      `Retained ${prUrl(1)} (original thread thread-1 is unsettled or has open work)`
+      `Retained ${prUrl(1)} (T3 does not show original thread thread-1 as settled with no open work)`
     );
     expect(existsSync(sandbox.worktree)).toBe(true);
     write(sandbox.home, "settled", "");

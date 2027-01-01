@@ -171,8 +171,8 @@ export async function isRoutinePr(runtime: Runtime, pr: Pr, view: MergedPr) {
 }
 
 /**
- * Return why the checkout or branch was kept, or null once both are gone. Leave ambiguous cleanup
- * to the caller. A retry can find the worktree already gone.
+ * Return why the checkout or branch was kept, or null when nothing remains to clean. Leave
+ * ambiguous cleanup to the caller. A retry can find the worktree already gone.
  */
 export function cleanMergedPr(
   runtime: Runtime,
@@ -193,7 +193,7 @@ export function cleanMergedPr(
     }
 
     if (readRepositoryName(runtime, source)?.toLowerCase() !== pr.repo.toLowerCase()) {
-      return `${source} is not a checkout of ${pr.repo}`;
+      return `cannot confirm that ${source} is a checkout of ${pr.repo}`;
     }
 
     const owner = findRecordedSessionOwner(getMonkeHome(runtime), source, checkout);
@@ -230,7 +230,7 @@ export function cleanMergedPr(
     const tip = runGit(runtime, source, ["for-each-ref", "--format=%(objectname)", ref]).trim();
 
     if (inUse()) {
-      return `another worktree uses ${branch}`;
+      return `${branch} is still checked out`;
     }
 
     if (tip === "") {
@@ -248,7 +248,7 @@ export function cleanMergedPr(
     if (inUse()) {
       runGit(runtime, source, ["update-ref", "--no-deref", ref, view.headRefOid, "0".repeat(40)]);
 
-      return `another worktree uses ${branch}`;
+      return `${branch} is still checked out`;
     }
 
     return null;
