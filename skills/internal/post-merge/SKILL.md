@@ -16,8 +16,8 @@ Run the sections below for each PR. Share identical checks, keep behavioral
 checks and evidence per PR, apply ordered changes in merge order, and keep
 working when one PR is blocked. Never message original threads.
 
-When the contracts allow cleanup, start **Finish the merge** by cleaning the
-PRs together:
+When cleanup is allowed, review and save needed Git-ignored files as
+[step 3](#finish-the-merge) directs before running `mt prs cleanup`.
 
 ```sh
 mt prs cleanup --batch <id> <url> [<url> ...]
@@ -72,9 +72,9 @@ sources:
 - **PR contract**: the `## Post-Merge Verification` section of the PR body. It
   adds PR-specific checks. `Not required: <reason>` waives only this section.
 
-Documentation, agent guidance, and test changes are routine: they need only
-passing CI and cleanup, which the poller does without a verification thread. A
-root contract applies in full unless it opts in with this standalone line:
+Changes to docs, agent guidance, or tests are routine and need only passing CI
+and cleanup. The poller handles safe cases without a verification thread. A root
+contract applies in full unless it opts in with this standalone line.
 
 ```md
 <!-- mt: routine-ci docs/ tests/ README.md -->
@@ -144,17 +144,27 @@ branch switches below, and continue verification here.
    `git status --short` is empty, and
    `HEAD` equals `headRefOid`. A local branch is a candidate only when no
    worktree uses it and its tip equals `headRefOid`.
-3. Clean up candidates from the Source checkout. For Sessions, run
-   `mt chop <session>` only when every member is clean and its work has landed,
-   and retain failed teardowns for recovery. For Ordinary worktrees, run
-   `mt chop <path>`. Then delete candidate branches. Never run global
-   `mt cleanup` here.
-4. Run `git fetch origin`. In a clean checkout already on `baseRefName`, run
-   `git pull --ff-only origin <baseRefName>`. Switch an unprotected retained PR
-   checkout to `baseRefName`, and leave other checkouts on their branches.
+3. From the Source checkout, remove candidates without asking.
+   - Review Git-ignored files, including root `plans/` and `reports/`. Keep only
+     files needed for unfinished work or explicitly required by the user or a
+     contract. Otherwise, let `mt chop` remove completed plans, final PR reports,
+     and temporary files.
+   - Before copying, update the base as in step 4. Copy needed files to matching
+     paths in the Source checkout, skipping identical copies. If either the
+     checkout or the incoming base branch uses a path, add the PR number and
+     suffixes until the path is free. Verify each copy before removal.
+   - Run `mt chop <path>` for Ordinary worktrees. Run `mt chop <session>` only
+     when every member is clean and its work has landed. Keep failed teardowns
+     for recovery.
+   - Delete candidate branches last. Never run global `mt cleanup`.
+4. Update the base once. Run `git fetch origin` and, in a clean checkout already
+   on `baseRefName`, `git pull --ff-only origin <baseRefName>`. Switch an
+   unprotected retained PR checkout to `baseRefName` and leave others on their
+   branches.
 
-Never discard authored or unclassified changes, trust git ancestry alone for
-squash merges, or use `git reset --hard`, `git clean`, or forced worktree removal.
+Never discard authored or unclassified changes that `git status` lists, trust
+git ancestry alone for squash merges, or use `git reset --hard`, `git clean`, or
+forced worktree removal.
 
 ## Wait for the gate
 
@@ -203,9 +213,10 @@ defect, open a root-cause fix PR with `$pr`, linking the merged PR.
 
 ## Report
 
-On success, give one sentence with the outcome and any verified revision.
-Otherwise, lead with what failed, was skipped, or remains pending, why, and
-the next action. Link fix or Release PRs. Omit routine cleanup and logs unless asked.
+Follow the repository's report format. Without one, summarize success and any
+verified revision in one sentence. For failed, skipped, or pending work, lead
+with the reason and next action. Link fix or Release PRs. Omit routine cleanup
+and logs unless asked.
 
 When no user decision or agreed work remains, settle the current thread with
 `t3_thread_organize` (`action: "settle"`).

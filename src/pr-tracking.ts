@@ -451,7 +451,7 @@ async function processGroup(runtime: Runtime, key: string, group: Merge[]) {
                   (p.thread === pr.thread && !claimed.some((m) => isDeepStrictEqual(m.pr, p))))
             );
 
-            if (!conflict && cleanMergedPr(runtime, pr, view)) {
+            if (!conflict && cleanMergedPr(runtime, pr, view) === null) {
               cleaned.add(pr.url);
             } else {
               handoff.push(pr);
@@ -611,34 +611,62 @@ export async function runPrsCleanup(runtime: Runtime, batch: string, urls: strin
     members.map(async (pr) => {
       const settlement = settled.get(pr.thread) ?? isSettledThread(runtime, t3, pr.thread);
       settled.set(pr.thread, settlement);
-      let view;
+      let retained;
 
       try {
-        view = (await settlement) ? await readPr(runtime, pr) : undefined;
+        retained = await cleanBatchMember(runtime, batch, pr, settlement);
       } catch (cause) {
-        runtime.writeStdout(
-          `Retained ${pr.url} (${errorMessage(ThrownValueSchema.parse(cause))})\n`
-        );
-
-        return;
+        retained = errorMessage(ThrownValueSchema.parse(cause));
       }
 
-      const current = readTrackedPrs(trackedPrsPath(runtime));
-
-      const clean =
-        view?.state === "MERGED" &&
-        view.baseRefName === pr.base &&
-        current.some((p) => isDeepStrictEqual(p, pr)) &&
-        !current.some(
-          (p) =>
-            p.url !== pr.url &&
-            (p.checkout === pr.checkout || (p.thread === pr.thread && p.batch?.id !== batch))
-        ) &&
-        cleanMergedPr(runtime, pr, view);
-
-      runtime.writeStdout(`${clean ? "Cleaned" : "Retained"} ${pr.url}\n`);
+      runtime.writeStdout(
+        retained === null ? `Cleaned ${pr.url}\n` : `Retained ${pr.url} (${retained})\n`
+      );
     })
   );
+}
+
+async function cleanBatchMember(
+  runtime: Runtime,
+  batch: string,
+  pr: TrackedPr,
+  settlement: Promise<boolean | null>
+) {
+  const settled = await settlement;
+
+  if (settled === null) {
+    return `T3 cannot report whether original thread ${pr.thread} is settled`;
+  }
+
+  if (!settled) {
+    return `T3 does not show original thread ${pr.thread} as settled with no open work`;
+  }
+
+  const view = await readPr(runtime, pr);
+
+  if (view.state !== "MERGED") {
+    return `the PR is ${view.state}`;
+  }
+
+  if (view.baseRefName !== pr.base) {
+    return `the PR merged into ${view.baseRefName}, not ${pr.base}`;
+  }
+
+  const current = readTrackedPrs(trackedPrsPath(runtime));
+
+  if (!current.some((p) => isDeepStrictEqual(p, pr))) {
+    return "its tracking entry changed during cleanup";
+  }
+
+  const sharing = current.find(
+    (p) =>
+      p.url !== pr.url &&
+      (p.checkout === pr.checkout || (p.thread === pr.thread && p.batch?.id !== batch))
+  );
+
+  return sharing
+    ? `${sharing.url} shares its checkout or original thread`
+    : cleanMergedPr(runtime, pr, view);
 }
 
 // Acknowledgement and discovery of arrivals share one lock with appendToActiveBatch.

@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, unlinkSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, symlinkSync, unlinkSync } from "node:fs";
 import path from "node:path";
 
 import { describe, expect, it } from "vite-plus/test";
@@ -158,16 +158,43 @@ describe("routine PRs", () => {
     const checkout = path.join(path.dirname(pr.sourceCheckout), "docs");
     git(pr.sourceCheckout, ["worktree", "add", "-b", view.headRefName, checkout]);
     const tracked = { ...pr, checkout };
-    expect(cleanMergedPr(runtime, { ...tracked, repo: "other/repo" }, view)).toBe(false);
-    expect(cleanMergedPr(runtime, tracked, { ...view, headRefOid: "1".repeat(40) })).toBe(false);
+    expect(cleanMergedPr(runtime, { ...tracked, repo: "other/repo" }, view)).toContain(
+      "is a checkout of other/repo"
+    );
+    expect(cleanMergedPr(runtime, tracked, { ...view, headRefOid: "1".repeat(40) })).toContain(
+      "merged head"
+    );
     write(checkout, "notes", "Keep this.");
-    expect(cleanMergedPr(runtime, tracked, view)).toBe(false);
+    expect(cleanMergedPr(runtime, tracked, view)).toContain("dirty worktree");
     expect(readFileSync(path.join(checkout, "notes"), "utf-8")).toBe("Keep this.");
     unlinkSync(path.join(checkout, "notes"));
-    expect(cleanMergedPr(runtime, tracked, view)).toBe(true);
+    expect(cleanMergedPr(runtime, tracked, view)).toBeNull();
     expect(existsSync(checkout)).toBe(false);
     expect(git(pr.sourceCheckout, ["branch", "--list", view.headRefName])).toBe("");
-    expect(cleanMergedPr(runtime, tracked, view)).toBe(true);
+    expect(cleanMergedPr(runtime, tracked, view)).toBeNull();
+  });
+
+  it("keeps a checkout until its ignored plans and reports are in the Source checkout", () => {
+    const { pr, runtime, view } = fixture({ ".gitignore": "plans/\nreports/\n" });
+    const source = pr.sourceCheckout;
+    const checkout = path.join(path.dirname(source), "docs");
+    git(source, ["worktree", "add", "-b", view.headRefName, checkout]);
+    const tracked = { ...pr, checkout };
+    write(checkout, "plans/stops.md", "Move stops first.");
+    write(checkout, "packages/e2e/reports/run.json", "{}");
+    write(source, "reports/.state/ledger.json", "{}");
+    mkdirSync(path.join(checkout, "reports"));
+    symlinkSync(path.join(source, "reports/.state"), path.join(checkout, "reports/.state"));
+    expect(cleanMergedPr(runtime, tracked, view)).toContain("plans/stops.md");
+    write(source, "plans/stops.md", "An older plan.");
+    expect(cleanMergedPr(runtime, tracked, view)).toContain("plans/stops.md");
+    expect(readFileSync(path.join(checkout, "plans/stops.md"), "utf-8")).toBe("Move stops first.");
+    write(source, "plans/stops.md", "Move stops first.");
+    write(checkout, "reports/audit.md", "Two stops missed.");
+    expect(cleanMergedPr(runtime, tracked, view)).toContain("reports/audit.md");
+    write(source, "reports/audit.md", "Two stops missed.");
+    expect(cleanMergedPr(runtime, tracked, view)).toBeNull();
+    expect(existsSync(checkout)).toBe(false);
   });
 
   it("keeps a branch checked out concurrently with its deletion", () => {
@@ -184,7 +211,9 @@ describe("routine PRs", () => {
       return exec(command, args, options);
     };
 
-    expect(cleanMergedPr(runtime, { ...pr, checkout: source }, view)).toBe(false);
+    expect(cleanMergedPr(runtime, { ...pr, checkout: source }, view)).toContain(
+      "still checked out"
+    );
     expect(git(other, ["rev-parse", "HEAD"])).toBe(view.headRefOid);
   });
 
@@ -209,14 +238,14 @@ describe("routine PRs", () => {
       completeSessionState({ repos, rootSourceRoot: pr.sourceCheckout, session })
     );
     const checkout = getExpectedWorktreePath(home, pr.sourceCheckout, session);
-    expect(cleanMergedPr(runtime, { ...pr, checkout }, view)).toBe(false);
+    expect(cleanMergedPr(runtime, { ...pr, checkout }, view)).toContain("other repos");
 
     for (const repo of repos) {
       expect(git(repo.worktreePath, ["branch", "--show-current"])).toBe(session);
     }
 
     git(pr.sourceCheckout, ["worktree", "remove", checkout]);
-    expect(cleanMergedPr(runtime, { ...pr, checkout }, view)).toBe(false);
+    expect(cleanMergedPr(runtime, { ...pr, checkout }, view)).toContain("other repos");
     expect(git(pr.sourceCheckout, ["rev-parse", session])).toBe(view.headRefOid);
   });
 });

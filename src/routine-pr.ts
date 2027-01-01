@@ -1,10 +1,11 @@
-import { existsSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 import * as z from "zod";
 
 import { runChop } from "./chop.ts";
 import { readRepositoryName } from "./cleanup-eligibility.ts";
+import { errorMessage, ThrownValueSchema } from "./errors.ts";
 import { listWorktrees, resolveCheckoutSource, runGit } from "./git.ts";
 import { samePath } from "./path-identity.ts";
 import { getMonkeHome } from "./runtime.ts";
@@ -169,29 +170,69 @@ export async function isRoutinePr(runtime: Runtime, pr: Pr, view: MergedPr) {
   }
 }
 
-/** Leave ambiguous cleanup to the caller. A retry can find the worktree already gone. */
+/**
+ * Find a Git-ignored plan or report that removing the checkout would lose. Only the root folders
+ * hold written work. Nested `reports/` folders hold generated test output.
+ */
+function findUnsavedWriting(runtime: Runtime, source: string, checkout: string) {
+  return runGit(runtime, checkout, [
+    "ls-files",
+    "--others",
+    "--ignored",
+    "--exclude-standard",
+    "-z",
+    "--",
+    "plans",
+    "reports"
+  ])
+    .split("\0")
+    .find((file) => {
+      const written = path.join(checkout, file);
+
+      if (file === "" || lstatSync(written).isSymbolicLink()) {
+        return false;
+      }
+
+      const saved = path.join(source, file);
+
+      return !existsSync(saved) || !readFileSync(saved).equals(readFileSync(written));
+    });
+}
+
+/**
+ * Return why the checkout or branch was kept, or null when nothing remains to clean. Leave
+ * ambiguous cleanup to the caller. A retry can find the worktree already gone.
+ */
 export function cleanMergedPr(
   runtime: Runtime,
   pr: Pick<Pr, "sourceCheckout" | "repo"> & { checkout: string },
   view: MergedPr
-) {
+): string | null {
   const { checkout, sourceCheckout: source } = pr;
   const branch = view.headRefName;
   const ref = `refs/heads/${branch}`;
 
   try {
-    if (
-      view.isCrossRepository ||
-      branch === view.baseRefName ||
-      readRepositoryName(runtime, source)?.toLowerCase() !== pr.repo.toLowerCase()
-    ) {
-      return false;
+    if (view.isCrossRepository) {
+      return "the PR comes from a fork";
+    }
+
+    if (branch === view.baseRefName) {
+      return `${branch} is also the base branch`;
+    }
+
+    if (readRepositoryName(runtime, source)?.toLowerCase() !== pr.repo.toLowerCase()) {
+      return `cannot confirm that ${source} is a checkout of ${pr.repo}`;
     }
 
     const owner = findRecordedSessionOwner(getMonkeHome(runtime), source, checkout);
 
-    if (owner && (owner.repos.length !== 1 || !existsSync(checkout))) {
-      return false;
+    if (owner && owner.repos.length !== 1) {
+      return "its Session has worktrees in other repos";
+    }
+
+    if (owner && !existsSync(checkout)) {
+      return `its Session worktree is missing at ${checkout}`;
     }
 
     if (!samePath(checkout, source) && existsSync(checkout)) {
@@ -201,8 +242,18 @@ export function cleanMergedPr(
 
       const { headCommit, headRef } = resolveCheckoutSource(runtime, checkout);
 
-      if (forceGitRemoval || headRef !== ref || headCommit !== view.headRefOid) {
-        return false;
+      if (forceGitRemoval) {
+        return "the checkout has initialized submodules";
+      }
+
+      if (headRef !== ref || headCommit !== view.headRefOid) {
+        return `the checkout is not on ${branch} at its merged head`;
+      }
+
+      const unsaved = findUnsavedWriting(runtime, source, checkout);
+
+      if (unsaved !== undefined) {
+        return `Git-ignored ${unsaved} is missing from or different in ${source}`;
       }
 
       runChop({ ...runtime, cwd: source }, checkout, { force: false });
@@ -214,15 +265,15 @@ export function cleanMergedPr(
     const tip = runGit(runtime, source, ["for-each-ref", "--format=%(objectname)", ref]).trim();
 
     if (inUse()) {
-      return false;
+      return `${branch} is still checked out`;
     }
 
     if (tip === "") {
-      return true;
+      return null;
     }
 
     if (tip !== view.headRefOid) {
-      return false;
+      return `local ${branch} is not at the merged head`;
     }
 
     // Compare and delete in one ref transaction so a concurrent commit survives cleanup.
@@ -232,11 +283,11 @@ export function cleanMergedPr(
     if (inUse()) {
       runGit(runtime, source, ["update-ref", "--no-deref", ref, view.headRefOid, "0".repeat(40)]);
 
-      return false;
+      return `${branch} is still checked out`;
     }
 
-    return true;
-  } catch {
-    return false;
+    return null;
+  } catch (cause) {
+    return errorMessage(ThrownValueSchema.parse(cause));
   }
 }

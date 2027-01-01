@@ -590,7 +590,9 @@ printf '${prUrl(661)}\\n'`
     const batch = prompt?.match(/--batch (?<id>[a-f0-9-]+)/u)?.groups?.id ?? "";
     expect(prompt).toContain("base checked");
     const cleanup = ["prs", "cleanup", "--batch", batch, prUrl(1)];
-    await expect(mt(sandbox, cleanup)).resolves.toContain("Retained");
+    await expect(mt(sandbox, cleanup)).resolves.toContain(
+      `Retained ${prUrl(1)} (T3 does not show original thread thread-1 as settled with no open work)`
+    );
     expect(existsSync(sandbox.worktree)).toBe(true);
     write(sandbox.home, "settled", "");
     await expect(mt(sandbox, cleanup)).resolves.toContain("Cleaned");
@@ -608,6 +610,16 @@ printf '${prUrl(661)}\\n'`
     expect(git(sandbox.source, ["branch", "--list", "feature/x"])).toBe("");
     expect(starts()).toHaveLength(0);
     await expect(mt(sandbox, ["prs", "list"])).resolves.toBe("");
+  });
+
+  it("hands off a routine merge whose checkout holds an unsaved plan", async () => {
+    const { poll, sandbox, starts } = await preparePolledMerge("routine");
+    write(sandbox.source, ".git/info/exclude", "plans/\n");
+    write(sandbox.worktree, "plans/stops.md", "Move stops first.");
+    write(sandbox.home, "settled", "");
+    await poll();
+    expect(existsSync(path.join(sandbox.worktree, "plans/stops.md"))).toBe(true);
+    expect(starts()).toHaveLength(1);
   });
 
   it("groups merges by base and joins later arrivals to the active batch", async () => {

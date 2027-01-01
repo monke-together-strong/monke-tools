@@ -264,7 +264,7 @@ function createProgram(runtime: Runtime) {
 
   prs
     .command("cleanup")
-    .description("Clean safe merged checkouts and report which ones need review")
+    .description("Clean safe merged checkouts and say why others were kept")
     .requiredOption("--batch <id>", "Batch ID from the post-merge handoff")
     .argument("<urls...>")
     .action((urls, options) => runPrsCleanup(runtime, options.batch, urls));
@@ -279,7 +279,7 @@ function createProgram(runtime: Runtime) {
   prs
     .command("poll")
     .description(
-      "Clean routine tracked merges silently and batch remaining verification by repository and base branch"
+      "Clean safe routine merges silently and batch remaining tracked merges by repository and base branch"
     )
     .action(() => runPrsPoll(runtime));
 
