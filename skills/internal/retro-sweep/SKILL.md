@@ -68,7 +68,9 @@ Dispatch one worker per batch with your native subagent tool on your own model, 
 
 Join workers' attempt records across batches before filtering findings. Group within each account by workflow, work item and input revision, then compare tool behavior across items and hosts. Trace repeated blockers, workarounds and lost progress through to the final outcome using transcripts and available run history. Check whether retries made progress and whether recovery or escalation was appropriate. A later success can still leave the mechanism broken. Apply the same current-state check to patterns visible only in aggregate.
 
-Join workers' rescue rows the same way. Match repair threads to their original runs across batches, and count each pair as one delegated task and one attempt. Group rescues by the fix that would have removed them. A cause behind rescues in two independent attempts meets the worker brief's recurrence threshold, even when each worker excluded it as a one-off. Join required approvals too, since one repeated across batches can justify a bounded grant.
+Match handoffs, rescue rows and repair threads to the original task across batches. Use the work item to connect an earlier delegation with a later reminder. Count one run and its repair as one task and one attempt. Keep missed offers separate from rescue counts. Join required approvals too, since one repeated across batches can justify a bounded grant.
+
+Group by cause and fix target before applying the recurrence threshold. Include corrections and handoffs that workers excluded as one-off slips. Two independent attempts qualify for review even if neither needed a rescue. Check whether the cited guidance or its examples led to the mistake before proposing more guidance.
 
 1. **Dedupe all dispositions.** Split independently repaired mechanisms within bundled claims, then merge identical causes and fix targets across workers, including Already fixed and exclusions, preserving their evidence. Reconcile conflicting states against the current effective installation before counting or reporting them.
 2. **Promote to Global.** Promote a finding whose fix target is global (a skill, `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, T3, `mt`, or harness config), or whose cause shows up in two or more repos or assistants. One global fix replaces the copies.
@@ -95,6 +97,8 @@ Evidence: <companion file link containing worker returns and the disposition led
 ## Hands-off
 
 Delegated tasks: <count>. Verified without a rescue: <count> (previously <count of total from the newest earlier report, or no baseline>). Rescues: <count by kind>.
+
+<For confirmed handoffs excluded only as one-off slips, summarize what the agent could have done or offered and which decisions still belonged to the owner. Link the ledger rows. Keep these observations separate from proposed changes.>
 
 ### H1. <what the agent could not carry through, as one sentence> (<severity>, <new|recurring|regression>)
 
@@ -135,4 +139,4 @@ Fix: <target>: <smallest structural change that covers the remaining case; separ
 
 ## 6. Hand back
 
-Give the user the report path, coverage gaps, the Hands-off numbers, and the Hands-off and Global findings with their fixes, then each repo's or assistant's headline findings (omitting any with none), calling out any immediate live remediation separately from prevention. The user picks findings to act on and runs [learn](../learn/SKILL.md) on each one.
+Give the user the report path, coverage gaps, Hands-off numbers and handoff observations, and the Hands-off and Global findings with their fixes. Then give each repo's or assistant's headline findings (omitting any with none), calling out any immediate live remediation separately from prevention. The user picks findings to act on and runs [learn](../learn/SKILL.md) on each one.

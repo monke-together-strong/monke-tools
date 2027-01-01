@@ -19,6 +19,12 @@ For each automated attempt, record the workflow, time, stable work item and inpu
 
 For each unit with owner messages, list each task the owner delegated. One conversation can hold several, or none. Use the hands-off review to find the owner decisions and rescues among its in-window owner messages.
 
+Check what the agent handed back to the owner, even in a scheduled message with no reply. Compare each step with the original request, the owner's instructions and the tools and authority available then. An agent's summary alone cannot establish that the owner chose to do the work.
+
+- If the agent returned work it could already do, trace why it stopped. Count a rescue only if an owner message meets the rescue definition.
+- If a step toward the same goal needed a decision, check whether the agent offered to handle it when it could. Record a **missed offer** if the agent told the owner to do it instead. A later approval is still a decision and a successful result leaves the earlier omission in scope.
+- Exclude steps the agent already offered, new requests, work the owner reserved and steps only the owner could perform. Judge each part of a mixed instruction separately.
+
 **Done when** every member has been read through its last in-window activity or has an explicit gap, and every owner message is classified. A successful receipt alone cannot establish a clean run.
 
 ## 2. Trace each distinct cause
@@ -28,6 +34,8 @@ Compare attempts in order. Trace each distinct failure mechanism to its first ev
 For unattended failures, inspect detection, actual recovery and how unresolved work reaches an owner. Recommend bounded self-healing only for safe, repeatable operations. Recommend a hold or escalation when retrying could duplicate effects or bypass a safeguard. The sweep itself never retries live work.
 
 For each rescue, find where the agent could have carried on and the first fix in the hands-off order that would have removed it.
+
+When a later message returns delegated work, compare where the agent recorded ownership with what the later job actually read. Include the work item and both evidence keys, or identify the missing link.
 
 **Done when** each traced friction point and rescue has a cause tied to evidence, or is marked unexplained.
 
@@ -72,5 +80,6 @@ After the findings, add:
 - **Unverified**: one line per cause with the missing proof and what would settle it.
 - **Out of scope**: product bugs, one line each with a thread link or run key.
 - **Rescues**: one row per delegated task, including tasks with none: the original request, whether the outcome was verified, failed, unfinished or unknown, its owner decisions, and any required approval the owner gave repeatedly. Under it, one line per rescue with its kind, thread link or run key, position, the owner's words, the linked original run or repair thread, where the agent could have continued, the fix, the finding or exclusion above that covers its cause, and any eval that already covers it.
+- **Handoffs**. For each avoidable handoff, cite the agent's message, what it could have done or offered, any decision still needed and the finding or exclusion. Include one-off slips even with zero rescues.
 - **Attempts**: the automation records from step 1, including evidence for recoveries.
 - **Coverage**: each unit and its member keys as `deep` (friction or rescues traced), `skimmed` (activity reviewed, neither found), or `skipped (<reason>)`. Identify partial gaps by member key and interval.
