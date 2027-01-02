@@ -13,6 +13,14 @@
 - Skip a test rather than write a weak one. Weak tests check mocks, freeze implementation details, depend on timing, or need heavy setup to cover a small fix.
 - Configure Vitest's `slowTestThreshold` and Playwright's `reportSlowTests` to surface slow tests.
 
+## Shared behavior across implementations
+
+Derive the test matrix from the production registry or contract. Run each shared scenario, including recovery after a failure, on every registered implementation. Adding an implementation must subject it to the existing scenarios without editing them. Adding a scenario must cover existing implementations by default.
+
+- Check the same observable outcome through each implementation. Adapt the setup and observations to the mechanism. For example, after a lost order reply, check that recovery leaves exactly one order on the exchange, whether the adapter finds it through a stream or a history read.
+- Run a mechanism-specific case on every implementation with that capability. Cite the capability constraint behind each exclusion. Exercise each new capability variant. Keep protocol fixtures specific to each implementation. Run tests that never reach the contract once.
+- Fail a full run if any required case fails, goes missing, or cannot verify the outcome. A filtered diagnostic run cannot establish full coverage.
+
 ## Cleanup
 
 A test that fails halfway must still remove what it created. Leaked temp directories and orphaned servers pile up across runs.
