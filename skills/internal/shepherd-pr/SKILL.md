@@ -90,7 +90,7 @@ Handle automated review bots separately from human and required reviews:
   never dismissed unilaterally. Reply with evidence, fix the issue, or escalate
   to the user.
 
-If a fix changes names or their meaning, run the [terminology review](../../references/internal/TERMINOLOGY_REVIEW.md) on the fix.
+If a fix changes names or their meaning, resolve the [terminology review](../../references/internal/TERMINOLOGY_REVIEW.md) before documentation review and committing.
 Run the [documentation review](../../references/internal/DOC_REVIEW.md) before
 committing and pushing a fix that changes documentation, comments, or
 user-facing messages. Push warranted fixes and return to observation.
