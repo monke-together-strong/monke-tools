@@ -27,7 +27,12 @@ const entry = source.extend({
 const registry = z.strictObject({ sources: z.array(z.unknown()), version: z.literal(1) });
 
 const gap = z.strictObject({
-  reason: z.enum(["invalid registration", "duplicate scope", "invalid registry"]),
+  reason: z.enum([
+    "invalid registration",
+    "duplicate scope",
+    "invalid registry",
+    "invalid checkpoint"
+  ]),
   scope: alias.optional()
 });
 
@@ -118,9 +123,10 @@ const hostList = z
   .array(z.union([inventory, z.strictObject({ host: alias, unavailable: z.literal(true) })]))
   .min(1);
 
-function coverage(root: string) {
+function coverage(root: string, gaps: z.output<typeof gap>[]) {
   const reports = path.join(root, "reports");
-  const latest = new Map<string, z.output<typeof checkpoint>>();
+  const latest: z.output<typeof checkpoint>[] = [];
+  const seen = new Set<string>();
 
   if (!lstatSync(reports, { throwIfNoEntry: false })) {
     return [];
@@ -153,41 +159,54 @@ function coverage(root: string) {
         continue;
       }
 
+      const scope = alias.safeParse(line.split(" ")[2]).data;
+
+      if (!scope) {
+        throw new MonkeError("Invalid source checkpoint.");
+      }
+
+      if (seen.has(scope)) {
+        continue;
+      }
+
+      seen.add(scope);
+
       const match =
-        /^Source coverage: (?<scope>\S+) (?:complete through|held start) (?<heldStart>\S+)(?: checked through (?<checkedThrough>\S+))?(?: \(.*\))?$/u.exec(
+        /^Source coverage: \S+ (?:complete through (?<complete>\S+)|held start (?<held>\S+)(?: checked through (?<checked>\S+))?)(?: \(.*\))?$/u.exec(
           line
         )?.groups;
 
-      if (!match) {
-        throw new MonkeError("Invalid source checkpoint.");
-      }
-
       const item = checkpoint.safeParse({
-        checkedThrough: match.checkedThrough,
-        heldStart: match.heldStart,
+        checkedThrough: match?.checked,
+        heldStart: match?.held ?? match?.complete,
         reportedAt,
-        scope: match.scope
+        scope
       });
 
-      if (!item.success) {
-        throw new MonkeError("Invalid source checkpoint.");
-      }
-
-      if (!latest.has(item.data.scope)) {
-        latest.set(item.data.scope, item.data);
+      if (item.success) {
+        latest.push(item.data);
+      } else {
+        gaps.push({ reason: "invalid checkpoint", scope });
       }
     }
   }
 
-  return [...latest.values()];
+  return latest;
 }
 
 function latestCheckpoints(hosts: z.output<typeof hostList>) {
   const checkpoints = new Map<string, z.output<typeof checkpoint>>();
+  const invalid = new Set<string>();
 
   for (const row of hosts) {
     if ("unavailable" in row) {
       continue;
+    }
+
+    for (const issue of row.gaps) {
+      if (issue.reason === "invalid checkpoint" && issue.scope) {
+        invalid.add(issue.scope);
+      }
     }
 
     for (const item of row.coverage) {
@@ -199,7 +218,28 @@ function latestCheckpoints(hosts: z.output<typeof hostList>) {
     }
   }
 
-  return checkpoints;
+  return { checkpoints, invalid };
+}
+
+function sourceWindow(
+  prior: z.output<typeof checkpoint> | undefined,
+  first: string,
+  end: string,
+  override?: string
+) {
+  const start = override ?? prior?.checkedThrough ?? prior?.heldStart ?? first;
+
+  const heldStart =
+    prior && Date.parse(prior.heldStart) < Date.parse(start) ? prior.heldStart : start;
+
+  if (
+    Date.parse(start) >= Date.parse(end) ||
+    (prior?.checkedThrough && Date.parse(prior.checkedThrough) < Date.parse(prior.heldStart))
+  ) {
+    return undefined;
+  }
+
+  return { end, heldStart, start };
 }
 
 function plan(
@@ -212,7 +252,7 @@ function plan(
   const skipped = [];
   const gaps = [];
   const chosen = new Set<string>();
-  const checkpoints = latestCheckpoints(hosts);
+  const { checkpoints, invalid } = latestCheckpoints(hosts);
   const first = new Date(Date.parse(end) - 7 * 86_400_000).toISOString();
 
   for (const row of hosts) {
@@ -230,6 +270,10 @@ function plan(
     for (const item of row.sources) {
       const { activation, scope } = item;
 
+      if (invalid.has(scope)) {
+        continue;
+      }
+
       if (activation === "on-request" && !requested.has(scope)) {
         skipped.push({ host, reason: "on request", scope });
         continue;
@@ -240,25 +284,20 @@ function plan(
         continue;
       }
 
-      const prior = checkpoints.get(scope);
-      const heldStart = prior?.heldStart ?? options.start ?? first;
-      const start = options.start ?? prior?.checkedThrough ?? heldStart;
+      const window = sourceWindow(checkpoints.get(scope), first, end, options.start);
 
-      if (
-        Date.parse(start) >= Date.parse(end) ||
-        (prior?.checkedThrough && Date.parse(prior.checkedThrough) < Date.parse(heldStart))
-      ) {
+      if (!window) {
         gaps.push({ host, reason: "check source bounds", scope });
         continue;
       }
 
       chosen.add(scope);
-      selected.push({ host, ...item, end, heldStart, start });
+      selected.push({ host, ...item, ...window });
     }
   }
 
   for (const scope of requested) {
-    if (!chosen.has(scope)) {
+    if (!chosen.has(scope) && !invalid.has(scope)) {
       gaps.push({ reason: "unregistered", scope });
     }
   }
@@ -270,7 +309,7 @@ export function createRetroCommand(runtime: Runtime) {
   const retro = new Command("retro").description("Discover registered Retro Sweep sources");
   retro
     .command("sources <host>")
-    .description("List local registration metadata for a host alias")
+    .description("List registrations, gaps and report checkpoints for a host alias")
     .action((host: string) => {
       if (!alias.safeParse(host).success) {
         throw new MonkeError("Invalid host alias.");
@@ -285,11 +324,13 @@ export function createRetroCommand(runtime: Runtime) {
         scope
       }));
 
-      runtime.writeStdout(`${JSON.stringify({ coverage: coverage(root), gaps, host, sources })}\n`);
+      runtime.writeStdout(
+        `${JSON.stringify({ coverage: coverage(root, gaps), gaps, host, sources })}\n`
+      );
     });
   retro
     .command("guide <scope>")
-    .option("--requested", "The owner requested this source")
+    .option("--requested", "The owner requested this source in this invocation")
     .description("Resolve an eligible guide on its own host")
     .action((scope: string, options) => {
       const item = registrations(stateRoot(runtime)).entries.get(scope);
@@ -308,7 +349,7 @@ export function createRetroCommand(runtime: Runtime) {
     .command("plan <end>")
     .description("Plan a sweep from host inventories on stdin")
     .option("--start <utc>", "Override the incremental start")
-    .option("--requested <scopes...>", "Include explicitly requested scopes")
+    .option("--requested <scopes...>", "Include scopes requested in this invocation")
     .action(async (end: string, options) => {
       try {
         const hosts = hostList.parse(JSON.parse(await Bun.stdin.text()));

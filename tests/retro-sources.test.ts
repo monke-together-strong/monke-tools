@@ -143,6 +143,20 @@ describe("mt retro", () => {
     });
   });
 
+  it("keeps a malformed checkpoint local to its scope and holds an explicit backfill open", () => {
+    const { guide, register, root, run, source } = fixture();
+    register({ ...source, guide }, { ...source, guide, scope: "s2" });
+    writeFileSync(
+      path.join(root, "reports", "2027-01-01T21-00-00Z-retro-sweep.md"),
+      `Source coverage: s1 complete through ${start} checked through ${cutoff}\nSource coverage: s2 complete through ${cutoff}\n`
+    );
+    const local: unknown = JSON.parse(run(["sources", "h1"]).stdout);
+    expect(JSON.parse(run(["plan", end, "--start", start], [local]).stdout)).toMatchObject({
+      gaps: [{ host: "h1", reason: "invalid checkpoint", scope: "s1" }],
+      selected: [{ heldStart: start, scope: "s2", start }]
+    });
+  });
+
   it("uses the newest checkpoint even when the previous sweep ran on another host", () => {
     const local = fixture();
     const remote = fixture();
