@@ -17,7 +17,9 @@ user's inbox. Before stopping because the PR is ready, blocked, or waiting on a
 user question, call `unwatch_pull_request`. A merge or close ends the watch on
 its own.
 
-If a CI or review fix adds or changes names or their meaning, run [terminology review](../../references/internal/TERMINOLOGY_REVIEW.md) and resolve its findings before documentation review and committing.
+Run [terminology review](../../references/internal/TERMINOLOGY_REVIEW.md)
+for every follow-up push. Resolve findings before documentation review and
+committing. Repeat terminology review on any later edits before pushing.
 Run the [documentation review](../../references/internal/DOC_REVIEW.md) before
 committing and pushing a fix that changes documentation, comments, or
 user-facing messages.

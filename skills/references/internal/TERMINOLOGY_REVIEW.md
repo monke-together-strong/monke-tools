@@ -1,6 +1,6 @@
 # Terminology review
 
-Ask a separate reviewer (`mt models get reviewer`) to review names read-only. Give it the diff against the PR base, including pending edits and new files. For a follow-up, send changes since the last pass, or the full diff if the last reviewed commit is unknown. When subagents are barred, run this pass yourself.
+Ask a separate reviewer (`mt models get reviewer`) to review names read-only. Start with the diff against the PR base, including pending edits and new files. For later passes, send only the changes since the last reviewed version. If that version is unknown, send the full diff. When subagents are barred, run this pass yourself.
 
 ## Reviewer brief
 
@@ -19,3 +19,5 @@ Wait for concurrent reviewers before editing. Check compatibility before renamin
 Typecheck and run affected tests. If a rename changes behavior or a contract, repeat the required code review and behavior checks on the revised candidate. Follow [Local review loop](REVIEW_FIXES.md#local-review-loop).
 
 Before documentation review, account for each finding in the [review handoff](REVIEW_FIXES.md#review-handoff). Explain retained names, including compatibility constraints. Leave unrelated cleanup for separate work.
+
+Before the first push and every follow-up push, compare the final diff with what the reviewer saw. Repeat the pass on any later edits, including review fixes and documentation changes, until the reviewer has covered everything you will push.
