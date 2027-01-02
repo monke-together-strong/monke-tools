@@ -12,7 +12,7 @@ import { parseOwnedJsonFile } from "./validation.ts";
 const alias = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/u);
 
 const source = z.strictObject({
-  activation: z.enum(["automatic", "on-request"]).default("on-request"),
+  activation: z.enum(["automatic", "on-request"]).default("automatic"),
   id: alias,
   scope: alias
 });

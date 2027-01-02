@@ -3,7 +3,9 @@ import path from "node:path";
 
 import { describe, expect, it } from "vite-plus/test";
 
+import { runCliAsync } from "../src/index.ts";
 import { makeTempDir } from "./helpers.ts";
+import { createTestRuntime } from "./runtime-fixture.ts";
 
 const entry = path.resolve(import.meta.dirname, "../src/index.ts");
 const start = "2027-01-01T19:00:00Z";
@@ -24,10 +26,26 @@ function fixture() {
     writeFileSync(file, JSON.stringify({ sources: entries, version: 1 }), { mode: 0o600 });
   }
 
-  function run(args: string[], input: unknown[] = [], monkeHome = home) {
+  async function read(args: string[], monkeHome = home) {
+    let output = "";
+    await runCliAsync(
+      ["retro", ...args],
+      createTestRuntime({
+        cwd,
+        env: { MONKE_HOME: monkeHome },
+        onStdout(text) {
+          output += text;
+        }
+      })
+    );
+
+    return output.trim();
+  }
+
+  function run(args: string[], input: unknown[]) {
     const result = Bun.spawnSync([process.execPath, "--no-env-file", entry, "retro", ...args], {
       cwd,
-      env: { ...process.env, MONKE_HOME: monkeHome },
+      env: { ...process.env, MONKE_HOME: home },
       stdin: Buffer.from(JSON.stringify(input))
     });
 
@@ -38,54 +56,53 @@ function fixture() {
     };
   }
 
-  return { cwd, file, guide, home, register, root, run, source };
+  return { cwd, file, guide, home, read, register, root, run, source };
 }
 
 describe("mt retro", () => {
-  it("discovers only owner registrations and opens guides separately", () => {
-    const { cwd, guide, register, run, source } = fixture();
+  it("discovers only owner registrations and opens guides separately", async () => {
+    const { cwd, guide, read, register, source } = fixture();
     writeFileSync(path.join(cwd, "sources.json"), "invalid");
-    expect(JSON.parse(run(["sources", "h1"]).stdout)).toStrictEqual({
+    expect(JSON.parse(await read(["sources", "h1"]))).toStrictEqual({
       coverage: [],
       gaps: [],
       host: "h1",
       sources: []
     });
     const optional = { ...source, activation: "on-request", id: "other", scope: "s2" };
-    register({ ...source, guide }, { ...optional, guide });
-    const inventory = run(["sources", "h1"]);
-    expect(inventory.code).toBe(0);
-    expect(JSON.parse(inventory.stdout)).toStrictEqual({
+    register({ guide, id: source.id, scope: source.scope }, { ...optional, guide });
+    const inventory = await read(["sources", "h1"]);
+    expect(JSON.parse(inventory)).toStrictEqual({
       coverage: [],
       gaps: [],
       host: "h1",
       sources: [source, optional]
     });
-    expect(run(["guide", "s1"]).stdout).toBe(guide);
-    expect(run(["guide", "s2"]).code).toBe(1);
-    expect(run(["guide", "s2", "--requested"]).stdout).toBe(guide);
+    await expect(read(["guide", "s1"])).resolves.toBe(guide);
+    await expect(read(["guide", "s2"])).rejects.toThrow("Source guide unavailable");
+    await expect(read(["guide", "s2", "--requested"])).resolves.toBe(guide);
   });
 
-  it("rejects unsafe files, ambiguous registrations and relative home overrides without echoing contents", () => {
-    const { file, guide, home, register, run, source } = fixture();
+  it("rejects unsafe files, ambiguous registrations and relative home overrides without echoing contents", async () => {
+    const { file, guide, home, read, register, source } = fixture();
     const valid = { ...source, guide };
     register(
       valid,
       { ...valid, command: "private sample", scope: "s2" },
       { ...source, guide: "relative.md", scope: "s3" }
     );
-    const inventory = run(["sources", "h1"]);
-    expect(JSON.parse(inventory.stdout)).toMatchObject({
+    const inventory = await read(["sources", "h1"]);
+    expect(JSON.parse(inventory)).toMatchObject({
       gaps: [{ scope: "s2" }, { scope: "s3" }],
       sources: [source]
     });
-    expect(inventory.stdout + inventory.stderr).not.toContain("private sample");
+    expect(inventory).not.toContain("private sample");
     register(valid, valid);
-    expect(run(["guide", "s1"]).code).toBe(1);
+    await expect(read(["guide", "s1"])).rejects.toThrow("Source guide unavailable");
     register(valid);
-    expect(run(["sources", "h1"], [], ".monke").code).toBe(1);
+    await expect(read(["sources", "h1"], ".monke")).rejects.toThrow("absolute Monke home");
     chmodSync(file, 0o644);
-    expect(JSON.parse(run(["sources", "h1"]).stdout)).toMatchObject({
+    expect(JSON.parse(await read(["sources", "h1"]))).toMatchObject({
       gaps: [{ reason: "invalid registry" }],
       sources: []
     });
@@ -93,13 +110,13 @@ describe("mt retro", () => {
     const link = path.join(home, "alias.md");
     symlinkSync(guide, link);
     register({ ...valid, guide: link });
-    expect(run(["guide", "s1"]).code).toBe(1);
+    await expect(read(["guide", "s1"])).rejects.toThrow("Unsafe Retro Sweep file");
     register({ ...valid, guide: path.join(home, "gone.md") });
-    expect(run(["guide", "s1"]).code).toBe(1);
+    await expect(read(["guide", "s1"])).rejects.toThrow("Source guide unavailable");
   });
 
-  it("plans each scope once across hosts and resumes only the newly visible interval", () => {
-    const { guide, register, root, run, source } = fixture();
+  it("plans each scope once across hosts and resumes only the newly visible interval", async () => {
+    const { guide, read, register, root, run, source } = fixture();
     register(
       { ...source, guide },
       { ...source, activation: "on-request", guide, id: "second", scope: "s2" }
@@ -112,13 +129,13 @@ describe("mt retro", () => {
       } (partial)\nSource coverage: s2 complete through ${start}\n`
     );
     writeFileSync(path.join(root, "reports", "2027-01-01T22-00-00Z-retro-sweep.md"), "# T3 only\n");
-    const local: unknown = JSON.parse(run(["sources", "h1"]).stdout);
+    const local: unknown = JSON.parse(await read(["sources", "h1"]));
     const second = fixture();
     second.register(
       { ...source, guide: second.guide },
       { ...source, guide: second.guide, scope: "s3" }
     );
-    const remote: unknown = JSON.parse(second.run(["sources", "h2"]).stdout);
+    const remote: unknown = JSON.parse(await second.read(["sources", "h2"]));
     const hosts = [local, remote, { host: "h3", unavailable: true }];
     const result = run(["plan", end], hosts);
     expect(result.code).toBe(0);
@@ -143,21 +160,21 @@ describe("mt retro", () => {
     });
   });
 
-  it("keeps a malformed checkpoint local to its scope and holds an explicit backfill open", () => {
-    const { guide, register, root, run, source } = fixture();
+  it("keeps a malformed checkpoint local to its scope and holds an explicit backfill open", async () => {
+    const { guide, read, register, root, run, source } = fixture();
     register({ ...source, guide }, { ...source, guide, scope: "s2" });
     writeFileSync(
       path.join(root, "reports", "2027-01-01T21-00-00Z-retro-sweep.md"),
       `Source coverage: s1 complete through ${start} checked through ${cutoff}\nSource coverage: s2 complete through ${cutoff}\n`
     );
-    const local: unknown = JSON.parse(run(["sources", "h1"]).stdout);
+    const local: unknown = JSON.parse(await read(["sources", "h1"]));
     expect(JSON.parse(run(["plan", end, "--start", start], [local]).stdout)).toMatchObject({
       gaps: [{ host: "h1", reason: "invalid checkpoint", scope: "s1" }],
       selected: [{ heldStart: start, scope: "s2", start }]
     });
   });
 
-  it("uses the newest checkpoint even when the previous sweep ran on another host", () => {
+  it("uses the newest checkpoint even when the previous sweep ran on another host", async () => {
     const local = fixture();
     const remote = fixture();
     remote.register({ ...remote.source, guide: remote.guide });
@@ -175,15 +192,17 @@ describe("mt retro", () => {
     );
 
     const hosts: unknown[] = [
-      JSON.parse(remote.run(["sources", "h2"]).stdout),
-      JSON.parse(local.run(["sources", "h1"]).stdout)
+      JSON.parse(await remote.read(["sources", "h2"])),
+      JSON.parse(await local.read(["sources", "h1"]))
     ];
 
     expect(JSON.parse(local.run(["plan", end], hosts).stdout)).toMatchObject({
       selected: [{ heldStart: start, host: "h2", scope: "s1", start: cutoff }]
     });
-    expect(local.run(["plan", end], [{ host: "h2", private: "sensitive", sources: [] }]).code).toBe(
-      1
-    );
+    const inventory = { coverage: [], gaps: [], host: "h2", sources: [] };
+    expect(local.run(["plan", end], [inventory]).code).toBe(0);
+    const invalid = local.run(["plan", end], [{ ...inventory, private: "sensitive" }]);
+    expect(invalid.code).toBe(1);
+    expect(invalid.stdout + invalid.stderr).not.toContain("sensitive");
   });
 });
