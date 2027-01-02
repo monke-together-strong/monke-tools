@@ -17,12 +17,15 @@ const source = z.strictObject({
   scope: alias
 });
 
-const entry = source.extend({
-  guide: z
-    .string()
-    .regex(/^[^\p{Cc}]+\.md$/u)
-    .refine(path.isAbsolute)
-});
+const entry = source
+  .extend({
+    guide: z
+      .string()
+      .regex(/^[^\p{Cc}]+\.md$/u)
+      .refine(path.isAbsolute),
+    scope: alias.optional()
+  })
+  .transform((item) => ({ ...item, scope: item.scope ?? item.id }));
 
 const registry = z.strictObject({ sources: z.array(z.unknown()), version: z.literal(1) });
 
@@ -74,7 +77,12 @@ function registrations(root: string) {
     if (trustedFile(file, 0o077)) {
       for (const raw of parseOwnedJsonFile(file, "source registry", registry).sources) {
         const parsed = entry.safeParse(raw);
-        const scope = z.object({ scope: alias }).safeParse(raw).data?.scope;
+
+        const identity = z
+          .object({ id: alias.optional(), scope: alias.optional() })
+          .safeParse(raw).data;
+
+        const scope = identity?.scope ?? identity?.id;
 
         if (scope && seen.has(scope)) {
           entries.delete(scope);
@@ -248,6 +256,7 @@ function plan(
   options: { requested?: string[]; start?: string }
 ) {
   const requested = new Set(options.requested);
+  const missing = new Set(requested);
   const selected = [];
   const skipped = [];
   const gaps = [];
@@ -264,11 +273,16 @@ function plan(
     }
 
     for (const failure of row.gaps) {
+      if (failure.scope) {
+        missing.delete(failure.scope);
+      }
+
       gaps.push({ host, ...failure });
     }
 
     for (const item of row.sources) {
       const { activation, scope } = item;
+      missing.delete(scope);
 
       if (invalid.has(scope)) {
         continue;
@@ -296,10 +310,8 @@ function plan(
     }
   }
 
-  for (const scope of requested) {
-    if (!chosen.has(scope) && !invalid.has(scope)) {
-      gaps.push({ reason: "unregistered", scope });
-    }
+  for (const scope of missing) {
+    gaps.push({ reason: "not found on reachable hosts", scope });
   }
 
   return { gaps, selected, skipped };
@@ -310,7 +322,7 @@ export function createRetroCommand(runtime: Runtime) {
   retro
     .command("sources <host>")
     .description("List registrations, gaps and report checkpoints for a host alias")
-    .action((host: string) => {
+    .action((host) => {
       if (!alias.safeParse(host).success) {
         throw new MonkeError("Invalid host alias.");
       }
@@ -332,7 +344,7 @@ export function createRetroCommand(runtime: Runtime) {
     .command("guide <scope>")
     .option("--requested", "The owner requested this source in this invocation")
     .description("Resolve an eligible guide on its own host")
-    .action((scope: string, options) => {
+    .action((scope, options) => {
       const item = registrations(stateRoot(runtime)).entries.get(scope);
 
       if (
@@ -350,7 +362,7 @@ export function createRetroCommand(runtime: Runtime) {
     .description("Plan a sweep from host inventories on stdin")
     .option("--start <utc>", "Override the incremental start")
     .option("--requested <scopes...>", "Include scopes requested in this invocation")
-    .action(async (end: string, options) => {
+    .action(async (end, options) => {
       try {
         const hosts = hostList.parse(JSON.parse(await Bun.stdin.text()));
 

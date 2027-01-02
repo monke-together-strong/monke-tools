@@ -83,6 +83,18 @@ describe("mt retro", () => {
     await expect(read(["guide", "s2", "--requested"])).resolves.toBe(guide);
   });
 
+  it("uses the route ID when the registration omits a scope and reports only known failures", async () => {
+    const { guide, read, register, run } = fixture();
+    register({ activation: "on-request", guide, id: "messages" }, { guide: "bad", id: "archive" });
+    const host: unknown = JSON.parse(await read(["sources", "h1"]));
+    const result = run(["plan", end, "--requested", "messages", "archive"], [host]);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      gaps: [{ host: "h1", reason: "invalid registration", scope: "archive" }],
+      selected: [{ host: "h1", scope: "messages" }]
+    });
+    await expect(read(["guide", "messages", "--requested"])).resolves.toBe(guide);
+  });
+
   it("rejects unsafe files, ambiguous registrations and relative home overrides without echoing contents", async () => {
     const { file, guide, home, read, register, source } = fixture();
     const valid = { ...source, guide };
@@ -154,7 +166,7 @@ describe("mt retro", () => {
     expect(JSON.parse(requested.stdout)).toMatchObject({
       gaps: [
         { host: "h3", reason: "host unavailable" },
-        { reason: "unregistered", scope: "s4" }
+        { reason: "not found on reachable hosts", scope: "s4" }
       ],
       selected: [{ scope: "s1" }, { scope: "s2", start }, { scope: "s3" }]
     });

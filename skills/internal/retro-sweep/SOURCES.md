@@ -18,7 +18,7 @@ The owner can create `$(mt home)/agent-retrospectives/sources.json` outside Git 
 }
 ```
 
-Start aliases with a lowercase letter or digit and use up to 64 lowercase letters, digits, underscores and hyphens. The ID names a route on one machine. The opaque scope identifies a single owner, account, assistant and purpose across all linked machines. Reuse it only for verified replicas. Keep grants and personal details outside the registry. A guide describes the approved read route, its limits, how to establish eligibility, and how to reopen evidence. `activation` defaults to `automatic`. Set `"activation": "on-request"` to include a scope only when requested in the current invocation. A registration never grants access.
+Start aliases with a lowercase letter or digit and use up to 64 lowercase letters, digits, underscores and hyphens. The ID names a route on one machine. The opaque scope identifies a single owner, account, assistant and purpose across all linked machines. The scope defaults to the ID. Choose an explicit scope when the same ID refers to different histories. Reuse a scope only for verified replicas. Keep grants and personal details outside the registry. A guide describes the approved read route, its limits, how to establish eligibility, and how to reopen evidence. `activation` defaults to `automatic`. Set `"activation": "on-request"` to include a scope only when requested in the current invocation. A registration never grants access.
 
 ## Collect once per host, plan once per sweep
 
