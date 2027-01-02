@@ -215,8 +215,22 @@ export function checkoutRoot(dir: string) {
   }
 }
 
-export function plan(root: string, scope: "affected" | "all", base?: string, pinned = false) {
+export function plan(
+  root: string,
+  scope: "affected" | "all",
+  base?: string,
+  pinned = false,
+  suiteName?: string
+) {
   const packs = resolveCollections(root, pinned);
+
+  if (
+    suiteName !== undefined &&
+    !packs.some((pack) => pack.suites.some((s) => s.name === suiteName))
+  ) {
+    throw new EvalError("Unknown eval suite. Use the exact suite name from pack.yaml.");
+  }
+
   const paths = scope === "affected" && packs.length ? changedPaths(root, base) : undefined;
 
   const skippedLocal = packs.filter((pack) => pack.skipped).length;
@@ -225,8 +239,12 @@ export function plan(root: string, scope: "affected" | "all", base?: string, pin
   const offline = latest.filter((source) => source.offline).length;
 
   const suites = packs.flatMap((pack) =>
-    pack.suites.filter(
-      (s, index) =>
+    pack.suites.filter((s, index) => {
+      if (suiteName !== undefined && s.name !== suiteName) {
+        return false;
+      }
+
+      return (
         (pack.changed?.includes(index) ?? false) ||
         !paths ||
         paths.includes("evals.yaml") ||
@@ -236,7 +254,8 @@ export function plan(root: string, scope: "affected" | "all", base?: string, pin
             file === s.read ||
             s.watch.some((pattern) => path.matchesGlob(file, pattern))
         )
-    )
+      );
+    })
   );
 
   return {

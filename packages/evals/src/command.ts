@@ -77,6 +77,7 @@ export function createEvalCommand(name: string, io: EvalIO) {
       .description(
         scope === "all" ? "Run every suite." : "Run suites matching project or local eval changes."
       )
+      .option("--suite <name>", "Limit the selection to one exact suite name")
       .option("--pinned", "Ignore local collections and use registered or latest revisions")
       .option("--dry-run", "Fetch missing collections and preview without inference")
       .option("--json", "Print aggregate JSON")
@@ -89,7 +90,7 @@ export function createEvalCommand(name: string, io: EvalIO) {
     base?: string
   ) {
     const root = checkoutRoot(path.resolve(io.cwd, opts.checkout ?? "."));
-    const selection = plan(root, scope, base, opts.pinned);
+    const selection = plan(root, scope, base, opts.pinned, opts.suite);
     const { summary } = selection;
     const result = opts.dryRun ? undefined : await execute(root, selection);
 
