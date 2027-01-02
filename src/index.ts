@@ -31,6 +31,7 @@ import {
   runPrsUntrack
 } from "./pr-tracking.ts";
 import { runResources, runResourcesExec } from "./resource-lifecycle.ts";
+import { createRetroCommand } from "./retro.ts";
 import { createRuntime, getMonkeHome } from "./runtime.ts";
 import { runShellInit, runShellInstall } from "./shell.ts";
 import { runSkillsRegistry } from "./skill-registry.ts";
@@ -81,6 +82,7 @@ function createProgram(runtime: Runtime) {
 
   configureCliParser(program);
   program.addCommand(createEvalCommand("evals", runtime));
+  program.addCommand(createRetroCommand(runtime));
 
   program
     .command("home")

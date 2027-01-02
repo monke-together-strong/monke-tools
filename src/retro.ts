@@ -1,0 +1,329 @@
+import { lstatSync, realpathSync, readFileSync, readdirSync } from "node:fs";
+import path from "node:path";
+
+import { Command } from "@commander-js/extra-typings";
+import { z } from "zod";
+
+import { MonkeError } from "./errors.ts";
+import { getMonkeHome } from "./runtime.ts";
+import type { Runtime } from "./types.ts";
+import { parseOwnedJsonFile } from "./validation.ts";
+
+const alias = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/u);
+
+const source = z.strictObject({
+  activation: z.enum(["automatic", "on-request"]).default("on-request"),
+  id: alias,
+  scope: alias
+});
+
+const entry = source.extend({
+  guide: z
+    .string()
+    .regex(/^[^\p{Cc}]+\.md$/u)
+    .refine(path.isAbsolute)
+});
+
+const registry = z.strictObject({ sources: z.array(z.unknown()), version: z.literal(1) });
+
+const gap = z.strictObject({
+  reason: z.enum(["invalid registration", "duplicate scope", "invalid registry"]),
+  scope: alias.optional()
+});
+
+function stateRoot(runtime: Runtime) {
+  if (runtime.env.MONKE_HOME !== undefined && !path.isAbsolute(runtime.env.MONKE_HOME)) {
+    throw new MonkeError("Retro Sweep requires an absolute Monke home.");
+  }
+
+  return path.join(getMonkeHome(runtime), "agent-retrospectives");
+}
+
+function trustedFile(file: string, forbidden: number) {
+  const stat = lstatSync(file, { throwIfNoEntry: false });
+
+  if (!stat) {
+    return false;
+  }
+
+  if (
+    !stat.isFile() ||
+    stat.uid !== process.getuid?.() ||
+    // oxlint-disable-next-line eslint/no-bitwise -- POSIX permissions are encoded in the mode bits.
+    (stat.mode & forbidden) !== 0 ||
+    realpathSync(file) !== file
+  ) {
+    throw new MonkeError("Unsafe Retro Sweep file.");
+  }
+
+  return true;
+}
+
+function registrations(root: string) {
+  const file = path.join(root, "sources.json");
+  const entries = new Map<string, z.output<typeof entry>>();
+  const gaps: z.output<typeof gap>[] = [];
+  const seen = new Set<string>();
+
+  try {
+    if (trustedFile(file, 0o077)) {
+      for (const raw of parseOwnedJsonFile(file, "source registry", registry).sources) {
+        const parsed = entry.safeParse(raw);
+        const scope = z.object({ scope: alias }).safeParse(raw).data?.scope;
+
+        if (scope && seen.has(scope)) {
+          entries.delete(scope);
+          gaps.push({ reason: "duplicate scope", scope });
+          continue;
+        }
+
+        if (scope) {
+          seen.add(scope);
+        }
+
+        if (parsed.success) {
+          entries.set(parsed.data.scope, parsed.data);
+        } else {
+          gaps.push({ reason: "invalid registration", scope });
+        }
+      }
+    }
+  } catch {
+    return {
+      entries: new Map<string, z.output<typeof entry>>(),
+      gaps: [{ reason: "invalid registry" as const }]
+    };
+  }
+
+  return { entries, gaps };
+}
+
+const instant = z.iso.datetime();
+
+const checkpoint = z.strictObject({
+  checkedThrough: instant.optional(),
+  heldStart: instant,
+  reportedAt: instant,
+  scope: alias
+});
+
+const inventory = z.strictObject({
+  coverage: z.array(checkpoint),
+  gaps: z.array(gap),
+  host: alias,
+  sources: z.array(source)
+});
+
+const hostList = z
+  .array(z.union([inventory, z.strictObject({ host: alias, unavailable: z.literal(true) })]))
+  .min(1);
+
+function coverage(root: string) {
+  const reports = path.join(root, "reports");
+  const latest = new Map<string, z.output<typeof checkpoint>>();
+
+  if (!lstatSync(reports, { throwIfNoEntry: false })) {
+    return [];
+  }
+
+  if (realpathSync(reports) !== reports) {
+    throw new MonkeError("Invalid report store.");
+  }
+
+  for (const file of readdirSync(reports).toSorted().toReversed()) {
+    const stamp = /^(?<date>\d{4}-\d{2}-\d{2}T)(?<time>\d{2}-\d{2}-\d{2}Z)-retro-sweep\.md$/u.exec(
+      file
+    )?.groups;
+
+    if (!stamp) {
+      continue;
+    }
+
+    const full = path.join(reports, file);
+
+    if (!trustedFile(full, 0o002)) {
+      throw new MonkeError("Unavailable sweep report.");
+    }
+
+    const header = readFileSync(full, "utf-8").split(/^(?:## |Evidence:)/mu, 1)[0] ?? "";
+    const reportedAt = `${stamp.date}${stamp.time?.replaceAll("-", ":")}`;
+
+    for (const line of header.split(/\r?\n/u)) {
+      if (!line.startsWith("Source coverage: ")) {
+        continue;
+      }
+
+      const match =
+        /^Source coverage: (?<scope>\S+) (?:complete through|held start) (?<heldStart>\S+)(?: checked through (?<checkedThrough>\S+))?(?: \(.*\))?$/u.exec(
+          line
+        )?.groups;
+
+      if (!match) {
+        throw new MonkeError("Invalid source checkpoint.");
+      }
+
+      const item = checkpoint.safeParse({
+        checkedThrough: match.checkedThrough,
+        heldStart: match.heldStart,
+        reportedAt,
+        scope: match.scope
+      });
+
+      if (!item.success) {
+        throw new MonkeError("Invalid source checkpoint.");
+      }
+
+      if (!latest.has(item.data.scope)) {
+        latest.set(item.data.scope, item.data);
+      }
+    }
+  }
+
+  return [...latest.values()];
+}
+
+function latestCheckpoints(hosts: z.output<typeof hostList>) {
+  const checkpoints = new Map<string, z.output<typeof checkpoint>>();
+
+  for (const row of hosts) {
+    if ("unavailable" in row) {
+      continue;
+    }
+
+    for (const item of row.coverage) {
+      const prior = checkpoints.get(item.scope);
+
+      if (!prior || Date.parse(item.reportedAt) > Date.parse(prior.reportedAt)) {
+        checkpoints.set(item.scope, item);
+      }
+    }
+  }
+
+  return checkpoints;
+}
+
+function plan(
+  hosts: z.output<typeof hostList>,
+  end: string,
+  options: { requested?: string[]; start?: string }
+) {
+  const requested = new Set(options.requested);
+  const selected = [];
+  const skipped = [];
+  const gaps = [];
+  const chosen = new Set<string>();
+  const checkpoints = latestCheckpoints(hosts);
+  const first = new Date(Date.parse(end) - 7 * 86_400_000).toISOString();
+
+  for (const row of hosts) {
+    const { host } = row;
+
+    if ("unavailable" in row) {
+      gaps.push({ host, reason: "host unavailable" });
+      continue;
+    }
+
+    for (const failure of row.gaps) {
+      gaps.push({ host, ...failure });
+    }
+
+    for (const item of row.sources) {
+      const { activation, scope } = item;
+
+      if (activation === "on-request" && !requested.has(scope)) {
+        skipped.push({ host, reason: "on request", scope });
+        continue;
+      }
+
+      if (chosen.has(scope)) {
+        skipped.push({ host, reason: "duplicate", scope });
+        continue;
+      }
+
+      const prior = checkpoints.get(scope);
+      const heldStart = prior?.heldStart ?? options.start ?? first;
+      const start = options.start ?? prior?.checkedThrough ?? heldStart;
+
+      if (
+        Date.parse(start) >= Date.parse(end) ||
+        (prior?.checkedThrough && Date.parse(prior.checkedThrough) < Date.parse(heldStart))
+      ) {
+        gaps.push({ host, reason: "check source bounds", scope });
+        continue;
+      }
+
+      chosen.add(scope);
+      selected.push({ host, ...item, end, heldStart, start });
+    }
+  }
+
+  for (const scope of requested) {
+    if (!chosen.has(scope)) {
+      gaps.push({ reason: "unregistered", scope });
+    }
+  }
+
+  return { gaps, selected, skipped };
+}
+
+export function createRetroCommand(runtime: Runtime) {
+  const retro = new Command("retro").description("Discover registered Retro Sweep sources");
+  retro
+    .command("sources <host>")
+    .description("List local registration metadata for a host alias")
+    .action((host: string) => {
+      if (!alias.safeParse(host).success) {
+        throw new MonkeError("Invalid host alias.");
+      }
+
+      const root = stateRoot(runtime);
+      const { entries, gaps } = registrations(root);
+
+      const sources = Array.from(entries.values(), ({ activation, id, scope }) => ({
+        activation,
+        id,
+        scope
+      }));
+
+      runtime.writeStdout(`${JSON.stringify({ coverage: coverage(root), gaps, host, sources })}\n`);
+    });
+  retro
+    .command("guide <scope>")
+    .option("--requested", "The owner requested this source")
+    .description("Resolve an eligible guide on its own host")
+    .action((scope: string, options) => {
+      const item = registrations(stateRoot(runtime)).entries.get(scope);
+
+      if (
+        !item ||
+        (item.activation === "on-request" && !options.requested) ||
+        !trustedFile(item.guide, 0o002)
+      ) {
+        throw new MonkeError("Source guide unavailable for this sweep.");
+      }
+
+      runtime.writeStdout(`${item.guide}\n`);
+    });
+  retro
+    .command("plan <end>")
+    .description("Plan a sweep from host inventories on stdin")
+    .option("--start <utc>", "Override the incremental start")
+    .option("--requested <scopes...>", "Include explicitly requested scopes")
+    .action(async (end: string, options) => {
+      try {
+        const hosts = hostList.parse(JSON.parse(await Bun.stdin.text()));
+
+        const bounds = z
+          .object({ requested: z.array(alias).optional(), start: instant.optional() })
+          .parse(options);
+
+        runtime.writeStdout(`${JSON.stringify(plan(hosts, instant.parse(end), bounds))}\n`);
+      } catch {
+        throw new MonkeError(
+          "Invalid host inventories or UTC bounds. Preserve source coverage gaps."
+        );
+      }
+    });
+
+  return retro;
+}
