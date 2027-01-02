@@ -32,11 +32,14 @@ After editing a skill, preview the selection from the project root. With npm, re
 ```sh
 bun run evals affected --dry-run
 bun run evals all --dry-run --json
+bun run evals all --suite greetings --dry-run
 ```
 
 The runner uses your HTTPS or SSH credentials to fetch the collection's default branch into a private Git cache. Without `rev`, it checks GitHub on every run. If GitHub is unavailable, it uses the last commit fetched and says so. A fixed commit must belong to the default branch's history, and later runs with it work offline. No command executes code from a collection.
 
 `affected` compares the working tree, including non-ignored untracked files, with the merge base of HEAD and the default branch. Use `--base <ref>` to choose another base. A change to a watched path, an input, or the required read selects that suite. Changing `evals.yaml` selects every suite. Use `--checkout <dir>` to select a different checkout.
+
+Use `all --suite greetings` to run just the `greetings` suite and its judge controls. With `affected --suite greetings`, the suite runs only if changes select it. Use the exact name from `pack.yaml`. An unknown name exits with code 2, even in a dry run.
 
 ## Edit a skill and its eval together
 

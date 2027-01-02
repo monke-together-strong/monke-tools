@@ -69,7 +69,7 @@ esac
   function collection(name: string, target = "team/project") {
     const files = {
       "controls.json": JSON.stringify([
-        { answer: "wrong", case: 1, mustFail: [1], name: "hidden" }
+        { answer: `wrong ${name}`, case: 1, mustFail: [1], name: "hidden" }
       ]),
       "pack.yaml": JSON.stringify({
         suites: [
@@ -140,6 +140,14 @@ describe("eval collections", () => {
     writeFileSync(path.join(dir, "pack.yaml"), "hidden: invalid");
     unavailable(mt(root, ...args), "invalid");
     expect(mt(root, "all", "--base", "HEAD").code).toBe(2);
+  }, 30_000);
+
+  it("rejects unknown suite names without revealing private names", () => {
+    const { collection, mt, root, run, shared } = setup();
+    shared(collection("team"));
+    expect(mt(root, "all", "--dry-run", "--suite", "hidden-team").output).toContain("1 suite");
+    unavailable(mt(root, "all", "--dry-run", "--suite", "hidden"), "Unknown eval suite");
+    unavailable(run(root, "affected", "--suite", "hidden"), "Unknown eval suite");
   }, 30_000);
 
   it("offers a comparison base only for affected suites", () => {
@@ -355,11 +363,18 @@ describe("eval collections", () => {
     const worktree = path.join(home, "linked");
     git(root, ["worktree", "add", "-b", "topic", worktree]);
 
-    const preview = () => run(worktree, "affected", "--dry-run", "--json").output;
+    const preview = (...args: string[]) =>
+      run(worktree, "affected", "--dry-run", "--json", ...args).output;
 
     expect(JSON.parse(preview())).toMatchObject({ suites: 0 });
+    expect(JSON.parse(preview("--suite", "hidden-personal"))).toMatchObject({ suites: 0 });
     writeFileSync(path.join(worktree, "skills/write.md"), "edited guidance");
     expect(JSON.parse(preview())).toMatchObject({ cases: 2, repetitions: 4, suites: 2 });
+    expect(JSON.parse(preview("--suite", "hidden-personal"))).toMatchObject({
+      cases: 1,
+      repetitions: 2,
+      suites: 1
+    });
     expect(readFileSync(config, "utf-8")).toBe(original);
     expect(git(root, ["status", "--porcelain"])).toBe("");
     const copy = path.join(home, "copy");
@@ -491,9 +506,10 @@ case `
     unavailable(run(root, "all", "--dry-run"), "evals.yaml");
   }, 30_000);
 
-  it("exits 1 when one repetition fails even if the other passes", async () => {
+  it("calibrates only the selected suite and exits 1 when one repetition fails", async () => {
     const { collection, env, root, run, shared } = setup();
     shared(collection("team"));
+    expect(run(root, "add", "reader/extra", "--rev", collection("personal")).code).toBe(0);
 
     await using api = endpoint(
       grade(false),
@@ -509,11 +525,14 @@ case `
       0
     );
 
-    const child = Bun.spawn([process.execPath, cli, "all", "--json"], {
-      cwd: root,
-      env,
-      stderr: "pipe"
-    });
+    const child = Bun.spawn(
+      [process.execPath, cli, "all", "--suite", "hidden-personal", "--json"],
+      {
+        cwd: root,
+        env,
+        stderr: "pipe"
+      }
+    );
 
     const [code, output, errors] = await Promise.all([
       child.exited,
@@ -521,6 +540,7 @@ case `
       new Response(child.stderr).text()
     ]);
 
+    expect(api.requests[0]).toContain("wrong personal");
     expect(code).toBe(1);
     expect(errors).toBe("");
     expect(JSON.parse(output)).toStrictEqual({

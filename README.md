@@ -140,6 +140,7 @@ Run `mt evals` from any project that uses [shared or personal eval collections](
 ```bash
 mt evals affected --dry-run           # Preview suites selected by project or eval edits
 mt evals all --dry-run --pinned       # Preview every suite without local eval edits
+mt evals all --suite greetings        # Run one suite by its exact name
 mt evals affected                     # Run selected suites with your approved model
 ```
 

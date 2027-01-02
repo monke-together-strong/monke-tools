@@ -4,7 +4,8 @@
 
 1. Run `t3_environment_links` to list reachable machines and their `environmentId` values.
 2. Inventory local T3 and each reachable host by passing its `environmentId` to `t3_thread_list` and `t3_project_list`, and run the read-only sidechat lookup on each reachable host. Record unreachable hosts or unreadable stores as coverage gaps. Discover [Hermes stores](HERMES.md) independently of T3 availability.
-3. Pass every reachable host into [the current-state check](../../references/internal/RETRO_CURRENT_STATE.md) so Global and harness checks cover all linked machines.
+3. For [registered sources](SOURCES.md), collect one inventory per host, including the coordinator. Use the linked environment's own read-only execution route. If only T3 tools are available, use a scoped delegate with that `target.environmentId` for discovery, then for selected work. Give it the applicable source rules, stable host alias and interval. Return only the private inventory metadata or redacted observations. An environment link alone never authorizes history access. Record unavailable hosts and missing execution routes.
+4. Pass every reachable host into [the current-state check](../../references/internal/RETRO_CURRENT_STATE.md) so Global and harness checks cover all linked machines.
 
 ## SQLite fallback coordinates
 
