@@ -15,10 +15,10 @@
 
 ## Shared behavior across implementations
 
-Let the runner apply each shared scenario to every registered implementation, including recovery after a failure. Adding an implementation must subject it to the existing scenarios without editing them. Adding a scenario must cover existing implementations by default.
+Derive the test matrix from the production registry or contract. Run each shared scenario, including recovery after a failure, on every registered implementation. Adding an implementation must subject it to the existing scenarios without editing them. Adding a scenario must cover existing implementations by default.
 
 - Check the same observable outcome through each implementation. Adapt the setup and observations to the mechanism. For example, after a lost order reply, check that recovery leaves exactly one order on the exchange, whether the adapter finds it through a stream or a history read.
-- Run a mechanism-specific case on every implementation with that capability. Cite the capability constraint behind each exclusion. Exercise each new capability variant. Keep protocol fixtures specific to the implementation and run tests that never reach the contract once.
+- Run a mechanism-specific case on every implementation with that capability. Cite the capability constraint behind each exclusion. Exercise each new capability variant. Keep protocol fixtures specific to each implementation. Run tests that never reach the contract once.
 - Fail a full run if any required case fails, goes missing, or cannot verify the outcome. A filtered diagnostic run cannot establish full coverage.
 
 ## Cleanup

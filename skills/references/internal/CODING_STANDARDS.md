@@ -4,7 +4,7 @@
 
 - Change a shared contract only for a caller that needs it. Making a private member public, changing a shared base class, and adding a parameter to a shared helper all count.
 - Name an exported symbol so it reads correctly where it is imported, without its file for context. The name claims only what the code guarantees, and one name keeps one meaning.
-- When several implementations share a contract, write the feature against the contract. Keep differences in adapters or explicit capabilities. Require each implementation to supply its behavior when registered. A new implementation must never silently inherit another's behavior by falling through a branch.
+- For an extensible feature, write shared logic against the contract, even with one implementation. Keep differences in adapters or explicit capabilities. Require each implementation to supply its behavior when registered. A new implementation must never silently inherit another's behavior by falling through a branch.
 - Scripts and one-off tooling adapt to production code. Do not add a wrapper, alternate implementation, optional dependency, or fallback to production code only so a script can run.
 
 ## TypeScript

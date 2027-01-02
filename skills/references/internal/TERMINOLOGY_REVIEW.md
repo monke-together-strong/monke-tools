@@ -1,6 +1,6 @@
 # Terminology review
 
-Ask a separate reviewer (`mt models get reviewer`) to review names read-only. Give it the diff against the PR base, including pending edits and new files. For a follow-up, send changes since the last pass, or the full diff if that base is unknown. When subagents are barred, run this pass yourself.
+Ask a separate reviewer (`mt models get reviewer`) to review names read-only. Give it the diff against the PR base, including pending edits and new files. For a follow-up, send changes since the last pass, or the full diff if the last reviewed commit is unknown. When subagents are barred, run this pass yourself.
 
 ## Reviewer brief
 
@@ -16,6 +16,6 @@ For each finding, cite the use and the behavior that contradicts or obscures it.
 
 Wait for concurrent reviewers before editing. Check compatibility before renaming a public contract or stored field. Apply accepted renames across callers, tests, documentation, and labels. Regenerate affected clients and search for old uses. Record lasting distinctions and misleading synonyms in the owning glossary when useful.
 
-Typecheck and run affected tests. If a rename changes behavior or a contract, repeat the required code review and behavior checks on the revised candidate. Follow [Review fixes](REVIEW_FIXES.md#local-review-loop).
+Typecheck and run affected tests. If a rename changes behavior or a contract, repeat the required code review and behavior checks on the revised candidate. Follow [Local review loop](REVIEW_FIXES.md#local-review-loop).
 
-Before documentation review, account for each finding in the review handoff. Explain retained names, including compatibility constraints. Leave unrelated cleanup for separate work.
+Before documentation review, account for each finding in the [review handoff](REVIEW_FIXES.md#review-handoff). Explain retained names, including compatibility constraints. Leave unrelated cleanup for separate work.
