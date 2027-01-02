@@ -4,6 +4,7 @@ import path from "node:path";
 import { Command } from "@commander-js/extra-typings";
 import { z } from "zod";
 
+import { configureCliParser } from "./cli-errors.ts";
 import { MonkeError } from "./errors.ts";
 import { getMonkeHome } from "./runtime.ts";
 import type { Runtime } from "./types.ts";
@@ -113,12 +114,16 @@ function registrations(root: string) {
 
 const instant = z.iso.datetime();
 
-const checkpoint = z.strictObject({
-  checkedThrough: instant.optional(),
-  heldStart: instant,
-  reportedAt: instant,
-  scope: alias
-});
+const observation = { reportedAt: instant, scope: alias };
+
+const checkpoint = z.union([
+  z.strictObject({ ...observation, checkedThrough: instant.optional(), heldStart: instant }),
+  z
+    .strictObject({ ...observation, completeThrough: instant, from: instant.optional() })
+    .refine((item) => !item.from || Date.parse(item.from) < Date.parse(item.completeThrough))
+]);
+
+type Checkpoint = z.output<typeof checkpoint>;
 
 const inventory = z.strictObject({
   coverage: z.array(checkpoint),
@@ -131,9 +136,22 @@ const hostList = z
   .array(z.union([inventory, z.strictObject({ host: alias, unavailable: z.literal(true) })]))
   .min(1);
 
+function parseCheckpoint(line: string, scope: string, reportedAt: string) {
+  const match =
+    /^Source coverage: \S+ (?:complete through (?<complete>\S+)(?: from (?<from>\S+))?|held start (?<held>\S+)(?: checked through (?<checked>\S+))?)(?: \(.*\))?$/u.exec(
+      line
+    )?.groups;
+
+  return checkpoint.safeParse(
+    match?.complete
+      ? { completeThrough: match.complete, from: match.from, reportedAt, scope }
+      : { checkedThrough: match?.checked, heldStart: match?.held, reportedAt, scope }
+  );
+}
+
 function coverage(root: string, gaps: z.output<typeof gap>[]) {
   const reports = path.join(root, "reports");
-  const latest: z.output<typeof checkpoint>[] = [];
+  const latest: Checkpoint[] = [];
   const seen = new Set<string>();
 
   if (!lstatSync(reports, { throwIfNoEntry: false })) {
@@ -173,78 +191,74 @@ function coverage(root: string, gaps: z.output<typeof gap>[]) {
         throw new MonkeError("Invalid source checkpoint.");
       }
 
-      if (seen.has(scope)) {
+      const item = parseCheckpoint(line, scope, reportedAt);
+
+      if (!item.success) {
+        if (!seen.has(scope)) {
+          gaps.push({ reason: "invalid checkpoint", scope });
+        }
+
+        seen.add(scope);
         continue;
       }
 
-      seen.add(scope);
+      // Keep the newest observation of each hold and explicit backfill, even after a later routine scan.
+      const key =
+        "heldStart" in item.data
+          ? `${scope}/held/${item.data.heldStart}`
+          : `${scope}/complete/${item.data.from ?? ""}`;
 
-      const match =
-        /^Source coverage: \S+ (?:complete through (?<complete>\S+)|held start (?<held>\S+)(?: checked through (?<checked>\S+))?)(?: \(.*\))?$/u.exec(
-          line
-        )?.groups;
-
-      const item = checkpoint.safeParse({
-        checkedThrough: match?.checked,
-        heldStart: match?.held ?? match?.complete,
-        reportedAt,
-        scope
-      });
-
-      if (item.success) {
+      if (!seen.has(key)) {
         latest.push(item.data);
-      } else {
-        gaps.push({ reason: "invalid checkpoint", scope });
+        seen.add(key);
       }
+
+      seen.add(scope);
     }
   }
 
   return latest;
 }
 
-function latestCheckpoints(hosts: z.output<typeof hostList>) {
-  const checkpoints = new Map<string, z.output<typeof checkpoint>>();
-  const invalid = new Set<string>();
+function sourceWindow(history: Checkpoint[], first: string, end: string, override?: string) {
+  const [latest] = history.toSorted((a, b) => Date.parse(b.reportedAt) - Date.parse(a.reportedAt));
 
-  for (const row of hosts) {
-    if ("unavailable" in row) {
+  const previous =
+    latest &&
+    ("completeThrough" in latest
+      ? latest.completeThrough
+      : (latest.checkedThrough ?? latest.heldStart));
+
+  const start = override ?? previous ?? first;
+
+  if (Date.parse(start) >= Date.parse(end)) {
+    return undefined;
+  }
+
+  const verified = history.filter((item) => "completeThrough" in item);
+  let heldStart = start;
+
+  for (const item of history) {
+    if (!("heldStart" in item)) {
       continue;
     }
 
-    for (const issue of row.gaps) {
-      if (issue.reason === "invalid checkpoint" && issue.scope) {
-        invalid.add(issue.scope);
-      }
+    const held = Date.parse(item.heldStart);
+
+    if (item.checkedThrough && Date.parse(item.checkedThrough) < held) {
+      return undefined;
     }
 
-    for (const item of row.coverage) {
-      const prior = checkpoints.get(item.scope);
+    const closed = verified.some(
+      (proof) =>
+        proof.from !== undefined &&
+        Date.parse(proof.from) <= held &&
+        Date.parse(proof.completeThrough) >= Date.parse(item.reportedAt)
+    );
 
-      if (!prior || Date.parse(item.reportedAt) > Date.parse(prior.reportedAt)) {
-        checkpoints.set(item.scope, item);
-      }
+    if (!closed && held < Date.parse(heldStart)) {
+      ({ heldStart } = item);
     }
-  }
-
-  return { checkpoints, invalid };
-}
-
-function sourceWindow(
-  prior: z.output<typeof checkpoint> | undefined,
-  first: string,
-  end: string,
-  override?: string
-) {
-  const start = override ?? prior?.checkedThrough ?? prior?.heldStart ?? first;
-
-  const heldStart =
-    prior && Date.parse(prior.heldStart) < Date.parse(start) ? prior.heldStart : start;
-
-  if (
-    Date.parse(start) >= Date.parse(end) ||
-    (prior?.checkedThrough && Date.parse(prior.checkedThrough) < Date.parse(prior.heldStart))
-  ) {
-    return undefined;
   }
 
   return { end, heldStart, start };
@@ -261,7 +275,20 @@ function plan(
   const skipped = [];
   const gaps = [];
   const chosen = new Set<string>();
-  const { checkpoints, invalid } = latestCheckpoints(hosts);
+  const reachable = hosts.filter((row): row is z.output<typeof inventory> => "coverage" in row);
+
+  const checkpoints = Map.groupBy(
+    reachable.flatMap((row) => row.coverage),
+    (item) => item.scope
+  );
+
+  const invalid = new Set(
+    reachable
+      .flatMap((row) => row.gaps)
+      .filter((issue) => issue.reason === "invalid checkpoint")
+      .map((issue) => issue.scope)
+  );
+
   const first = new Date(Date.parse(end) - 7 * 86_400_000).toISOString();
 
   for (const row of hosts) {
@@ -298,7 +325,7 @@ function plan(
         continue;
       }
 
-      const window = sourceWindow(checkpoints.get(scope), first, end, options.start);
+      const window = sourceWindow(checkpoints.get(scope) ?? [], first, end, options.start);
 
       if (!window) {
         gaps.push({ host, reason: "check source bounds", scope });
@@ -318,7 +345,10 @@ function plan(
 }
 
 export function createRetroCommand(runtime: Runtime) {
-  const retro = new Command("retro").description("Discover registered Retro Sweep sources");
+  const retro = configureCliParser(
+    new Command("retro").description("Discover registered Retro Sweep sources")
+  );
+
   retro
     .command("sources <host>")
     .description("List registrations, gaps and report checkpoints for a host alias")

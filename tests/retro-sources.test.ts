@@ -60,6 +60,13 @@ function fixture() {
 }
 
 describe("mt retro", () => {
+  it("rejects parse errors without terminating the caller", async () => {
+    const { read } = fixture();
+    await expect(read(["guide"])).rejects.toThrow("missing required argument 'scope'");
+    await expect(read(["sources", "h1", "--unknown"])).rejects.toThrow("unknown option");
+    await expect(read(["sources", "h1"])).resolves.toContain('"host":"h1"');
+  });
+
   it("discovers only owner registrations and opens guides separately", async () => {
     const { cwd, guide, read, register, source } = fixture();
     writeFileSync(path.join(cwd, "sources.json"), "invalid");
@@ -184,6 +191,57 @@ describe("mt retro", () => {
       gaps: [{ host: "h1", reason: "invalid checkpoint", scope: "s1" }],
       selected: [{ heldStart: start, scope: "s2", start }]
     });
+  });
+
+  it("keeps earlier holds across hosts until an exhaustive review covers them", async () => {
+    const local = fixture();
+    const peer = fixture();
+    local.register({ ...local.source, guide: local.guide });
+    const earlier = "2026-12-20T00:00:00Z";
+    const later = "2026-12-25T00:00:00Z";
+    const before = "2026-12-31T00:00:00Z";
+    const recent = "2027-01-01T00:00:00Z";
+
+    function report(root: string, at: string, line: string) {
+      const stamp = at.replaceAll(":", "-");
+      writeFileSync(
+        path.join(root, "reports", `${stamp}-retro-sweep.md`),
+        `Source coverage: s1 ${line}\n`
+      );
+    }
+
+    async function expectWindow(heldStart: string, routine: string, reverse = false) {
+      const hosts: unknown[] = [
+        JSON.parse(await local.read(["sources", "h1"])),
+        JSON.parse(await peer.read(["sources", "h2"]))
+      ];
+
+      const result = local.run(["plan", end], reverse ? hosts.toReversed() : hosts);
+      expect(result.code).toBe(0);
+
+      expect(JSON.parse(result.stdout)).toMatchObject({
+        selected: [{ heldStart, start: routine }]
+      });
+    }
+
+    report(local.root, before, `held start ${earlier} checked through ${before}`);
+    report(peer.root, recent, `held start ${later} checked through ${recent}`);
+    await expectWindow(earlier, recent);
+    await expectWindow(earlier, recent, true);
+
+    const ordinary = "2027-01-01T01:00:00Z";
+    report(peer.root, ordinary, `complete through ${ordinary}`);
+    await expectWindow(earlier, ordinary);
+
+    report(peer.root, start, `complete through ${start} from ${later}`);
+    await expectWindow(earlier, start);
+
+    report(peer.root, cutoff, `complete through ${cutoff} from ${earlier}`);
+    await expectWindow(cutoff, cutoff);
+
+    const resumed = "2027-01-01T22:00:00Z";
+    report(peer.root, resumed, `held start ${cutoff} checked through ${resumed}`);
+    await expectWindow(cutoff, resumed);
   });
 
   it("uses the newest checkpoint even when the previous sweep ran on another host", async () => {
